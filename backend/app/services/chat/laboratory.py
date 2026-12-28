@@ -250,11 +250,19 @@ async def _chat_model(db, model_id):
     return model, provider, caps
 
 
+def _turn_id(message):
+    """旧消息中的非文本轮次号无法可靠匹配问答或任务附件。"""
+    key = message.payload.get('turn_id')
+    return key if isinstance(key, str) and key.strip() else None
+
+
 def _complete_turns(history):
-    # 旧轮次号重复时无法确定配对。只在最后一次歧义之后重新积累上下文。
-    counts = Counter((m.role, m.payload.get('turn_id')) for m in history if m.role in ('user', 'assistant'))
-    boundary = max((m.sequence for m in history if counts[m.role, m.payload.get('turn_id')] > 1), default=0)
-    history = [m for m in history if m.sequence > boundary]
+    # 旧轮次号重复或无效时无法确定配对。只在最后一次歧义之后重新积累上下文。
+    dialogue = [m for m in history if m.role in ('user', 'assistant')]
+    counts = Counter((m.role, _turn_id(m)) for m in dialogue)
+    boundary = max((m.sequence for m in dialogue
+                    if not _turn_id(m) or counts[m.role, _turn_id(m)] > 1), default=0)
+    history = [m for m in dialogue if m.sequence > boundary]
     replies = {m.payload['turn_id']: m for m in history
                if m.role == 'assistant' and m.status == 'completed' and m.content.strip() and m.payload.get('turn_id')
                and not m.payload.get('tool_error')}
@@ -395,7 +403,7 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
     through = eligible[-1][0].sequence
     # A task can publish progress while the summary runs. Only a newer admitted user turn invalidates this input.
     watermark = max(message.sequence for message in history if message.role == 'user')
-    artifact_turns = {message.sequence: message.payload.get('turn_id') for message in history if message.role == 'task'}
+    artifact_turns = {message.sequence: _turn_id(message) for message in history if message.role == 'task'}
     artifacts = {}
     for artifact in await historical_artifacts(db, session_id, ''):
         artifacts.setdefault(artifact_turns.get(artifact.sequence), []).append(artifact.model_dump(exclude={'prompt'}))
@@ -906,7 +914,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
             artifacts = await historical_artifacts(reader, session_id, body.request_id)
         if artifacts:
             references.update(a.file_id for a in artifacts)
-            covered_tasks = {m.task_id for m in history if m.task_id and m.payload.get('turn_id') in covered_turns}
+            covered_tasks = {m.task_id for m in history if m.task_id and _turn_id(m) in covered_turns}
             catalog = json.dumps([a.model_dump(exclude={'prompt'} if a.task_id in covered_tasks else None)
                                   for a in artifacts], ensure_ascii=False)
             conversation.append(HumanMessage(content='本会话此前归档的产物（仅元数据）：' + catalog))

@@ -1,3 +1,4 @@
+import { photoAngles } from './ActorPhotoComparison'
 import { useLookSettings } from './useLookSettings'
 import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
 import { ActorCopyPhotos, ActorCopyReview, useActorCopyReview } from './ActorCopyReview'
@@ -1182,7 +1183,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     else void save()
   }
   const folderAngles = [...new Set([...angles.map(angle => angle.value), ...images.map(image => image.view_angle ?? 'FRONT')])]
-  const angleLabel = (angle: string) => uiText(angles.find(value => value.value === angle)?.label ?? ({ RIGHT: '右侧', THREE_QUARTER: '3/4 侧面', DETAIL: '细节' } as Record<string, string>)[angle] ?? angle)
+  const angleLabel = (angle: string) => uiText(angles.find(value => value.value === angle)?.label ?? photoAngles[angle] ?? ({ THREE_QUARTER: '3/4 侧面', DETAIL: '细节' } as Record<string, string>)[angle] ?? angle)
   const [newTrial, setNewTrial] = useState(false)
   const trialActor = open && kind === 'actor' && (!assetId || resource?.id === assetId) ? resource : undefined
   const actorTrial = useActorTrial(trialActor,
@@ -1466,7 +1467,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     portraitUpload={kind === 'actor' && resource && (!assetId || resource.id === assetId) && <>
       {actorTrial.actions}
       <ActorPortraitUpload
-        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={[...views, ['RIGHT', '右侧']]}
+        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={[...views, ['RIGHT', photoAngles.RIGHT]]}
         disabled={busy || generating || analysisBusy || loadFailed}
         onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />
     </>}

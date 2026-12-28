@@ -1,14 +1,13 @@
-"""仅供独占开发副本。停服务并核准旧任务编号后，整批结束章节队列和对象批次。"""
+"""仅供独占开发副本。先按任务编号 --plan，核准后以相同编号 --approved 清单文件。"""
 import argparse
 import asyncio
 
-from sqlalchemy import select, text, update
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import select, text
 
 from app.models import Task
-from app.scripts.execution_inventory import OBJECT_BATCH, inventory
-from app.scripts.storyboard_retirement import copy_url, records, standalone_step
-from app.services.task_service import WAITING_CLUES, WAITING_EXTRACTIONS, utcnow
+from app.scripts.execution_inventory import OBJECT_BATCH
+from app.scripts.storyboard_retirement import records, standalone_step
+from app.services.task_service import TaskService
 
 
 async def require_exclusive(db):
@@ -81,41 +80,19 @@ def pending_queue(rows, report):
     return pending
 
 
-async def interrupt(db, approved):
-    """只在独占旧副本中断已核实范围。"""
-    await require_exclusive(db)
+async def interrupt(db, args, report, at):
+    """调用方按核准清单锁定独占旧副本，保留冻结来源和已有结果。"""
     rows = list(await db.scalars(select(Task).with_for_update()))
-    report = await inventory(db)
     if report['blocked'] or report['approvals'] or report['canvases'] or report['labs']:
         raise ValueError('保持停写，存在未核实的依赖')
-    pending = pending_queue(rows, report)
-    if not pending and approved == {row.id for row in rows if row.error_code == 'upgrade_interrupted'}:
-        return
-    if pending != approved:
+    if pending_queue(rows, report) != set(args.tasks):
         raise ValueError('保持停写，旧队列范围变化')
-    # 完成通知只按等待阶段寻找后继。先撤销全部等待，保留冻结来源和已有结果。
-    await db.execute(update(Task).where(Task.id.in_(pending), Task.stage.in_((WAITING_CLUES, WAITING_EXTRACTIONS)))
-                     .values(stage='failed'))
-    # 不走逐项终态通知，避免完成事件释放其他工作。
-    result = await db.execute(update(Task).where(Task.id.in_(pending), Task.status.in_(('queued', 'running')))
-                              .values(status='failed', stage='failed', error_code='upgrade_interrupted',
-                                      error_message='升级中断', finished_at=utcnow(), worker_instance_id=None,
-                                      deadline_at=None, next_poll_at=None))
-    if result.rowcount != len(pending):
-        raise ValueError('保持停写，旧队列已变化')
-
-
-async def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('task_ids', nargs='+', help='已核实的全部未完旧章节任务编号')
-    approved = set(parser.parse_args().task_ids)
-    engine = create_async_engine(copy_url(), isolation_level='SERIALIZABLE')
-    try:
-        async with async_sessionmaker(engine).begin() as db:
-            await interrupt(db, approved)
-    finally:
-        await engine.dispose()
+    TaskService(db).interrupt_legacy_queue(rows, args.tasks, at)
 
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    from app.scripts.retire_waits import run_maintenance
+
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument('tasks', nargs='+', help='已核实的全部未完旧章节任务编号')
+    asyncio.run(run_maintenance(parser, interrupt))

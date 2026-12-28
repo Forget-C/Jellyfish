@@ -12,7 +12,7 @@ from app.models import Task
 from app.services.task_claim import maintain_queue
 from app.services.task_service import TaskService
 from tests.test_execution_inventory import snapshot
-from tests.test_execution_preflight import SOURCE, RESTORE, inventory, rehearsal, loopback  # noqa: F401
+from tests.test_execution_preflight import SOURCE, RESTORE, inventory, rehearsal, queue_command, loopback  # noqa: F401
 from tests.test_mixed_execution import seed, replay
 from tests.test_task_admission import Policy
 from tests.test_tenant_access import access
@@ -24,9 +24,14 @@ def upgrade(url):
                    env=dict(PATH=os.environ['PATH'], DATABASE_URL=url), check=True)
 
 
-def close_queue(url):
-    subprocess.run([sys.executable, '-m', 'app.scripts.interrupt_execution_queue', 'old'],
-                   env=dict(PATH=os.environ['PATH'], JELLYFISH_STORYBOARD_COPY_URL=url), check=True)
+def close_queue(url, plan=None):
+    if plan is None:
+        preview = queue_command(url, ['old'])
+        assert preview.returncode == 0, preview.stderr
+        plan = preview.stdout
+    result = queue_command(url, ['old'], plan)
+    assert result.returncode == 0, result.stderr
+    return plan
 
 
 def task(key, **fields):
@@ -81,11 +86,11 @@ async def test_reenter_upgrade(tmp_path, loopback):
         assert inspect_copy(url, '--retire-tasks', 'discard')['retired'] == ['discard']
         assert not inspect_copy(url)['candidates']['tasks']
         assert inventory(url)['tasks']['old']['release'] == ['queued']
-        close_queue(url)
+        plan = close_queue(url)
         assert inventory(url) == expected
         assert not expected['tasks']['old']['release']
         closed = dump(SOURCE)
-        close_queue(url)
+        close_queue(url, plan)
         upgrade(url)
         assert closed == dump(SOURCE)
         assert sql('SELECT @@global.read_only') == b'1\n'
@@ -98,6 +103,10 @@ async def test_reenter_upgrade(tmp_path, loopback):
         old = next(row for row in before['tasks'] if row.id == 'old')
         # 两库独立收尾，只有 old 的收尾时刻不同。
         for state in (before, control):
+            # 两份副本各自追加公开终态，事件中的完成时间与各自任务一致。
+            event, = [row for row in state['task_events'] if row.task_id == 'old']
+            assert event.payload['status'] == 'failed' and event.cursor == 1
+            assert event.payload.pop('finished_at_ts') is not None
             state['tasks'] = {row.id: {k: v for k, v in row._mapping.items()
                                       if row.id != 'old' or k not in ('finished_at', 'updated_at')}
                               for row in state['tasks']}

@@ -1,4 +1,4 @@
-import { personLayouts } from './personLayouts.mjs'
+import { personLayouts, tabTo } from './personLayouts.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
@@ -16,8 +16,10 @@ export async function checkCastLayouts({ device, origin, target, role, primary, 
     const button = name => page.getByRole('button', { name: t(name), exact: true })
     const act = async item => {
       await item.scrollIntoViewIfNeeded()
-      if (keyboard) await item.and(page.locator(':not(:disabled)')).press('Enter')
-      else if (touch) await item.tap()
+      if (keyboard) {
+        await tabTo(page, item.and(page.locator(':not(:disabled)')))
+        await page.keyboard.press('Enter')
+      } else if (touch) await item.tap()
       else await item.click()
     }
     const img = file => page.locator('img[src*="' + file + '"]')
@@ -49,8 +51,10 @@ export async function checkCastLayouts({ device, origin, target, role, primary, 
       await profile.locator('img[src*="' + primary.file_id + '"]').evaluate(node => node.decode())
       await close(profile)
       const choice = card.getByRole('radio')
-      if (keyboard) await choice.press('Space')
-      else await act(choice)
+      if (keyboard) {
+        await tabTo(page, choice)
+        await page.keyboard.press('Space')
+      } else await act(choice)
       assert.ok(await choice.isChecked())
       const change = await picker.locator('.ant-modal-footer [role="status"]').innerText()
       assert.ok(change.includes(first.name) && change.includes(replacement.name))

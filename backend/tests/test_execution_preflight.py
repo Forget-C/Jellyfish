@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+from tempfile import NamedTemporaryFile
 from threading import Thread
 from uuid import uuid4
 
@@ -215,3 +216,43 @@ def rehearsal():
     finally:
         docker('stop', container)
         assert not docker('ps', '-aq', '--filter', f'id={container}').strip()
+
+def queue_command(url, ids, approved=None):
+    """仅对演练库使用原清单执行或重入，不能在重放时再次生成核准内容。"""
+    args = [sys.executable, '-m', 'app.scripts.interrupt_execution_queue', *ids]
+    env = dict(os.environ, JELLYFISH_STORYBOARD_COPY_URL=url)
+    with NamedTemporaryFile(mode='w') as plan:
+        if approved is None:
+            args.append('--plan')
+        else:
+            plan.write(approved)
+            plan.flush()
+            args.extend(['--approved', plan.name])
+        return subprocess.run(args, env=env, capture_output=True, text=True)
+
+
+@pytest.mark.skipif(os.getenv('RUN_U04') != '1', reason='requires disposable Docker MySQL')
+def test_reflected_defaults():
+    """空库、旧版混合排序库和重复升级均须通过，真实默认值漂移仍须被发现。"""
+    with rehearsal() as (sql, _, url):
+        sql(f'CREATE DATABASE {RESTORE} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')
+        standard = SOURCE + '_standard'
+        sql(f'CREATE DATABASE {standard}')
+        for database in (SOURCE, standard, RESTORE):
+            env = dict(PATH=os.environ['PATH'], DATABASE_URL=url.replace(SOURCE, database))
+
+            def alembic(*args):
+                return subprocess.run([sys.executable, '-m', 'alembic', *args], env=env,
+                                      capture_output=True, text=True)
+
+            if database != SOURCE:
+                old = alembic('upgrade', '174afba8895d')
+                assert not old.returncode, old.stderr
+            for _ in range(2):
+                upgraded = alembic('upgrade', 'head')
+                assert not upgraded.returncode, upgraded.stderr
+                checked = alembic('check')
+                assert not checked.returncode, checked.stderr[-1200:]
+        sql('ALTER TABLE files ALTER COLUMN is_project_cover SET DEFAULT 1', RESTORE)
+        changed = alembic('check')
+        assert changed.returncode and 'is_project_cover' in changed.stderr + changed.stdout

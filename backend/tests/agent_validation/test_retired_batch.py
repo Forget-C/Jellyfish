@@ -16,7 +16,7 @@ from app.services.task_claim import maintain_queue
 from app.services.task_service import TaskService
 from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url
 from tests.simplification_baseline import workload
-from tests.test_execution_preflight import rehearsal
+from tests.test_execution_preflight import queue_command, rehearsal
 from .controlled import provider
 
 ACTIVE = ('clues', 'one', 'two', 'organize')
@@ -82,18 +82,24 @@ def upgrade(env):
         db.execute(sa.update(Task).where(Task.id == 'organize').values(
             input_snapshot={**snapshot, 'agent_input': {'scenes': ['one', 'absent']}}))
 
-    def interrupt(ids):
-        return subprocess.run([sys.executable, '-m', 'app.scripts.interrupt_execution_queue', *ids],
-                                env=dict(os.environ, JELLYFISH_STORYBOARD_COPY_URL=os.environ[TARGET_ENV]),
-                                capture_output=True, text=True)
+    def interrupt(ids=ACTIVE, approved=None):
+        return queue_command(os.environ[TARGET_ENV], ids, approved)
 
     rejected = interrupt(ACTIVE)
     assert rejected.returncode and '场次清单不完整' in rejected.stderr
     with engine.begin() as db:
         assert db.scalar(sa.text('SELECT @@global.read_only')) == 1
         db.execute(sa.update(Task).where(Task.id == 'organize').values(input_snapshot=snapshot))
+    with engine.begin() as db:
+        db.execute(sa.update(StoryboardDraft).values(task_ids=['one']))
+    malformed = interrupt()
+    assert malformed.returncode and '未核实' in malformed.stderr
+    with engine.begin() as db:
+        db.execute(sa.update(StoryboardDraft).values(task_ids={}))
+    plan = interrupt()
+    assert plan.returncode == 0, plan.stderr
     for ids in (ACTIVE[:-1], ACTIVE, ACTIVE):
-        result = interrupt(ids)
+        result = interrupt(ids, plan.stdout)
         if ids == ACTIVE:
             assert not result.returncode, result.stderr
         else:

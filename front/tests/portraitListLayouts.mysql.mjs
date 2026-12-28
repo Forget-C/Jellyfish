@@ -1,4 +1,4 @@
-import { personLayouts } from './personLayouts.mjs'
+import { personLayouts, tabTo } from './personLayouts.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -74,10 +74,14 @@ try {
     const t = k => language === 'en-US' ? english[k] ?? k : k
     const button = name => view.getByRole('button', { name: t(name), exact: true })
     const act = async item => {
-      if (width === 1440 && !await item.evaluate(node => node.matches('.ant-image-preview-close, .ant-modal-close'))) {
-        await item.scrollIntoViewIfNeeded()
-        await item.click({ trial: true })
-        return item.press('Enter')
+      if (width === 1440) {
+        // 仅从前一动作的焦点继续，定位器只观察，不以直接聚焦替代键盘可达。
+        await item.waitFor()
+        if (await item.evaluate(node => node.matches('.ant-image-preview-close, .ant-modal-close'))) {
+          return view.keyboard.press('Escape')
+        }
+        await tabTo(view, item)
+        return view.keyboard.press('Enter')
       }
       if (!touch) return item.click()
       await item.scrollIntoViewIfNeeded()
@@ -123,7 +127,7 @@ try {
         const card = file => view.locator('.actor-picture-card').filter({ has: view.locator('img[src*="' + file.file_id + '"]') })
         await card(main).getByText(t('主图'), { exact: true }).waitFor()
         await card(main).getByText(t('视角默认'), { exact: true }).waitFor()
-        await act(view.getByRole('tab', { name: t('右侧'), exact: true }))
+        await act(view.getByRole('tab', { name: t('右侧') }))
         await card(side).getByText(t('视角默认'), { exact: true }).waitFor()
         await act(card(other).getByRole('button', { name: /放大|Zoom|Enlarge/i }).first())
         const preview = view.locator('.ant-image-preview-img[src*="' + other.file_id + '"]')
@@ -134,6 +138,7 @@ try {
         await act(view.locator('.ant-modal-close:visible').last())
         await view.locator('.ant-modal:visible').waitFor({ state: 'hidden' })
         const focus = await button('查看多角度图片').evaluate(node => node === document.activeElement)
+        if (width === 1440) assert.ok(focus)
         await checkBody()
         await hit('返回')
         await entry.waitFor()

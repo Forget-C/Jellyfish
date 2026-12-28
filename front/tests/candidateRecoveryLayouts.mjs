@@ -1,4 +1,4 @@
-import { personLayouts } from './personLayouts.mjs'
+import { personLayouts, tabTo } from './personLayouts.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
@@ -81,7 +81,7 @@ export async function candidateRecoveryLayouts({ device, origin, controls, tasks
       const choose = button('选用这张图片', row(first))
       if (touch) await act(choose)
       else {
-        await choose.focus()
+        await tabTo(page, choose)
         await page.keyboard.press('Enter')
       }
       await step('核对建档', '确认创建演员')

@@ -4,6 +4,8 @@ from contextlib import closing
 import json
 import sqlite3
 
+import pytest
+
 from tests.agent_validation.controlled import provider
 from tests.agent_validation.lab_compaction import ask, profile
 from tests.agent_validation.lab_reply import _chat
@@ -53,7 +55,8 @@ def test_summary_must_cover_a_complete_turn_in_the_session():
         assert texts == ['原问题', '原答复', '新问题']
 
 
-def test_duplicate_turn_numbers_keep_visible_records_but_start_fresh_context():
+@pytest.mark.parametrize('value', ['"重复"', '[]', '{}'])
+def test_duplicate_turn_numbers_keep_visible_records_but_start_fresh_context(value):
     cases = iter([('甲答', 'stop'), ('乙答', 'stop'), ('独立答复', 'stop'), ('续答', 'stop')])
     with workload(cases, provider_handler=provider) as (client, database, receipts, _):
         profile(database)
@@ -61,8 +64,8 @@ def test_duplicate_turn_numbers_keep_visible_records_but_start_fresh_context():
         ask(client, url, 0, '甲要求')
         ask(client, url, 1, '乙要求')
         with closing(sqlite3.connect(database)) as db:
-            db.execute("UPDATE experiment_messages SET payload=json_set(payload, '$.turn_id', '重复') "
-                       "WHERE session_id=?", (session,))
+            db.execute("UPDATE experiment_messages SET payload=json_set(payload, '$.turn_id', json(?)) "
+                       "WHERE session_id=?", (value, session))
             db.commit()
         history = client.get(url + '/snapshot').json()['data']['history']['messages']
         assert [m['content'] for m in history] == ['甲要求', '甲答', '乙要求', '乙答']

@@ -6,6 +6,8 @@
 
 ## 执行链路
 
+MySQL 的 `alembic check` 在方言层按列类型识别三组等价默认值。日期时间的 `(now())` 与 `now()`、布尔的 `'0'` 与 `false`、文本的 `(_utf8mb4'')` 与 `('')` 不产生迁移操作。其他普通默认值继续由 MySQL 方言比较。计算列沿用 Alembic 原检查，遇到不可自动修改的提示仍需核对列定义。
+
 MySQL 就绪后，Compose 先运行 `backend-migrate`，随后运行 `backend-seed-system-data`。两者成功退出后才启动 API 和 Worker。本地独立启动也遵循这个顺序。
 
 迁移入口 `app.scripts.migrate_database` 使用与应用相同的 `DATABASE_URL`。空库执行 `alembic upgrade head`。新基线纳管的数据库沿此版本链升级。非空库缺少有效版本记录时拒绝启动，入口不为现有库自动登记版本。旧 revision 已退出版本链，现有旧库应继续使用与其版本对应的代码。

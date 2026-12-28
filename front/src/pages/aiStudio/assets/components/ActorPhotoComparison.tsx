@@ -6,7 +6,7 @@ import { useUiText } from '../../../../uiText'
 import { profileSnapshot, readResourceImages, type ResourcePicture } from '../resourceImages'
 
 type Photo = ResourcePicture & { url?: string; digest?: string }
-export const photoAngles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
+export const photoAngles: Record<string, string> = { FRONT: '正面', LEFT: '侧面', RIGHT: '右侧', TOP: '俯视', BACK: '背面', UNKNOWN: '角度未定' }
 
 // 摘要只用于提示，缺少浏览器摘要能力时仍展示已获准的原图。
 async function digest(blob: Blob) {

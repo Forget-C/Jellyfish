@@ -28,7 +28,7 @@ from app.services.generation_canvas.assistant_events import publish_events, publ
 from app.services.generation_canvas.assistant_queue import queue_item
 from app.services.generation_canvas.store import CanvasStore
 from app.services.llm.execution_ledger import has_pending_dispatch
-from app.services.task_service import utcnow
+from app.services.task_service import TaskService, utcnow
 
 
 SCOPE = (
@@ -165,13 +165,7 @@ async def retire(db, args, report, at):
         if isinstance(event, CanvasAssistantEvent):
             event.created_at = at
     entry.state, entry.next_scan_at = 'cancelled', None
-    # 同一事务直接结束已核清的队列，绝不调用会释放后继的逐项完成通知。
-    for row in rows:
-        if row.id in args.tasks:
-            row.status = row.stage = 'failed'
-            row.error_code, row.error_message = 'upgrade_interrupted', '升级中断'
-            row.finished_at = row.updated_at = at
-            row.worker_instance_id = row.deadline_at = row.next_poll_at = None
+    TaskService(db).interrupt_legacy_queue(rows, args.tasks, at)
 
 
 async def verify_closed(db):
@@ -183,7 +177,7 @@ async def verify_closed(db):
         raise ValueError('清单仍有未处理的旧触发')
 
 
-async def execute(db, args):
+async def execute(db, args, apply_changes):
     """在同一停写快照重算清单，写入后强制从数据库重读，任一差异回滚。"""
     await require_exclusive(db)
     approved = json.loads(args.approved.read_text()) if args.approved else None
@@ -206,7 +200,7 @@ async def execute(db, args):
         if at > utcnow():
             raise ValueError('清单时间无效')
     report = await inventory(db)
-    await retire(db, args, report, at)
+    await apply_changes(db, args, report, at)
     after = await fingerprint(db)
     plan = dict(scope=scope, at=at.isoformat(), inventory=report, before=before, after=after)
     if args.plan:
@@ -222,6 +216,21 @@ async def execute(db, args):
     return 'retired'
 
 
+async def run_maintenance(parser, apply_changes):
+    """独立队列和组合退役共用停写、预演、版本与前后全量摘要检查。"""
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--plan', action='store_true', help='只输出待核清单，不写入')
+    mode.add_argument('--approved', type=Path, help='停写核准的完整清单')
+    args = parser.parse_args()
+    engine = create_async_engine(copy_url(), isolation_level='SERIALIZABLE')
+    try:
+        async with async_sessionmaker(engine, autoflush=False).begin() as db:
+            result = await execute(db, args, apply_changes)
+        print(json.dumps(result, sort_keys=True))
+    finally:
+        await engine.dispose()
+
+
 async def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('draft')
@@ -231,17 +240,7 @@ async def main():
     parser.add_argument('approval')
     parser.add_argument('--pending', help='核清待答轮次的原请求编号')
     parser.add_argument('--tasks', nargs='+', default=[], help='同库全部待中断旧章节任务编号')
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument('--plan', action='store_true', help='只输出待核清单，不写入')
-    mode.add_argument('--approved', type=Path, help='停写核准的完整清单')
-    args = parser.parse_args()
-    engine = create_async_engine(copy_url(), isolation_level='SERIALIZABLE')
-    try:
-        async with async_sessionmaker(engine, autoflush=False).begin() as db:
-            result = await execute(db, args)
-        print(json.dumps(result, sort_keys=True))
-    finally:
-        await engine.dispose()
+    await run_maintenance(parser, retire)
 
 
 if __name__ == '__main__':

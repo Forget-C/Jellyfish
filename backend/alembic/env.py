@@ -4,7 +4,8 @@ import asyncio
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import pool
+from alembic.ddl.mysql import MySQLImpl
+from sqlalchemy import Boolean, DateTime, Text, pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.config import settings
@@ -21,6 +22,21 @@ if config.config_file_name is not None:
 # migration database connections; Compose injects the same DATABASE_URL.
 config.set_main_option("sqlalchemy.url", settings.database_url)
 target_metadata = Base.metadata
+
+
+class JellyfishMySQLImpl(MySQLImpl):
+    """在方言层比较普通默认值，计算列仍由 Alembic 自身处理。"""
+
+    __dialect__ = "mysql"
+
+    def compare_server_default(self, reflected, column, expected, actual):
+        if isinstance(column.type, DateTime) and (actual, expected) == ("(now())", "now()"):
+            return False
+        if isinstance(column.type, Boolean) and (actual, expected) == ("'0'", "false"):
+            return False
+        if isinstance(column.type, Text) and (actual, expected) == ("(_utf8mb4'')", "('')"):
+            return False
+        return super().compare_server_default(reflected, column, expected, actual)
 
 
 def _run_migrations(connection: object) -> None:

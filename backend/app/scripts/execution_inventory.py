@@ -91,6 +91,8 @@ async def storyboard_links(db, tasks, projects):
             entry['block'].append('ownership_unknown')
         if row.delivery_request:
             entry['block'].append('verify_delivery')
+        if row.task_ids is not None and not isinstance(row.task_ids, dict):
+            entry['block'].append('verify_task_links')
         for scene, target in records(row.task_ids).items():
             link(tasks, entry, target, f'draft:{row.id}:{scene}', row.id)
         entry['release'] = legacy_waits(row)
@@ -228,9 +230,11 @@ async def inventory(db):
     drafts = await storyboard_links(db, tasks, projects)
     files = await media_links(db, tasks, projects)
     canvases, approvals = await canvas_links(db, tasks)
+    # 未识别的引用布局可能指向任一任务，不能给出可移除步骤的建议。
+    unknown_links = any('verify_task_links' in draft['block'] for draft in drafts.values())
     for row in rows:
         entry = tasks[row.id]
-        if isolated_step(row, entry):
+        if not unknown_links and isolated_step(row, entry):
             entry['remove'].append('storyboard_interaction.resume.step')
     groups = dict(tasks=tasks, drafts=drafts, files=files, canvases=canvases, approvals=approvals, labs=labs)
     for group in groups.values():

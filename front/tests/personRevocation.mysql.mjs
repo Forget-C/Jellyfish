@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { tabTo } from './personLayouts.mjs'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
@@ -64,10 +65,15 @@ try {
     await page.getByRole('dialog').locator('img[src*="' + data.id + '"]').last().evaluate(img => img.decode())
     return { id: data.id, buffer }
   }
-  const confirm = async status => {
-    const saved = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
-    await button('确认加入档案').click()
-    const result = await saved
+  const confirm = async (status, keyboard = false) => {
+    const submit = page.getByRole('dialog').locator('.ant-modal-footer button.ant-btn-primary:not(.ant-btn-loading)')
+    await submit.waitFor()
+    assert.equal((await submit.innerText()).trim(), '确认加入档案')
+    if (keyboard) await tabTo(page, submit)
+    const [result] = await Promise.all([
+      page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST', { timeout: 15000 }),
+      keyboard ? page.keyboard.press('Enter') : submit.click(),
+    ])
     assert.equal(result.status(), status, await result.text())
     console.log('confirm', status)
     return (await result.json()).data
@@ -88,7 +94,7 @@ try {
   assert.equal(replay.status(), 403, await replay.text())
   assert.ok(!(await replay.text()).includes(red.id))
   console.log('replay', receipt.request_id, replay.status())
-  await confirm(403)
+  await confirm(403, true)
   await change()
   await reopen()
   await button('预览正面图片 ' + member.id).waitFor()

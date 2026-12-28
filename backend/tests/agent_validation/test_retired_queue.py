@@ -10,13 +10,13 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models import Chapter, Project, Task
+from app.models import Chapter, Project, Task, TaskEvent
 from app.services.task_claim import maintain_queue
 from app.services.task_service import TaskService
 from tests.isolated_mysql import TARGET_ENV, isolated_mysql_url
 from tests.simplification_baseline import workload
 from tests.support.tenant import business_sessions
-from tests.test_execution_preflight import rehearsal
+from tests.test_execution_preflight import queue_command, rehearsal
 from .controlled import provider
 
 ACTIVE = ('queued', 'running', 'expired')
@@ -50,13 +50,13 @@ def upgrade(env, *, latest_snapshot=None, backup=None):
     for module in ('migrate_database', 'seed_system_data'):
         subprocess.run([sys.executable, '-m', 'app.scripts.' + module], env=env, check=True)
 
-    def interrupt(ids=ACTIVE):
-        return subprocess.run([sys.executable, '-m', 'app.scripts.interrupt_execution_queue', *ids],
-                              env=dict(os.environ, JELLYFISH_STORYBOARD_COPY_URL=os.environ[TARGET_ENV]),
-                              capture_output=True, text=True)
+    def interrupt(ids=ACTIVE, approved=None):
+        return queue_command(os.environ[TARGET_ENV], ids, approved)
 
     with engine.begin() as db:
         db.execute(sa.text("SET GLOBAL read_only=ON"))
+        db.execute(sa.update(Task).where(Task.id == 'running').values(event_cursor=1))
+        db.execute(sa.insert(TaskEvent).values(task_id='running', cursor=1, type='task.status', payload={'status': 'running'}))
         original = db.execute(sa.select(Task).order_by(Task.id)).all()
         blocked = interrupt()
         assert blocked.returncode and '停写' in blocked.stderr, blocked.stderr
@@ -73,13 +73,29 @@ def upgrade(env, *, latest_snapshot=None, backup=None):
         db.execute(sa.text("DROP EVENT wake_queue"))
     partial = interrupt(ACTIVE[:1])
     assert partial.returncode and "范围变化" in partial.stderr, partial.stderr
+    initial = interrupt()
+    assert initial.returncode == 0, initial.stderr
+    with engine.begin() as db:
+        db.execute(sa.update(Task).where(Task.id == 'queued').values(input_snapshot={'request_id': 'changed'}))
+    stale = interrupt(approved=initial.stdout)
+    assert stale.returncode and '清单内容变化' in stale.stderr
+    with engine.begin() as db:
+        assert db.scalar(sa.select(Task.status).where(Task.id == 'queued')) == 'queued'
+        db.execute(sa.update(Task).where(Task.id == 'queued').values(input_snapshot={'request_id': 'submit-queued'}))
+    plan = interrupt()
+    assert plan.returncode == 0, plan.stderr
     for _ in range(2):
-        result = interrupt()
+        result = interrupt(approved=plan.stdout)
         assert result.returncode == 0, result.stderr
     with engine.begin() as db:
         assert db.scalar(sa.text('SELECT @@global.read_only')) == 1
         assert db.execute(sa.select(Task).where(Task.id.in_(DONE)).order_by(Task.id)).all() == [
             row for row in original if row.id in DONE]
+    with engine.begin() as db:
+        events = db.execute(sa.select(TaskEvent).where(TaskEvent.task_id == 'running').order_by(TaskEvent.cursor)).all()
+        assert [(r.cursor, r.type, r.payload['status']) for r in events] == [
+            (1, 'task.status', 'running'), (2, 'task.status', 'failed')]
+        assert db.scalar(sa.select(Task.event_cursor).where(Task.id == 'running')) == 2
     with engine.begin() as db:
         db.execute(sa.text('SET GLOBAL read_only=OFF'))
 

@@ -201,6 +201,20 @@ class TaskService:
         """绑定一个事务会话；实例不跨并发请求共享。"""
         self.db = db
 
+    def interrupt_legacy_queue(self, rows, approved, at):
+        """独占维护事务已核实全批范围。只追加公开终态，不触发正常完成时的后继唤醒。"""
+        from app.services.task_events import append_task_status
+
+        targets = [row for row in rows if row.id in approved]
+        if len(targets) != len(approved) or any(row.status not in ('queued', 'running') for row in targets):
+            raise ValueError('保持停写，旧队列已变化')
+        for row in targets:
+            row.status = row.stage = 'failed'
+            row.error_code, row.error_message = 'upgrade_interrupted', '升级中断'
+            row.finished_at = row.updated_at = at
+            row.worker_instance_id = row.deadline_at = row.next_poll_at = None
+            append_task_status(self.db, row)
+
     async def wake_plan_storyboard(self, task, inputs, revision):
         """调用方持有方案及等待任务行锁，前场齐备后只解锁原任务。"""
         if task.kind != 'shooting_direction' or task.status != TaskStatus.queued or task.stage != WAITING_PLAN_STORYBOARD:

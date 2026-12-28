@@ -6,3 +6,15 @@ export const personLayouts = sizes.flatMap(([width, height]) =>
   ['mist', 'solid'].flatMap(theme => ['en-US', 'zh-CN'].map(language => ({
     width, height, language, theme, key: [width + 'x' + height, language, theme].join('-'),
   }))))
+
+// 从当前焦点出发。定位器只观察，不能用强制聚焦掩盖不可达的控件。
+export async function tabTo(page, item) {
+  await item.waitFor()
+  const tab = await item.evaluate(node => node.getAttribute('role') === 'tab')
+  for (let step = 0; step < 100; step++) {
+    if (await item.evaluate(node => node === document.activeElement)) return
+    const inTabs = tab && await item.evaluate(node => node.closest('[role=tablist]')?.contains(document.activeElement))
+    await page.keyboard.press(inTabs ? 'ArrowRight' : 'Tab')
+  }
+  throw new Error('键盘无法到达 ' + item)
+}
