@@ -10,7 +10,8 @@ const withdraw = process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
 const mixedFirst = process.argv.includes('--mixed-first')
-const pendingWork = mixedFirst || process.argv.includes('--pending-work')
+const taskFocus = process.argv.includes('--task-focus')
+const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
 const shared = dynamic || process.argv.includes('--shared')
 const updateDesign = process.argv.includes('--update-design')
@@ -36,6 +37,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
+  ...(taskFocus ? { prefix: 's09b66-', port: 39766, apiPort: 39866 } : {}),
   ...(mixedFirst ? { prefix: 's09b28-', port: 39728, apiPort: 39828 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
@@ -179,7 +181,7 @@ journey: try {
       await save({ write_prompt: { ...owner, position_id, purpose, text } })
     }
   }
-  let candidate, correction, waiting, running
+  let candidate, correction, waiting, running, following
   const result = task => read(api + '/api/v1/film/tasks/' + task + '/result')
   const until = async (task, status) => {
     for (let i = 0; i < 100; i++) {
@@ -217,6 +219,7 @@ journey: try {
     await send(controls, { report_mode: 'hold-scope' })
     running = await start('s7')
     await until(running, 'running')
+    if (taskFocus) following = await start('s10')
   }
   await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
   const emptyPath = path + '/shooting-plans/' + crypto.randomUUID()
@@ -606,6 +609,11 @@ journey: try {
       await page.getByLabel('拟交付第 9 场', { exact: true }).check()
       await page.getByLabel('拟交付第 8 场', { exact: true }).check()
     }
+    if (taskFocus) {
+      await click('查看设计进度')
+      await page.getByRole('region', { name: '设计进度' }).locator('article').filter({ hasText: correction.slice(0, 8) }).waitFor()
+      await click('收起设计进度')
+    }
     const preview = await delivery.innerText()
     if (mixedFirst) {
       assert.match(preview, /拟新增 3 镜/)
@@ -683,17 +691,50 @@ journey: try {
     assert.deepEqual(held.metadata, active.metadata)
     assert.equal(held.usage.plan.requests, active.usage.plan.requests)
     assert.deepEqual((await read(controls)).direction_calls, before.direction_calls)
-    await send(controls, { report_mode: '' })
+    const panel = page.getByRole('region', { name: '设计进度' })
+    const openTask = async task => {
+      await page.goto(url + '&canvases=' + id)
+      await page.getByRole('button', { name: '任务中心', exact: true }).press('Enter')
+      await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).press('Enter')
+      await page.getByRole('dialog', { name: '任务历史' }).locator('[data-row-key="' + task + '"]')
+        .getByText('查看', { exact: true }).click({ timeout: 5000 })
+      await panel.locator('article:focus').filter({ hasText: task.slice(0, 8) }).waitFor({ timeout: 5000 })
+    }
+    if (taskFocus) {
+      await openTask(correction)
+      const reason = panel.getByLabel('取舍原因')
+      await reason.click()
+      await reason.fill('保留原始取舍')
+      await page.keyboard.press('Shift+ArrowLeft')
+      const selection = () => reason.evaluate(el => [el === document.activeElement, el.value, el.selectionStart, el.selectionEnd,
+        el.getBoundingClientRect().top, document.elementFromPoint(el.getBoundingClientRect().left + 5, el.getBoundingClientRect().top + 5) === el])
+      const editing = await selection()
+      assert.ok(editing[0] && editing[5] && editing[3] > editing[2])
+      await send(controls, { report_mode: '' })
+      const notice = page.getByText('专业设计有更新', { exact: true })
+      await notice.first().waitFor({ timeout: 12000 })
+      await until(following, 'succeeded')
+      await panel.locator('article').filter({ hasText: following.slice(0, 8) }).filter({ hasText: '待审' }).waitFor()
+      assert.equal(await notice.count(), 1)
+      assert.deepEqual(await selection(), editing)
+      console.log('通知', following, editing)
+      await notice.waitFor({ state: 'hidden' })
+      assert.deepEqual(await selection(), editing)
+      await click('返回画布列表')
+      await panel.waitFor({ state: 'hidden' })
+    } else await send(controls, { report_mode: '' })
     const late = await until(running, 'succeeded')
     assert.equal(late.metadata.target, 's7')
-    await page.goto(url + '&canvases=' + id)
-    await page.getByRole('button', { name: '任务中心', exact: true }).press('Enter')
-    await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).press('Enter')
-    await page.getByRole('dialog', { name: '任务历史' })
-      .locator('[data-row-key="' + running + '"]').filter({ hasText: '生成分镜草案' })
-      .getByText('查看', { exact: true }).click({ timeout: 5000 })
-    const panel = page.getByRole('region', { name: '设计进度' })
-    await panel.locator('article:focus').filter({ hasText: running.slice(0, 8) }).waitFor({ timeout: 5000 })
+    await openTask(running)
+    if (taskFocus) {
+      const scope = page.getByLabel('本次工作第 1 场', { exact: true })
+      await scope.check()
+      await panel.getByRole('button', { name: '临时查看任务所在场次' }).click({ timeout: 4000 })
+      await panel.locator('article:focus').filter({ hasText: running.slice(0, 8) }).waitFor({ timeout: 4000 })
+      assert.ok(await scope.isChecked())
+      assert.ok(!await page.getByLabel('本次工作第 7 场', { exact: true }).isChecked())
+      await scope.uncheck()
+    }
     await panel.getByRole('button', { name: '撤销等待授权' }).waitFor({ timeout: 5000 })
     assert.match(await panel.locator('article').filter({ hasText: candidate.slice(0, 8) }).innerText({ timeout: 5000 }), /待审/)
     // 方案累计用量随原任务继续执行增长，逐任务核对原执行阶段和答复。
@@ -706,8 +747,8 @@ journey: try {
     assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
     assert.deepEqual(await read(canvasPath), canvas)
     const after = await read(controls)
-    assert.equal(before.direction_calls.length, 7)
-    assert.equal(after.direction_calls.length, 9)
+    assert.ok([7, ...(taskFocus ? [8] : [])].includes(before.direction_calls.length))
+    assert.equal(after.direction_calls.length, taskFocus ? 12 : 9)
     assert.equal(late.usage.plan.requests, after.direction_calls.length)
     for (const key of ['analysis_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
     const taskIds = rows => rows.items.map(row => row.task_id).sort()
@@ -720,6 +761,20 @@ journey: try {
     await panel.getByRole('button', { name: '暂缓修正' }).click({ timeout: 5000 })
     await panel.getByText('已暂缓 · 等待声场核对').waitFor({ timeout: 5000 })
     assert.equal((await result(correction)).metadata.choice.action, 'defer')
+    if (taskFocus) {
+      await click('返回画布列表')
+      await panel.waitFor({ state: 'hidden' })
+      await openTask(correction)
+      await panel.locator('article:focus').getByText('已暂缓 · 等待声场核对').waitFor()
+      const invalid = new URL(page.url())
+      invalid.searchParams.set('directionTask', crypto.randomUUID().replaceAll('-', ''))
+      await click('返回画布列表')
+      await panel.waitFor({ state: 'hidden' })
+      await page.goto(invalid.href)
+      await panel.getByText('任务已删除或无权访问，请在当前方案中重新选择。').waitFor()
+      await click('返回画布列表')
+      await page.getByRole('button', { name: '拍摄设计', exact: true }).first().waitFor()
+    }
     assert.deepEqual((await read(target)).shots, batch.shots)
     assert.deepEqual(await read(canvasPath), canvas)
     assert.deepEqual((await read(controls)).direction_calls, after.direction_calls)
