@@ -86,6 +86,9 @@ class RequestBatch(BatchSpanProcessor):
             return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
+                "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
+                *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
+                "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted",
                 "model.protocol", "llm.model_name", "llm.invocation_parameters",
                 "gen_ai.response.model", "gen_ai.response.finish_reasons",
                 "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
