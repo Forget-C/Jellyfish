@@ -23,3 +23,4 @@
 - `front/tests/deliveryScope.browser.mjs --placement`（39731/39831）通过。章 cdd588b7、方案 ec836d3b 修订 3、画布 a68524f3 修订 2，原镜卡 0e2d0632 保持 (-1290,330)，补镜 9251570a 位于 (-1290,570)，间隔 48。另核对取消、编辑权冲突、重试、历史与重开。
 - `front/tests/planShot.browser.mjs --placement`（37531/38531）通过。章 d60c33ec、方案 16990084 修订 6、画布 700b2eec 修订 1 至 3，镜卡 c411548e 保留，片段 8669b745 和 74c340ce 同列，90% 缩放下 y=342、1009.8，避开 y=693 至 966.6 的人工草稿卡。交付留在原场次选择，定位后返回原视口，重开坐标与正式文档不变。文件 dbf6dfc4 使用保持 3 处，分组、堆叠、手工连线及原卡身份保持。
 - 两例准备各有任务 1、受控分析 1、媒体 0。交付及重开前后任务、受控调用、分析、专业、媒体和视频提交均无新增。未使用真实模型或真实媒体，未观测用量未知，不推断费用、实收及质量。未跑全视口主题语言矩阵。修正当前 TypeScript 目标不支持的数组 at 后，`pnpm --dir front run typecheck`、两处改动源码 ESLint 和 `git diff --check codex-s09b-canvas-delivery` 通过。既有 Vite CSS 嵌套、动态导入及 Node 弃用警告保留。
+- b9fbaeb37 同步 36 至 dd5d27129，复验受视频配置快照影响的 `planShot.browser.mjs --placement` 通过。章 07e293e3、方案 8aae09f6、画布 ff272585、镜卡 e88cdefa、片段 38ef0a9b 与 fd12ef3e、文件 d05a9714 使用 3 处，独立重读、避让、定位返回和零增量结论一致。前端 typecheck 与差异检查复验通过。
