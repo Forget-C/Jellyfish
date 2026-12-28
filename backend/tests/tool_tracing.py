@@ -106,13 +106,18 @@ async def test_concurrent_turns(setup):
     from app.turn_context import reply_turn
 
     sdk, sink, receipts, replies, config = setup
-    replies.extend([read('call_1'), read('call_1'), ('完成', 'stop'), ('完成', 'stop')])
+
+    def request_read(request):
+        limit = {'甲': 1, '乙': 2}[request['messages'][0]['content']]
+        return read('call_1', limit)[0]
+
+    replies.extend([(request_read, 'tool_calls')] * 2 + [('完成', 'stop')] * 2)
     both = asyncio.Barrier(2)
 
     async def read_canvas(limit: int, card_type: str) -> str:
         """读取画布内容。"""
         await asyncio.wait_for(both.wait(), timeout=5)
-        return '窗外下着雨。'
+        return {1: '窗外下着雨。', 2: '远处升起朝阳。'}[limit]
 
     model = OpenAICompatibleChat(config, 'gpt-4o', {}, httpx.AsyncClient)
     adapter = LangChainChatModelAdapter(provider=model, model_name='gpt-4o', tools_available=True)
@@ -124,12 +129,15 @@ async def test_concurrent_turns(setup):
             assert result['messages'][-1].content == '完成'
 
     await asyncio.gather(run('a' * 32, '甲'), run('b' * 32, '乙'))
-    sent = [r['request']['messages'][-1] for r in receipts if r['request']['messages'][-1]['role'] == 'tool']
-    assert len(sent) == 2 and all(m['tool_call_id'] == 'call_1' for m in sent)
+    sent = [r['request']['messages'] for r in receipts if r['request']['messages'][-1]['role'] == 'tool']
+    assert sorted((m[0]['content'], m[-1]['tool_call_id'], m[-1]['content']) for m in sent) == [
+        ('乙', 'call_1', '远处升起朝阳。'), ('甲', 'call_1', '窗外下着雨。'),
+    ]
     sdk.force_flush()
     spans = sink.get_finished_spans()
+    expected = [('a' * 32, 'call_1', '窗外下着雨。'), ('b' * 32, 'call_1', '远处升起朝阳。')]
     tools = [s.attributes for s in spans if s.name == 'tool.request']
-    assert sorted((t['turn.id'], t['tool.call.id']) for t in tools) == [('a' * 32, 'call_1'), ('b' * 32, 'call_1')]
-    assert [t['output.value'] for t in tools] == ['窗外下着雨。'] * 2
-    delivered = [json.loads(s.attributes['input.value'])[-1] for s in spans if s.name == 'model.invoke']
-    assert [m['content'] for m in delivered if m['role'] == 'tool'] == [m['content'] for m in sent]
+    assert sorted((t['turn.id'], t['tool.call.id'], t['output.value']) for t in tools) == expected
+    delivered = [(s.attributes['turn.id'], json.loads(s.attributes['input.value'])[-1])
+                 for s in spans if s.name == 'model.invoke']
+    assert sorted((turn, m['tool_call_id'], m['content']) for turn, m in delivered if m['role'] == 'tool') == expected
