@@ -23,3 +23,7 @@
 当前树后端监听 127.0.0.1:8000 时运行 `pnpm --dir front run openapi:update`，对比解析后的 OpenAPI 仅 PlanActor 新增失效标记和说明。已通过前端 typecheck、变更组件 ESLint、后端全量应用 Pylint 及 git diff --check。后端 Pylint 使用 `uv run --no-sync pylint app`，关闭共享环境同步与字节码写入。
 
 后端运行 `uv run --no-sync pytest -q tests/agent_validation/test_plan_actor_photo.py tests/agent_validation/test_shooting_facts.py`，20 例通过（pytest-target.log）。两文件覆盖具体动作选图、同名不同参与者、仅出声后选图失效及共享形象下的独立位置。最初扩展到 42 个 shooting 和 plan 文件时，沙箱拒绝回环服务绑定端口，138 条失败与错误均为 PermissionError（pytest.log、pytest-debug.log）。获得回环权限后宽范围重跑通过 4 例，因集成已有宽范围验证而主动停止，未完成其余用例（pytest2.log）。本轮仅以上述 20 例和浏览器复验计入通过。
+
+## 窄屏长套名复验
+
+`944ec6eeb` 的 `run_zwtbSH` 用 390 × 844 的 Chrome 选择“晚宴海岸医院急诊室夜班护士长特别出演蓝色礼服”。逐项勾选第一项并返回总览后，“采用新图”文字右缘为 455.70 px，超过容器右界 358 px，见 summary-1.png。修复 `2059ebc33` 仅允许两侧名称省略。重跑 `sceneCharacter.mysql.mjs --look-photo --bring-look --cross-look --selective --trace` 的 `run_B8XP3Y` 检查两种状态文字边界、总览宽度、焦点与勾选，取消、恢复和跨场批量保存均通过，独立重读方案 498b263d 至修订 11。两轮均按上述规则归档。组件 ESLint 和 typecheck 通过，后者提示本机 Node 18 低于项目要求，浏览器用 Node 24。四十组布局另行复核。
