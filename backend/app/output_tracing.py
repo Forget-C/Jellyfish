@@ -212,3 +212,9 @@ def late_receipt(identity):
     if span := context.get_value(_EXECUTION):
         span.set_attribute("task.receipt", "late")
         _call_id(span, identity)
+
+
+def script_step(step):
+    """仅标记实际进入的转换或校验分支，同一任务可有多种处理。"""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute('script.' + step, True)

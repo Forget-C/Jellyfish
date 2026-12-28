@@ -35,7 +35,7 @@ from app.services.chapters.project_recommendations import recommend
 from app.services.chapters.role_changes import apply_roles, assignment_options, match_project, plan_choices, recheck_restored_matches
 from app.services.chapters.source_lookup import summarize
 
-
+trace_script_save: Callable[[str], None] | None = None
 trace_outline_save: Callable[..., None] | None = None
 
 
@@ -764,6 +764,8 @@ async def _adopt_script(db, chapter, script, update, *, creation=None):
         if not matches or task.project_id != chapter.project_id or original.get('conversion') != proof:
             raise HTTPException(409, '剧本候选或正式依据已变化，请重新核对')
         require_task_initiator(db, task)
+        if trace_script_save and not creation:
+            trace_script_save(task.id)
         if key == 'script_candidate' and task.result.get('script_waits'):
             raise HTTPException(409, '请先核对剧本候选中标出的原稿格式、场界或指代，再正式采用')
     await verify_revisions(db, chapter, script, source)

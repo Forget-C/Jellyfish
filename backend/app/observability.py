@@ -49,6 +49,25 @@ def _person_ids(**ids):
     return {f"person.{key}": value for key, value in ids.items() if _safe_id(value)}
 
 
+def _script_save(task_id):
+    """仅关联已核实归属的候选。采用结果另看请求状态和正式章。"""
+    trace.get_current_span().set_attribute("task.id", task_id)
+
+
+def _project_choice(action, *, differences=None, receipt=None, reused=False):
+    """单项决定只接收契约枚举，提交成功与否还需核对 HTTP 状态。"""
+    span = trace.get_current_span()
+    span.set_attribute("project.decision", action)
+    if differences is not None:
+        span.set_attribute("project.differences", differences)
+    if receipt:
+        results = receipt.result["results"]
+        span.set_attributes({
+            "request.id": receipt.request_id, "receipt.reused": reused,
+            "project.groups": len(results), "project.applied": sum(row["applied"] for row in results),
+        })
+
+
 def _person_choice(action, **ids):
     trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
 
@@ -279,6 +298,8 @@ class RequestBatch(BatchSpanProcessor):
                 'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
                 'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                'script.existing_rules', 'script.model_rules', 'script.direct',
+                'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
                 'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
@@ -296,7 +317,8 @@ class RequestBatch(BatchSpanProcessor):
         if span.instrumentation_scope.name == "app.tool_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
-                "tool.output.characters", "tool.feedback.characters", "canvas.prompt_candidates",
+                "canvas.prompt_candidates",
+                "tool.output.characters", "tool.feedback.characters", "project.lookup",
                 "specialist.index", "specialist.outcomes",
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
                 "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
@@ -341,13 +363,19 @@ class RequestBatch(BatchSpanProcessor):
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
+        script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
+        project = method == "POST" and "project.decision" in attributes
         outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes
         canvas = method == "POST" and route.endswith(("/generation-canvases/{canvas_id}/runs",
                                                        "/generation-canvases/{canvas_id}/run-selection"))
-        if not (receipt or person or chapter or outline or canvas or "canvas.action" in attributes):
+        if not any((receipt, person, chapter, project, outline, script, canvas, "canvas.action" in attributes)):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
+        if project:
+            safe.update({key: attributes[key] for key in (
+                "project.decision", "project.differences", "project.groups", "project.applied",
+            ) if key in attributes})
         if outline:
             safe.update({key: attributes[key] for key in (
                 "outline.summary_formal", "outline.adopt", "outline.adopt_count",
@@ -470,9 +498,11 @@ def start_api(app, endpoint):
     planning_tools.trace_prompt_preview = _prompt_candidates
     runtime.trace_submission = partial(_canvas_submission, app.state.tracing)
     app.state.trace_canvas_preview = _canvas_preview
+    app.state.trace_project = _project_choice
     app.state.trace_person = _person_choice
     history.trace_outline_save = _outline_save
     app.state.trace_scene_look = _scene_look
+    history.trace_script_save = _script_save
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision

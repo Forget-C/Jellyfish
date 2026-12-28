@@ -374,7 +374,10 @@ class IdentityClues:
         @tool(args_schema=Batch)
         def identity_clues(queries: list[Question]) -> dict:
             """先查章内原词 name 的位置和候选。必要时 project=true 查候选条件及反证，keyword=true 按原词片段查经历或特征，candidate_id 展开同一查询页的指定候选，relation 查已见候选的 direct 直接关系、common 共同邻居、paths 有界路径，peer_id 指另一候选，common 和 paths 默认查曾经关联，simultaneous=true 查同期，可加 year_from 和 year_to 限定剧情年份，cursor 续查，source_id 查所列出处，summary_index 查指定章摘要，summary_line 按 next_line 补取。chapter_indices 指定最多五章查正式事件，outline=true 按原词查正式大纲与事件号，page_size 限制候选数，item_evidence=true 按物件查独立交接与权属依据，单章加 event 直达原句，序号从 1 开始。未查到不撤销依据，项目候选不自动关联。"""
-            return self.llm.identity_clues(queries, self._batch)
+            from app.tool_tracing import project_lookup
+            result = self.llm.identity_clues(queries, self._batch)
+            project_lookup(queries, result["results"])
+            return result
 
         identity_clues.handle_validation_error = lambda _: json.dumps(dict(status="查询失败"), ensure_ascii=False)
         return identity_clues
