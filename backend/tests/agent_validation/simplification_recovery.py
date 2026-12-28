@@ -18,8 +18,8 @@ FAULTS = {
 }
 
 
-def run(mode="received"):
-    with workload("success") as (client, database, requests, launch):
+def run(mode="received", *, endpoint=None):
+    with workload("success", api_env=endpoint, worker_env=endpoint) as (client, database, requests, launch):
         submit = "/api/v1/text/simplification/tasks"
         body = {"request_id": "recover", "script_text": TEXT, "chapter_id": "chapter"}
 
@@ -43,6 +43,11 @@ def run(mode="received"):
             with closing(sqlite3.connect(database)) as db:
                 return json.loads(db.execute("SELECT execution_progress FROM tasks").fetchone()[0])
 
+        def owner():
+            with closing(sqlite3.connect(database)) as db:
+                return db.execute("SELECT worker_instance_id FROM tasks WHERE id=?", (identity,)).fetchone()[0]
+
+        previous = owner()
         received = state()
         if mode == "reserved":
             assert not requests
@@ -57,7 +62,15 @@ def run(mode="received"):
             assert client.post(submit, json=body).json()["data"]["task_id"] == identity
             assert read(task + "/result")["result"] == RESULT
         worker = launch()
-        wait_for(worker, lambda: read(task + "/status")["status"] in {"succeeded", "failed"})
+        if mode == "terminal":
+            runtime = launch.root / "runtime" / "worker.json"
+            wait_for(worker, lambda: json.loads(runtime.read_text())["pid"] == worker.pid)
+            worker.terminate()
+            assert worker.wait(timeout=15) == 0
+        else:
+            wait_for(worker, lambda: read(task + "/status")["status"] in {"succeeded", "failed"})
+            if mode in {"received", "reserved", "unsaved"}:
+                assert previous and owner() and owner() != previous
         result = read(task + "/result")
         if mode == "reserved":
             assert result["error_code"] == "dispatch_unknown" and not requests, result
@@ -65,7 +78,7 @@ def run(mode="received"):
             assert client.post(submit, json=body).json()["data"]["task_id"] == identity
             assert read(task + "/result") == result and not requests
             print(mode, identity, result["error_code"], len(requests))
-            return
+            return identity, next(iter(received["calls"]))
         if mode in FAULTS:
             expected = {"basis": "task_basis_changed", "unsaved": "dispatch_unknown"}.get(
                 mode, "execution_progress_invalid")
@@ -74,7 +87,10 @@ def run(mode="received"):
             assert read(task + "/result") == result
             assert (read(chapter), read(chapter + "/history")) == before
             print(mode, identity, result["error_code"], len(requests))
-            return
+            if mode == "unsaved":
+                assert state()["layers"] == received["layers"]
+                return identity, next(iter(received["calls"]))
+            return None
         assert result["status"] == "succeeded" and result["result"] == RESULT, result
         assert result["usage"]["stages"]["script_simplify"]["requests"] == 1
         final = state()
@@ -83,6 +99,7 @@ def run(mode="received"):
         assert read(task + "/result") == result and len(requests) == 1 and state() == final
         assert (read(chapter), read(chapter + "/history")) == before
         print(mode, identity, result["status"], len(requests))
+        return identity, next(iter(received["calls"]))
 
 
 if __name__ == "__main__":
