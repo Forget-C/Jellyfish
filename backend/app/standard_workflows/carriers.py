@@ -217,6 +217,7 @@ class Facts:
     # 宿主按实际业务动作核实工具用途，申请自身不能证明可独立交付。
     tool_value: str | None = None
     reviewed: frozenset[ae.CallRef] = frozenset()
+    retry_actor: str = ""
 
 
 @dataclass(frozen=True)
@@ -300,6 +301,7 @@ class Host:
     # 原提交按固定依据核实的独立成果，供入口停止时列出仍有效部分。
     retained_feedback: ae.ExecutionFeedback | None = None
     answers: Mapping[str, Answer] = field(default_factory=dict)
+    histories: Mapping[str, ae.Exploration] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -321,6 +323,7 @@ class Result:
     gaps: tuple[Gap, ...] = ()
     adoptions: tuple[ae.AdoptionReceipt, ...] = ()
     todos: tuple[Todo, ...] = ()
+    exploration: ae.Exploration | None = None
     pending_calls: tuple[ae.CallRecord, ...] = ()
     deliverable: frozenset[str] = frozenset()
 
@@ -343,6 +346,7 @@ class Actions:
 
     def __init__(self, accepted: ae.ExecutionDecision, submission: Submission, host: Host):
         self.meter = Meter(accepted, host.operations[submission.operation_id])
+        self.meter.history = host.histories.get(submission.operation_id)
         self._accepted = accepted
         self._submission = submission
         self._host = host
@@ -689,7 +693,9 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     if actions:
         operation = actions.meter.operation
     rules = actions.meter.rules() if actions else ae.ExecutionRules(accepted, operation.ledger(accepted))
-    decision = rules.decide(host.eligibility, host.basis, feedback).decision
+    reviewed = frozenset(actions.meter.reviewed) if actions else frozenset()
+    final = rules.decide(host.eligibility, host.basis, feedback, reviewed=reviewed)
+    decision = final.decision
     calls = _unsettled(rules.ledger)
     delivery = _delivery(accepted, feedback, calls) if calls or decision.outcome else frozenset()
     if decision.reason == "received":
@@ -699,11 +705,13 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
         for step, denied in actions.blocked:
             if replay or step in host.authorized or (step.source and step in submission.steps):
                 updated = operation if calls or operation is not host.operations[submission.operation_id] else None
-                return Result(denied, operation=updated, next_actor=host.next_actor,
+                return Result(denied, operation=updated,
+                              next_actor=None if denied.reason == "goal_met" else host.next_actor,
                               receipts=tuple(actions.receipts), conflicts=tuple(actions.meter.conflicts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
                               dependencies=dependencies, gaps=gaps, todos=todos, pending_calls=calls,
+                              exploration=actions.meter.history,
                               deliverable=delivery - denied.scope if calls else frozenset())
     done = decision.outcome and decision.outcome.goal_met
     owners = {gap.owner for gap in gaps} | {todo.gap.owner for todo in todos}
@@ -712,7 +720,7 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
                   actions.reused if actions else (), tuple(actions.advice) if actions else (),
                   tuple(actions.uses) if actions else (), dependencies, gaps=gaps, todos=todos,
-                  pending_calls=calls, deliverable=delivery)
+                  exploration=final.exploration, pending_calls=calls, deliverable=delivery)
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:

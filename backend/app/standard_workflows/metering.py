@@ -3,8 +3,26 @@
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from threading import Lock
+from typing import Literal
 
 from app import agent_execution as ae
+
+
+@dataclass(frozen=True)
+class Retry:
+    """重试由宿主按实际动作分类，每类只有一个推进者。"""
+
+    kind: Literal["technical", "adjustment", "correction"]
+    problem: ae.Problem
+    evidence: ae.Finding | None = None
+
+    def permits(self, actor, work):
+        """专业修正必须关联计轮诊断，工具调整不能冒充模型重试。"""
+        if self.kind == "correction":
+            return actor == "workflow" and work.correction and self.problem in work.correction.problems
+        if self.kind == "adjustment":
+            return actor == "specialist" and work.ref.kind == "tool"
+        return self.kind == "technical" and actor == "adapter"
 
 
 @dataclass(frozen=True)
@@ -15,6 +33,8 @@ class Metered:
     feedback: ae.ExecutionFeedback
     receive: Callable[[ae.CallRef], tuple[str, ...]]
     assignment: ae.Assignment | None = None
+    retry: Retry | None = None
+    review: Callable[[ae.CallRef], ae.Query] | None = None
 
 
 class Meter:
@@ -26,6 +46,7 @@ class Meter:
         self._initial = operation
         self.diverged = False
         self.history = None
+        self.reviewed: set[ae.CallRef] = set()
         self.conflicts: list[ae.CallRef] = []
         self._lock = Lock()
 
@@ -41,9 +62,13 @@ class Meter:
             if blocked:
                 return blocked
             result = self.rules().decide(
-                facts.eligibility, facts.basis, action.feedback, work=action.work, reviewed=facts.reviewed,
+                facts.eligibility, facts.basis, action.feedback, work=action.work,
+                reviewed=facts.reviewed | self.reviewed,
+                problem=action.retry.problem if action.retry else None,
+                evidence=action.retry.evidence if action.retry else None,
             )
             if result.decision.action != "continue" or result.decision.reason != "reserved":
+                self.history = result.exploration
                 return result.decision
             if action.assignment:
                 # 共享裁决先试算，委派只提交含真实分工与限额的原操作结果。
@@ -71,6 +96,11 @@ class Meter:
                     receipts[:] = ["conflict"]
                     return replace(result.decision, action="verify", reason="conflict", scope=ref.scope)
                 receipts.append(reason)
+        if action.review and any(event in receipts for event in ("saved", "executed")):
+            query = action.review(ref)
+            with self._lock:
+                self.history = self.history.observe(action.work.exploration_step or ref.call_id, (query,))
+                self.reviewed.add(ref)
         return result.decision
 
     def _receipt(self, action, event):
@@ -84,6 +114,10 @@ class Meter:
         return receipt.reason
 
     def _prepare(self, action, facts):
+        if action.retry is None and (facts.retry_actor or action.work.correction):
+            return replace(self.accepted, action="stop", reason="retry_owner_mismatch")
+        if action.retry and not action.retry.permits(facts.retry_actor, action.work):
+            return replace(self.accepted, action="stop", reason="retry_owner_mismatch")
         latest = facts.operation
         if latest and (latest.key != self.operation.key or latest.operation_id != self.operation.operation_id):
             return replace(self.accepted, action="stop", reason="operation_mismatch")
@@ -102,7 +136,9 @@ class Meter:
         """先核未决回执，避免同一份计划再次占用已启动的份额。"""
         rules = self.rules()
         if rules.ledger.calls:
-            prior = rules.decide(facts.eligibility, facts.basis, action.feedback, reviewed=facts.reviewed).decision
+            prior = rules.decide(
+                facts.eligibility, facts.basis, action.feedback, reviewed=facts.reviewed | self.reviewed,
+            ).decision
             if prior.action == "verify" and prior.reason != "review_goal":
                 return prior
         try:
