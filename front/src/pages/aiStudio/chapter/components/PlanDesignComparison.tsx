@@ -2,13 +2,14 @@ import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService,
-  type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
+  type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { effective } from '../../generationCanvas/CanvasDesign'
 
 type Translate = ReturnType<typeof useUiText>
 type Selected = DesignUpdateRequest['selected']
 type Key = Selected[string][number]
+type Choices = NonNullable<DesignUpdateRequest["choices"]>
 type Snapshot = { plan: PlanRead; canvas: CanvasRead }
 
 function fieldValue(field: ReferenceDesignField | undefined, t: Translate) {
@@ -55,23 +56,31 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       const live = cameraLayers
         .map(([name, value]) => name === t('本镜安排') ? value : name + ' · ' + value).join('\n')
       const moved = scope(old, items) !== scope(shot, items) || JSON.stringify(old.item_ids) !== JSON.stringify(shot.item_ids)
-      const row = (key: Key | undefined, label: string, initial: string, next: string, actual: string, changed = false, local = false) => {
+      const kept = plan.kept_designs?.[item.card_id]
+      const row = (key: Key | undefined, label: string, initial: string, next: string, actual: string, changed = false, local = false, protectedField = false) => {
         const base = (key && applied?.[key]) ?? initial
         const samePlan = base === next && !changed
         const reason = samePlan
           ? !local && actual === base ? '' : t('仅画布改，保留画布调整')
           : !local && actual === base ? t('仅方案改，画布仍沿用原值')
             : !local && actual === next && !changed ? t('双方相同，无需重复写入') : t('双方不同，需要核对')
-        return { label, base, next, actual, reason, initial,
-          update: !moved && !local && !changed && !samePlan && actual === base ? key : undefined }
+        const conflict = !protectedField && !moved && !local && !changed && !samePlan && actual !== base && actual !== next ? key : undefined
+        const record = conflict && kept?.[conflict]
+        const retained = record && record.base === base && record.actual === actual && record.proposed === next &&
+          (record.source ?? undefined) === (key === 'camera' ? current?.source : undefined)
+        return { label, base, next, actual, reason: retained ? t('已保留画布') : reason, initial, conflict, retained,
+          update: !protectedField && !moved && !local && !changed && !samePlan && actual === base ? key : undefined }
       }
+      const plain = (field?: ReferenceDesignField) => !field || (!field.document && !field.extraction_context && !field.extraction_reason &&
+        (field.text ? field.authorship === 'user' : !field.authorship || field.authorship === 'unknown') &&
+        !field.source_locator && (!field.purpose || field.purpose === 'design'))
       return { ...location, scene: basis.scene_number, rows: [
         row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
-        row('intent', t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t)),
-        row('picture', t('画面'), old.picture ?? '', shot.picture ?? '', fieldValue(card.visible_result, t)),
-        row('sound', t('声音'), old.sound ?? '', shot.sound ?? '', fieldValue(card.sound, t)),
-        row('duration', t('预计时长'), old.duration + ' 秒', shot.duration + ' 秒', fieldValue(card.estimated_duration, t)),
+        row('intent', t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t), false, false, !plain(card.narrative_role)),
+        row('picture', t('画面'), old.picture ?? '', shot.picture ?? '', fieldValue(card.visible_result, t), false, false, !plain(card.visible_result)),
+        row('sound', t('声音'), old.sound ?? '', shot.sound ?? '', fieldValue(card.sound, t), false, false, !plain(card.sound)),
+        row('duration', t('预计时长'), old.duration + ' 秒', shot.duration + ' 秒', fieldValue(card.estimated_duration, t), false, false, !plain(card.estimated_duration)),
         ...(moved ? [row(undefined, t('剧本范围'), scope(old, items), scope(shot, items), scope(old, items), true)] : []),
       ] }
     }))
@@ -83,9 +92,17 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
   const t = useUiText()
   const [result, setResult] = useState<Snapshot | 'loading' | 'failed'>()
   const [selected, setSelected] = useState<Selected>({})
+  const [choices, setChoices] = useState<Choices>({})
+  const choose = (id: string, key: Key, choice?: DesignChoice) => {
+    const fields = { ...choices[id] }
+    if (choice) fields[key] = choice
+    else delete fields[key]
+    setChoices({ ...choices, [id]: fields })
+  }
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
   const load = async () => {
+    setChoices({})
     setSelected({})
     setResult('loading')
     try {
@@ -100,20 +117,31 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
   }
   const data = typeof result === 'object' && result
   const groups = data ? comparisons(data, t) : []
-  const count = Object.values(selected).flat().length
+  const fields = { ...selected }
+  for (const [id, items] of Object.entries(choices)) {
+    const keys = Object.keys(items) as Key[]
+    if (keys.length) fields[id] = [...(fields[id] ?? []), ...keys]
+  }
+  const invalid = Object.values(choices).some(items => Object.values(items).some(item => item.action === 'custom' && !item.text?.trim()))
+  const count = Object.values(fields).flat().length
   const submit = async () => {
-    if (!data || !count || saving || disabled) return
+    if (!data || !count || invalid || saving || disabled) return
     setSaving(true)
     setFeedback('')
     try {
       const { data: receipt } = await StudioChaptersService.applyPlanDesign({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
         requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
-          canvas_revision: data.canvas.revision, selected },
+          canvas_revision: data.canvas.revision, selected: fields, choices },
       })
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
-      const labels = groups.flatMap(group => 'rows' in group ? group.rows.flatMap(row =>
-        row.update && receipt.applied[group.id]?.includes(row.update) ? [group.name + ' · ' + row.label] : []) : [])
+      const labels = groups.flatMap(group => 'rows' in group ? group.rows.flatMap(row => {
+        const key = row.update ?? row.conflict
+        if (!key) return []
+        const label = group.name + ' · ' + row.label
+        if (receipt.applied[group.id]?.includes(key)) return [label]
+        return receipt.kept?.[group.id]?.includes(key) ? [label + ' · ' + t('已保留画布')] : []
+      }) : [])
       setFeedback(labels.length ? t('已更新') + ' · ' + labels.join('、') : t('没有差异'))
       await load()
     } catch {
@@ -135,13 +163,32 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
         <strong>{group.name} · {t('加入时方案版本')} {group.revision}</strong>
         {'rows' in group ? <>
           <span> · {t('第 {{count}} 场', { count: group.scene })}</span>
-          {group.rows.map(row => <details key={row.label} open={!!row.reason}>
+          {group.rows.map(row => {
+            const key = row.conflict
+            const choice = key && choices[group.id]?.[key]
+            const preview = choice?.action === 'custom' ? choice.text : choice?.action === 'adopt' ? row.next : row.actual
+            return <details key={row.label} open={!!row.reason && !row.retained}>
             <summary>{row.label} · {row.reason || t('未改')}</summary>
             {row.initial !== row.base && <p style={{ whiteSpace: 'pre-wrap' }}>{t('加入时')} · {row.initial || t('空')}</p>}
             <TextComparison compact title={row.label} beforeLabel={t('上次实际应用')} afterLabel={t('当前方案')}
               state={{ before: row.base, after: row.next }} />
             <p style={{ whiteSpace: 'pre-wrap' }}>{t('当前画布')} · {row.actual || t('空')}</p>
-            {row.update && <Checkbox disabled={disabled || saving} checked={selected[group.id]?.includes(row.update) ?? false}
+            {key && !disabled && <>
+              <select aria-label={t('冲突取舍')} disabled={saving} value={choice?.action ?? ''}
+                onChange={event => {
+                  const action = event.target.value as DesignChoice['action'] | ''
+                  choose(group.id, key, action ? { action, ...(action === 'custom' ? { text: row.actual } : {}) } : undefined)
+                }}>
+                <option value="">{t('暂缓')}</option>
+                <option value="keep">{t('保留画布')}</option>
+                <option value="adopt">{t('采用方案')}</option>
+                <option value="custom">{t('自定义')}</option>
+              </select>
+              {choice?.action === 'custom' && <textarea aria-label={t('自定义内容')} disabled={saving}
+                value={choice.text ?? ''} onChange={event => choose(group.id, key, { action: 'custom', text: event.target.value })} />}
+              <p style={{ whiteSpace: 'pre-wrap' }}>{t('最终预览')} · {preview || t('空')}</p>
+            </>}
+            {row.update && !disabled && <Checkbox disabled={saving} checked={selected[group.id]?.includes(row.update) ?? false}
               onChange={event => {
                 const key = row.update!
                 const fields = selected[group.id] ?? []
@@ -149,10 +196,12 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
                 if (!next[group.id].length) delete next[group.id]
                 setSelected(next)
               }}>{t('采用方案')} · {group.name} · {row.label}</Checkbox>}
-          </details>)}
+          </details>
+          })}
         </> : <p>{t('无法核实')}</p>}
       </article>)}
-      {!!count && <Button disabled={disabled} loading={saving} onClick={submit}>{t('更新画布')}</Button>}
+      <p>{t('已选')} {count} / {groups.reduce((sum, group) => sum + ('rows' in group ? group.rows.filter(row => row.update || row.conflict).length : 0), 0)}</p>
+      {!!count && !disabled && <Button disabled={invalid} loading={saving} onClick={submit}>{t('更新画布')}</Button>}
       {feedback && <p role="status">{feedback}</p>}
     </section>}
   </>

@@ -830,6 +830,7 @@ def preview_production_objects(chapter, basis_version):
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.kept_designs = (plan.delivery_snapshot or {}).get("kept_designs", {})
     result.applied_designs = (plan.delivery_snapshot or {}).get("applied_designs", {})
     result.additions = [FirstDeliveryReceipt.model_validate(record)
                         for record in (plan.delivery_snapshot or {}).get("additions", [])]
