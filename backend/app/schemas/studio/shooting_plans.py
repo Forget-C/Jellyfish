@@ -471,7 +471,8 @@ class PlanCast(SceneCharacter):
 
 
 class PlanActor(BaseModel):
-    """实际选用的项目演员与选用时的名称。"""
+    """保留选用时的演员和名称，当前不可用时提示重新选择。"""
+    unavailable: bool = Field(False, exclude_if=lambda value: not value)
     id: str
     name: str
 

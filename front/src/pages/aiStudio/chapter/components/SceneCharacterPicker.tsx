@@ -3,12 +3,10 @@ import { ProjectRoleCasting } from './ProjectRoleCasting'
 import { SceneCharacterMapping } from './SceneCharacterMapping'
 import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
 import { useEffect, useState } from 'react'
-import { StudioEntitiesService, type PlanRead, type ProductionUse, type SceneCharacter, type ScriptItem_Output } from '../../../../services/generated'
-import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { type PlanRead, type ProductionUse, type SceneCharacter, type ScriptItem_Output } from '../../../../services/generated'
+import { useCharacterChoices, type CharacterChoice } from './useCharacterChoices'
 import { withPieces } from './scriptCuts'
 import { useUiText } from '../../../../uiText'
-
-type Character = { id: string; name: string; description?: string }
 
 export function SceneCharacterPicker({ projectId, place, plan, use, participant, item, method, disabled, save }: {
   projectId: string; place: string; plan: PlanRead; use: ProductionUse; participant: string
@@ -17,11 +15,10 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
   const t = useUiText()
   const [open, setOpen] = useState(false)
   const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState<Character>()
+  const [created, setCreated] = useState<CharacterChoice>()
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
-  const [choices, setChoices] = useState<Character[]>()
-  const [total, setTotal] = useState(0)
+  const { choices, total, error: listError } = useCharacterChoices(projectId, query, page, open)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<string>()
   const [projectBusy, setProjectBusy] = useState(false)
@@ -32,18 +29,8 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
     ?.filter(row => row.target === item.id && row.field === item.kind) : undefined
   useEffect(() => {
     if (!open) return
-    setChoices(undefined)
     setSelected(undefined)
     setError('')
-    const request = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-      entityType: 'character', projectId, q: query, page, pageSize: 8,
-    })
-    request.then(({ data }) => {
-      if (request.isCancelled) return
-      setChoices(data?.items as Character[] ?? [])
-      setTotal(data?.pagination.total ?? 0)
-    }).catch(reason => { if (!request.isCancelled) setError(apiErrorMessage(reason)) })
-    return () => request.cancel()
   }, [open, projectId, query, page])
   const rows = created && choices ? [created, ...choices.filter(row => row.id !== created.id)] : choices
   const submit = async () => {
@@ -58,7 +45,7 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
   return <>
     {use.character_name && <span>{t('本场制作角色 · {{name}}', { name: use.character_name })}</span>}
     <Button type="link" size="small" aria-label={t('选用制作角色{{place}}', { place })}
-      disabled={disabled || !!blocked} onClick={() => { setCreated(undefined); setSelected(undefined); setChoices(undefined); setQuery(''); setPage(1); setOpen(true) }}>
+      disabled={disabled || !!blocked} onClick={() => { setCreated(undefined); setSelected(undefined); setQuery(''); setPage(1); setOpen(true) }}>
       {t('选用制作角色')}</Button>
     {creating && <QuickCharacter plan={plan} use={use} participant={participant} projectId={projectId}
       onClose={() => setCreating(false)} onSaved={role => {
@@ -83,8 +70,8 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
       {created && <Alert type="success" message={t('项目角色已创建') + ' · ' + created.name + ' · ' + created.id.slice(0, 8)} />}
       <Input allowClear aria-label={t('搜索制作角色')} placeholder={t('搜索制作角色')} value={query} disabled={saving || projectBusy}
         onChange={event => { setQuery(event.target.value); setPage(1) }} />
-      {error && <Alert type="error" message={error} />}
-      {!rows ? !error && <Spin /> : !rows.length ? t('暂无制作角色') :
+      {(error || listError) && <Alert type="error" message={error || listError} />}
+      {!rows ? !listError && !error && <Spin /> : !rows.length ? t('暂无制作角色') :
         <Radio.Group value={selected} disabled={saving || projectBusy} onChange={event => setSelected(event.target.value)}>
           <Space direction="vertical">{rows.map(row =>
             <Radio key={row.id} value={row.id}>{row.name} · {row.id.slice(0, 8)}

@@ -156,10 +156,10 @@ async function run() {
     await button('方案选角').click({ timeout: 5000 })
     await modal.getByText('项目默认演员 · 张晨 · ' + usual.id, { exact: true }).waitFor()
   }
-  const search = async () => {
+  const search = async (otherActor = twin) => {
     await modal.getByPlaceholder('搜索演员').fill('江涛')
     await choice(candidate).waitFor()
-    await choice(twin).waitFor()
+    await choice(otherActor).waitFor()
     assert.equal(await modal.getByRole('radio', { name: /江涛/ }).count(), 2)
   }
   await open()
@@ -187,7 +187,7 @@ async function run() {
   const cast = async (row, actor) => {
     await open()
     if (actor) {
-      await search()
+      await search(actor.id === candidate.id ? twin : actor)
       await choice(actor).check()
     } else {
       await modal.getByRole('radio', { name: '解除选角' }).check()
@@ -300,6 +300,20 @@ async function run() {
     await leave()
   }
   assert.deepEqual(await snapshot(), before)
+  const removed = actors + '/' + twin.id
+  const review = await read(removed + '/removal')
+  await send(removed + '?review=' + review.review, undefined, 'DELETE')
+  const replacement = await create(renamed.name)
+  assert.notEqual(replacement.id, twin.id)
+  const invalid = await read(second.target)
+  assert.deepEqual(invalid.plan_cast[role], { id: twin.id, name: twin.name, unavailable: true })
+  await page.goto(url)
+  await button(second.plan.name).click()
+  await page.getByText('本方案演员 · 选角失效，请重新选择 · ' + twin.name + ' · ' + twin.id, { exact: true }).waitFor()
+  await page.screenshot({ path: output + '/unavailable.png' })
+  second.plan = invalid
+  await cast(second, replacement)
+  assert.deepEqual(await read(first.target), first.plan)
   const after = await send(controls)
   assert.deepEqual(after.media_calls, received.media_calls)
   assert.deepEqual(after.calls, received.calls)

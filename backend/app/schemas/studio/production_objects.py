@@ -55,10 +55,14 @@ class FixedActorPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
     purpose: str = Field(min_length=1, max_length=128)
 
 
-class ActorPhotoChoice(BaseModel, extra="forbid"):
+class ActionPosition(BaseModel, extra="forbid"):
+    """图片选择须定位到具体动作，不能只指定场内参与者。"""
     scene_id: str
     participant_id: str
     item_id: str
+
+
+class ActorPhotoChoice(ActionPosition):
     photo: FixedActorPhoto | None = Field(description="仅解除本次出镜时明确传 null")
 
 
@@ -98,10 +102,7 @@ class BringLook(SharedLook):
     source_description: str | None
 
 
-class PhotoUpdatePosition(BaseModel, extra="forbid", str_strip_whitespace=True):
-    scene_id: str
-    participant_id: str
-    item_id: str
+class PhotoUpdatePosition(ActionPosition, str_strip_whitespace=True):
     purpose: str = Field(min_length=1, max_length=128)
     order: int = Field(strict=True, ge=1, le=2147483647)
     retain: LookRetention | None = None
@@ -114,12 +115,9 @@ class PhotoUpdate(BaseModel, extra="forbid"):
     additional: list[PhotoUpdatePosition]
 
 
-class LookPhotoChoice(BaseModel, extra="forbid"):
+class LookPhotoChoice(ActionPosition):
     update: PhotoUpdate | None = None
     bring: BringLook | None = None
-    scene_id: str
-    participant_id: str
-    item_id: str
     photo: FixedLookPhoto | None
     no_look_photo: bool = Field(False, strict=True, description="仅与空图片一起提交，明确本次不用定妆照")
     retain: LookRetention | None = None

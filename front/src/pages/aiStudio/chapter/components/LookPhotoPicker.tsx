@@ -1,3 +1,4 @@
+import { lookCast } from './lookCast'
 import { LookTasks } from '../../assets/components/LookTasks'
 import { TaskResultDialog } from '../../components/TaskResultDialog'
 import { useDialogTrigger } from '../../hooks/useDialogTrigger'
@@ -100,15 +101,11 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
     names.add(look.name)
   }
   const multiple = looks && looks.reduce((count, row) => count + row.images.length, 0) > 1
-  const local = use.action_cast ?? use.scene_cast
-  const cast = local
-    ? local.status === 'valid' && local.actor_id ? { id: local.actor_id, name: local.actor_name ?? '' } : undefined
-    : actor
+  const { cast, difference } = lookCast(use, actor, image?.actual_actor)
   const source = looks?.find(row => row.id === image?.look_id)
   const retained = use.look_retained && current && image?.id === current.look_image_id &&
     image.file_id === current.file_id && image.actual_actor?.id === use.look_actor?.id
-  const retain = !retained && cast && image?.actual_actor && cast.id !== image.actual_actor.id
-    ? { actual_actor_id: image.actual_actor.id, cast_actor_id: cast.id } : undefined
+  const retain = retained ? undefined : difference
   const incomplete = bring === null || (bring && (!bring.name.trim() || !bring.description.trim() ||
     bring.name.length > 128 || bring.description.length > 2000))
   const title = t('选用定妆照') + ' · ' + place
@@ -318,7 +315,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
                   : <Tag>{t('待制作')}</Tag>}
                 <strong className="text-sm break-all">{labelName}</strong>{look.preferred && <Tag>{t('常用')}</Tag>}
                 {(cover || (!look.derived_from && !look.tasks?.length)) && <SceneLookGeneration
-                  projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
+                  projectId={projectId} look={look} actor={actor?.unavailable ? undefined : actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
                 {!!look.tasks?.length && <Button disabled={saving} aria-expanded={history === look.id}
                   onClick={() => setHistory(history === look.id ? undefined : look.id)}>{t('生成记录')}</Button>}
@@ -345,7 +342,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
                       ? t('实际演员 · {{name}}', { name: row.actual_actor.name }) + ' · ' + row.actual_actor.id
                       : t('实际演员未记录')}</figcaption>
                     {row.view_angle !== 'UNKNOWN' && <SceneLookGeneration projectId={projectId} look={look}
-                      actor={actor} editImage={row} disabled={disabled} refresh={refresh} />}
+                      actor={actor?.unavailable ? undefined : actor} editImage={row} disabled={disabled} refresh={refresh} />}
                   </figure>
                 })}
               </div>

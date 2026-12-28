@@ -242,6 +242,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       if (arrangement && !data.production_objects?.some(obj => obj.uses.some(use =>
         use.scene_id === arrangement.scene_id && use.participant_id === arrangement.participant_id &&
         use.item_id === arrangement.item_id && use.position === arrangement.position &&
+        !!use.separate_medium === !!arrangement.separate_medium &&
+        (!arrangement.modes ? !use.modes : use.modes?.length === arrangement.modes.length &&
+          arrangement.modes.every(mode => use.modes?.includes(mode))) &&
         use.state === arrangement.state && (use.look_id ?? null) === (arrangement.look_id ?? null) && use.separate === arrangement.separate))) {
         throw new Error(t('保存失败'))
       }
@@ -365,7 +368,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           : changed && reviewing ? t('本机暂存，核对后保存')
           : changed && plan ? t('已暂存到本机，尚未保存') : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
       </Space>
-      {!plan && <PlanDefaultCasting projectId={projectId} chapterId={chapterId} order={shootingOrder}
+      {!plan && <PlanDefaultCasting projectId={projectId} chapterId={chapterId} scenes={scenes} order={shootingOrder}
         disabled={busy || !writable} rows={castingRows} change={setCastingRows} />}
       <PlanVideo plan={plan} initial={initialVideo} disabled={!writable || busy || reviewing || (changed && !!plan)}
         choose={video => { if (plan) void save({ video }); else setInitialVideo(video) }} />

@@ -1,6 +1,6 @@
 import { Alert, Button, Space } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
-import { StudioRoleCastingService, type CastingCharacter, type PlanRead, type ProductionUse, type RoleCasting } from '../../../../services/generated'
+import { ApiError, StudioRoleCastingService, type CastingCharacter, type PlanRead, type ProductionUse, type RoleCasting } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -14,6 +14,8 @@ export function ProjectRoleCasting({ projectId, plan, use, participant, selected
   const t = useUiText()
   const [view, setView] = useState<RoleCasting | null>()
   const [error, setError] = useState('')
+  const [reload, setReload] = useState(0)
+  const [saveError, setSaveError] = useState('')
   const [preview, setPreview] = useState(false)
   const [saving, setSaving] = useState(false)
   const position = useMemo(() => ({
@@ -27,14 +29,19 @@ export function ProjectRoleCasting({ projectId, plan, use, participant, selected
     request.then(({ data }) => { if (!request.isCancelled) setView(data ?? null) })
       .catch(reason => { if (!request.isCancelled) setError(apiErrorMessage(reason)) })
     return () => request.cancel()
-  }, [projectId, position, plan.revision])
-  useEffect(() => setPreview(false), [selected?.id])
-  if (error) return <Alert type="warning" message={error} />
+  }, [projectId, position, plan.revision, reload])
+  useEffect(() => {
+    setPreview(false)
+    setSaveError('')
+  }, [selected?.id])
+  if (error) return <Alert type="warning" message={error}
+    action={<Button onClick={() => setReload(value => value + 1)}>{t('重试')}</Button>} />
   if (!view) return view === null ? <p>{t('未关联明确的项目故事角色')}</p> : null
   const current = view.candidates.find(row => row.id === view.default_id)
   const candidates = view.candidates.filter(row => row.id !== view.default_id)
   const save = async (action: 'candidate' | 'default') => {
     if (!selected || saving || disabled) return
+    setSaveError('')
     onBusy(true)
     setSaving(true)
     try {
@@ -43,12 +50,19 @@ export function ProjectRoleCasting({ projectId, plan, use, participant, selected
       } })
       if (data) setView(data)
       setPreview(false)
-    } catch (reason) { setError(apiErrorMessage(reason)) } finally { onBusy(false); setSaving(false) }
+    } catch (reason) {
+      setSaveError(apiErrorMessage(reason))
+      if (reason instanceof ApiError && reason.status === 409) {
+        setPreview(false)
+        setReload(value => value + 1)
+      }
+    } finally { onBusy(false); setSaving(false) }
   }
   const oldValue = current ? label(current) : t('未设置')
   return <div>
     <strong>{t('项目故事角色')} · {view.identity_name} · {view.stage} · {(view.role_id ?? view.identity_id).slice(0, 8)}</strong>
     <p>{t('项目默认')} · {oldValue}<br />{t('项目候选')} · {candidates.map(label).join('、') || t('暂无')}</p>
+    {saveError && <Alert type="warning" message={saveError} />}
     {selected && selected.id !== view.default_id && (preview ? <>
       <p>{oldValue} → {label(selected)}</p>
       <p>{t('仅更改上述阶段的默认对应，供新方案参考。原角色保留为候选。其他阶段、已有方案和默认演员保持不变。')}</p>

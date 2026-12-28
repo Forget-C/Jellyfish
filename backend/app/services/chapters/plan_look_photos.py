@@ -43,7 +43,7 @@ def _difference(view, use, actual):
         current = local.actor_id if local.status == "valid" else None
     else:
         actor = view.plan_cast.get(use.character_id)
-        current = actor.id if actor else None
+        current = actor.id if actor and not actor.unavailable else None
     if actual and current and actual.id != current:
         return {"actual_actor_id": actual.id, "cast_actor_id": current}
     return None

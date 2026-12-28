@@ -53,6 +53,7 @@
   "本场选角": "Scene cast",
   "本次动作选角": "Cast for this action",
   "暂不选角": "Leave uncast",
+  "选角失效，请重新选择": "Casting unavailable. Choose another actor.",
   "选角失效": "Casting unavailable",
   "本场与动作选角": "Scene and action casting",
   "确认局部选角": "Confirm local casting",

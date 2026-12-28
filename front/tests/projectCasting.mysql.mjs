@@ -1,17 +1,46 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
 import { linkedChapter, identities } from './linkedChapter.mjs'
 import { assignActor } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime } from './browser-runtime.mjs'
 
 assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t09\w*$/)
-const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's05b-role-', port: 31209, apiPort: 31309,
+const { api, studio, origin, device: newDevice, output, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's05b-role-', port: Number(process.env.CAST_PORT || 31209), apiPort: Number(process.env.CAST_PORT || 31209) + 100,
   env: { STORY_ACCESS_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
-try {
+const { device, log, tasks } = recordLookTrace(newDevice, output, true)
+async function run() {
   const page = await device()
   const { controls, send, button, chapter, people, person, scenes, calls, count, createdPlan, roles, ids,
     plan, target, read, baseline, scope, casting, projectView, save } = await linkedChapter({ page, api, studio, origin, device })
+  if (process.argv.includes('--lost-modes')) {
+    await button(/安排.*青年过门/).click()
+    const voice = page.getByRole('group', { name: '表现方式' }).getByRole('checkbox', { name: '仅出声' })
+    await voice.check()
+    const lost = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith(plan.id))
+    const release = Promise.withResolvers()
+    await page.route(url => url.pathname === new URL(target).pathname, async route => {
+      await release.promise
+      await route.abort()
+    }, { times: 1 })
+    await button('保存参与安排').click()
+    const body = (await lost).postDataJSON()
+    try {
+      assert.deepEqual(body.arrangement.modes, ['voice'])
+      const editor = target + '/editor'
+      const edit_token = crypto.randomUUID()
+      const previous = await read(editor, { action: 'open', edit_token })
+      assert.ok((await read(editor, { action: 'takeover', expected: previous.version, edit_token })).writable)
+      const changed = await read(target, { ...body, edit_token, arrangement: { ...body.arrangement,
+        scene_id: 's1', participant_id: 'p1', item_id: 'i1', state: '另一窗口', modes: [] } }, 'PUT')
+      assert.deepEqual(await read(target), changed)
+    } finally { release.resolve() }
+    await page.getByText('保存失败', { exact: true }).first().waitFor({ timeout: 5000 })
+    assert.ok(await voice.isChecked())
+    await page.screenshot({ path: output + '/lost-modes.png' })
+    return
+  }
   const candidate = await save(0, 0, 'candidate')
   assert.equal(candidate.default_id, null)
   assert.deepEqual(candidate.candidates, [{ id: ids[0], name: roles[0] }])
@@ -76,11 +105,22 @@ try {
   await button('取消变更').click()
   assert.deepEqual(await projectView(0), pending)
   await button('设为项目默认').click()
+  await page.route(url => url.pathname === new URL(casting).pathname, route => route.abort(), { times: 1 })
+  await button('确认设为项目默认').click()
+  await modal.getByRole('alert').first().waitFor({ timeout: 4000 })
+  assert.match(await modal.innerText(), /常规.*→.*替身/)
+  await page.screenshot({ path: output + '/retry.png' })
+  await save(0, 1, 'default')
+  const conflict = nextWrite()
+  await button('确认设为项目默认').click()
+  assert.equal((await conflict).status(), 409)
+  await button('设为项目默认').click({ timeout: 4000 })
+  assert.match(await modal.innerText(), /老年版.*→.*替身/)
   const updated = nextWrite()
   await button('确认设为项目默认').click()
   const receipt = (await (await updated).json()).data
   assert.equal(receipt.default_id, ids[2])
-  assert.deepEqual(receipt.candidates.map(c => c.id), [ids[0], ids[2]])
+  assert.deepEqual(receipt.candidates.map(c => c.id).sort(), [ids[0], ids[1], ids[2]].sort())
   assert.deepEqual({ ...await projectView(0), basis: receipt.basis }, receipt)
   assert.deepEqual(await read(casting + '/resolve', scope(0)), receipt)
   assert.deepEqual(await projectView(1), olderBefore)
@@ -90,4 +130,8 @@ try {
   assert.deepEqual(await read(character), actorBefore)
   assert.equal(await calls(), count)
   console.log(JSON.stringify({ chapter: chapter.id, plans: [plan.id, second.id], actor: actor.id, older, receipt }))
-} finally { await cleanup() }
+}
+try { await run() } catch (error) { log(['exception', error.stack]); throw error } finally {
+  await Promise.all(tasks)
+  await cleanup()
+}

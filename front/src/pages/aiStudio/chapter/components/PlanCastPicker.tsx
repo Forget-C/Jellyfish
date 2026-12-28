@@ -47,6 +47,11 @@ type Props = {
 
 const label = (actor: PlanActor) => actor.name + ' · ' + actor.id
 
+function planLabel(t: ReturnType<typeof useUiText>, actor?: PlanActor) {
+  if (!actor) return t('未选角')
+  return actor.unavailable ? t('选角失效，请重新选择') + ' · ' + label(actor) : label(actor)
+}
+
 function castLabel(t: ReturnType<typeof useUiText>, row: LocalCastRead) {
   const actor = row.actor_id ? row.actor_name + ' · ' + row.actor_id : t('暂不选角')
   const reason = row.status === 'review' ? t('待核对') : row.status === 'unavailable' ? t('选角失效') : ''
@@ -62,7 +67,7 @@ export function PlanCastPicker(props: Props) {
   const usual = props.defaults.actors[props.characterId]
   return <>
     <span>{t('项目默认演员')} · {usual === undefined ? t('待核对') : usual ? label(usual) : t('未选角')}</span>
-    <span className="ms-2">{t('本方案演员')} · {current ? label(current) : t('未选角')}</span>
+    <span className="ms-2">{t('本方案演员')} · {planLabel(t, current)}</span>
     <Button type="link" size="small" disabled={props.disabled} ref={planTrigger} onClick={() => setOpen('plan')}>{t('方案选角')}</Button>
     {props.use.scene_cast && <span>{t('本场选角')} · {castLabel(t, props.use.scene_cast)}</span>}
     {props.use.action_cast && <span>{t('本次动作选角')} · {castLabel(t, props.use.action_cast)}</span>}
@@ -80,7 +85,7 @@ function CastDialog({ defaults: { setActors }, local, saveLocal, place, text, pr
   const decision = scope === 'scene' ? use.scene_cast : use.action_cast
   const current = local ? decision?.actor_id ? { id: decision.actor_id } : undefined : planActor
   const fallback = scope === 'action' && use.scene_cast ? castLabel(t, use.scene_cast) :
-    [use.character_name, planActor ? label(planActor) : t('未选角')].join(' · ')
+    [use.character_name, planLabel(t, planActor)].join(' · ')
   const base = { id: characterId, name: use.character_name ?? '' }
   const target = scope === 'action' ? role ?? (decision ? { id: decision.character_id, name: decision.character_name } : base) : base
   const [usual, setUsual] = useState<PlanActor | null>()
@@ -144,7 +149,7 @@ function CastDialog({ defaults: { setActors }, local, saveLocal, place, text, pr
     else if (!saving) close()
   }
   if (importing) return <LibraryImportDrawer kind="actor" projectId={projectId} onClose={close}
-    casting={{ plan: plan.name, character: use.character_name ?? '', current: planActor ? label(planActor) : t('未选角') }}
+    casting={{ plan: plan.name, character: use.character_name ?? '', current: planLabel(t, planActor) }}
     onCreated={async id => {
       if (!await assign(id)) throw new Error(t('保存失败，请重新打开核对选角。'))
     }} />
@@ -162,7 +167,7 @@ function CastDialog({ defaults: { setActors }, local, saveLocal, place, text, pr
     <Space direction="vertical" className="w-full">
       <strong>{plan.name} · {use.character_name}</strong>
       <div>{t('项目默认演员')} · {usual === undefined ? <Spin size="small" /> : usual ? label(usual) : t('未选角')}</div>
-      <div>{t('本方案演员')} · {planActor ? label(planActor) : t('未选角')}</div>
+      <div>{t('本方案演员')} · {planLabel(t, planActor)}</div>
       {local ? <>
         <div>{place} · {text}</div>
         <Radio.Group value={scope} disabled={saving} onChange={e => {

@@ -1,7 +1,6 @@
 import { Alert, Input, Pagination, Radio, Space } from 'antd'
-import { useEffect, useState } from 'react'
-import { StudioEntitiesService } from '../../../../services/generated'
-import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { useState } from 'react'
+import { useCharacterChoices } from './useCharacterChoices'
 import { useUiText } from '../../../../uiText'
 
 type Role = { id: string; name: string }
@@ -13,22 +12,7 @@ export function LocalCastRole({ projectId, value, change, disabled }: {
   const t = useUiText()
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(1)
-  const [choices, setChoices] = useState<Role[]>([])
-  const [total, setTotal] = useState(0)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    setChoices([])
-    setError('')
-    const request = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-      entityType: 'character', projectId, q: query, page, pageSize: 8,
-    })
-    request.then(({ data }) => {
-      if (request.isCancelled) return
-      setChoices(data?.items as Role[] ?? [])
-      setTotal(data?.pagination.total ?? 0)
-    }).catch(reason => { if (!request.isCancelled) setError(apiErrorMessage(reason)) })
-    return () => request.cancel()
-  }, [projectId, query, page])
+  const { choices = [], total, error } = useCharacterChoices(projectId, query, page)
   return <details>
     <summary>{t('动作制作角色')} · {value.name} · {value.id}</summary>
     <Input allowClear placeholder={t('搜索制作角色')} value={query} disabled={disabled}

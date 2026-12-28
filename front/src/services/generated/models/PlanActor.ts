@@ -3,9 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 /**
- * 实际选用的项目演员与选用时的名称。
+ * 保留选用时的演员和名称，当前不可用时提示重新选择。
  */
 export type PlanActor = {
+    unavailable?: boolean;
     id: string;
     name: string;
 };

@@ -1,6 +1,6 @@
 import { Alert, Button, Checkbox } from 'antd'
 import { useState } from 'react'
-import { StudioRoleCastingService, type PlanCastingSuggestion } from '../../../../services/generated'
+import { StudioRoleCastingService, type PlanRead, type PlanCastingSuggestion } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -12,8 +12,8 @@ const reasons = {
 export type DefaultRows = Record<string, PlanCastingSuggestion & { skipped?: boolean }>
 
 /** 只有本次预览中勾选的位置随方案一起保存。 */
-export function PlanDefaultCasting({ projectId, chapterId, order, disabled, rows, change }: {
-  projectId: string; chapterId: string; order: string[]; disabled: boolean
+export function PlanDefaultCasting({ projectId, chapterId, scenes, order, disabled, rows, change }: {
+  projectId: string; chapterId: string; scenes: PlanRead['structured_script']['scenes']; order: string[]; disabled: boolean
   rows?: DefaultRows; change: (rows?: DefaultRows) => void
 }) {
   const t = useUiText()
@@ -35,7 +35,7 @@ export function PlanDefaultCasting({ projectId, chapterId, order, disabled, rows
       <p>{t('保存方案时沿用勾选的制作角色，不选择演员或图片。')}</p>
       {Object.entries(rows).map(([id, row]) => {
         if (!order.includes(row.scene_id)) return null
-        const label = [t('第 {{count}} 场', { count: order.indexOf(row.scene_id) + 1 }), row.name, row.stage].filter(Boolean).join(' · ')
+        const label = [t('第 {{count}} 场', { count: scenes.findIndex(scene => scene.id === row.scene_id) + 1 }), row.name, row.stage].filter(Boolean).join(' · ')
         const candidates = row.candidates ?? []
         const role = candidates.find(c => c.id === row.default_id)
         return <div key={id}>{role && !row.reason

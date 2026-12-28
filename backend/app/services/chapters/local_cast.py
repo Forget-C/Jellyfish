@@ -41,18 +41,21 @@ async def save_local_cast(db, project_id, plan, edit):
 async def show_cast(db, chapter, plan, view):
     """只在公开回读装配，局部失效与待核对仍保留原决定，不以方案演员补位。"""
     rows = {_key(row): row for row in (plan.design_data or {}).get("_local_cast", [])}
-    if not rows:
-        return
 
-    async def available(model, field):
-        ids = {row[field] for row in rows.values() if row[field]}
+    async def available(model, ids):
         if not ids:
             return set()
         return set(await db.scalars(select(model.id).where(
             model.project_id == chapter.project_id, model.id.in_(ids))))
 
-    characters = await available(Character, "character_id")
-    actors = await available(Actor, "actor_id")
+    actor_ids = {actor.id for actor in view.plan_cast.values()}
+    actor_ids.update(row["actor_id"] for row in rows.values() if row["actor_id"])
+    actors = await available(Actor, actor_ids)
+    for actor in view.plan_cast.values():
+        actor.unavailable = actor.id not in actors
+    if not rows:
+        return
+    characters = await available(Character, {row["character_id"] for row in rows.values()})
     pending = pending_items(plan.structured_script)
     deferred = {(row["scene_id"], row["object_id"]) for row in plan.object_designs or []
                 if (row.get("choice") or {}).get("method") in ("defer", "exclude")}

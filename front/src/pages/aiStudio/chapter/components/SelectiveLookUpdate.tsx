@@ -1,5 +1,6 @@
 import { Alert, Button, Checkbox, Image, Input, Modal, Space } from 'antd'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { lookCast } from './lookCast'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { StudioChaptersService, StudioCharacterLooksService } from '../../../../services/generated'
 import type { CharacterLookRead, LookImageRead, LookPhotoChoice, PhotoUpdatePosition, PlanRead } from '../../../../services/generated'
@@ -19,6 +20,10 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
   const [selected, select] = useState<string[]>([])
   const [purposes, edit] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
+  const [expanded, expand] = useState<string[]>([])
+  const [reviewKey, review] = useState<string>()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [failed, setFailed] = useState(false)
   const compare = (plan: PlanRead) => {
     const script = plan.structured_script
@@ -36,11 +41,8 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
       const key = JSON.stringify([scene_id, participant_id, item_id])
       const location = [t('第 {{count}} 场', { count: n + 1 }), scene.items.indexOf(item) + 1,
         member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`, item.text].join(' · ')
-      const local = use.action_cast ?? use.scene_cast
       const actor = use.character_id ? plan.plan_cast?.[use.character_id] : undefined
-      const current = local ? local.actor_id : actor?.id
-      const actual = image.actual_actor
-      const retain = actual && current && current !== actual.id ? { actual_actor_id: actual.id, cast_actor_id: current } : undefined
+      const { local, difference: retain } = lookCast(use, actor, image.actual_actor)
       const unavailable = use.character_id !== source.character_id || use.review_reason || !plan.shooting_order.includes(scene_id) ||
         (local && (local.status !== 'valid' || local.character_id !== source.character_id)) ||
         ['defer', 'exclude'].includes(design?.choice?.method ?? '')
@@ -50,7 +52,8 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
       const art = plan.direction?.art?.[scene_id]?.text
       const camera = plan.direction?.camera?.[scene_id]
       const cast = [use.action_cast ? t('动作指定') : use.scene_cast ? t('本场指定') : t('方案选角'),
-        local?.character_name ?? use.character_name, (local ? local.actor_name : actor?.name) ?? t('暂未选角'), current].filter(Boolean)
+        local?.character_name ?? use.character_name, !local && actor?.unavailable && t('选角失效，请重新选择'),
+        (local ? local.actor_name : actor?.name) ?? t('暂未选角'), local ? local.actor_id : actor?.id].filter(Boolean)
       const basis = JSON.stringify([use, location, actor, look, design, art, camera])
       return [{ basis, use, key, location, cast, look, photo, position, purpose, unavailable, changed, art, camera }]
     })
@@ -58,6 +61,14 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
   }
   const { rows, obj } = compare(plan)
   const [previous, remember] = useState<typeof rows>()
+  const index = rows.findIndex(row => row.key === reviewKey)
+  const current = rows[index]
+  const reviewing = useRef(false)
+  useLayoutEffect(() => {
+    if (reviewKey) heading.current?.focus()
+    else if (reviewing.current) trigger.current?.focus()
+    reviewing.current = !!reviewKey
+  }, [reviewKey])
   const chosen = rows.filter(r => selected.includes(r.key) && r.changed && !r.unavailable)
   const stale = missing || failed || initial.revision > plan.revision
   // 拒绝后只保留所见依据仍一致的位置。用途独立保存，重新勾选时继续编辑。
@@ -75,6 +86,7 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
     const member = current?.images.find(row => row.id === image.id && row.file_id === image.file_id)
     const removed = !current || !member || member.actual_actor?.id !== image.actual_actor?.id
     const next = compare(latest).rows
+    review(undefined)
     remember(rows)
     refresh(latest)
     setMissing(removed)
@@ -107,9 +119,17 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
         onClick={() => void apply()}>{t('应用所选')} · {chosen.length}</Button>
     </Space>}>
     <p>{plan.name} · {obj?.name} · {t('仅替换勾选位置的参考图与用途。保留选角和共享描述，专业设计不变。')}</p>
+    {current ? <>
+      <h4 ref={heading} tabIndex={-1} className="break-all">{current.location} · <span>{index + 1} / {rows.length}</span></h4>
+      <Space wrap>
+        <Button disabled={index === 0} onClick={() => review(rows[index - 1].key)}>{t('上一项')}</Button>
+        <Button disabled={index === rows.length - 1} onClick={() => review(rows[index + 1].key)}>{t('下一项')}</Button>
+        <Button onClick={() => review(undefined)}>{t('返回总览')}</Button>
+      </Space>
+    </> : rows.length > 1 && <Button ref={trigger} onClick={() => review(rows[0].key)}>{t('逐项核对')}</Button>}
     {previous && <Alert type="warning" message={t('内容已变化，请重新勾选受影响的位置。')} />}
     {missing && <Alert type="error" message={t('来源图片已不可用，请重新选图。')} />}
-    {previous?.map(row => {
+    {!current && previous?.map(row => {
       if (!missing && source.name === original.name && rows.some(r => row.key === r.key && row.basis === r.basis)) return null
       return <div key={row.key} className="mb-4 break-all">
         <strong>{t('之前所见')} · {row.location}</strong>
@@ -119,26 +139,36 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
       </div>
     })}
     {(failed || initial.revision > plan.revision) && <Alert type="warning" message={t('保存未确认，请重开方案核对位置和图片。')} />}
-    {rows.map(({ use, key, location, cast, look, photo, position, purpose, unavailable, changed, art, camera }) => {
+    {(current ? [current] : rows).map(({ use, key, location, cast, look, photo, position, purpose, unavailable, changed, art, camera }) => {
       const checked = selected.includes(key)
+      const open = expanded.includes(key)
       return <div key={key} className="mb-4 break-all">
-        <ResourceComparison location={location} beforeLabel={t('原选择')} afterLabel={t('拟用图片')}
-          before={photo ? { id: photo.look_image_id, name: [use.look_photo_name, photo.purpose, use.look_actor?.name].filter(Boolean).join(' · '),
-            preview: preview(photo.file_id) } : use.look_photo_unavailable ? { error: t('原图不可用') } : { removed: t('未选图') }}
-          after={missing ? { removed: t('来源图片已不可用，请重新选图。') } : { id: image.id, name: [source.name, image.actual_actor?.name ?? t('实际演员未记录')].join(' · '), preview: preview(image.file_id) }} />
-        <p>{cast.join(' · ')}</p>
-        {look && <p>{t('保留共享描述')} · {look.name} · {look.description}</p>}
-        {art && <p>{t('保留美术设计')} · {art}</p>}
-        {camera && <p>{t('保留摄影设计')} · {camera.text}</p>}
-        {unavailable ? <p>{t('请在原位置核对角色和制作安排')}</p> : <>
-          <Checkbox disabled={saving || disabled || stale} checked={checked} aria-label={t('采用新图') + ' · ' + location}
-            onChange={e => select(e.target.checked ? [...selected, key] : selected.filter(k => k !== key))}>
-            {position.retain ? t('确认选角差异并采用新图') : t('采用新图')}
-          </Checkbox>
-          {!checked && <span>{t('保留原选择')}</span>}
-          {checked && <label>{t('参考用途')}<Input aria-label={t('参考用途') + ' · ' + location} value={purpose}
-            disabled={saving || disabled || stale} maxLength={128} onChange={e => edit({ ...purposes, [key]: e.target.value })} />
-            {!changed ? t('与原选择一致，无需更新') : !position.purpose && t('请填写用途')}</label>}
+        {!current && rows.length > 1 && <>
+          <div className="truncate" title={location}>{location}</div>
+          <div className="truncate">{use.look_photo_name || t('未选图')} → {source.name} · {checked ? t('采用新图') : t('保留原选择')}</div>
+          <Button aria-expanded={open} onClick={() => expand(open ? expanded.filter(id => id !== key) : [...expanded, key])}>
+            {t(open ? '收起明细' : '查看明细')}
+          </Button>
+        </>}
+        {(current || rows.length === 1 || open) && <>
+          <ResourceComparison location={location} beforeLabel={t('原选择')} afterLabel={t('拟用图片')}
+            before={photo ? { id: photo.look_image_id, name: [use.look_photo_name, photo.purpose, use.look_actor?.name].filter(Boolean).join(' · '),
+              preview: preview(photo.file_id) } : use.look_photo_unavailable ? { error: t('原图不可用') } : { removed: t('未选图') }}
+            after={missing ? { removed: t('来源图片已不可用，请重新选图。') } : { id: image.id, name: [source.name, image.actual_actor?.name ?? t('实际演员未记录')].join(' · '), preview: preview(image.file_id) }} />
+          <p>{cast.join(' · ')}</p>
+          {look && <p>{t('保留共享描述')} · {look.name} · {look.description}</p>}
+          {art && <p>{t('保留美术设计')} · {art}</p>}
+          {camera && <p>{t('保留摄影设计')} · {camera.text}</p>}
+          {unavailable ? <p>{t('请在原位置核对角色和制作安排')}</p> : <>
+            <Checkbox disabled={saving || disabled || stale} checked={checked} aria-label={t('采用新图') + ' · ' + location}
+              onChange={e => select(e.target.checked ? [...selected, key] : selected.filter(k => k !== key))}>
+              {position.retain ? t('确认选角差异并采用新图') : t('采用新图')}
+            </Checkbox>
+            {!checked && <span>{t('保留原选择')}</span>}
+            {checked && <label>{t('参考用途')}<Input aria-label={t('参考用途') + ' · ' + location} value={purpose}
+              disabled={saving || disabled || stale} maxLength={128} onChange={e => edit({ ...purposes, [key]: e.target.value })} />
+              {!changed ? t('与原选择一致，无需更新') : !position.purpose && t('请填写用途')}</label>}
+          </>}
         </>}
       </div>
     })}
