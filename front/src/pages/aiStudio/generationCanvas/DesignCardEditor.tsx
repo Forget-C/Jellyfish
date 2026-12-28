@@ -65,7 +65,7 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
     {card.source_locator?.trim() && <DesignMetadataLine items={[{ label: uiText('卡片原始来源'), text: card.source_locator }]} />}
-    {basis && <ShotBasis basis={basis} />}
+    {basis && <ShotBasis basis={basis} cards={document.cards} />}
     {excerpts.length > 0 && <DesignMetadataLine items={[{ label: uiText('来源'), text: excerpts.join(' … ') }]} />}
     <section className="design-preset-advanced">
         <div className="design-preset-fields design-preset-fields-compact">

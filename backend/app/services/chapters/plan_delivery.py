@@ -10,6 +10,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, Can
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
+from app.services.chapters.plan_appearances import appearance_cards
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.shooting_plans import detail
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
@@ -143,6 +144,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
                                shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
+    descriptions = appearance_cards(fixed, plan, selected)
     store = CanvasStore(db, chapter.project_id)
     canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
@@ -150,6 +152,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     for _, shot, card in selected:
         document.cards.append(card)
         document.cards.extend(_images(plan, shot, card))
+    document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
     receipt = FirstDeliveryReceipt(

@@ -313,7 +313,7 @@ journey: try {
     assert.equal(chapter.canvas_count, 1)
     assert.equal(chapter.undelivered_count, 0)
     assert.equal(canvas.document.fixed_source.chapter_id, id)
-    assert.equal(canvas.document.cards.length, deliverImages ? 6 : 2)
+    assert.equal(canvas.document.cards.length, deliverImages ? 7 : 3)
     const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)
     if (deliverImages) {
       assert.deepEqual(card.production_positions, result.still_positions.map(row => row.position))
