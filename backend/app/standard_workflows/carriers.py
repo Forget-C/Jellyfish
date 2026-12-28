@@ -1,7 +1,8 @@
 """按宿主核实的提交、累计与任务事实关联确定性流程。"""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
+from typing import Literal
 
 from app import agent_execution as ae
 from . import Workflow, _evaluate
@@ -50,6 +51,23 @@ class Submission:
 
 
 @dataclass(frozen=True)
+class Action:
+    """宿主绑定到固定步骤的确定性操作，不承担工具或模型调用。"""
+
+    kind: Literal["read", "write", "start_task"]
+    receive: Callable[[Step], str]
+
+
+@dataclass(frozen=True)
+class Facts:
+    """宿主按当前步骤查回的实际资格和依据。"""
+
+    eligibility: ae.Eligibility
+    basis: ae.BasisCheck
+    paused: bool = False
+
+
+@dataclass(frozen=True)
 class Host:
     """本次宿主提供的可信快照，各索引在当前租户与主体下查回。"""
 
@@ -59,6 +77,9 @@ class Host:
     eligibility: ae.Eligibility
     basis: ae.BasisCheck
     next_actor: str
+    actions: Mapping[Step, Action] = field(default_factory=dict)
+    authorized: frozenset[Step] = frozenset()
+    refresh: Callable[[Step], Facts] | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +91,50 @@ class Result:
     operation: ae.Operation | None = None
     next_actor: str | None = None
     tasks: tuple[Task, ...] = ()
+    receipts: tuple[str, ...] = ()
+    blocked: tuple[tuple[Step, ae.ExecutionDecision], ...] = ()
+
+
+class Actions:
+    """仅通过图运行上下文提供固定动作入口，授权和接收方不进入图状态。"""
+
+    def __init__(self, accepted: ae.ExecutionDecision, submission: Submission, host: Host):
+        self._accepted = accepted
+        self._submission = submission
+        self._host = host
+        self.receipts: list[str] = []
+        self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
+
+    def perform(self, step: Step) -> str | None:
+        """仅提交中已获授权的步骤可交给对应接收方。"""
+        action = self._host.actions.get(step)
+        if not action or step not in self._submission.steps or step not in self._host.authorized:
+            self.blocked.append((step, replace(self._accepted, action="stop", reason="unauthorized_step")))
+            return None
+        decision = self._review(step, action)
+        if decision.action != "continue":
+            self.blocked.append((step, decision))
+            return None
+        receipt = action.receive(step)
+        self.receipts.append(receipt)
+        return receipt
+
+    def _review(self, step: Step, action: Action) -> ae.ExecutionDecision:
+        if self._host.refresh is None:
+            return replace(self._accepted, action="verify", reason="facts_unavailable")
+        current = self._host.refresh(step)
+        eligibility = current.eligibility
+        if eligibility.scope != frozenset({step.object_ref}):
+            return replace(self._accepted, action="stop", reason="unauthorized_scope")
+        if action.kind == "start_task":
+            check = ae.check_eligibility(self._accepted, "start_task", eligibility)
+            if check.action != "continue":
+                return check
+        kind = "read" if action.kind == "start_task" else action.kind
+        decision = ae.check_basis(self._accepted, kind, eligibility, current.basis).decision
+        if decision.action == "continue" and current.paused:
+            return replace(decision, action="wait", reason="paused")
+        return decision
 
 
 def execute(
@@ -86,21 +151,36 @@ def execute(
             or not submission or not operation or not submission.matches(flow, context, operation)):
         return Result(replace(accepted, action="reject", reason="submission_mismatch"))
     current = ae.check_basis(accepted, "read", host.eligibility, host.basis).decision
+    if current.action == "continue" and current.scope != context.scope:
+        current = replace(current, action="stop", reason="unauthorized_scope")
     if current.action != "continue":
         return Result(current, next_actor=host.next_actor)
-    if current.scope != context.scope:
-        return Result(replace(current, action="stop", reason="unauthorized_scope"))
+    tasks = _verified_tasks(submission, host)
+    if tasks is None:
+        return Result(replace(accepted, action="reject", reason="task_mismatch"))
+    rules = ae.ExecutionRules(accepted, operation.ledger(accepted))
+    actions = Actions(accepted, submission, host) if host.actions else None
+    feedback = _evaluate(flow, context, actions or submission)
+    decision = rules.decide(host.eligibility, host.basis, feedback).decision
+    if actions:
+        # 未获准的扩围不影响候选目标，原授权内的必要步骤受阻则不能宣告完成。
+        for step, denied in actions.blocked:
+            if step in host.authorized:
+                return Result(denied, next_actor=host.next_actor, receipts=tuple(actions.receipts),
+                              blocked=tuple(actions.blocked))
+    done = decision.outcome and decision.outcome.goal_met
+    return Result(decision, submission, operation, None if done else host.next_actor, tasks,
+                  tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else ())
+
+
+def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
     tasks = []
     for step in submission.steps:
         if step.task_id is None:
             continue
         task = host.tasks.get(step.task_id)
-        if (not task or task.key != submission.key or task.basis != context.basis
+        if (not task or task.key != submission.key or task.basis != submission.basis
                 or task.object_ref != step.object_ref or task.result_ref != step.result_ref):
-            return Result(replace(accepted, action="reject", reason="task_mismatch"))
+            return None
         tasks.append(task)
-    rules = ae.ExecutionRules(accepted, operation.ledger(accepted))
-    feedback = _evaluate(flow, context, submission)
-    decision = rules.decide(host.eligibility, host.basis, feedback).decision
-    done = decision.outcome and decision.outcome.goal_met
-    return Result(decision, submission, operation, None if done else host.next_actor, tuple(tasks))
+    return tuple(tasks)
