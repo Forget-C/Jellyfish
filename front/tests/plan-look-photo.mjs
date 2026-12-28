@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { selectImage } from './lookConfirmations.mjs'
 
-export async function checkLookPhoto({ device, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
+export async function checkLookPhoto({ script, device, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
   const url = studio + '/entities/character/' + role + '/looks'
   const buffers = new Map()
   async function add(color) {
@@ -48,7 +48,7 @@ export async function checkLookPhoto({ device, page, send, read, studio, control
   assert.deepEqual((await read(file)).plan_locations, [])
   await capture('selection')
   if (process.argv.includes('--cross-look')) return (await import('./plan-cross-look.mjs')).checkCrossLook({
-    page, dialog, read, send, target, button, capture, controls, before, look, second, third, other, role, studio, buffers, writes, output,
+    script, page, dialog, read, send, target, button, capture, controls, before, look, second, third, other, role, studio, buffers, writes, output,
   })
   if (process.argv.includes('--recover-look')) return (await import('./plan-recover-look.mjs')).checkRecovery({ page, dialog, read, send, target, button, open, capture, controls, before, second, third, studio })
   if (process.argv.includes('--bring-look')) return (await import('./plan-bring-look.mjs')).checkBringLook({ page, dialog, read, send, target, button, open, capture, controls, before, url, look, second })
