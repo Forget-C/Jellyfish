@@ -45,7 +45,8 @@ const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
 const margin = deliverVideo || bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const copying = process.argv.includes('--copy-shot')
-const deliverAlternative = process.argv.includes('--alternatives')
+const partAlternative = process.argv.includes('--partial-alternative')
+const deliverAlternative = partAlternative || process.argv.includes('--alternatives')
 const alternative = deliverAlternative || copying || process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
@@ -1444,24 +1445,26 @@ journey: try {
       await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取\s*消/ }).click()
       await page.unroute(route)
     }
-    await click('直配视频')
-    assert.equal(await page.getByLabel('承接方式').inputValue(), '声音延续')
-    if (mixed) {
-      assert.deepEqual([a.model_id, b.model_id], ['story-video-model', 'other-video'])
-      await page.getByText(/混用模型/).first().waitFor({ timeout: 4000 })
-      await saveVideo()
-      assert.deepEqual(result.video_positions, [a, b])
+    if (!partAlternative) {
       await click('直配视频')
-      await click('统一为场次模型')
+      assert.equal(await page.getByLabel('承接方式').inputValue(), '声音延续')
+      if (mixed) {
+        assert.deepEqual([a.model_id, b.model_id], ['story-video-model', 'other-video'])
+        await page.getByText(/混用模型/).first().waitFor({ timeout: 4000 })
+        await saveVideo()
+        assert.deepEqual(result.video_positions, [a, b])
+        await click('直配视频')
+        await click('统一为场次模型')
+        await saveVideo()
+        assert.deepEqual(result.video_positions, [a, { ...b, model_id: a.model_id }])
+        await click('直配视频')
+      }
+      await click('合并下一段')
       await saveVideo()
-      assert.deepEqual(result.video_positions, [a, { ...b, model_id: a.model_id }])
-      await click('直配视频')
+      assert.equal(result.video_positions.length, 1)
+      assert.equal(result.video_positions[0].segment.count, 1)
+      assert.ok(result.video_positions[0].segment.sources.includes(b.position.position_id))
     }
-    await click('合并下一段')
-    await saveVideo()
-    assert.equal(result.video_positions.length, 1)
-    assert.equal(result.video_positions[0].segment.count, 1)
-    assert.ok(result.video_positions[0].segment.sources.includes(b.position.position_id))
   }
   if (alternative) {
     const primary = result.video_positions
@@ -1475,6 +1478,7 @@ journey: try {
       assert.deepEqual(result.video_positions, primary)
       assert.deepEqual(result.shots.map(row => row.duration), [4.5])
     }
+    if (partAlternative) await page.getByLabel('替代末段').selectOption('0')
     await page.getByRole('button', { name: '新增备选拍法' }).click({ timeout: 4000 })
     await click('拆分本段')
     await page.getByLabel('共享动作接点').fill('汽笛将响，镜头上摇')
@@ -1486,8 +1490,10 @@ journey: try {
     await page.getByText(/汽笛将响，镜头上摇/).first().waitFor()
     await click('取消切换')
     assert.deepEqual(await send(detail), result)
-    await click('查看备选')
-    await apply('确认采用备选')
+    if (!partAlternative) {
+      await click('查看备选')
+      await apply('确认采用备选')
+    }
     if (deliverAlternative) {
       const { send: read } = storyboardRequests(await device(), controls)
       const prepared = await send(controls)
@@ -1495,6 +1501,7 @@ journey: try {
       await page.getByLabel('拟交付第 1 场', { exact: true }).check()
       const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
       await button.waitFor({ timeout: 4000 })
+      if (partAlternative) await page.getByLabel('纳入备选拍法 1').uncheck()
       const saved = page.waitForResponse(r => r.url().includes('/first-delivery?'))
       await button.click()
       const response = await saved
@@ -1503,18 +1510,59 @@ journey: try {
       console.log(receipt)
       await page.waitForURL('**/canvases/' + receipt.canvas_id)
       const url = studio + '/generation-canvases/' + receipt.canvas_id + query
+      const alt = result.alternatives[0]
+      if (partAlternative) {
+        const first = await read(url)
+        const original = first.document.cards.find(c => c.id === receipt.card_id)
+        assert.equal(original.alternatives?.length ?? 0, 0)
+        await page.goto(list)
+        const document = structuredClone(first.document)
+        const model = document.cards.find(c => c.id === original.productions[0].model_card_id)
+        const trials = [{ ...model, id: 'other-model', model_id: 'other-video' },
+          { ...model, id: 'other-seed', config: { ...model.config, seed: 376 } }]
+        const withTrials = document.cards.find(c => c.id === receipt.card_id)
+        for (const trial of trials) withTrials.productions.push({ ...original.productions[0], model_card_id: trial.id })
+        const extra = { id: 'extra', type: 'direction.shot', name: '反应补拍' }
+        document.cards.push(...trials, extra)
+        await send(url, { request_id: crypto.randomUUID(), expected_revision: first.revision, document }, 'PUT')
+        const before = await read(url)
+        await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+          .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+        await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+        const supplement = page.waitForResponse(r => r.url().includes('/add-shots?'))
+        await page.getByRole('button', { name: '加入原画布' }).click()
+        const added = await supplement
+        assert.ok(added.ok(), await added.text())
+        const addition = (await added.json()).data
+        console.log(addition)
+        assert.deepEqual(addition.added[0].position_ids, alt.positions.map(p => p.position.position_id))
+        assert.deepEqual((await read(detail)).additions, [addition])
+        const invalid = await page.request.post(added.url(), { data: { ...added.request().postDataJSON(), position_ids: ['missing'] } })
+        assert.equal(invalid.status(), 409)
+        await page.getByRole('button', { name: /打开对应镜头/ }).click()
+        await page.waitForURL(u => u.href.includes(receipt.card_id))
+        const current = await read(url)
+        assert.deepEqual(current.document.cards.find(c => c.id === receipt.card_id).productions.slice(0, 4), withTrials.productions)
+        for (const card of before.document.cards.filter(c => c.id !== receipt.card_id))
+          assert.deepEqual(current.document.cards.find(c => c.id === card.id), card)
+        assert.equal(current.document.cards.length, before.document.cards.length + alt.positions.length)
+      }
       const canvas = await read(url)
       const shot = canvas.document.cards.find(c => c.id === receipt.card_id)
-      const alt = result.alternatives[0]
-      assert.equal(shot.alternatives[0].is_official, true)
+      assert.equal(!!shot.alternatives[0].is_official, !partAlternative)
       assert.equal(shot.alternatives[0].alternative_id, alt.positions[0].approach_id)
-      assert.equal(shot.alternatives[0].replaces, 'whole')
+      assert.deepEqual(shot.alternatives[0].replaces, partAlternative ? alt.source_ids : 'whole')
       assert.equal(shot.production_positions.reduce((n, p) => n + p.use_seconds, 0), 4.5)
-      assert.equal(shot.alternatives[0].production_positions.reduce((n, p) => n + p.use_seconds, 0), 4.5)
-      assert.deepEqual(shot.productions.map(p => p.position_id), [...primary, ...alt.positions].map(p => p.position.position_id))
+      assert.equal(shot.alternatives[0].production_positions.reduce((n, p) => n + p.use_seconds, 0), partAlternative ? 3 : 4.5)
+      assert.deepEqual(shot.productions.map(p => p.position_id), [...primary, ...(partAlternative ? [primary[0], primary[0]] : []),
+        ...alt.positions].map(p => p.position.position_id))
       await page.reload()
       await openCanvasCard(page, receipt.card_id)
+      await page.getByRole('button', { name: /^备选 1 ·/ }).click({ timeout: 5000 })
+      await page.getByRole('button', { name: '视频片段 1', exact: true }).click()
+      assert.equal(await page.getByLabel('起始状态', { exact: true }).inputValue(), alt.positions[0].position.start)
       assert.deepEqual(await read(url), canvas)
+      assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
       assert.deepEqual((await read(detail)).first_delivery, receipt)
       assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
       const after = await send(controls)
