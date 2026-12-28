@@ -40,6 +40,7 @@ export async function checkLocations({
   await dialog.getByLabel('参考用途').fill('递水姿势')
   await inspect(second, [], 'pending')
   await dialog.getByRole('button', { name: /取.*消/ }).click()
+  await button('放弃修改').click()
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(await read(target), detail)
   await inspect(second, [], 'cancel')
