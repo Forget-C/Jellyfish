@@ -29,7 +29,12 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   const open = () => button(/选用定妆照.*#1 护士/).first().click()
   await open()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })
+  const capture = async name => {
+    await page.waitForTimeout(600) // 等待弹窗入场动画结束，仅用于截图。
+    await page.screenshot({ path: output + '/' + name + '.png' })
+  }
   await dialog.getByRole('radio', { name: /晚宴/ }).waitFor()
+  await dialog.getByText('晚宴', { exact: true }).waitFor()
   assert.match(await dialog.innerText(), /常用/)
   assert.equal(await dialog.getByRole('radio', { checked: true }).count(), 0)
   await dialog.getByRole('img', { name: /工装.*右侧.*#2/ }).evaluate(img => img.decode())
@@ -37,7 +42,7 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   await dialog.getByLabel('参考用途').fill('递水姿势')
   const file = studio + '/files/' + second.file_id
   assert.deepEqual((await read(file)).plan_locations, [])
-  await page.screenshot({ path: output + '/selection.png' })
+  await capture('selection')
   const receipt = page.waitForResponse(r => r.url().endsWith('/' + detail.id) && r.request().method() === 'PUT')
   await dialog.getByRole('button', { name: '保存到本次出镜' }).click()
   const response = await receipt
@@ -91,7 +96,7 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   await open()
   await dialog.getByRole('radio', { name: /工装.*右侧.*#2/ }).waitFor()
   assert.ok(await dialog.getByRole('radio', { name: /工装.*右侧.*#2/ }).isChecked())
-  await dialog.screenshot({ path: output + '/narrow.png' })
+  await capture('narrow')
   await dialog.getByRole('button', { name: /取.*消/ }).click()
   await dialog.waitFor({ state: 'hidden' })
   const after = await send(controls)

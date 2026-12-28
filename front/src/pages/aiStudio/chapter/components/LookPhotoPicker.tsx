@@ -67,7 +67,7 @@ export function LookPhotoPicker({ place, use, visual, disabled, save }: {
             return <section key={look.id} className="mb-3">
               <Space wrap>
                 <Image width={36} alt={t('套别封面')} src={buildFileDownloadUrl(cover.file_id)} />
-                {look.name}{look.preferred && <Tag>{t('常用')}</Tag>}
+                <strong className="text-sm">{look.name}</strong>{look.preferred && <Tag>{t('常用')}</Tag>}
               </Space>
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {look.images.map((row, index) => {
