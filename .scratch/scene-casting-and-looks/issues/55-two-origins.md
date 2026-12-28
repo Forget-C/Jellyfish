@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**[演员命名补充](../../../docs/development/design/person-assets.md#演员资源命名)（N1～N12）**　按 [S05a.6 第 18.1 项](../../person-asset-integration-acceptance/issues/18-recast-copy.md)分别核对跨范围同名、乙内同源异名。候选建档与引入路径均排除误选。用演员、成员、文件及实收确认实际人选，改名不改变旧套与任务。
+
 **验收边界**　从真实浏览器经公开 API、隔离后端、MySQL 和文件存储进入，生成使用实际 Worker 与本地受控图片提供方。核对预览、实收、目标和重开，不调用真实模型。
 
 **规格对照**　B-06、E-03、E-05、H-04

@@ -26,3 +26,7 @@
 业务版本 `1c8533ccf`。11.1 通过、11.2 通过、11.3 通过、11.4 通过。本票通过。
 
 [批次](../evidence/runs.tsv)按脚本及隔离库尾号查阅。actorReimport（1798204059）、actorImportText（1798204686）、actorConcurrentCopy（1798204297）。
+
+## Comments
+
+**[演员命名补充](../../../docs/development/design/person-assets.md#演员资源命名)（后续补验）**　将首份改名后仍须先提示该来源已有副本。同名但不同来源的不列为直接副本。用户主动另建且名称冲突时建议可用名称，确认后两份名称不同，演员、成员及文件各自独立。

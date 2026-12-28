@@ -19,7 +19,7 @@
 ## 设计
 
 - [章节创作、拍摄制作与 Agent 执行的需求共识（本轮已确认，待实施）](design/chapter-agent-workflow.md#本轮共识与首期范围)
-- [人物资产与选角（增量已确认，待实施）](design/person-assets.md) · [343 项确认索引](../../.scratch/chapter-agent-workflow/person-assets-index.md) · [旧决策替代与退出](design/person-asset-transition.md) · [六个交付单元](../../.scratch/chapter-agent-workflow/delivery-map.md#人物资产的增量交付)
+- [人物资产与选角](design/person-assets.md) · [原 343 项与命名补充 12 项](../../.scratch/chapter-agent-workflow/person-assets-index.md) · [旧决策替代与退出](design/person-asset-transition.md) · [六个交付单元](../../.scratch/chapter-agent-workflow/delivery-map.md#人物资产的增量交付)
 - [剧情事实、事件与对象关系（已确认，待实施）](design/story-facts.md) · [447 项确认索引](../../.scratch/chapter-agent-workflow/story-facts-index.md) · [分阶段交付地图](../../.scratch/chapter-agent-workflow/delivery-map.md)
 - [Agent 执行预算、进展判定与结束机制（S02c 按能力核对实施与验证范围）](design/agent-execution-budgets.md)
 - [用户身份、租户隔离与权限基础（S02d 按场景核对验收范围）](design/identity-and-access.md) · [需求确认索引](../../.scratch/chapter-agent-workflow/identity-and-access-index.md) · [分批交付与依赖](../../.scratch/chapter-agent-workflow/delivery-map.md#身份与权限的分批交付)
@@ -172,6 +172,7 @@
 - [标准业务流程使用 LangGraph，开放目标由助手自主规划（已确认，待实施）](adr/0118-standard-workflows.md)
 - [流程按业务回执接续，图检查点按需保留（已确认，待实施）](adr/0119-workflow-resumption.md)
 - [按实际推进职责迁移标准流程，逐项退出重复编排（已确认，待实施）](adr/0120-workflow-migration.md)
+- [演员资源名称按项目和租户资产库分别唯一（已确认，新增交互待验证）](adr/0121-actor-resource-names.md)
 
 ## 开发与维护指南
 

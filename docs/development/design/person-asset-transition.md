@@ -6,6 +6,7 @@
 
 | 既有依据 | 继续有效 | 本轮替代或补充 |
 | --- | --- | --- |
+| [0112](../adr/0112-actor-copies-and-updates.md)、P117 与 [S05a.6 第 18 票](../../../.scratch/person-asset-integration-acceptance/issues/18-recast-copy.md) | 保留独立副本、来源判断、同范围唯一及历史验收结果 | [0121](../adr/0121-actor-resource-names.md) 补充可用名称建议。后续选角用跨范围同名和同项目异名副本，将同项目重名作为冲突样本。旧 18.1 未通过结论不回填 |
 | [0006](../adr/0006-project-character-and-shared-assets.md)、[0007](../adr/0007-project-resource-ownership-and-library-copies.md)、[0008](../adr/0008-image-source-resources-and-project-imports.md) | 项目与库独立归属、合法借图和独立文件。不恢复历史共享关联 | [0112](../adr/0112-actor-copies-and-updates.md) 仅调整人物。演员可复制外貌字段及部分选图，旧规则中的仅图、全图、只读和必须有图不再一概适用。库演员导入为项目演员，项目演员入库。角色不在两端直接转换 |
 | [0070](../adr/0070-project-character-look-photos.md)、[0076](../adr/0076-story-roles-and-casting.md) | 独立套别、形成依据、多对多制作选择和局部出镜例外 | [0111](../adr/0111-actor-profiles-and-character-looks.md) 将基础档案照归演员，保留角色造型。长期参考无独立相册。原图不足以推断人选 |
 | [0009](../adr/0009-scene-object-resource-references.md)、[0085](../adr/0085-reveal-and-reference-images.md) | 明确动态引用与固定图分开，制作者判断揭示和选图 | 新选图默认固定。旧动态来源不可用时重选，不拿新主图替换。既有正式选图按实际文件和当前合法访问依据核验 |
