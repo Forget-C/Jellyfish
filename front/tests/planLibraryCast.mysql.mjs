@@ -2,7 +2,7 @@ import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|15|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|15|52|55)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -18,7 +18,8 @@ const { api, studio, origin, device: newDevice, cleanup, output } = await storyR
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 const recover = process.argv.includes('--recover-cast')
-const { device, tasks, log } = recordLookTrace(newDevice, output, recover)
+const exitSource = process.argv.includes('--source-exit')
+const { device, tasks, log } = recordLookTrace(newDevice, output, recover || exitSource)
 async function run() {
   const page = await device({ viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(30000)
@@ -231,6 +232,11 @@ async function run() {
   assert.equal(ids.size, 4)
   assert.equal((await read(actors + '/' + library.id)).source_id, local.id)
   assert.equal(files.size, 4)
+  if (exitSource) {
+    const { checkSourceExit } = await import('./plan-source-exit.mjs')
+    return checkSourceExit({ page, read, send, studio, controls, first, actors, roles, role, originalRole, local,
+      library, one, two, image, buffer, url, button, output, count })
+  }
   if (process.argv.includes('--source-remake')) {
     const { checkSourceRemake } = await import('./plan-source-remake.mjs')
     const looks = roles + '/' + role + '/looks'
@@ -262,7 +268,7 @@ async function run() {
   console.log(JSON.stringify({ project_id, role, twin: twin.id, default: usual.id, analysis: count, media: 0, calls: 0 }))
 }
 try { await run() } catch (error) {
-  if (recover) log(['exception', error.stack])
+  if (recover || exitSource) log(['exception', error.stack])
   throw error
 } finally {
   try { await Promise.all(tasks) } finally { await cleanup() }
