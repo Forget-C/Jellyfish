@@ -12,6 +12,7 @@ import { useRef, useState } from 'react'
 import { ApiError, StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type PlanActor, type PlanRead, type SharedLook, type ProductionUse } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { SceneLookGeneration } from './SceneLookGeneration'
+import { SceneExistingLook } from './SceneExistingLook'
 import { SceneLookEditor, SceneLookUpload } from './SceneLookEditor'
 import { LookPerformers } from '../../assets/components/LookPerformers'
 import { angleLabels } from '../../assets/components/ResourceReferencePage'
@@ -285,6 +286,8 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
         {characterId && visual && !restricted && <Button disabled={disabled || pending || savingLook || saving}
           onClick={() => { setError(''); setLoan({ purpose: current?.purpose ?? '' }) }}>{t('借用其他角色图片')}</Button>}
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
+        {looks && characterId && <SceneExistingLook key={characterId} projectId={projectId} characterId={characterId}
+          characterName={use.character_name || characterId} disabled={disabled} onSaved={onSaved} />}
         {looks && characterId && <Button disabled={disabled} onClick={() => setDeriving(true)}>{t('衍生新套')}</Button>}
         {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}
         {looks?.length === 0 && <p>{t('暂无可用定妆照')}</p>}

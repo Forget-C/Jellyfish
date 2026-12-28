@@ -93,6 +93,8 @@ class PrepareLook(BaseModel):
 class ProfileLook(PrepareLook):
     """直接采用明确核对过的项目演员档案成员和原文件。"""
 
+    explicit_actor: bool = Field(False, strict=True, exclude_if=lambda value: not value,
+                                 description="已单独选择项目演员，未指定时要求仍为角色默认演员")
     actor_id: str = Field(min_length=1, max_length=64)
     profile_image_id: int = Field(gt=0, strict=True)
     file_id: str = Field(min_length=1, max_length=64)

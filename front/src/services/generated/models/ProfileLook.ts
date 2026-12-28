@@ -8,6 +8,10 @@
 export type ProfileLook = {
     request_id: string;
     name: string;
+    /**
+     * 已单独选择项目演员，未指定时要求仍为角色默认演员
+     */
+    explicit_actor?: boolean;
     actor_id: string;
     profile_image_id: number;
     file_id: string;

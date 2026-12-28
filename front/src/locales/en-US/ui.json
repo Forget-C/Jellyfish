@@ -652,6 +652,7 @@
   "档案照 #{{id}}": "Profile photo #{{id}}",
   "用档案照 #{{id}} 建套": "Use photo #{{id}} for a new look",
   "确认建套": "Create look",
+  "用项目文件建套": "Create look from project file",
   "档案照建套": "Create look from profile photo",
   "长文分析预估": "Long chapter estimate",
   "分为 {{count}} 段，含跨段复核预计需 {{requests}} 次请求，本次任务上限 {{limit}} 次。": "{{count}} segments need about {{requests}} requests including cross-segment review. Task limit is {{limit}}.",
