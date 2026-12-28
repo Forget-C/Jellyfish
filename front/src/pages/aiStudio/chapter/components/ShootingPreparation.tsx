@@ -1,7 +1,7 @@
 import { DeliveryScopeImpact } from './DeliveryScopeImpact'
 import { canvasDraftKey, readLegacyCanvasItem } from '../../generationCanvas/canvasDraft'
 import { canvasRecoveryKey } from '../../generationCanvas/useGenerationCanvasEditor'
-import { useDeliveryRequest } from './useDeliveryRequest'
+import { useDeliveryRequest, type DeliveryPreview } from './useDeliveryRequest'
 import { PlanDesignComparison } from './PlanDesignComparison'
 import { ProductionImpact } from './ProductionImpact'
 import { UndeliveredProgress } from './UndeliveredProgress'
@@ -123,7 +123,6 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const script = initial ? initial.structured_script : chapter.structured_script
   const { recordAddition, latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
-  // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const navigate = useNavigate()
   const { state } = useLocation()
   const returning: DesignFocus | undefined = !directionTask && state?.returnPlan === initial?.id ? state?.designFocus : undefined
@@ -138,9 +137,9 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const restored = initial && state?.returnPlan === initial.id && state?.scope?.revision === initial.revision ? state.scope : undefined
   const restoreScenes = (ids: string[] = []) => shootingOrder.filter(id => ids.includes(id))
   const [work, setWork] = useState<string[]>(() => restoreScenes(restored?.work))
-  const openDelivered = (id: string, card?: string, shot?: string) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
+  const openDelivered = (id: string, card?: string, shot?: string, preview?: DeliveryPreview) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
     (card ? '?' + new URLSearchParams({ card }) : ''), card && plan && shot ? {
-      state: { planOrigin: { id: plan.id, canvasId: id, scope: { revision: plan.revision, work, delivery },
+      state: { planOrigin: { id: plan.id, canvasId: id, scope: { revision: plan.revision, work, delivery, preview },
         designFocus: { part: 'shot', target: shot } } },
     } : undefined))
   const canvasId = plan?.first_delivery?.canvas_id
@@ -288,11 +287,11 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
       {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
         <UndeliveredProgress key={plan.id + ':' + plan.revision} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
-          restored={request.preview} confirm={(selection, preview) => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id}
+          restored={request.preview ?? restored?.preview} confirm={(selection, preview) => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id}
             deliver={selection => request.deliver(selection, preview)}
             disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
             recordAddition={recordAddition}
-            open={openDelivered} />} />
+            open={(id, card, shot) => openDelivered(id, card, shot, preview)} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
       </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>

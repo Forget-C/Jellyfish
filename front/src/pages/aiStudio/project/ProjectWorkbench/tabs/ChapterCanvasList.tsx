@@ -4,7 +4,7 @@ import { CopyPlan } from './ShootingPlanList'
 import { Alert, Button, Empty, Grid, Pagination, Space, Spin } from 'antd'
 import { useEffect, useRef, useState } from 'react'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { StudioChaptersService, type PlanSummary, type PaginatedData_ChapterCanvasSummary_ } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
@@ -17,6 +17,8 @@ export function ChapterCanvasList({ discard, projectId, chapterId, q, onDeleted,
   q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
   const uiText = useUiText()
   const [params] = useSearchParams()
+  const { state } = useLocation()
+  const origin = { canvasListSearch: q, dashboard: params.get('tab') === 'dashboard', scriptReturn: state?.scriptReturn }
   const [query, setQuery] = useState<{ page: number; focus?: string }>({ page: initialPage ?? 1, focus: !initialPage && q === (params.get('canvasSearch') || '') ? params.get('focusCanvas') ?? undefined : undefined })
   const [loaded, setLoaded] = useState<{ query: typeof query; data: PaginatedData_ChapterCanvasSummary_ }>()
   const data = loaded?.query === query ? loaded.data : undefined
@@ -53,11 +55,11 @@ export function ChapterCanvasList({ discard, projectId, chapterId, q, onDeleted,
             const plan = paired.get(item.id)
             const to = chapterCanvasLocation(projectId, chapterId, item.id)
             return <li key={item.id}>
-              <ChapterCanvasRow name={item.name} search={q} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
+              <ChapterCanvasRow name={item.name} origin={origin} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
                 to={to}
                 actions={<>
                   {plan && <Space direction="vertical" size={0} align="center">
-                    <Link to={to} state={{ canvasListSearch: q }}>{uiText('打开画布')}</Link>
+                    <Link to={to} state={origin}>{uiText('打开画布')}</Link>
                     <Button type="link" size="small" onClick={() => open(plan.id)}>{uiText('拍摄设计')}</Button>
                     <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
                   </Space>}

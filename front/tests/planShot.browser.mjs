@@ -1387,10 +1387,16 @@ journey: try {
           const current = structuredClone(script)
           current.scenes[0].items[0].text = '夜幕降临，工厂灯光亮起。'
           await send(path, { structured_script: current }, 'PATCH')
+          for (let i = 0; i < 10; i++) {
+            await send(path + '/canvases?project_id=canvas-project&request_id=' + crypto.randomUUID(), undefined, 'POST')
+          }
           const chapter = await read(path)
           const adopted = await read(detail)
           const model = await openCanvasCard(page, ids[0])
           await model.getByRole('button', { name: '定位镜头', exact: true }).click({ timeout: 5000 })
+          await page.getByRole('button', { name: '继续完善拍摄方案' }).waitFor()
+          const leaving = await view()
+          console.log('切换前视口', leaving)
           await click('继续完善拍摄方案')
           const shotId = partial.document.fixed_source.shot_basis[first.card_id].shot.id
           await page.locator('#plan-shot-' + shotId + ':focus').waitFor({ timeout: 6000 })
@@ -1399,21 +1405,23 @@ journey: try {
           for (const text of ['方案留存稿', '当前正式剧本', script.scenes[0].items[0].text, current.scenes[0].items[0].text]) assert.ok(changes.includes(text), changes)
           await click('返回画布')
           await page.waitForURL(targetUrl)
-          assert.equal(await view(), beforeLocate)
+          assert.equal(await view(), leaving)
           // 概览和剧本都通往该配对，逐层返回仍须回各自入口。
           const dashboard = origin + '/projects/canvas-project?tab=dashboard'
           await page.goto(dashboard)
           await page.getByRole('group', { name: '选择章节' }).getByRole('button', { name: '清晨' }).click()
           await click('画布')
           const drawer = page.getByRole('dialog').filter({ hasText: '新建画布' })
-          const openPair = async () => {
-            await drawer.getByRole('textbox', { name: '搜索画布名称' }).fill(result.name)
+          const openPair = async (search = '') => {
+            if (search) await drawer.getByRole('textbox', { name: '搜索画布名称' }).fill(search)
+            else await drawer.getByTitle('2', { exact: true }).click({ timeout: 8000 })
             const link = drawer.getByRole('link', { name: result.name, exact: true })
             await link.click({ timeout: 8000 })
             await page.waitForURL(targetUrl)
             await click('返回章节画布')
             await link.and(page.locator(':focus')).waitFor({ timeout: 8000 })
-            assert.equal(await drawer.getByRole('textbox', { name: '搜索画布名称' }).inputValue(), result.name)
+            assert.equal(await drawer.getByRole('textbox', { name: '搜索画布名称' }).inputValue(), search)
+            if (!search) assert.equal(await drawer.locator('.ant-pagination-item-active').innerText(), '2')
             await drawer.getByRole('button', { name: '返回', exact: true }).click()
           }
           await openPair()
@@ -1427,7 +1435,7 @@ journey: try {
           await action.press('Home')
           await action.press('ArrowRight')
           await click('查看画布')
-          await openPair()
+          await openPair(result.name)
           await action.and(page.locator(':focus')).waitFor({ timeout: 6000 })
           assert.equal(await action.evaluate(el => el.selectionStart), 1)
           assert.equal(await queryField.inputValue(), '清晨')
