@@ -171,7 +171,11 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       assert.equal(photo().look_image_id, second.id)
       assert.equal(photo().purpose, text)
       await act(entry)
-      if (narrow) await purpose.fill('草稿' + key)
+      if (narrow) {
+        await act(purpose)
+        await purpose.fill('草稿' + key)
+        assert.equal(await purpose.inputValue(), '草稿' + key)
+      }
       await act(btn('查看选图依据'))
       await page.getByRole('dialog', { name: new RegExp(t('选图依据')) }).getByText('工装').waitFor()
       await page.getByRole('img', { name: t('当时选图') }).evaluate(img => img.decode())
