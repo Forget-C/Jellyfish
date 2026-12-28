@@ -31,6 +31,21 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
   await assignActor(send, character, usual.id)
   assert.equal((await read(character)).default_actor_id, usual.id)
   assert.deepEqual(await read(first.target), plan)
+  let actorName = candidate.name
+  if (!late && !switchCast) {
+    const actor = studio + '/entities/actor/' + candidate.id
+    const renamed = await send(actor, { name: '江涛甲', expected_settings: { name: candidate.name } }, 'PATCH')
+    actorName = renamed.name
+    assert.equal(renamed.id, candidate.id)
+    assert.equal(actorName, '江涛甲')
+    assert.equal((await read(actor)).name, '江涛甲')
+    assert.deepEqual(await read(first.target), plan)
+    const current = await read(looks)
+    for (const look of [old, mixed]) {
+      assert.deepEqual(current.find(row => row.id === look.id).images, look.images)
+    }
+    console.log(JSON.stringify({ renamed, old, mixed }))
+  }
   if (switchCast) plan = await switchCast(plan)
   console.log(JSON.stringify({ plan }))
   await open()
@@ -41,8 +56,8 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
   await append(old.name)
   const dialog = page.locator('.asset-generation-dialog')
   const generate = dialog.getByRole('button', { name: '生成', exact: true })
-  await button('本次演员 · 江涛').waitFor()
-  await button('移除参考：江涛').waitFor()
+  await button('本次演员 · ' + actorName).waitFor()
+  await button('移除参考：' + actorName).waitFor()
   const angles = page.getByRole('group', { name: '本次生成角度' })
   await angles.getByText('侧面', { exact: true }).click()
   await angles.getByText('正面', { exact: true }).click()
@@ -145,14 +160,14 @@ export async function checkAppend({ switchCast, late, page, api, studio, read, s
   await button('本次演员 · 未选角').waitFor()
   const warning = dialog.getByText('请选择补图来源或明确本次演员')
   await warning.waitFor()
-  await source('江涛').check()
+  await source(candidate.name).check()
   await source('张晨').check()
   await warning.waitFor()
   assert.ok(await generate.isDisabled())
   await warning.scrollIntoViewIfNeeded()
   await page.screenshot({ path: output + '/narrow.png' })
   await source('张晨').uncheck()
-  await button('本次演员 · 江涛').waitFor()
+  await button('本次演员 · ' + actorName).waitFor()
   await submit(mixed, mixed.images.find(row => row.actual_actor.id === candidate.id).file_id, 'design', candidate.id, 'FRONT')
   const unknown = (await list()).find(row => row.name === '试妆')
   await append(unknown.name)
