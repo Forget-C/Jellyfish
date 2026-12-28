@@ -14,7 +14,7 @@ def pending_items(script):
     return pending
 
 
-async def select_character(db, project_id, plan, edit):
+def validate_position(plan, edit):
     """只按稿内唯一参与者编号共享决定。入口仍须对应真实的出镜位置。"""
     script = AdoptedScript.model_validate(plan.structured_script)
     pid = edit.participant_id
@@ -32,7 +32,13 @@ async def select_character(db, project_id, plan, edit):
         if (use.review_reason or method in ("exclude", "defer") or
                 pending.intersection((pid, edit.scene_id, use.item_id))):
             raise HTTPException(422, "请先核对本场参与者和制作取舍")
+    return entry
+
+
+async def select_character(db, project_id, plan, edit):
+    """本场选择只写方案，不增加项目候选。"""
+    entry = validate_position(plan, edit)
     character = await db.get(Character, edit.character_id, with_for_update=True)
     if not character or character.project_id != project_id or character.id != edit.character_id:
         raise HTTPException(422, "请选择本项目可用的制作角色")
-    return {**current, pid: dict(entry, character_id=character.id, character_name=character.name)}
+    return {**(plan.arrangements or {}), edit.participant_id: dict(entry, character_id=character.id, character_name=character.name)}

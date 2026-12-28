@@ -19,6 +19,7 @@ from app.api.v1.routes.studio import (
     generation_prompts,
     projects,
     story_identities,
+    role_casting,
     story_relations,
     story_changes,
     story_splits,
@@ -36,6 +37,7 @@ router.include_router(session_transport.router, prefix="/chat/sessions", tags=["
 router.include_router(chat_sessions.router, prefix="/chat/sessions", tags=["chat"])
 
 router.include_router(projects.router, prefix="/projects", tags=["studio/projects"])
+router.include_router(role_casting.router, tags=["studio/role-casting"])
 router.include_router(story_identities.router, tags=["studio/story-identities"])
 router.include_router(story_relations.router, tags=["studio/story-relations"])
 router.include_router(story_changes.router, tags=["studio/story-changes"])
