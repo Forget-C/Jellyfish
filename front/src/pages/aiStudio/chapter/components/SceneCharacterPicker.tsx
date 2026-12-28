@@ -1,3 +1,4 @@
+import { ProjectRoleCasting } from './ProjectRoleCasting'
 import { SceneCharacterMapping } from './SceneCharacterMapping'
 import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
 import { useEffect, useState } from 'react'
@@ -20,6 +21,7 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
   const [total, setTotal] = useState(0)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<string>()
+  const [projectBusy, setProjectBusy] = useState(false)
   const [saving, setSaving] = useState(false)
   const script = plan.structured_script
   const blocked = use.review_reason || method === 'exclude' || method === 'defer' || !plan.shooting_order.includes(use.scene_id)
@@ -41,7 +43,7 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
     return () => request.cancel()
   }, [open, projectId, query, page])
   const submit = async () => {
-    if (!selected || disabled || blocked || saving) return
+    if (!selected || disabled || blocked || saving || projectBusy) return
     setSaving(true)
     try {
       if (await save({ scene_id: use.scene_id, participant_id: participant, item_id: use.item_id, character_id: selected })) {
@@ -54,25 +56,27 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
     <Button type="link" size="small" aria-label={t('选用制作角色{{place}}', { place })}
       disabled={disabled || !!blocked} onClick={() => { setSelected(undefined); setChoices(undefined); setQuery(''); setPage(1); setOpen(true) }}>
       {t('选用制作角色')}</Button>
-    {open && <Modal open title={place} centered onCancel={() => { if (!saving) setOpen(false) }}
+    {open && <Modal open title={place} centered onCancel={() => { if (!saving && !projectBusy) setOpen(false) }}
       styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
-      okText={t('本场选用')} confirmLoading={saving} onOk={submit} okButtonProps={{ disabled: disabled || !!blocked || !selected }}>
+      okText={t('本场选用')} confirmLoading={saving} onOk={submit} okButtonProps={{ disabled: disabled || !!blocked || projectBusy || !selected }}>
       <p>{plan.name} · {t(script.origin === 'manual' ? '手动剧本' : '转换剧本')} · {item?.text || use.position}</p>
       {links?.map((link, index) => <blockquote key={index}>{link.start}–{link.end} · {link.excerpt}</blockquote>)}
       <SceneCharacterMapping plan={plan} use={use} selected={selected} projectId={projectId} />
+      <ProjectRoleCasting projectId={projectId} plan={plan} use={use} participant={participant}
+        selected={choices?.find(row => row.id === selected)} disabled={disabled || !!blocked || saving} onBusy={setProjectBusy} />
       {use.character_name && <p>{t('本场制作角色 · {{name}}', { name: use.character_name })}</p>}
       <p>{t('仅用于本场该参与者的全部动作，不指定演员或图片。')}</p>
-      <Input allowClear aria-label={t('搜索制作角色')} placeholder={t('搜索制作角色')} value={query} disabled={saving}
+      <Input allowClear aria-label={t('搜索制作角色')} placeholder={t('搜索制作角色')} value={query} disabled={saving || projectBusy}
         onChange={event => { setQuery(event.target.value); setPage(1) }} />
       {error && <Alert type="error" message={error} />}
       {!choices ? !error && <Spin /> : !choices.length ? t('暂无制作角色') :
-        <Radio.Group value={selected} disabled={saving} onChange={event => setSelected(event.target.value)}>
+        <Radio.Group value={selected} disabled={saving || projectBusy} onChange={event => setSelected(event.target.value)}>
           <Space direction="vertical">{choices.map(row =>
             <Radio key={row.id} value={row.id}>{row.name} · {row.id.slice(0, 8)}
               <div>{row.description}</div></Radio>)}</Space>
         </Radio.Group>}
       <Pagination hideOnSinglePage current={page} pageSize={8} showSizeChanger={false} total={total}
-        disabled={saving} onChange={setPage} />
+        disabled={saving || projectBusy} onChange={setPage} />
     </Modal>}
   </>
 }
