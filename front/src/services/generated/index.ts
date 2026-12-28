@@ -522,6 +522,7 @@ export type { DeleteCardEdit } from './models/DeleteCardEdit';
 export type { DeletionChoice } from './models/DeletionChoice';
 export type { DeletionImpact } from './models/DeletionImpact';
 export type { DeletionPreview } from './models/DeletionPreview';
+export type { DeliveredAppearance } from './models/DeliveredAppearance';
 export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';
 export type { DeliveredScene } from './models/DeliveredScene';
