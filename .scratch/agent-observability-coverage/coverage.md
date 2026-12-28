@@ -1,0 +1,47 @@
+# 开发观测覆盖清单
+
+基线 `2b45e80eb`。入口名按 [API 路由](../../backend/app/api/v1/routes/) 的 text.py 及 studio 下同名模块定位。表中场景是各负责票的复核方法，只有附实收或导出证据的范围可用于下结论。接入归属与证据强度分别更新，公共行编号供专项引用。改动入口、模型适配、导出过滤或集成版本后由责任票重新核对，41～49 汇总同版证据。业务独立查公开回执、受控实收和正式重读。内存只能验证本进程，OTLP 接收只证明已检查的字段，Phoenix 界面留待 48。
+
+## 独立精简对照
+
+使用[独立联验环境](../../deploy/phoenix/README.md#后端独立联验)，在无业务环境文件的 backend 检出使用开发依赖，临时 SQLite、合成稿与回环提供方。先执行 `python -m tests.simplification_baseline`，再对隔离 Phoenix 执行 `python -m unittest tests.api_phoenix.Reception.test_handoff tests.api_phoenix.Reception.test_usage`。不进入普通回归。证据仅保留安全结论，[01](issues/01-baseline.md) 记录本次核对。
+
+| 版本与来源 | 实际可辨 | 限制 |
+| --- | --- | --- |
+| [S01a 09](../agent-observability-infrastructure/issues/09-acceptance.md) 在 db9755f45 复核，含早期样本 | Phoenix 接收 API、领取、线程、模型和 HTTP 父子关系。成功一次，旧拒绝两次、submission_failed | 不含正文、模型名、完整错误或费用。草稿交接不证明正式章模型已接入 |
+| [S02e.7 12](../agent-execution-cutover/evidence/12.md) 从 e91f12396 起，另同步 8e6e87178 | 本地 OTLP 解析到 API 与 Worker 服务上报。精简成功各一次，排除耗时后开关结果相同。正式章三次查证修正与实验室一次无任务流有业务实收 | 未核对完整父子关系、模型用量属性、工具内容和轮次链路，接收端非 Phoenix |
+| 2b45e80eb 精简 | 同号同任务，异稿冲突，201、201、409。成功与 HTTP 400 各实收一次，规范化请求摘要前缀 783eb1f91b486aea。成功回执与合成预期一致，输入 120、输出 30。拒绝为 provider_failed，无成果，用量不可得一次 | 按当前公开结果比较计划与阶段，开关比较仅剔除三处 elapsed_ms。不能沿用旧拒绝次数，也不能从追踪还原提示词 |
+
+本版 Phoenix 已核成功链路父子关系、API 先结束后领取、同一任务与请求标识、HTTP 200 及仅一份 120/30/150。缓存、零值、缺失、非法和拒绝组对照 HTTP 次数与用量属性。拒绝组未单独核完整父子关系。
+
+## 七类公共入口
+
+| 编号、宿主与入口 | 代表场景与区别 | 接入归属 | 证据强度 | 负责票与复核点 |
+| --- | --- | --- | --- | --- |
+| P1 受理与领取，text.create_text_simplification_task、chapters.retry_chapter_simplification_task、analyze_chapter_draft | 后台首交、重送、冲突、换 Worker，区分排队、重放和实际领取 | 精简公共已覆盖，草稿交接及重试需复查 | 精简已核，其他部分可辨 | 02、04、05 跨进程交接、并发及恢复 |
+| P2 共享执行，精简和正式章经 TaskWorker、ExecutionControl | 结构不符备用发送、技术重试与拒绝，核对实发、已收、未知、复用及实际停因 | 精简专用回调已覆盖，其他待补 | 部分可辨，仅精简有本版对照 | 03、06、07、09～13 依实收与工具反馈查重复计量、迟到及停因 |
+| P3 章节与拍摄宿主，chapters.analyze_chapter_source、directing.create_division_task | 分段并行、批量与非 Harness 操作，核对局部成果、定向修正与累计 | 待补 | 待验，正式章为补前对照 | 02～05、20～31 首笔调用及汇合后重读 |
+| P4 实验室，session_transport.send_bound_turn、compact_bound_session、subscribe_bound | text 试模、直接聊天、多模态断流、压缩、工具转后台，区分当轮结束与独立任务 | 待补 | 待验，12 仅有旧业务样本 | 08、09、37 流事件、重连快照和任务回执 |
+| P5 画布助手，session_transport.answer_bound_turn、chat_sessions.decide_assistant_proposal | 主答、Skill、专业委派、复核、预演、等答重开与批准，核对是否真正执行 | 待补 | 待验 | 10、11、38 决定后重读动作和下一轮输入 |
+| P6 旧入口与替代，原实验 variant、candidate_requests → 当前正式章默认分析与受限续办 | 对比旧参数拒绝和有效默认请求，旧角色图片生产转演员档案照及定妆照 | 旧实验已退出，现行替代待补 | [旧实验退役](../agent-execution-cutover/evidence/11.md)部分可辨，当前替代待验 | 18、19、32、41 复查实际可受理范围，不重开旧开关 |
+| P7 [标准流程](../../backend/app/standard_workflows/) assemble、completion.conclude | 直接执行确定性分支、合流、局部阻塞、复用和先查回执 | 基础图待补，业务迁移未接入 | 待验 | 14、15 运行基础图，不虚构模型、库或 Worker。S02f.2、.3 接入后复查 |
+
+**补前对照**　正式章 POST `/api/v1/studio/chapters/{chapter_id}/analysis/tasks` 可提交并接续。[受理路由](../../backend/app/api/v1/routes/studio/chapters.py)与[导出筛选](../../backend/app/observability.py)比对，当前仅有精简、章节精简重试和草稿分析路由，任务筛选仅含精简及草稿分析。[Worker](../../backend/app/task_worker.py) 只给精简装配模型回调。静态确认缺口，未凭空白记录判定无调用。02 用同一正式章入口和[合成查证场景](../../backend/tests/agent_validation/test_feedback_search.py)核对实际交接。
+
+## 十一类存量业务
+
+| 业务与在用入口 | 代表场景与待辨认区别 | 公共引用及专项归属 | 证据强度 | 负责票与复核点 |
+| --- | --- | --- | --- | --- |
+| S06b～f text.create_idea_task、create_text_optimization_task、create_text_consistency_check_task、精简及草稿与正式章分析 | 创意、编辑修复、分类、全文身份、故事角色、指代、事实特征、综合核对及大纲，区分选段、补查、跨段、拒绝、局部采用与保存 | P1～3，专项待补 | 精简部分可辨，余待验 | 20～24、39 对照原文、范围、首个拒绝及正式重读 |
+| S04a/b chapters.analyze_chapter_source、identity_proposals、create_project_identity | 跨章授权查证后更新候选，对照实际提供资料和正式应用，排除普通浏览 | P2、3 待补 | 待验 | 25 查权限变化和项目重读 |
+| S07 两类章节分析的 script 范围 | 既有规则、模型给规则、直接转换，核对原文映射、覆盖、保真、场界等待、修正及采用 | P1～3 待补 | 待验 | 26 [路由样本](../../backend/tests/agent_validation/test_script_routing.py)重读正式稿，迁移后交 P7 |
+| S08 chapters.generate_plan_direction、save_shooting_plan、directing.create_shooting_check_task | 要求与本次建议分列，核实导演统筹、专业候选、相互核对及采用 | P2、3 待补 | 待验 | 27 对照实际输入和计划重读，新增组合交 S02f.6 |
+| 章节画布与工作台 chapters.submit_storyboard_division_analysis、extract_storyboard_object_batch、organize_storyboard_objects，directing.preview_division、apply_scene_object_candidate | 划分复用或补查、逐场提取、线索补查、统一整理、预演与应用，失败后核独立保留成果 | P2、3 待补 | 待验 | 28、29 比对逐场回执及保留成果 |
+| S09a chapters.generate_chapter_storyboard、answer_chapter_storyboard、confirm_storyboard_review，directing.submit_storyboard_production | 草案结构、拆合、独立审查与修正复查，片段绑定参考，规则拼接与 Agent 编写、审查与采用分开 | P2、3 待补 | 待验 | 30、31 按镜头与片段重读，不外推交付 |
+| S05a generation_tasks.submit_actor_portrait、recover_portrait_delivery，character_looks.generate、derive、confirm_regeneration | 候选未建档、补图、新建、局改、衍生、换角重制、找回与明确选用 | P2、6 待补 | 待验 | 32 逐图核受控媒体实收及选用 |
+| S10a generation_canvases.compile_canvas_card、precheck_canvas、submit_canvas_run、run_canvas_check、run_check_batch | 试拍、镜头卡与生成卡、提示词更新、预检、单卡与集中提交，区分受理终态、验收建议和实际优化 | P2、3 待补 | 待验 | 35、36 核对运行回执、媒体实收和验收报告 |
+| 助手与实验室 session_transport.send_bound_turn、bound_snapshot，lab_chat.lab_stop、chat_sessions.reapprove_canvas_generation | 查证及工具裁剪、审批后动作、主回复与独立任务、停止恢复 | P4、5 待补 | 待验 | 37、38 重读轮次与动作，不重复包裹公共调用 |
+| S05b 已合入，character_looks.generate、choose_image、recover_look_delivery，chapters.save_shooting_plan | 普通换角零生成，主动补图后切场，迟到结果找回、逐图采用与场次重开 | P2、6 待补 | 待验 | 33 对照 34～40、56 的场次范围、受控实收与重读 |
+| S09b 已合入，chapters.deliver_first_shot、add_plan_shots、apply_prompt、get_increment_receipt | 首次、增量、同号重放、丢回执、局部续交、关联保存回滚，区分交付与实际生成 | P3 待补 | 待验 | 34 对照 58～64、69～70，两侧重读和零模型、零媒体实收 |
+
+S05b 与 S09b 沿用[联合审查](../shooting-plan-canvas-delivery/evidence/joint-casting.md)的历史限制。40 按实际已合入范围核对各行，新增功能由 18 交接，新编排、新入口和真实质量均不从本表推定已验。

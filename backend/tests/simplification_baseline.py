@@ -304,6 +304,10 @@ def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=No
         if "traceparent" in public:
             raise AssertionError("Trace context leaked into task receipts or provider inputs")
         evidence = {key: result[key] for key in ("status", "result", "usage", "error", "error_code")}
+        # Compare independent processes by business outcomes, excluding wall-clock durations.
+        if usage := evidence["usage"]:
+            for layer in (usage, usage["plan"], usage["stages"]["script_simplify"]):
+                layer.pop("elapsed_ms")
         evidence.update(
             same_task=task_id == replay.json()["data"]["task_id"] == final["task_id"] == result["task_id"],
             http=[first.status_code, replay.status_code, conflict.status_code],
@@ -321,18 +325,22 @@ class Baseline(unittest.TestCase):
         self.assertTrue(evidence["same_task"])
         self.assertEqual(evidence["http"], [201, 201, 409])
         self.assertEqual(evidence["task_status"], evidence["status"])
-        self.assertIsNone(evidence["usage"])
-        expected = ["f2a8fe51aa3d28829caf21b51a06e1165eceae162601c04311929d9e2c8c1713"]
-        if case == "failure":
-            expected.append("1927d9fa2bb055f81131f1e29a9984297629555e3f87c71a78eb2aa9297111f5")
-        self.assertEqual(evidence["requests"], expected)
+        self.assertEqual(evidence["requests"], [
+            "783eb1f91b486aeab72bf43129aedb86743fed3330f337c9607d0528974aba05",
+        ])
+        usage = evidence["usage"]
+        for layer in (usage["plan"], usage["stages"]["script_simplify"]):
+            self.assertEqual(layer["requests"], 1)
+            self.assertEqual(layer["input_tokens"], 120 if case == "success" else 0)
+            self.assertEqual(layer["output_tokens"], 30 if case == "success" else 0)
+            self.assertEqual(layer["unavailable"], 0 if case == "success" else 1)
         return evidence
 
     def test_failure(self):
         evidence = self.check_case("failure")
         self.assertEqual(evidence["status"], "failed")
-        self.assertEqual(evidence["error_code"], "submission_failed")
-        self.assertEqual(evidence["error"], "供应商请求失败，HTTP 400")
+        self.assertEqual(evidence["error_code"], "provider_failed")
+        self.assertEqual(evidence["error"], "模型服务返回失败，请核对服务状态后重试")
         self.assertIsNone(evidence["result"])
 
     def test_success(self):
