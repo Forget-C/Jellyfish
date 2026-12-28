@@ -19,7 +19,7 @@ from app.services.studio.plan_references import player_images
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
-from app.services.chapters.plan_video import check_video, check_video_images
+from app.services.chapters.plan_video import check_video, check_video_images, same_segment
 from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.plan_still import IMAGE_PURPOSES, NOTE_PURPOSES
@@ -403,6 +403,8 @@ async def _check_images(db, chapter, fixed, selected):
 
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
     """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
+    if body.resegment:
+        raise HTTPException(409, "请先核对原画布")
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     original = detail(row)
     plan = _scope(original, body)
@@ -475,6 +477,71 @@ def _supplements(document, plan, selected, history, body):
     return additions
 
 
+def _archive_segments(card, basis, proposal, lost, decision):
+    """旧卡、选片及位置身份一并保留。仅允许明确对应的连续区间成为备选。"""
+    places = {p.position_id: p for p in card.production_positions}
+    original = [r for r in basis.video_positions if r.position.position_id in lost]
+    original.sort(key=lambda r: r.start_seconds)
+    start, end = original[0].start_seconds, original[-1].end_seconds
+    replacement = [r for r in proposal if r.start_seconds >= start and r.end_seconds <= end]
+    if (not replacement or replacement[0].start_seconds != start or replacement[-1].end_seconds != end
+            or any(a.end_seconds != b.start_seconds for a, b in zip(original, original[1:]))):
+        raise HTTPException(409, "请核对原片段和新片段的连续范围")
+    for row in original:
+        place = places.get(row.position.position_id)
+        if not place or any(getattr(place, k) != v for k, v in row.position.model_dump().items()):
+            raise HTTPException(409, "画布原片段已变化，请核对制作位置")
+    key = uuid4()
+    replaces = "whole" if replacement == proposal else [r.position.position_id for r in replacement]
+    for alternate in card.alternatives:
+        if alternate.replaces != "whole" and set(alternate.replaces) == lost:
+            alternate.replaces = replaces
+    card.alternatives.append(ShotAlternative(
+        alternative_id=str(key), replaces=replaces,
+        production_positions=[places[r.position.position_id] for r in original]))
+    for row in original:
+        row.approach_id = key
+    card.production_positions = [p for p in card.production_positions if p.position_id not in lost]
+    if decision == "detach":
+        card.productions = [p for p in card.productions if p.position_id not in lost]
+
+
+def _check_segments(plan, canvas, document, history, body):
+    """以未裁剪的正式主拍法核对整镜，阻止普通补交只写入重分段的一部分。"""
+    order = {}
+    for item in [body, *body.additional]:
+        if item.shot_id not in history:
+            continue
+        _, receipt = history[item.shot_id]
+        basis = document.fixed_source.shot_basis.get(receipt.card_id)
+        proposal = [r for r in plan.video_positions if r.shot_id == item.shot_id]
+        current = {r.position.position_id: r for r in proposal}
+        if not basis or not set(current).intersection(item.position_ids or []):
+            continue
+        old = {r.position.position_id: r for r in basis.video_positions if r.approach_id == item.shot_id}
+        for key in old.keys() & current.keys():
+            if not same_segment(old[key], current[key]):
+                raise HTTPException(409, "片段范围已变，请重新核对视频安排")
+        lost = old.keys() - current.keys()
+        if not lost:
+            continue
+        if (not body.resegment or body.additional or body.reviewed_canvas_revision != canvas.revision
+                or list(current) != body.position_ids):
+            raise HTTPException(409, "请在设计差异中核对重新分段、选片及制作关系")
+        card = next((c for c in document.cards if isinstance(c, ShotDesignCard) and c.id == receipt.card_id), None)
+        if not card or card.shot_id != str(item.shot_id):
+            raise HTTPException(409, "请核对原镜头")
+        occupied = {p.position_id for group in [card, *card.alternatives] for p in group.production_positions}
+        if (current.keys() - old.keys()) & occupied or not (old.keys() & current.keys()).issubset(
+                p.position_id for p in card.production_positions):
+            raise HTTPException(409, "制作位置对应不明，请核对")
+        _archive_segments(card, basis, proposal, lost, body.resegment)
+        order = {key: i for i, key in enumerate(current)}
+    if body.resegment and not order:
+        raise HTTPException(409, "重新分段依据已变化，请重新核对")
+    return order
+
+
 def _check_structure(plan, canvas, document, history, body):
     """按正式拆合链和剧本条目复验整组。只允许保留原卡、另加设计，不复制制作或选片。"""
     parents = {child: {row.original.id} for row in plan.shot_splits for child in row.children}
@@ -544,6 +611,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     history = {item.shot_id: (batch, item) for batch in [first, *plan.additions]
                for item in batch.added or [batch]}
     _check_structure(plan, canvas, document, history, body)
+    order = _check_segments(plan, canvas, document, history, body)
     plan = _scope(plan, body, paired=True)
     selected = list(_selected(plan, body))
     new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]
@@ -561,6 +629,9 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         await _check_video_sources(db, [(scene, shot, card)], scope)
         document.cards.extend(_images(scope, shot, card, originals, document))
         videos = list(_videos(document, scope, shot, card, scene))
+        if order:
+            card.production_positions.sort(key=lambda p: order.get(p.position_id, -1))
+            fixed.shot_basis[card.id].video_positions.sort(key=lambda r: order.get(r.position.position_id, len(order)))
         plan_video_config.record_cards(records, card, videos)
         document.cards.extend(videos)
         added.append(_added(scope, scene, shot, card, body))
@@ -835,7 +906,8 @@ def _prompt_targets(document, plan, snapshot):
             row = matches[0]
             original = basis.video_positions if isinstance(card, VideoModelCard) else basis.still_positions
             if not any(r.approach_id == row.approach_id and r.position.position_id == link.position_id
-                       and r.position.purpose == row.position.purpose for r in original):
+                       and r.position.purpose == row.position.purpose
+                       and (not isinstance(card, VideoModelCard) or same_segment(r, row)) for r in original):
                 continue
             prompts = [p for p in plan.position_prompts if p.shot_id == shot_id and p.approach_id == row.approach_id
                        and p.position_id == link.position_id and p.purpose == row.position.purpose]

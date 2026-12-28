@@ -1,7 +1,9 @@
 import { moveCanvasCard, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { replay, verifyReplay } from './planReplay.mjs'
 import assert from 'node:assert/strict'
-import { rename } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
+import { mkdtemp, readFile, rm, rename } from 'node:fs/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
@@ -11,7 +13,9 @@ const placement = process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
 const subjects = process.argv.includes('--deliver-subjects')
 const multi = subjects || process.argv.includes('--deliver-multi')
-const resolveConfig = process.argv.includes('--resolve-config')
+const detachSegments = process.argv.includes('--detach-segments')
+const resegment = detachSegments || process.argv.includes('--resegment')
+const resolveConfig = resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const replacePrompt = process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
@@ -62,11 +66,16 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
+const fixture = resegment ? await mkdtemp(tmpdir() + '/s09b46-video-') : undefined
+if (fixture) {
+  console.log(fixture)
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
+}
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
-  ...(replacePrompt ? { port: 37539, apiPort: 38539 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -78,7 +87,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
-  env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+    CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
+  } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -1553,6 +1564,122 @@ journey: try {
       const locations = (await read(fileUrl)).canvas_locations
       await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
         .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      if (resegment) {
+        const endpoint = suffix => studio + '/generation-canvases/' + receipt.canvas_id + suffix + query
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+        const deliveredCounts = await send(controls)
+        const observed = ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']
+        for (const key of observed) assert.deepEqual(deliveredCounts[key], prepared[key])
+        const primary = videoOwners[0]
+        const preview = await send(endpoint('/precheck'), { card_id: primary.model_card_id })
+        assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+        const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+        let runtime
+        for (let i = 0; i < 100; i++) {
+          runtime = await read(endpoint('/runtime'))
+          if (runtime.runs[0]?.lifecycle === 'finished') break
+          await page.waitForTimeout(150)
+        }
+        const node = runtime.runs[0].nodes[0]
+        assert.equal(node.status, 'succeeded', node.error_message)
+        const file_id = node.outputs[0].file_id
+        const document = structuredClone(before.document)
+        const owner = document.cards.find(c => c.id === shot.id)
+        owner.productions.push({ ...primary, model_card_id: trial })
+        owner.production_positions.find(p => p.position_id === primary.position_id).selection = {
+          run_id, file_id, position: 0, card_id: primary.model_card_id, modality: 'video',
+        }
+        document.cards.push({ id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'beat', content: '确认三声敲门' }] })
+        document.edges.push({ id: 'check-video', source_card: primary.model_card_id, source_port: 'check_basis',
+          target_card: 'check', target_port: 'check_basis' })
+        document.input_order = { ...document.input_order, check: { check_basis: ['check-video'] } }
+        await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: before.revision, document }, 'PUT')
+        const selected = await read(canvasUrl)
+        const usage = await read(studio + '/files/' + file_id)
+        const tasks = await read(api + '/api/v1/film/tasks')
+        const counts = await send(controls)
+        console.log('selected', selected.revision, trial, file_id, run_id)
+        await click('直配视频')
+        await page.getByRole('button', { name: '拆分本段' }).first().click()
+        await page.getByLabel('接点秒数').first().fill('5')
+        await page.getByLabel('共享动作接点').first().fill('第二声后，手向门移动')
+        await page.getByLabel('承接方式').first().fill('保持机位')
+        await page.getByLabel('动作与运镜').first().fill('跟拍，敲门两声')
+        await page.getByLabel('动作与运镜').nth(1).fill('敲第三声')
+        await page.getByLabel('声音起止').first().fill('第二声后停顿')
+        await page.getByLabel('声音起止').nth(1).fill('第七秒结束第三声')
+        await page.getByLabel('承担次数').first().fill('2')
+        await page.getByLabel('承担次数').nth(1).fill('1')
+        await click('按使用范围匹配生成时长')
+        const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('保存视频安排')
+        const changed = await put
+        assert.ok(changed.ok(), await changed.text())
+        const latest = await read(detail)
+        await page.getByRole('button', { name: '保存视频安排' }).waitFor({ state: 'hidden', timeout: 4000 })
+        assert.notEqual(latest.video_positions[0].position.position_id, primary.position_id)
+        assert.deepEqual(latest.video_positions[2], result.video_positions[1])
+        const all = latest.video_positions.map(r => r.position.position_id)
+        const request = { ...response.request().postDataJSON(), revision: latest.revision, edit_token: changed.request().postDataJSON().edit_token }
+        for (const attempt of [
+          { position_ids: all.slice(0, 2) },
+          { resegment: 'keep', position_ids: all, reviewed_canvas_revision: selected.revision - 1 },
+          { resegment: 'keep', position_ids: all.slice(0, 1), reviewed_canvas_revision: selected.revision },
+        ]) {
+          const failed = await page.request.post(detail + '/add-shots' + query, { data: { ...request, ...attempt } })
+          assert.equal(failed.status(), 409, await failed.text())
+        }
+        assert.deepEqual(await read(canvasUrl), selected)
+        await click('查看设计差异')
+        const review = page.getByRole('region', { name: '重新分段核对' })
+        await review.waitFor({ timeout: 4500 })
+        for (const value of [trial, file_id, run_id, '第二声后，手向门移动', 'check']) assert.ok((await review.innerText()).includes(value), value)
+        const confirm = review.getByRole('button', { name: '确认重新分段并补卡' })
+        if (detachSegments) await review.getByRole('checkbox').check()
+        console.log('任务', baseline.items?.length ?? baseline.length, tasks.items?.length ?? tasks.length,
+          '分析', prepared.analysis_calls.length, '媒体', prepared.media_calls.length, counts.media_calls.length,
+          '视频', counts.video_posts.length, '验收', counts.check_calls.length, '文件使用', usage.canvas_locations.length)
+        assert.ok(await confirm.isEnabled({ timeout: 4000 }))
+        const post = page.waitForResponse(r => r.url().includes('/add-shots?'))
+        await confirm.click({ timeout: 4000 })
+        const saved = await post
+        assert.ok(saved.ok(), await saved.text())
+        const added = (await saved.json()).data
+        console.log(added)
+        const final = await read(canvasUrl)
+        assert.equal(final.revision, selected.revision + 1)
+        assert.equal(added.canvas_revision, final.revision)
+        assert.deepEqual(added.added[0].position_ids, all.slice(0, 2))
+        assert.deepEqual((await read(detail)).additions.at(-1), added)
+        const positions = final.document.fixed_source.shot_basis[owner.id].video_positions
+        assert.deepEqual(positions.filter(row => row.approach_id === shot.shot_id).map(row => row.segment.count), [2, 1, 0])
+        for (const card of selected.document.cards.filter(c => c.id !== owner.id))
+          assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
+        const updated = final.document.cards.find(c => c.id === owner.id)
+        assert.deepEqual(updated.production_positions.filter(p => p.purpose === 'segment').map(p => p.use_seconds), [5, 2, 5])
+        assert.deepEqual(updated.alternatives[0].production_positions, owner.production_positions.filter(p => p.position_id === primary.position_id))
+        assert.deepEqual(updated.alternatives[0].replaces, all.slice(0, 2))
+        const retained = owner.productions.filter(link => !detachSegments || link.position_id !== primary.position_id)
+        assert.deepEqual(updated.productions.filter(link => !all.slice(0, 2).includes(link.position_id)), retained)
+        for (const key of all.slice(0, 2)) {
+          const link = updated.productions.find(p => p.position_id === key)
+          const model = final.document.cards.find(card => card.id === link.model_card_id)
+          assert.deepEqual(model.input_bindings, [])
+          assert.deepEqual(model.prompt.segments, [])
+          assert.ok(!updated.production_positions.find(p => p.position_id === key).selection)
+        }
+        assert.deepEqual(final.document.edges, selected.document.edges)
+        assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
+        assert.deepEqual((await read(studio + '/files/' + file_id)).canvas_locations, usage.canvas_locations)
+        assert.deepEqual((await read(endpoint('/runtime'))).runs, runtime.runs)
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+        const after = await send(controls)
+        for (const key of observed) assert.deepEqual(after[key], counts[key])
+        const file = await other.request.get(studio + '/files/' + file_id + '/download')
+        assert.ok(file.ok())
+        assert.deepEqual(await file.body(), await readFile(fixture + '/sample.mp4'))
+        break journey
+      }
       const propose = async seconds => {
         await click('直配视频')
         await page.getByLabel('生成秒数').last().fill(String(seconds))
@@ -2961,4 +3088,7 @@ journey: try {
   else assert.deepEqual(after.direction_calls, before.direction_calls)
   for (const key of ['analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log(id, plan.id, result.shots[0].id, result.revision, batch ? 'batch writing' : writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
-} finally { await cleanup() }
+} finally {
+  await cleanup()
+  if (fixture) await rm(fixture, { recursive: true })
+}

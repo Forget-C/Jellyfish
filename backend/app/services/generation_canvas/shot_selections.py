@@ -34,10 +34,27 @@ def _matches(node, key, pick):
                and output['source']['position'] == pick.position for output in node.outputs)
 
 
+def _archived_position(document, previous, key, item):
+    """仅服务端固定依据同步改为备选、原位置含选片完全未改时保留原受理记录。"""
+    card, shot, alternative, position, purpose = key
+    if not alternative or not document.fixed_source or not previous.fixed_source:
+        return False
+    before = previous.fixed_source.shot_basis.get(card)
+    after = document.fixed_source.shot_basis.get(card)
+    if not before or not after:
+        return False
+    original = next((r for r in before.video_positions if r.position.position_id == position and str(r.approach_id) == shot), None)
+    if not original or dict(production_positions(previous)).get((card, shot, None, position, purpose)) != item:
+        return False
+    return any(str(r.approach_id) == alternative and r.model_copy(update={"approach_id": original.approach_id}) == original
+               for r in after.video_positions)
+
+
 async def validate_selections(db, document, previous):
     """保留原位置已固定的文件。新增、替换必须匹配该位置的外部来源或原运行结果。"""
     prior = {key: item.selection for key, item in selected_positions(previous)}
-    changes = [(key, item) for key, item in selected_positions(document) if item.selection != prior.get(key)]
+    changes = [(key, item) for key, item in selected_positions(document) if item.selection != prior.get(key)
+               and not _archived_position(document, previous, key, item)]
     run_ids = {item.selection.run_id for _, item in changes if item.selection.run_id}
     nodes = {}
     if run_ids:
