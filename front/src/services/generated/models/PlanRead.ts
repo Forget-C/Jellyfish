@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
 import type { FirstDeliveryReceipt } from './FirstDeliveryReceipt';
+import type { KeptDesign } from './KeptDesign';
 import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
@@ -25,6 +26,7 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    kept_designs?: Record<string, Record<string, KeptDesign>>;
     /**
      * 按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据
      */
