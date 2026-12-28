@@ -272,3 +272,27 @@ def storyboard_prompt(card, inputs, source):
         attrs['production.seconds'] = seconds
     with tracer.start_as_current_span('storyboard.prompt', attributes=attrs):
         pass
+
+
+def division_analysis(outcome):
+    """只标记进入划分前实际取得的理解来源。"""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute('division.analysis', outcome)
+
+
+@contextmanager
+def division_generation():
+    """仅覆盖划分请求与返回解析，候选仍需后续业务核对。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer:
+        yield
+        return
+    with tracer.start_as_current_span('division.generate', attributes={'openinference.span.kind': 'CHAIN'},
+                                      record_exception=False, set_status_on_exception=False) as span:
+        try:
+            yield
+        except Exception:
+            span.set_attribute('division.outcome', 'failed')
+            raise
+        else:
+            span.set_attribute('division.outcome', 'returned')
