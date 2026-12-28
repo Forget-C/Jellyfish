@@ -28,7 +28,7 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   await send(url + '/preferred', { look_id: look.id, expected_look_id: null }, 'PUT')
   const before = await send(controls)
   page.setDefaultTimeout(5000)
-  if (process.argv.includes('--wide')) {
+  if (process.argv.includes('--wide') || process.argv.includes('--narrow')) {
     const { checkLayouts } = await import('./plan-layouts.mjs')
     return checkLayouts({ page, read, send, target, button, studio, output, role, second, third, base, controls, before, batch, add })
   }

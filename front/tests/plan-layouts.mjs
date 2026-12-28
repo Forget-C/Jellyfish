@@ -17,7 +17,8 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
   await button('返回画布列表').click()
   const photo = () => plan.production_objects.flatMap(o => o.uses)
     .find(u => u.item_id === 'i1' && u.participant_id === 'p1').look_photo
-  const layouts = personLayouts.filter(row => row.width >= 1024).sort((a, b) => a.height - b.height)
+  const narrow = process.argv.includes('--narrow')
+  const layouts = personLayouts.filter(row => (row.width < 1024) === narrow).sort((a, b) => a.height - b.height)
   assert.equal(new Set(layouts.map(row => row.key)).size, 20)
   for (const [index, { width, height, theme, language, key }] of layouts.entries()) {
     console.log('start', key, url, plan.id)
@@ -26,7 +27,8 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       const btn = s => button(t(s))
       const act = async item => {
         console.log(key, String(item))
-        await item.click()
+        if (narrow) await item.tap()
+        else await item.click()
       }
       const shot = step => page.screenshot({ path: output + '/' + key + '-' + step + '.png' })
       const focus = async item => {
@@ -50,6 +52,20 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
         localStorage.setItem('jellyfish_appearance', theme)
         localStorage.setItem('jellyfish_language', language)
       }, { theme, language })
+      if (narrow) {
+        const chapters = new URL(url)
+        chapters.searchParams.delete('canvases')
+        await page.goto(chapters.href)
+        assert.ok(await page.evaluate(() => navigator.maxTouchPoints > 0))
+        const menu = btn('打开项目导航')
+        await act(menu)
+        const navigation = page.getByRole('navigation', { name: t('项目导航') })
+        await navigation.locator('[aria-current="page"]').waitFor()
+        await shot('menu')
+        await act(page.locator('.ant-drawer-close'))
+        await navigation.waitFor({ state: 'hidden' })
+        await focus(menu)
+      }
       await page.goto(url, { timeout: 25000 })
       await act(button(plan.name))
       const row = who => button(new RegExp(t('选用定妆照') + '.*' + who)).first().locator('..')
@@ -99,7 +115,7 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       assert.equal(plan.plan_cast[role].id, actor.id)
       const trigger = row(nurse).getByRole('button', { name: t('方案选角'), exact: true })
       await focus(trigger)
-      if (width === 1366) {
+      if (width === 1366 || width === 768 || width === 767) {
         await page.keyboard.press('Tab')
         await page.keyboard.press('Shift+Tab')
         await focus(trigger)
@@ -134,6 +150,7 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       assert.equal(photo().look_image_id, second.id)
       assert.equal(photo().purpose, text)
       await act(entry)
+      if (narrow) await purpose.fill('草稿' + key)
       await act(btn('查看选图依据'))
       await page.getByRole('dialog', { name: new RegExp(t('选图依据')) }).getByText('工装').waitFor()
       await page.getByRole('img', { name: t('当时选图') }).evaluate(img => img.decode())
@@ -143,7 +160,8 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       await act(btn('返回选图'))
       await focus(btn('查看选图依据'))
       assert.deepEqual(await selected(), [second.id])
-      assert.equal(await purpose.inputValue(), text)
+      assert.equal(await purpose.inputValue(), narrow ? '草稿' + key : text)
+      if (narrow) await purpose.fill(text)
       const next = dialog.getByRole('radio', { name: /晚宴/ })
       await act(next)
       const replacement = await next.inputValue()
@@ -159,7 +177,7 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       await comparison.getByRole('heading', { name: /护士回头/ }).scrollIntoViewIfNeeded()
       const scroll = await comparison.locator('.ant-modal-body').evaluate(node => node.scrollTop)
       console.log(key, 'scroll', scroll)
-      if (height === 440) assert.ok(scroll > 0)
+      if (height <= 440) assert.ok(scroll > 0)
       await shot('after')
       await save(button(t('应用所选') + ' · 1'))
       await dialog.waitFor({ state: 'hidden' })
