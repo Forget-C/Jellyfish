@@ -106,7 +106,7 @@ async function run() {
   const place = label => '.*· ' + (label === '老年林渡' ? 2 : 1) + ' · #. ' + label
   const open = label => button(new RegExp('选用定妆照' + place(label))).click()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })
-  const choose = async (label, role, angle, purpose, order) => {
+  const choose = async (label, role, angle, purpose, order, reuse) => {
     await button(new RegExp('选用制作角色' + place(label))).click()
     await page.getByRole('radio', { name: role }).check()
     await save('本场选用')
@@ -116,7 +116,7 @@ async function run() {
     await dialog.getByLabel('参考顺序').fill(String(order))
     await dialog.getByLabel('带入方案形象').check()
     if (label === '老年林渡') await dialog.getByLabel('复用形象').selectOption('new')
-    if (label === '递表者' || label === '接表者') await dialog.getByLabel('复用形象').selectOption(shared)
+    if (reuse) await dialog.getByLabel('复用形象').selectOption(reuse)
     else await dialog.getByLabel('共同描述', { exact: true }).fill(role)
     return save('保存到本次出镜')
   }
@@ -129,8 +129,8 @@ async function run() {
   await button('方案选角').first().click()
   await page.getByRole('radio', { name: /江涛/ }).check()
   await save('确认方案选角')
-  const left = await choose('递表者', '青衣', /右侧.*#2/, '手势', 1)
-  const initial = await choose('接表者', '青衣', /右侧.*#2/, '接表动作', 1)
+  const left = await choose('递表者', '青衣', /右侧.*#2/, '手势', 1, shared)
+  const initial = await choose('接表者', '青衣', /右侧.*#2/, '接表动作', 1, shared)
   await open('接表者')
   await dialog.getByLabel('参考用途').fill('表情')
   await dialog.getByLabel('参考顺序').fill('0')
@@ -150,6 +150,7 @@ async function run() {
   const repeated = await save('保存到本次出镜')
   assert.deepEqual(uses(repeated), uses(right))
   await button('返回画布列表').click()
+  await page.setViewportSize({ width: 390, height: 844 })
   await button(right.name).click()
   const plan = await read(target)
   assert.deepEqual(plan, repeated)
@@ -158,6 +159,8 @@ async function run() {
   assert.deepEqual(uses(plan).map(row => [row.participant_id, row.item_id]), [
     ['young', 'give'], ['old', 'take'], ['left', 'pass'], ['right', 'pass'], ['left', 'say'], ['left', 'again'],
   ])
+  assert.deepEqual(uses(plan).slice(4).map(row => row.character_id), [young.character_id, young.character_id])
+  assert.deepEqual(plan.structured_script.scenes[1].items.slice(1).map(row => row.text), ['收好。', '别弄丢了。'])
   const cases = [
     ['gate', 'young', 'give', young, '递表', 1, shared, /右侧.*#2/],
     ['gate', 'old', 'take', old, '接表', 2, elder.id, /正面/],
@@ -187,6 +190,8 @@ async function run() {
     await dialog.getByRole('radio', { name: angle, checked: true }).waitFor()
     assert.equal(await dialog.getByLabel('参考用途').inputValue(), purpose)
     assert.equal(await dialog.getByLabel('参考顺序').inputValue(), String(order))
+    await dialog.getByLabel('参考顺序').scrollIntoViewIfNeeded()
+    await page.waitForTimeout(500) // 截图前等待弹窗动画结束。
     await page.screenshot({ path: output + '/' + participant_id + '.png' })
     await dialog.getByRole('button', { name: /取.*消/ }).click()
     await dialog.waitFor({ state: 'hidden' })
