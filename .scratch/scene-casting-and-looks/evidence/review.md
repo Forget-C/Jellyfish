@@ -21,3 +21,5 @@
 矩阵脚本的图片预览与局部修改同属按钮，`35eb3412d` 按套别和图片序号限定预览。矩阵结果另记。
 
 当前树后端监听 127.0.0.1:8000 时运行 `pnpm --dir front run openapi:update`，对比解析后的 OpenAPI 仅 PlanActor 新增失效标记和说明。已通过前端 typecheck、变更组件 ESLint、后端全量应用 Pylint 及 git diff --check。后端 Pylint 使用 `uv run --no-sync pylint app`，关闭共享环境同步与字节码写入。
+
+后端运行 `uv run --no-sync pytest -q tests/agent_validation/test_plan_actor_photo.py tests/agent_validation/test_shooting_facts.py`，20 例通过（pytest-target.log）。两文件覆盖具体动作选图、同名不同参与者、仅出声后选图失效及共享形象下的独立位置。最初扩展到 42 个 shooting 和 plan 文件时，沙箱拒绝回环服务绑定端口，138 条失败与错误均为 PermissionError（pytest.log、pytest-debug.log）。获得回环权限后宽范围重跑通过 4 例，因集成已有宽范围验证而主动停止，未完成其余用例（pytest2.log）。本轮仅以上述 20 例和浏览器复验计入通过。
