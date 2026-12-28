@@ -127,7 +127,7 @@ async function run(layout, index) {
   const matrix = deliveryLayout(page, layout, output, touch)
   const { t } = matrix
   const operations = new Map()
-  if (undoDelivery || jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  if (resegment || undoDelivery || jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'

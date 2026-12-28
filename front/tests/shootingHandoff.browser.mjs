@@ -2,13 +2,19 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+import { openCardList } from './generationCanvasWorkbench.browser-helpers.mjs'
+
+const joint = process.argv.includes('--joint-delivery')
+const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's08-handoff-', port: 16848, apiPort: 17848,
+  ...(joint ? { prefix: 's09b70-', port: 39770, apiPort: 39870 } : {}),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {
+  console.log(output)
   const page = await device()
+  if (joint) page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -199,4 +205,79 @@ try {
   assert.deepEqual((await send(controls)).media_calls, [])
   console.log(batch.id, batch.revision)
   console.log(id, plan.id, taskId, result.usage.plan, scoped.revision)
+  if (joint) {
+    const { send: read } = storyboardRequests(await device(), controls)
+    const query = '?project_id=canvas-project'
+    const canvas = key => studio + '/generation-canvases/' + key
+    const tasks = await read(api + '/api/v1/film/tasks')
+    const prepared = await send(controls)
+    const idle = async () => {
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+      const now = await send(controls)
+      for (const key of ['calls', 'analysis_calls', 'direction_calls', 'check_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads'])
+        assert.deepEqual(now[key], prepared[key])
+    }
+    console.log('准备', tasks.items?.length ?? tasks.length, prepared.analysis_calls.length, prepared.direction_calls.length, prepared.media_calls.length)
+    const addShot = async (key, text) => {
+      await openCardList(page, '设计与验收')
+      await page.getByRole('navigation', { name: '添加卡片' }).getByRole('button', { name: '镜头卡', exact: true }).click()
+      await page.locator('[data-card-id][data-selected="true"]').press('Enter')
+      await page.getByRole('textbox', { name: '可见结果内容', exact: true }).fill(text)
+      await click('关闭详情')
+      await click('保存画布')
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+      const saved = await read(canvas(key) + query)
+      assert.ok(saved.document.cards.some(card => card.visible_result?.text === text))
+      console.log('补镜', key, saved.revision)
+      await click('返回章节画布')
+      return saved
+    }
+    await click('返回画布列表')
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await click('新建画布')
+    await page.getByRole('menuitem', { name: '直接创建' }).click()
+    await page.waitForURL('**/canvases/*')
+    const trial = page.url().split('/').at(-1)
+    const original = await addShot(trial, '试拍空院')
+    await idle()
+    await click(base.name)
+    const select = async n => {
+      for (const prefix of ['本次工作', '拟交付']) await page.getByLabel(prefix + '第 ' + n + ' 场', { exact: true }).check()
+    }
+    const submit = async (action, endpoint) => {
+      const response = page.waitForResponse(r => r.url().includes('/' + endpoint + '?'))
+      await click(action)
+      const res = await response
+      assert.ok(res.ok(), await res.text())
+      const receipt = (await res.json()).data
+      console.log(endpoint, receipt)
+      await idle()
+      return receipt
+    }
+    for (const n of [1, 3, 5]) await select(n)
+    const first = await submit('交付并打开新画布', 'first-delivery')
+    assert.deepEqual(first.added.map(row => row.scene_id), ['yard'])
+    assert.notEqual(first.canvas_id, trial)
+    await page.waitForURL('**/canvases/' + first.canvas_id)
+    const paired = canvas(first.canvas_id)
+    assert.deepEqual((await read(target)).first_delivery, first)
+    const edited = await addShot(first.canvas_id, '空院反应镜头')
+    const entry = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+    await entry.getByRole('button', { name: '拍摄设计' }).click()
+    await select(8)
+    const added = await submit('加入原画布', 'add-shots')
+    assert.deepEqual(added.added.map(row => row.scene_id), ['s8'])
+    assert.deepEqual((await read(target)).additions.at(-1), added)
+    const final = await read(paired + query)
+    assert.equal(final.revision, edited.revision + 1)
+    assert.equal(added.canvas_revision, final.revision)
+    for (const card of edited.document.cards) assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
+    assert.deepEqual(await read(canvas(trial) + query), original)
+    for (const key of [trial, first.canvas_id]) assert.deepEqual((await read(canvas(key) + '/runtime' + query)).runs, [])
+    await click('返回画布列表')
+    await entry.getByRole('link', { name: base.name, exact: true }).click()
+    await page.waitForURL('**/canvases/' + first.canvas_id)
+    await page.locator('[data-card-id="' + added.added[0].card_id + '"]').waitFor()
+    await idle()
+  }
 } finally { await cleanup() }
