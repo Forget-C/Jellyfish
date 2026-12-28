@@ -7,6 +7,7 @@ from app.models.task import Task
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.shooting_plans import PlanSync, PlanSyncResult
+from app.services.chapters.plan_cast_sync import map_cast
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.direction_agent import DirectionScope, LABELS
 from app.services.chapters.plan_direction import matching_inputs
@@ -278,21 +279,8 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
-    if photos := (plan.design_data or {}).get("_actor_photos"):
-        data["_actor_photos"] = [row for row in photos if mapping.keep(
-            row["item_id"], "本次档案照", row["purpose"],
-            row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
-    if photos := (plan.design_data or {}).get("_look_photos"):
-        data["_look_photos"] = [row for row in photos if mapping.keep(
-            row["item_id"], "本次定妆照", row["purpose"],
-            row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
+    data.update(map_cast(plan.design_data or {}, mapping))
     retired = list((plan.design_data or {}).get("_retired_shots", []))
-    if local := (plan.design_data or {}).get("_local_cast"):
-        data["_local_cast"] = [row for row in local if mapping.keep(
-            row["item_id"] or row["participant_id"], "局部选角", row,
-            row["participant_id"] in mapping.safe and (not row["item_id"] or row["item_id"] in mapping.safe))]
-    if cast := (plan.design_data or {}).get("_plan_cast"):
-        data["_plan_cast"] = cast
     if models := (plan.design_data or {}).get("_video_models"):
         data["_video_models"] = {key: value for key, value in models.items()
                                  if mapping.keep(key, "目标模型", value or "仅做设计", key in mapping.scenes)}

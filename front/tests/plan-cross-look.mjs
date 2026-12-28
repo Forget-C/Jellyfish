@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { appendFileSync } from 'node:fs'
 
 export async function checkCrossLook({
-  page, dialog, read, send, target, button, capture, controls, before, look, second, third, other, role, studio, buffers, writes, output,
+  script, page, dialog, read, send, target, button, capture, controls, before, look, second, third, other, role, studio, buffers, writes, output,
 }) {
   let edit_token
   const save = async action => {
@@ -78,6 +78,11 @@ export async function checkCrossLook({
   const reordered = await save(() => page.getByRole('combobox', { name: '第 2 场拍摄顺序' }).selectOption('1'))
   assert.deepEqual(reordered.shooting_order, ['s2', 's1'])
   await button('返回画布列表').click()
+  if (process.argv.includes('--sync-look')) {
+    page.on('request', r => {
+      if (r.url().endsWith('/editor') && r.method() === 'POST') edit_token = r.postDataJSON().edit_token
+    })
+  }
   await button(first.name).click()
   for (const [n, name, label, member] of [[1, /工装.*右侧.*#2/, '递水姿势', second], [2, /晚宴/, '晚宴回头', evening]]) {
     await open(n)
@@ -93,6 +98,10 @@ export async function checkCrossLook({
   }
   assert.deepEqual(await read(target), reordered)
   await verify(reordered, evening, '晚宴回头')
+  if (process.argv.includes('--sync-look')) {
+    const { checkSync } = await import('./plan-look-sync.mjs')
+    await checkSync({ script, edit_token, controls, page, button, target, send, read, reordered, second, evening, studio, buffers, output })
+  }
   const after = await send(controls)
   for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   assert.deepEqual(writes, [])
