@@ -1,4 +1,4 @@
-"""受控任务的隔离 API。只在外部对象存储 SDK 边界保留进程内 PNG 字节。"""
+"""受控任务的隔离 API。在存储 SDK 边界使用内存或测试进程共享的临时目录。"""
 from io import BytesIO
 
 from app.config import settings
@@ -30,3 +30,42 @@ def image_api():
     settings.s3_bucket_name = 'isolated-images'
     storage._build_s3_client = lambda: bucket
     return app
+
+
+class SharedImages:
+    """仅由临时 HOME 下的 API 和 Worker 共享合成文件。"""
+
+    @staticmethod
+    def path(key):
+        from hashlib import sha256
+        from pathlib import Path
+        return Path.home() / sha256(key.encode()).hexdigest()
+
+    def put_object(self, *, Bucket, Key, Body, ContentType, **kwargs):
+        self.path(Key).write_bytes(Body if isinstance(Body, bytes) else Body.read())
+
+    def upload_fileobj(self, data, bucket, key, ExtraArgs):
+        self.path(key).write_bytes(data.read())
+
+    def head_object(self, *, Bucket, Key):
+        from botocore.exceptions import ClientError
+        if not self.path(Key).exists():
+            raise ClientError({'Error': {'Code': '404'}}, 'HeadObject')
+        return dict(ContentLength=self.path(Key).stat().st_size, ContentType='image/png')
+
+    def get_object(self, *, Bucket, Key):
+        return dict(Body=BytesIO(self.path(Key).read_bytes()), **self.head_object(Bucket=Bucket, Key=Key))
+
+
+def shared_api():
+    settings.s3_bucket_name = 'isolated-images'
+    storage._build_s3_client = SharedImages
+    return app
+
+
+if __name__ == '__main__':
+    import asyncio
+    from app.task_worker import main
+
+    shared_api()
+    asyncio.run(main())
