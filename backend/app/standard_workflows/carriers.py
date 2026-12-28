@@ -8,6 +8,7 @@ from typing import Literal
 
 from app import agent_execution as ae
 from . import Origin, Workflow, _evaluate, current_origin
+from .metering import Meter, Metered
 from .consultation import Advice, Consultation, Request
 
 
@@ -156,7 +157,7 @@ class Host:
     eligibility: ae.Eligibility
     basis: ae.BasisCheck
     next_actor: str
-    actions: Mapping[Step, Action | Consultation] = field(default_factory=dict)
+    actions: Mapping[Step, Action | Consultation | Metered] = field(default_factory=dict)
     authorized: frozenset[Step] = frozenset()
     refresh: Callable[[Step], Facts] | None = None
     resolve: Callable[[Source], Material | None] | None = None
@@ -185,6 +186,7 @@ class Actions:
     """仅通过图运行上下文提供固定动作入口，授权和接收方不进入图状态。"""
 
     def __init__(self, accepted: ae.ExecutionDecision, submission: Submission, host: Host):
+        self.meter = Meter(accepted, host.operations[submission.operation_id])
         self._accepted = accepted
         self._submission = submission
         self._host = host
@@ -266,14 +268,19 @@ class Actions:
         """仅提交中已获授权的步骤可交给对应接收方。"""
         action = self._host.actions.get(step)
         if step.source or not action or step not in self._submission.steps or step not in self._host.authorized:
-            self.blocked.append((step, replace(self._accepted, action="stop", reason="unauthorized_step")))
-            return None
-        if ((isinstance(action, Consultation) and not isinstance(request, Request))
-                or (isinstance(action, Action) and request is not None)):
-            self.blocked.append((step, replace(self._accepted, action="stop", reason="invalid_consultation")))
+            reason = "unauthorized_step"
+        elif ((isinstance(action, Consultation) and not isinstance(request, Request))
+              or (not isinstance(action, Consultation) and request is not None)):
+            reason = "invalid_consultation"
+        else:
+            reason = None
+        if reason:
+            self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
             return None
         if self._pending(step):
             return None
+        if isinstance(action, Metered):
+            return self._perform_metered(step, action)
         kind = "read" if isinstance(action, Consultation) else action.kind
         decision = self._review(step, kind)
         if decision.action != "continue":
@@ -294,10 +301,22 @@ class Actions:
     def _pending(self, step: Step) -> bool:
         return any(d.status in {"missing", "waiting"} for d in self.assess(step))
 
-    def _review(self, step: Step, kind: str) -> ae.ExecutionDecision:
+    def _perform_metered(self, step: Step, action: Metered) -> str | None:
+        facts = self._host.refresh(step) if self._host.refresh else None
+        decision = self._review(step, "read", facts)
+        if decision.action == "continue":
+            receipts = []
+            decision = self.meter.perform(action, facts, receipts)
+            self.receipts.extend(receipts)
+            if decision.reason == "reserved":
+                return receipts[0] if receipts else None
+        self.blocked.append((step, decision))
+        return None
+
+    def _review(self, step: Step, kind: str, facts: Facts | None = None) -> ae.ExecutionDecision:
         if self._host.refresh is None:
             return replace(self._accepted, action="verify", reason="facts_unavailable")
-        current = self._host.refresh(step)
+        current = facts or self._host.refresh(step)
         eligibility = current.eligibility
         if eligibility.scope != frozenset({step.object_ref}):
             return replace(self._accepted, action="stop", reason="unauthorized_scope")
@@ -370,7 +389,6 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
-    rules = ae.ExecutionRules(accepted, operation.ledger(accepted))
     actions = Actions(accepted, submission, host) if (
         host.actions or host.requirements or any(step.source for step in submission.steps)
     ) else None
@@ -379,12 +397,17 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     pending = frozenset(d.consumer.object_ref for d in dependencies if d.status in {"missing", "waiting"})
     if pending:
         feedback = replace(feedback, dependencies=feedback.dependencies | pending)
+    if actions:
+        operation = actions.meter.operation
+    rules = actions.meter.rules() if actions else ae.ExecutionRules(accepted, operation.ledger(accepted))
     decision = rules.decide(host.eligibility, host.basis, feedback).decision
     if actions:
         # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
         for step, denied in actions.blocked:
             if step in host.authorized or (step.source and step in submission.steps):
-                return Result(denied, next_actor=host.next_actor, receipts=tuple(actions.receipts),
+                updated = operation if operation is not host.operations[submission.operation_id] else None
+                return Result(denied, operation=updated, next_actor=host.next_actor,
+                              receipts=tuple(actions.receipts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
                               dependencies=dependencies)
