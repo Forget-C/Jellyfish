@@ -53,12 +53,12 @@ def test_handoff_preserves_parent_and_rejects_unverified_sources():
         (replace(origin, path=("other",)), "origin_mismatch"),
         (replace(origin, authorized_scope=frozenset({"乙"})), "origin_mismatch"),
     ]:
-        result = carriers.execute(child, task, POLICY, replace(bound, source=source),
+        result = carriers.execute(child, task, POLICY, replace(bound, handoff=source),
                                   request_id="request1")
         assert result.decision.reason == reason
         assert result.submission is result.operation is None
         assert not received
-    verified = replace(bound, source=origin, actions=parent.actions)
+    verified = replace(bound, handoff=origin, actions=parent.actions)
     assert carriers.execute(child, task, POLICY, verified, request_id="request1").receipts == ("甲-证明",)
     assert origins[-1].path == ("script.check", "script.child")
     assert carriers.current_origin() is None
@@ -75,7 +75,7 @@ def test_return_to_root_after_handoff(variant):
     if variant == "parameters":
         ctx = replace(ctx, basis="v2")
     submission = replace(host.submissions["request1"], origin=origin, basis=ctx.basis)
-    bound = replace(host, submissions={request: submission}, source=origin)
+    bound = replace(host, submissions={request: submission}, handoff=origin)
     entry = carriers.RestrictedEntry(flow, replace(ctx, carrier_id="turn2"), POLICY,
                                      bound, request, visible=True)
     tools = {"check": entry, "alias": entry}

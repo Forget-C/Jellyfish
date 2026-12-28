@@ -6,6 +6,26 @@ from typing import Literal
 
 from app import agent_execution as ae
 from . import Origin, Workflow, _evaluate, current_origin
+from .consultation import Advice, Consultation, Request
+
+
+@dataclass(frozen=True)
+class Source:
+    """由业务固定的来源。位置精确标识获准片段，全文也须单独声明。"""
+
+    object_ref: str
+    owner: str
+    revision: str
+    basis: str
+    location: str
+
+
+@dataclass(frozen=True)
+class Material:
+    """宿主按实际来源查回元数据，延迟加载该固定位置的正文。"""
+
+    source: Source
+    load: Callable[[], str]
 
 
 @dataclass(frozen=True)
@@ -16,6 +36,7 @@ class Step:
     object_ref: str
     result_ref: str
     task_id: str | None = None
+    source: Source | None = None
 
 
 @dataclass(frozen=True)
@@ -78,10 +99,11 @@ class Host:
     eligibility: ae.Eligibility
     basis: ae.BasisCheck
     next_actor: str
-    actions: Mapping[Step, Action] = field(default_factory=dict)
+    actions: Mapping[Step, Action | Consultation] = field(default_factory=dict)
     authorized: frozenset[Step] = frozenset()
     refresh: Callable[[Step], Facts] | None = None
-    source: Origin | None = None
+    resolve: Callable[[Source], Material | None] | None = None
+    handoff: Origin | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +117,8 @@ class Result:
     tasks: tuple[Task, ...] = ()
     receipts: tuple[str, ...] = ()
     blocked: tuple[tuple[Step, ae.ExecutionDecision], ...] = ()
+    reused: tuple[Source, ...] = ()
+    advice: tuple[tuple[Step, Advice], ...] = ()
 
 
 class Actions:
@@ -104,35 +128,74 @@ class Actions:
         self._accepted = accepted
         self._submission = submission
         self._host = host
+        self.reused: list[Source] = []
         self.receipts: list[str] = []
+        self.advice: list[tuple[Step, Advice]] = []
         self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
 
-    def perform(self, step: Step) -> str | None:
-        """仅提交中已获授权的步骤可交给对应接收方。"""
-        action = self._host.actions.get(step)
-        if not action or step not in self._submission.steps or step not in self._host.authorized:
+    def read(self, step: Step) -> str | None:
+        """从宿主按原提交固定的来源读取该步骤所需正文。"""
+        if not step.source or step not in self._submission.steps or step not in self._host.authorized:
             self.blocked.append((step, replace(self._accepted, action="stop", reason="unauthorized_step")))
             return None
-        decision = self._review(step, action)
+        decision = self._review(step, "read")
         if decision.action != "continue":
             self.blocked.append((step, decision))
             return None
+        pin = step.source
+        material = self._host.resolve(pin) if self._host.resolve else None
+        if not material:
+            reason = "source_missing"
+        elif material.source.location != pin.location:
+            reason = "coverage_mismatch"
+        elif material.source != pin or pin.object_ref != step.object_ref:
+            reason = "source_changed"
+        else:
+            content = material.load()
+            self.reused.append(pin)
+            return content
+        self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
+        return None
+
+    def perform(self, step: Step, *, request: Request | None = None) -> str | Advice | None:
+        """仅提交中已获授权的步骤可交给对应接收方。"""
+        action = self._host.actions.get(step)
+        if step.source or not action or step not in self._submission.steps or step not in self._host.authorized:
+            self.blocked.append((step, replace(self._accepted, action="stop", reason="unauthorized_step")))
+            return None
+        if ((isinstance(action, Consultation) and not isinstance(request, Request))
+                or (isinstance(action, Action) and request is not None)):
+            self.blocked.append((step, replace(self._accepted, action="stop", reason="invalid_consultation")))
+            return None
+        kind = "read" if isinstance(action, Consultation) else action.kind
+        decision = self._review(step, kind)
+        if decision.action != "continue":
+            self.blocked.append((step, decision))
+            return None
+        if isinstance(action, Consultation):
+            try:
+                answer = action.consult(replace(self._accepted, scope=decision.scope), request)
+            except ValueError as exc:
+                self.blocked.append((step, replace(decision, action="stop", reason=str(exc))))
+                return None
+            self.advice.append((step, answer))
+            return answer
         receipt = action.receive(step)
         self.receipts.append(receipt)
         return receipt
 
-    def _review(self, step: Step, action: Action) -> ae.ExecutionDecision:
+    def _review(self, step: Step, kind: str) -> ae.ExecutionDecision:
         if self._host.refresh is None:
             return replace(self._accepted, action="verify", reason="facts_unavailable")
         current = self._host.refresh(step)
         eligibility = current.eligibility
         if eligibility.scope != frozenset({step.object_ref}):
             return replace(self._accepted, action="stop", reason="unauthorized_scope")
-        if action.kind == "start_task":
+        if kind == "start_task":
             check = ae.check_eligibility(self._accepted, "start_task", eligibility)
             if check.action != "continue":
                 return check
-        kind = "read" if action.kind == "start_task" else action.kind
+            kind = "read"
         decision = ae.check_basis(self._accepted, kind, eligibility, current.basis).decision
         if decision.action == "continue" and current.paused:
             return replace(decision, action="wait", reason="paused")
@@ -165,7 +228,7 @@ def execute(
 ) -> Result:
     """宿主提供原检查点时仅查回，否则使用当前载体执行确定性核对。"""
     submission = host.submissions.get(request_id)
-    reason = _origin_error(flow, context, host.source, submission, original is not None)
+    reason = _origin_error(flow, context, host.handoff, submission, original is not None)
     if reason:
         return Result(ae.ExecutionDecision(context, policy, "reject", reason, frozenset()))
     accepted = ae.admit(context, policy)
@@ -198,18 +261,22 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
     rules = ae.ExecutionRules(accepted, operation.ledger(accepted))
-    actions = Actions(accepted, submission, host) if host.actions else None
-    feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.source)
+    actions = Actions(accepted, submission, host) if (
+        host.actions or any(step.source for step in submission.steps)
+    ) else None
+    feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
     decision = rules.decide(host.eligibility, host.basis, feedback).decision
     if actions:
-        # 未获准的扩围不影响候选目标，原授权内的必要步骤受阻则不能宣告完成。
+        # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
         for step, denied in actions.blocked:
-            if step in host.authorized:
+            if step in host.authorized or (step.source and step in submission.steps):
                 return Result(denied, next_actor=host.next_actor, receipts=tuple(actions.receipts),
-                              blocked=tuple(actions.blocked))
+                              advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
+                              blocked=tuple(actions.blocked), reused=tuple(actions.reused))
     done = decision.outcome and decision.outcome.goal_met
     return Result(decision, submission, operation, None if done else host.next_actor, tasks,
-                  tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else ())
+                  tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
+                  tuple(actions.reused) if actions else (), tuple(actions.advice) if actions else ())
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
