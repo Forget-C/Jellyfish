@@ -56,10 +56,10 @@ def test_turn_and_task_have_separate_local_limits_and_charge_each_call_once():
     op = operation()
     turn, task = work(TURN), work(TASK)
     for name, kind in (("reply", "model"), ("inline", "tool"), ("submit", "tool")):
-        ref = ae.CallRef(name, "main", kind, SCOPE)
+        ref = ae.CallRef(name, TURN.carrier_id, kind, SCOPE)
         op = reserve(op, turn, ref).operation
         op = op.record(turn, ref, "success" if kind == "model" else "executed").operation
-    assert reserve(op, turn, ae.CallRef("extra", "batch", "tool", SCOPE)).reason == "exhausted"
+    assert reserve(op, turn, ae.CallRef("extra", TURN.carrier_id, "tool", SCOPE)).reason == "exhausted"
     assert reserve(op, task, ref).reason == "wrong_carrier"
     tool = ae.CallRef("background", "batch", "tool", SCOPE)
     op = reserve(op, task, tool).operation
@@ -93,7 +93,7 @@ def test_terminal_task_late_receipt_updates_operation_only_for_original_attempt(
     assert op.ledger(other).budget.layers["task"].settled == {}
     op = reserve(op, other, retry).operation
     assert reserve(op, work(replace(TURN, carrier_id="3")),
-                   ae.CallRef("new", "batch", "model", SCOPE)).reason == "verify"
+                   ae.CallRef("new", "3", "model", SCOPE)).reason == "verify"
     assert op.record(end, ref, "late").operation == op
 
 
