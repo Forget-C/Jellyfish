@@ -158,12 +158,12 @@ try {
     if (increment) {
       const canvasPath = studio + '/generation-canvases/' + one.canvas_id + query
       const oldCanvas = await read(canvasPath)
-      await page.goto(url + '&canvases=' + id)
       const reopen = async () => {
         await page.goto(url + '&canvases=' + id)
         await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: single.name, exact: true }) })
           .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
       }
+      const openingSingle = page.waitForResponse(r => r.url().endsWith(single.id + '/editor') && r.request().postDataJSON()?.action === 'open')
       await reopen()
       const select = n => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
       await select(1)
@@ -172,12 +172,29 @@ try {
       await click('取消拟交付')
       assert.deepEqual(await read(canvasPath), oldCanvas)
       await select(1)
+      const editorPath = singlePath + '/editor'
+      const expected = (await (await openingSingle).json()).data.version
+      const otherToken = crypto.randomUUID()
+      assert.ok((await read(editorPath, { edit_token: otherToken, action: 'takeover', expected })).writable)
+      const rejected = page.waitForResponse(r => r.url().includes('/add-shots?'))
+      const location = page.url()
+      await add.click({ timeout: 3000 })
+      assert.equal((await rejected).status(), 409)
+      await delivery.getByText(/方案编辑权已变化/).waitFor({ timeout: 4000 })
+      assert.equal(page.url(), location)
+      assert.deepEqual(await read(canvasPath), oldCanvas)
+      assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
+      await read(editorPath, { edit_token: otherToken, action: 'release' })
+      await reopen()
+      await select(1)
+      let replay
       const submit = async () => {
         const location = page.url()
         const saving = page.waitForResponse(r => r.url().includes('/add-shots?'))
         await add.click()
         const res = await saving
         assert.ok(res.ok(), await res.text())
+        replay = res.request().postDataJSON()
         const result = (await res.json()).data
         assert.equal(result.canvas_id, one.canvas_id)
         await delivery.getByText(/打开对应镜头/).first().waitFor({ timeout: 4000 })
@@ -190,7 +207,11 @@ try {
       assert.deepEqual(full.document.cards.slice(0, 2), oldCanvas.document.cards)
       assert.equal(full.document.cards.length, 3)
       assert.equal(await add.count(), 0)
+      assert.deepEqual(await send(singlePath + '/add-shots' + query, replay), second)
+      assert.deepEqual(await read(canvasPath), full)
       assert.deepEqual((await read(singlePath)).additions, [second])
+      await click('返回画布列表')
+      await page.getByRole('dialog', { name: '拍摄准备' }).waitFor({ state: 'hidden' })
       await reopen()
       const savePlan = async name => {
         const saving = page.waitForResponse(r => r.url().endsWith(single.id) && r.request().method() === 'PUT')
@@ -222,6 +243,9 @@ try {
         assert.equal(basis.shot.id, item.shot_id)
         assert.equal(basis.scene.id, item.scene_id)
       }
+      for (const item of [one, second]) assert.deepEqual(final.document.fixed_source.shot_basis[item.card_id],
+        full.document.fixed_source.shot_basis[item.card_id])
+      assert.match(final.document.cards.find(card => card.id === third.card_id).design_requirements.cinematography, /侧面跟拍/)
       assert.equal(third.revision, designed.revision)
       assert.ok(third.revision > second.revision)
       assert.equal((await read(path)).canvas_count, 3)

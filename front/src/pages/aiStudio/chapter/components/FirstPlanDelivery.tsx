@@ -4,7 +4,7 @@ import { StudioChaptersService, type DeliverySelection, type FirstDeliveryReceip
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
-/** 只提交预览所见的正式镜头身份，成功后按服务端回执打开画布。 */
+/** 只提交预览所见的正式镜头身份，首交后打开画布，补镜后留在原处并提供定位。 */
 export function FirstPlanDelivery({ plan, selection, projectId, editToken, disabled, recordAddition, open }: {
   plan: PlanRead; selection: DeliverySelection[]; projectId: string; editToken: string
   disabled: boolean; open: (id: string, card?: string) => void

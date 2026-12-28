@@ -142,7 +142,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
         {receipt && <div>
           {t('已交付')} · {t('修订')} {receipt.revision}
-          {delivery && checked && projectId && (receipt.revision === plan.revision || plan.renamed_canvas_revision != null
+          {delivery && checked && projectId && (receipt.revision === plan.revision || typeof plan.renamed_canvas_revision === 'number'
             ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={receipt} projectId={projectId} />
             : <strong>{t('请核对原画布与方案差异')}</strong>)}
         </div>}
