@@ -450,6 +450,7 @@
   "造型组成": "Part of the look",
   "群体总人数": "Total group size",
   "单列成员": "Separate member",
+  "只调整本场制作方式，群体总人数和剧本职责不变。请核对连续性和已有设计。": "Only production in this scene changes. The group size and scripted roles stay the same. Check continuity and existing designs.",
   "所属群体": "Member of",
   "共 {{total}} 人，单列 {{count}} 人，其余 {{rest}} 人": "{{total}} total, {{count}} separate, {{rest}} remaining",
   "物主": "Owner",

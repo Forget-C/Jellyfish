@@ -1,3 +1,4 @@
+import { groupMemberImpact } from './groupMemberImpact'
 import { useLocation } from 'react-router-dom'
 import { photoLocation } from './photoLocation'
 import { LookPhotoPicker } from './LookPhotoPicker'
@@ -137,7 +138,7 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
       return <div key={scene.id}>
         {!!pending?.length && <Button disabled={busy || !!review || dirty} onClick={() => setReview({ scene: scene.id })}>
           {sceneLabel(index)} · {t('核对制作取舍')}</Button>}
-        {review?.scene === scene.id && <ObjectReview key={review.id ?? ''} single={!!review.id}
+        {review?.scene === scene.id && <ObjectReview plan={plan} key={review.id ?? ''} single={!!review.id}
           openOne={id => setReview({ scene: scene.id, id })} scene={scene} label={sceneLabel(index)} objects={local}
           rows={selected ? local.filter(obj => obj.id === selected) : pending ?? []}
           designs={plan?.object_designs?.filter(row => row.scene_id === scene.id) ?? []}
@@ -435,7 +436,8 @@ const methods = {
   exclude: '本方案不出镜', other: '其他方式', defer: '暂缓',
 }
 
-function ObjectReview({ single, openOne, scene, label, objects, rows, designs, busy, save, close }: {
+function ObjectReview({ plan, single, openOne, scene, label, objects, rows, designs, busy, save, close }: {
+  plan?: PlanRead
   single: boolean; openOne: (id: string) => void
   scene: AdoptedScript['scenes'][number]; label: string; objects: ProductionObject[]; rows: ProductionObject[]
   designs: ObjectDesignRead[]; busy: boolean; save: (decision: ObjectDecision) => Promise<boolean>; close: () => void
@@ -483,6 +485,9 @@ function ObjectReview({ single, openOne, scene, label, objects, rows, designs, b
           })
           const group = designs.find(row => row.members.includes(obj.id))
           if (group) note.push(t('所属群体') + ' · ' + objects.find(entry => entry.id === group.object_id)?.name)
+          if (group && plan) {
+            note.push(t('群体总人数') + ' · ' + group.total, ...groupMemberImpact(plan, scene, uses, design))
+          }
           if (design?.total) note.push(t('群体总人数') + ' · ' + design.total)
           if (design?.relations.length) note.push(t('已有道具关系'))
           if (design?.purposes.length) note.push([t('已有用途'), ...design.purposes.map(key => t(purposes[key]))].join(' · '))
