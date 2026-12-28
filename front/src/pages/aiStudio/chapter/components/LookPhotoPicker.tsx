@@ -330,6 +330,8 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
                     <figcaption>{row.actual_actor
                       ? t('实际演员 · {{name}}', { name: row.actual_actor.name }) + ' · ' + row.actual_actor.id
                       : t('实际演员未记录')}</figcaption>
+                    {row.view_angle !== 'UNKNOWN' && <SceneLookGeneration projectId={projectId} look={look}
+                      actor={actor} editImage={row} disabled={disabled} refresh={refresh} />}
                   </figure>
                 })}
               </div>
