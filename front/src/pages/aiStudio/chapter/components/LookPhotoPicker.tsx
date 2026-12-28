@@ -9,6 +9,10 @@ import { LookPerformers } from '../../assets/components/LookPerformers'
 import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
+function revealError(element: HTMLDivElement | null) {
+  element?.scrollIntoView({ block: 'nearest' })
+}
+
 /** 仅显式勾选的成员参与保存，推荐信息只供浏览。 */
 export function LookPhotoPicker({ context, projectId, actor, place, use, visual, disabled, save }: {
   context: LookContext; projectId: string; actor?: PlanActor
@@ -67,7 +71,8 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   const submit = async (photo: LookPhotoChoice['photo']) => {
     if (!use.participant_id || !use.item_id) return
     if (await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id, photo, retain: photo ? retain : undefined, bring: photo ? bring : undefined })) setOpen(false)
-    else setError(t('保存未确认，请核对正式稿'))
+    else setError(photo ? t('项目定妆照已保存，本次出镜选用未确认。请重开方案，核对原位置和图片。若尚未选用，只需重新选图保存。')
+      : t('保存未确认，请核对正式稿'))
   }
   return <>
     {current && <Space wrap>
@@ -103,7 +108,7 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
       <Space direction="vertical" className="w-full">
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
         {retained && <Tag>{t('已保留此图')}</Tag>}
-        {error && <Alert type="error" message={error} />}
+        {error && <div ref={revealError}><Alert type="error" message={error} /></div>}
         {!looks && !error && visual && characterId && <Spin />}
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
         {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}
