@@ -31,7 +31,8 @@ const dual = process.argv.includes('--dual')
 const increment = dual || oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
 const pairDelete = process.argv.includes('--pair-delete')
 const naming = pairDelete || process.argv.includes('--naming')
-const protectCopy = process.argv.includes('--protect-copy')
+const raceFile = process.argv.includes('--race-file')
+const protectCopy = raceFile || process.argv.includes('--protect-copy')
 const deleteChapter = process.argv.includes('--delete-chapter')
 const copyPlan = deleteChapter || protectCopy || process.argv.includes('--copy-delivered')
 const partial = copyPlan || naming || increment || process.argv.includes('--partial')
@@ -40,7 +41,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(dual ? { prefix: 's09b55-', port: 39755, apiPort: 39855 } : {}),
   ...(copyPlan ? { prefix: 's09b51-', port: 39751, apiPort: 39851 } : {}),
   ...(deleteChapter ? { prefix: 's09b54-', port: 39754, apiPort: 39854 } : {}),
-  ...(protectCopy ? { prefix: 's09b53-', port: 39753, apiPort: 39853 } : {}),
+  ...(raceFile ? { prefix: 's09b63-', port: 39763, apiPort: 39863 } : {}),
+  ...(protectCopy && !raceFile ? { prefix: 's09b53-', port: 39753, apiPort: 39853 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(firstRace ? { prefix: 's09b58-', port: 39758, apiPort: 39858 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
@@ -280,9 +282,9 @@ journey: try {
       if (!allowed.includes(key)) assert.deepEqual(after[key], before[key], key)
     }
   }
-  const verifyIdle = async () => {
-    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
-    verifyTraffic(await read(controls))
+  const verifyIdle = async (request = read) => {
+    assert.deepEqual(await request(api + '/api/v1/film/tasks'), tasks)
+    verifyTraffic(await request(controls))
   }
   await page.goto(url + '&canvases=' + id)
   if (firstRace) {
@@ -1493,7 +1495,7 @@ journey: try {
       const sourceDoc = structuredClone(canvas.document)
       sourceDoc.cards.push({ ...shot, id: 'manual', name: '原画布手动补镜' })
       await send(sourceUrl, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document: sourceDoc }, 'PUT')
-      const sourceCanvas = await read(sourceUrl)
+      let sourceCanvas = await read(sourceUrl)
       assert.ok(sourceCanvas.document.cards.some(c => c.id === 'manual'))
       assert.equal(batch.direction.art.s3.text, '仓库暖黄光')
       assert.ok(!batch.design_reviews.art?.s3)
@@ -1651,6 +1653,11 @@ journey: try {
           assert.ok(text.includes(file_id.slice(0, 8)), text)
         }
         await inspect()
+        if (raceFile) {
+          const { checkFileCompetition } = await import('./fileCompetition.mjs')
+          sourceCanvas = await checkFileCompetition({ page, fresh, check, studio, query, target, sourceUrl, sourceCanvas, file, file_id })
+          await verifyIdle()
+        }
         const reuse = { id: 'reuse', type: 'content.image', file_id }
         const trialPath = studio + '/generation-canvases/' + trial.id
         const document = structuredClone(original.document)
@@ -1663,7 +1670,16 @@ journey: try {
         await send(trialUrl, { request_id: crypto.randomUUID(), expected_revision: original.revision, document }, 'PUT')
         const precheck = await send(trialPath + '/precheck' + query, { card_id: 'sample' })
         assert.ok(precheck.preview_token, JSON.stringify(precheck.diagnostics))
+        if (raceFile) await send(controls, { pause_worker: true })
         const run = await send(trialPath + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: precheck.preview_token })
+        if (raceFile) {
+          const accepted = await check(file)
+          assert.ok(accepted.task_locations.some(t => t.role === 'input' && t.state === 'queued'), JSON.stringify(accepted.task_locations))
+          assert.equal((await fresh.request.delete(file + query)).status(), 409)
+          assert.deepEqual(await check(file), accepted)
+          console.log('受理输入', accepted.task_locations)
+          await send(controls, { pause_worker: false })
+        }
         const history = trialPath + '/runtime' + query
         let record
         for (let i = 0; i < 120; i++) {
@@ -1738,7 +1754,7 @@ journey: try {
         console.log('共享原件', preview.token, remaining.usage_count, tasks.items.map(t => t.task_id), afterTasks.items.map(t => t.task_id))
         assert.deepEqual(afterTasks.items.map(t => t.task_id), tasks.items.map(t => t.task_id).filter(key => key !== candidate))
         tasks = afterTasks
-        await verifyIdle()
+        await verifyIdle(check)
       }
       break journey
     }
