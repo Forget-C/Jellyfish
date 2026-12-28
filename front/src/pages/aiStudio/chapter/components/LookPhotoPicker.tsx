@@ -2,6 +2,7 @@ import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'ant
 import { useState } from 'react'
 import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type ProductionUse } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { SceneLookEditor, SceneLookUpload } from './SceneLookEditor'
 import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
@@ -16,6 +17,11 @@ export function LookPhotoPicker({ place, use, visual, disabled, save }: {
   const [selected, setSelected] = useState<string>()
   const [purpose, setPurpose] = useState('')
   const [error, setError] = useState('')
+  const [saved, setSaved] = useState('')
+  const onSaved = (look: CharacterLookRead) => {
+    setLooks(rows => [look, ...(rows ?? []).filter(row => row.id !== look.id)])
+    setSaved(look.name)
+  }
   const current = use.look_photo
   const characterId = use.character_id
   const image = looks?.flatMap(row => row.images).find(row => row.id === selected)
@@ -24,11 +30,12 @@ export function LookPhotoPicker({ place, use, visual, disabled, save }: {
     setPurpose(current?.purpose ?? '')
     setSelected(current?.look_image_id)
     setError('')
+    setSaved('')
     setLooks(undefined)
     setOpen(true)
     if (!characterId || !visual) return
     try {
-      const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId })
+      const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true })
       setLooks(data?.filter(row => row.character_id === characterId) ?? [])
     } catch {
       setError(t('定妆照无法核实，请重新选择'))
@@ -60,14 +67,18 @@ export function LookPhotoPicker({ place, use, visual, disabled, save }: {
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
         {error && <Alert type="error" message={error} />}
         {!looks && !error && visual && characterId && <Spin />}
+        {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
+        {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}
         {looks?.length === 0 && <p>{t('暂无可用定妆照')}</p>}
         <Radio.Group value={selected} disabled={disabled} onChange={event => setSelected(event.target.value)}>
           {looks?.map(look => {
             const cover = look.images.find(row => row.is_primary) ?? look.images[0]
             return <section key={look.id} className="mb-3">
               <Space wrap>
-                <Image width={36} alt={t('套别封面')} src={buildFileDownloadUrl(cover.file_id)} />
+                {cover ? <Image width={36} alt={t('套别封面')} src={buildFileDownloadUrl(cover.file_id)} />
+                  : <Tag>{t('待制作')}</Tag>}
                 <strong className="text-sm">{look.name}</strong>{look.preferred && <Tag>{t('常用')}</Tag>}
+                {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {look.images.map((row, index) => {

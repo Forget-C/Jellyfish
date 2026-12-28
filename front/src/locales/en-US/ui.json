@@ -841,6 +841,7 @@
   "选择目标角色": "Choose destination character",
   "搜索目标角色": "Search destination characters",
   "新套已保存到目标角色": "Look saved to the destination character",
+  "定妆照已保存到项目角色": "Look saved to project character",
   "只能在同一项目内衍生定妆照": "Looks can only be derived within the same project",
   "图片或实际演员已变化，请取消选择或重新勾选。": "The image or performer changed. Deselect it or select it again.",
   "已取消失效的图片或参考，请核对剩余选择。": "Unavailable images or references were deselected. Review the remaining selection.",

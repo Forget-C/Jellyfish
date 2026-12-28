@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|16)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|16|17)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -109,6 +109,10 @@ async function run() {
   }
   assert.deepEqual(detail, expected)
   assert.deepEqual((await read(people)).items, [])
+  if (process.argv.includes('--prepare-look')) {
+    const { checkPrepareLook } = await import('./plan-prepare-look.mjs')
+    return checkPrepareLook({ page, read, send, controls, target, detail, role, button, output, writes, character, original, studio })
+  }
   if (process.argv.includes('--look-photo')) {
     const { checkLookPhoto } = await import('./plan-look-photo.mjs')
     return checkLookPhoto({ page, send, read, studio, controls, target, detail, role, button, output, writes })
