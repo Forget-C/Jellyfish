@@ -2,7 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { PromptReplacement } from './PromptReplacement';
 export type VideoConfigRequest = {
+    prompts?: Array<PromptReplacement>;
     action?: 'update' | 'keep' | 'adopt';
     decision_revision?: number;
     revision: number;

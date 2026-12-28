@@ -89,6 +89,7 @@ export type { ApiResponse_CommonNeighbors_ } from './models/ApiResponse_CommonNe
 export type { ApiResponse_CrossSceneOverview_ } from './models/ApiResponse_CrossSceneOverview_';
 export type { ApiResponse_CurrentUser_ } from './models/ApiResponse_CurrentUser_';
 export type { ApiResponse_DeletionPreview_ } from './models/ApiResponse_DeletionPreview_';
+export type { ApiResponse_DeliveryUndoReceipt_ } from './models/ApiResponse_DeliveryUndoReceipt_';
 export type { ApiResponse_DesignUpdateReceipt_ } from './models/ApiResponse_DesignUpdateReceipt_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
@@ -542,6 +543,7 @@ export type { DeliveredShotBasis } from './models/DeliveredShotBasis';
 export type { DeliveryImageChoice } from './models/DeliveryImageChoice';
 export type { DeliveryRequest } from './models/DeliveryRequest';
 export type { DeliverySelection } from './models/DeliverySelection';
+export type { DeliveryUndoReceipt } from './models/DeliveryUndoReceipt';
 export type { DependentProposal } from './models/DependentProposal';
 export type { DeriveImage } from './models/DeriveImage';
 export type { DeriveLook } from './models/DeriveLook';

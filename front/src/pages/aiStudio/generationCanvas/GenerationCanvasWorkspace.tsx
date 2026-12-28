@@ -359,6 +359,7 @@ function OwnedCanvasWorkspace({
     <div className="generation-feedback">
     {document && !uncreated && <RunUpdates key={scope} canvasId={document.id} runs={runtime.snapshot.runs}
       show={() => setHistoryPage({ canvasId: document.id })} />}
+    {editor.undoFeedback && <Alert type="info" message={editor.undoFeedback} />}
     {(hostError || (!editor.recovery && (!editor.conflict || recoveryHidden) && editor.error)) && <Alert type="error" showIcon message={hostError || editor.error} action={hostErrorAction} />}
     {renderFeedback?.(current)}
     {editor.storageError && <Alert type="warning" message={editor.storageError} />}
@@ -418,6 +419,9 @@ function OwnedCanvasWorkspace({
       <WritePromptContext.Provider value={(...args) => writePrompt.current?.(...args) ?? false}><PromptBasisAnalysisContext.Provider value={(id, source) => basisAnalysis.current?.(id, source)}><PromptEditingContext.Provider value={reportPromptEditing}><PromptDraftContext.Provider value={reportPromptDraft}><PromptEditingActiveContext.Provider value={!!promptEditors.size}><GenerationCanvasGraph assistantLayout={assistantLayout}
         assistantHighlight={assistantHighlight?.hidden ? undefined : assistantHighlight}
         cardLocation={cardLocation?.scope === scope ? cardLocation : undefined} onAssistantSelection={setSelectedCards} layoutPolicy={layoutPolicy?.(document, beforeApplication)} onCatalogReady={configureCatalog} history={{ canUndo: editor.canUndo, canUndoArrangement: editor.canUndoArrangement, record: editor.recordAction, undo: () => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }, redo: () => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() } }} contentHistory={<div className="canvas-history-controls" aria-label={uiText("画布操作历史")}>
+        {current.delivery_undo_revision && <Button variant="quiet" size="small"
+          disabled={frameDisabled || dirty || saving || !!promptEditors.size || editor.unconfirmed}
+          onClick={async () => { if (await editor.undoDelivery()) runtime.invalidate() }}>{uiText('撤销本批交付')}</Button>}
         <WorkbenchIconButton label={uiText("撤销操作")} variant="quiet" icon={<UndoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canUndo} onClick={() => { if (!promptEditors.size && editor.undo() === 'document') runtime.invalidate() }} />
         <WorkbenchIconButton label={uiText("重做操作")} variant="quiet" icon={<RedoOutlined />} disabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || !editor.canRedo} onClick={() => { if (!promptEditors.size && editor.redo() === 'document') runtime.invalidate() }} />
       </div>} primaryHost={primaryHost} refreshForLink={editor.refreshForLink} savedDocument={current.document} savedRevision={current.revision} key={document.id} document={document} onChange={change} inspectTarget={inspectTarget} diagnostics={[...(runtime.preview?.diagnostics || []).filter(issue => !isEditCapabilityIssue(issue)), ...(staleIssue ? [staleIssue] : []), ...(editor.saveDiagnostic ? [editor.saveDiagnostic] : [])]} editingStatus={editor.conflict ? '修订冲突，请关闭详情处理' : saving ? uiText('保存中') : editor.error

@@ -10,6 +10,7 @@ import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DeletionPreview_ } from '../models/ApiResponse_DeletionPreview_';
+import type { ApiResponse_DeliveryUndoReceipt_ } from '../models/ApiResponse_DeliveryUndoReceipt_';
 import type { ApiResponse_DesignUpdateReceipt_ } from '../models/ApiResponse_DesignUpdateReceipt_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__DynamicExpansion__ } from '../models/ApiResponse_dict_str__DynamicExpansion__';
@@ -3094,6 +3095,45 @@ export class StudioChaptersService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Undo Delivery
+     * 仅撤销配对画布上本批仍可安全恢复的生成配置、制作输入与正文。
+     * @returns ApiResponse_DeliveryUndoReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static undoDelivery({
+        chapterId,
+        planId,
+        canvasId,
+        canvasRevision,
+        deliveryRevision,
+        projectId,
+    }: {
+        chapterId: string,
+        planId: string,
+        canvasId: string,
+        canvasRevision: number,
+        deliveryRevision: number,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_DeliveryUndoReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/undo-delivery',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'canvas_id': canvasId,
+                'canvas_revision': canvasRevision,
+                'delivery_revision': deliveryRevision,
+                'project_id': projectId,
+            },
             errors: {
                 422: `Validation Error`,
             },

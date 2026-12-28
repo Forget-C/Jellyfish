@@ -707,7 +707,15 @@ class VideoConfigReview(BaseModel):
     changes: list[VideoConfigChange]
 
 
+class DeliveryUndoReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    restored: list[str]
+    skipped: list[str]
+
+
 class VideoConfigRequest(BaseModel, extra="forbid"):
+    prompts: list[PromptReplacement] = Field(default_factory=list)
     action: Literal["update", "keep", "adopt"] = "update"
     decision_revision: int = Field(default=0, ge=0)
     revision: int = Field(gt=0)
@@ -718,6 +726,7 @@ class VideoConfigRequest(BaseModel, extra="forbid"):
 
 
 class VideoConfigReceipt(BaseModel):
+    prompts: list[str] = Field(default_factory=list)
     canvas_id: str
     canvas_revision: int
     applied: VideoConfigChange | None = None

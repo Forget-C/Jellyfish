@@ -8,6 +8,7 @@ import type { CanvasSceneAssociation } from './CanvasSceneAssociation';
  * 当前保存的内容和 CAS 修订。
  */
 export type CanvasRead = {
+    delivery_undo_revision?: (number | null);
     id: string;
     project_id?: (string | null);
     revision: number;

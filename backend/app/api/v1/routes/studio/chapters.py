@@ -23,7 +23,7 @@ from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PromptReplaceRequest, PromptReplaceReceipt
 from app.schemas.studio.shooting_plans import PromptFillRequest, PromptFillReview, PromptFillReceipt
-from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt
+from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt, DeliveryUndoReceipt
 from app.schemas.studio.shooting_plans import WithdrawShotRequest, ShotWithdrawal
 from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
 from app.schemas.studio.shooting_plans import DynamicExpansion, DynamicUpdateRequest, DynamicUpdateReceipt
@@ -1027,6 +1027,19 @@ async def review_video_config(
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.review_video_config(db, chapter, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/undo-delivery", operation_id="undo_delivery")
+async def undo_delivery(
+    chapter_id: str, plan_id: UUID, canvas_id: str, canvas_revision: int = Query(gt=0),
+    delivery_revision: int = Query(gt=0),
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[DeliveryUndoReceipt]:
+    """仅撤销配对画布上本批仍可安全恢复的生成配置、制作输入与正文。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.undo_delivery(
+        db, chapter, str(plan_id), canvas_id, canvas_revision, delivery_revision))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/video-config", operation_id="apply_video_config")

@@ -168,7 +168,13 @@ class CanvasStore:
                 Chapter.id == source.chapter_id, Chapter.project_id == self.project_id))
             source_changed = (chapter is None or hashlib.sha256(chapter.raw_text.encode()).hexdigest() != source.chapter_version
                               or (not source.whole_chapter and source.source_explanations != explanation_basis(chapter)['items']))
+        undo_revision = None
+        if source and source.shooting_plan_id:
+            plan = await self.db.get(ShootingPlan, (source.chapter_id, source.shooting_plan_id))
+            if plan and plan.first_delivery and plan.first_delivery["canvas_id"] == canvas.id:
+                undo_revision = (plan.delivery_snapshot or {}).get("undo", {}).get("revision")
         return CanvasRead(id=canvas.id, project_id=canvas.project_id, revision=canvas.revision,
+                          delivery_undo_revision=undo_revision,
                           document=document, source_changed=source_changed, scene=await self._scene_association(canvas))
 
     async def catalog(self, canvas_id: str) -> CanvasCatalog:

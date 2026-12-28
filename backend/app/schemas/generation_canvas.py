@@ -1128,6 +1128,7 @@ class CanvasSceneAssociation(BaseModel):
 
 class CanvasRead(BaseModel):
     """当前保存的内容和 CAS 修订。"""
+    delivery_undo_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
     id: str
     project_id: str | None = None
     revision: int

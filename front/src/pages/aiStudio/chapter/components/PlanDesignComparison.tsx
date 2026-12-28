@@ -23,7 +23,8 @@ const configLabels: Record<string, string> = { model_id: '模型', seconds: '生
 
 type ConfigAction = 'update' | 'keep' | 'adopt'
 
-function ConfigReview({ items, disabled, save }: {
+function ConfigReview({ items, disabled, save, withPrompts }: {
+  withPrompts: boolean
   items: VideoConfigChange[]
   disabled: boolean
   save: (item: VideoConfigChange, action: ConfigAction) => void
@@ -57,8 +58,8 @@ function ConfigReview({ items, disabled, save }: {
           <option value="adopt">{t('采用新配置')}</option>
         </select>
         {action && <p style={{ whiteSpace: 'pre-wrap' }}>{t('最终预览')} · {describeConfig(action === 'keep' ? item.actual : item.proposed)}</p>}
-        <Button disabled={disabled || !action} onClick={() => action && save(item, action)}>{t('确认整卡取舍')}</Button>
-      </> : !item.reason && <Button disabled={disabled} onClick={() => save(item, 'update')}>{t('更新生成卡配置')}</Button>}
+        <Button disabled={disabled || !action || (withPrompts && action === 'keep')} onClick={() => action && save(item, action)}>{t(withPrompts ? '确认配置和选中正文' : '确认整卡取舍')}</Button>
+      </> : !item.reason && <Button disabled={disabled} onClick={() => save(item, 'update')}>{t(withPrompts ? '确认配置和选中正文' : '更新生成卡配置')}</Button>}
     </>}
   </>
 }
@@ -283,10 +284,11 @@ export function PlanDesignComparison({ plan, projectId, editToken, deliver, disa
       const { data: receipt } = await StudioChaptersService.applyVideoConfig({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
         requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
-          canvas_revision: data.canvas.revision, card_id: cardId, action, decision_revision: item.decision_revision },
+          canvas_revision: data.canvas.revision, card_id: cardId, action, decision_revision: item.decision_revision, prompts: selectedPrompts },
       })
       const result = action === 'keep' ? receipt?.kept : receipt?.applied
-      if (!receipt || receipt.canvas_id !== data.canvas.id || result?.card_id !== cardId) throw new Error()
+      if (!receipt || receipt.canvas_id !== data.canvas.id || result?.card_id !== cardId ||
+          selectedPrompts.some(choice => choice.action !== 'keep' && !receipt.prompts?.includes(choice.card_id))) throw new Error()
       setFeedback(t(action === 'keep' ? '已保存取舍' : '已更新生成卡配置') + ' · ' + result.position_id)
       await load()
     } catch (error) {
@@ -478,7 +480,8 @@ export function PlanDesignComparison({ plan, projectId, editToken, deliver, disa
       </>}
       {shownConfigs.map(items => <article key={items[0].shot_card_id + '/' + items[0].position_id}>
         <strong>{groups.find(group => group.id === items[0].shot_card_id)?.name} · {t('生成卡配置')} · {items[0].position_id}</strong>
-        <ConfigReview items={items} disabled={disabled || saving || !!selectedPrompts.length || !!count} save={updateConfig} />
+        <ConfigReview items={items} withPrompts={!!selectedPrompts.length} disabled={disabled || saving || !!count ||
+          selectedPrompts.some(c => c.action === 'edit' && !c.text?.trim())} save={updateConfig} />
       </article>)}
       {visible.map(batch => <article key={batch[0].id}>
         <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>
