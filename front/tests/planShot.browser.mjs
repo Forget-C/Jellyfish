@@ -11,7 +11,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
 const matrixCases = process.argv.find(arg => arg.startsWith('--delivery-layout='))?.split('=')[1].split(';')
-const lane = process.argv.includes('--second-lane') ? 100 : 0
+const touch = !!matrixCases && process.argv.includes('--touch')
+const lane = (process.argv.includes('--second-lane') ? 100 : 0) + Number(touch)
 const navigation = !!matrixCases || process.argv.includes('--navigation')
 const placement = navigation || process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
@@ -122,15 +123,15 @@ try {
 
 async function run(layout, index) {
   const title = layout ? '清晨' + index : '清晨'
-  const page = await device()
-  const matrix = deliveryLayout(page, layout, output)
+  const page = await device({ hasTouch: touch })
+  const matrix = deliveryLayout(page, layout, output, touch)
   const { t } = matrix
   const operations = new Map()
   if (undoDelivery || jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
-  const click = name => page.getByRole('button', { name: t(name), exact: true }).click()
+  const click = name => matrix.activate(page.getByRole('button', { name: t(name), exact: true }))
   const { id } = await enterUnderstanding({ page, url, index: 2, title, raw })
   const path = studio + '/chapters/' + id
   await click('剧本')
@@ -377,7 +378,7 @@ async function run(layout, index) {
     for (const purpose of purposes) {
       await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
       await page.getByLabel('制作用途').selectOption(purpose)
-      await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
+      await page.getByLabel('制作要求').fill(layout?.startsWith('375,') ? '清晨空厂' + '窗前同名人物交接怀表'.repeat(6) + '标题末尾' : '清晨空厂 · ' + purpose)
       await page.getByLabel('范围起点').fill('汽笛前')
       await page.getByLabel('范围终点').fill('汽笛后转身')
       if (purpose === 'external' && !pending) await page.getByLabel('制作来源').fill('外拍组')
@@ -1310,7 +1311,7 @@ async function run(layout, index) {
       await button.waitFor({ timeout: 3000 })
       const deliver = async (action, route) => {
         const response = page.waitForResponse(r => r.url().includes('/' + route + '?'))
-        await action.click()
+        await matrix.activate(action)
         const saved = await response
         assert.ok(saved.ok(), await saved.text())
         const receipt = (await saved.json()).data
@@ -1353,7 +1354,8 @@ async function run(layout, index) {
       await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
         .getByRole('button', { name: t('拍摄设计') }).click({ timeout: 6000 })
       const chosen = page.getByLabel(t('拟交付第 {{count}} 场').replace('{{count}}', 1), { exact: true })
-      await chosen.check()
+      if (touch && !await chosen.isChecked()) await chosen.tap()
+      else await chosen.check()
       if (!placement) await segment(1).uncheck()
       if (layout) await matrix.compare(first, readCanvas)
       const add = page.getByRole('button', { name: t('加入原画布') })
@@ -1377,7 +1379,7 @@ async function run(layout, index) {
         const replay = await page.request.post(request.url(), { data: request.postDataJSON() })
         assert.deepEqual((await replay.json()).data, second)
         if (navigation) {
-          await page.getByRole('button', { name: /^打开对应镜头|^Open matching shot/ }).first().click({ timeout: 5000 })
+          await matrix.activate(page.getByRole('button', { name: /^打开对应镜头|^Open matching shot/ }).first())
           await page.getByRole('button', { name: t('继续完善拍摄方案') }).waitFor({ timeout: 8000 })
           await closeCanvasDetails(page)
           await click('返回拍摄准备')
@@ -1403,11 +1405,11 @@ async function run(layout, index) {
         assert.deepEqual(await Promise.all(ids.map(box)), [a, b])
         const details = await openCanvasCard(page, first.card_id)
         const beforeLocate = await view()
-        await details.getByRole('button', { name: /^定位制作卡 |^Locate production card / }).first().click({ timeout: 5000 })
+        await matrix.activate(details.getByRole('button', { name: /^定位制作卡 |^Locate production card / }).first())
         await page.locator('article[data-card-id="' + ids[0] + '"][data-selected="true"]').waitFor({ timeout: 5000 })
         if (await details.isVisible()) await closeCanvasDetails(page)
         assert.notEqual(await view(), beforeLocate)
-        await page.getByRole('button', { name: t('返回定位处') }).click({ timeout: 4000 })
+        await matrix.activate(page.getByRole('button', { name: t('返回定位处') }))
         assert.equal(await view(), beforeLocate)
         if (navigation) {
           await page.locator('article[data-card-id="' + first.card_id + '"][data-selected="true"]:focus').waitFor({ timeout: 4000 })
@@ -1420,14 +1422,14 @@ async function run(layout, index) {
           const chapter = await read(path)
           const adopted = await read(detail)
           const model = await openCanvasCard(page, ids[0])
-          await model.getByRole('button', { name: t('定位镜头'), exact: true }).click({ timeout: 5000 })
+          await matrix.activate(model.getByRole('button', { name: t('定位镜头'), exact: true }))
           await page.getByRole('button', { name: t('继续完善拍摄方案') }).waitFor()
           const leaving = await view()
           console.log('切换前视口', leaving)
           await click('继续完善拍摄方案')
           const shotId = partial.document.fixed_source.shot_basis[first.card_id].shot.id
           await page.locator('#plan-shot-' + shotId + ':focus').waitFor({ timeout: 6000 })
-          await page.getByText(t('核对剧本差异'), { exact: true }).click()
+          await matrix.activate(page.getByText(t('核对剧本差异'), { exact: true }))
           const changes = await page.getByRole('region', { name: t('剧本变化') }).innerText()
           for (const text of [t('方案留存稿'), t('当前正式剧本'), script.scenes[0].items[0].text, current.scenes[0].items[0].text]) assert.ok(changes.includes(text), changes)
           await click('返回画布')
@@ -1446,14 +1448,16 @@ async function run(layout, index) {
           const drawer = page.getByRole('dialog').filter({ hasText: t('新建画布') })
           const openPair = async (search = '') => {
             if (search) await drawer.getByRole('textbox', { name: t('搜索画布名称') }).fill(search)
-            else await drawer.getByTitle('2', { exact: true }).click({ timeout: 8000 })
+            else if (page.viewportSize().width < 768) await matrix.activate(drawer.getByRole('button', { name: t('下一页'), exact: true }))
+            else await matrix.activate(drawer.getByTitle('2', { exact: true }))
             const link = drawer.getByRole('link', { name: result.name, exact: true })
-            await link.click({ timeout: 8000 })
+            await matrix.activate(link)
             await page.waitForURL(targetUrl)
             await click('返回章节画布')
             await link.and(page.locator(':focus')).waitFor({ timeout: 8000 })
             assert.equal(await drawer.getByRole('textbox', { name: t('搜索画布名称') }).inputValue(), search)
-            if (!search) assert.equal(await drawer.locator('.ant-pagination-item-active').innerText(), '2')
+            if (!search && page.viewportSize().width < 768) await drawer.getByText('2 / 2', { exact: true }).waitFor()
+            else if (!search) assert.equal(await drawer.locator('.ant-pagination-item-active').innerText(), '2')
             await drawer.getByRole('button', { name: t('返回'), exact: true }).click()
           }
           await openPair()
@@ -1468,14 +1472,15 @@ async function run(layout, index) {
           await action.press('ArrowRight')
           const scroll = () => action.evaluate(el => el.closest('.ant-drawer-body').scrollTop)
           const enter = page.getByRole('button', { name: t('查看画布'), exact: true })
-          if (layout) {
+          if (touch) await enter.scrollIntoViewIfNeeded()
+          else if (layout) {
             await enter.hover()
             await page.mouse.wheel(0, 24)
             await page.waitForFunction(() => document.querySelector('.chapter-script-active .ant-drawer-body')?.scrollTop > 0)
             await enter.click({ trial: true })
           }
           const beforeScroll = layout && await scroll()
-          await enter.click()
+          await matrix.activate(enter)
           await openPair(result.name)
           await action.and(page.locator(':focus')).waitFor({ timeout: 6000 })
           assert.equal(await action.evaluate(el => el.selectionStart), 1)
