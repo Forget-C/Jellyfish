@@ -54,6 +54,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   if (!delivery && !plan.shots?.length) return null
   const selected = new Set(plan.structured_script.scenes.filter(scene => delivery?.includes(scene.id))
     .flatMap(scene => scene.items.map(item => item.id)))
+  const byItem = new Map(plan.structured_script.scenes.flatMap(scene => scene.items.map(item => [item.id, scene] as const)))
   const labels = new Map(plan.structured_script.scenes.flatMap((scene, i) =>
     scene.items.map(item => [item.id, t('第 {{count}} 场', { count: i + 1 })] as const)))
   const pending = delivery && pendingScriptTargets(plan.structured_script)
@@ -91,7 +92,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     (batch.added?.length ? batch.added : [batch]).map(item => [item.shot_id, { ...batch, ...item }] as const)))
   const additions = included.filter(({ shot }) => !delivered.has(shot.id))
   const selection = included.flatMap(({ shot, takes }) => {
-    const scene = plan.structured_script.scenes.find(row => shot.item_ids.every(id => row.items.some(item => item.id === id)))
+    const [scene, ...others] = plan.structured_script.scenes.filter(row => row.items.some(item => shot.item_ids.includes(item.id)))
     const main = takes[0]
     if (!scene || shot.staging || takes.length > 1 ||
       (first && (main.stills.length || main.videos.length) && !delivered.has(shot.id))) return []
@@ -101,7 +102,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     if (main.stills.some(row =>
       !positions.has(positionKey(row)) || row.file_id || row.source || row.position.purpose === 'external' ||
       hasSavedPrompt(plan, row))) return []
-    return [{ shot_id: shot.id, scene_id: scene.id }]
+    return [{ shot_id: shot.id, scene_id: scene.id, other_scene_ids: others.map(row => row.id) }]
   })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
     {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
@@ -126,8 +127,12 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     {shots.map(({ shot, index, truncated, missing, review, eligible, takes }) => {
       if (truncated) return <p key={shot.id}>
         {t('跨场截断，暂不纳入。请缩小范围或另行授权扩大范围。')} · {t('第 {{count}} 镜', { count: index + 1 })}
-        {shot.item_ids.map(id => <span key={id}> · {labels.get(id)} · {shot.source_ranges?.[id]?.scope}
+        {shot.item_ids.map(id => <span key={id}> · {labels.get(id)} · {byItem.get(id)?.location} · {shot.source_ranges?.[id]?.scope}
           {' '}{shot.source_ranges?.[id]?.handoff}</span>)}
+        {plan.direction?.spaces?.filter(space => shot.item_ids.some(id => space.targets.includes(byItem.get(id)?.id ?? '')))
+          .map(space => <span key={space.targets[0]}> · {t('共享拍摄空间')} · {space.conflict && t('待核对')}
+            {[space.layout, space.passage, space.visibility, space.audibility].filter(Boolean).join(' · ')}
+          </span>)}
       </p>
       const scenes = [...new Set(shot.item_ids.map(id => labels.get(id)))]
       const receipt = delivered.get(shot.id)

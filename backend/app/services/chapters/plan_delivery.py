@@ -8,6 +8,7 @@ from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
+from app.schemas.generation_canvas import DeliveredSceneRange
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
@@ -49,8 +50,19 @@ def _blocked(plan, shot):
     return None
 
 
+def _shot_scenes(plan, shot):
+    """用剧本场序核定授权范围，独立于呈现顺序与拍摄顺序。"""
+    return [scene for scene in plan.structured_script.scenes
+            if any(item.id in shot.item_ids for item in scene.items)]
+
+
+def _added(plan, scene, shot, card):
+    return AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id,
+                         other_scene_ids=[s.id for s in _shot_scenes(plan, shot)[1:]])
+
+
 def _selected(plan, body):
-    """首交只支持场内独立镜头和主拍法图片与文生视频位置。未选资料和未选镜头的制作规划留在方案。"""
+    """跨场镜须明确选全实际承担场次，不允许截断、重复或夹带。"""
     script = plan.structured_script
     requested = [body, *body.additional]
     scenes = {s.id: s for s in script.scenes if s.id in plan.shooting_order}
@@ -64,8 +76,11 @@ def _selected(plan, body):
         index, shot = shots.get(row.shot_id, (None, None))
         if not scene or not shot:
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
+        involved = _shot_scenes(plan, shot)
+        ids = [s.id for s in involved]
         if (shot.staging or shot.id in planned or _blocked(plan, shot)
-                or not set(shot.item_ids).issubset({item.id for item in scene.items})):
+                or ids != [row.scene_id, *row.other_scene_ids] or not scenes.keys() >= set(ids)
+                or not set(shot.item_ids).issubset({item.id for s in involved for item in s.items})):
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
         yield scene, shot, _shot_card(plan, shot, scene, index)
 
@@ -128,7 +143,8 @@ def _shot_card(plan, shot, scene, index):
 
 def _shot_basis(plan, shot, scene):
     """保留原决定供对照，只收录实际关联的位置。"""
-    targets = {scene.id, *shot.item_ids}
+    involved = _shot_scenes(plan, shot)
+    targets = {s.id for s in involved} | set(shot.item_ids)
     direction = plan.direction
     requirements = plan.requirements
     if requirements:
@@ -137,7 +153,13 @@ def _shot_basis(plan, shot, scene):
     return DeliveredShotBasis(
         scene=ScriptHeader(**scene.model_dump(include=set(ScriptHeader.model_fields))),
         scene_number=plan.structured_script.scenes.index(scene) + 1,
-        items={item.id: item.text for item in scene.items if item.id in targets},
+        cross_scenes=[DeliveredSceneRange(
+            **s.model_dump(include=set(ScriptHeader.model_fields)),
+            scene_number=plan.structured_script.scenes.index(s) + 1,
+            shooting_number=plan.shooting_order.index(s.id) + 1,
+            item_ids=[i.id for i in s.items if i.id in shot.item_ids],
+        ) for s in involved] if len(involved) > 1 else [],
+        items={item.id: item.text for s in involved for item in s.items if item.id in shot.item_ids},
         shot=shot, requirements=requirements, designs=plan.shot_designs.get(str(shot.id), []),
         continuity=[n for n in direction.continuity if n.edge.target in targets] if direction else [],
         video_positions=[row for row in plan.video_positions if row.shot_id == shot.id],
@@ -160,7 +182,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     plan = detail(row)
     selected = list(_selected(plan, body))
-    added = [AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id)
+    added = [_added(plan, scene, shot, card)
              for scene, shot, card in selected]
     chosen = {row.shot_id for row in added}
     omitted = [OmittedShot(shot_id=shot.id, reason=_blocked(plan, shot) or "本批未选")
@@ -226,7 +248,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     for scene, shot, card in new:
         document.cards.append(card)
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
-        added.append(AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id))
+        added.append(_added(plan, scene, shot, card))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))

@@ -8,6 +8,10 @@ import type { DeliverySelection } from './DeliverySelection';
  */
 export type FirstDeliveryRequest = {
     scene_id: string;
+    /**
+     * 按剧本场序明确纳入同一镜头的其余场次
+     */
+    other_scene_ids?: Array<string>;
     shot_id: string;
     revision: number;
     edit_token: string;

@@ -511,6 +511,8 @@ class PlanIdentity(BaseModel):
 
 class DeliverySelection(BaseModel, extra="forbid"):
     scene_id: str
+    other_scene_ids: list[str] = Field(default_factory=list, exclude_if=lambda ids: not ids,
+                                       description="按剧本场序明确纳入同一镜头的其余场次")
     shot_id: UUID
 
 

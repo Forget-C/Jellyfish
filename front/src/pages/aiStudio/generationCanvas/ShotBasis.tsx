@@ -18,15 +18,22 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
     const card = cards?.find(c => c.id === id)
     return card && 'name' in card ? card.name : ''
   }
-  const sceneName = t('第 {{count}} 场', { count: basis.scene_number })
-  const scope = (target: string) => !target ? t('全方案') : target === scene.id ? sceneName : items[target] || t('本镜安排')
+  const scenes = basis.cross_scenes ?? [{ ...scene, scene_number: basis.scene_number }]
+  const names = new Map(scenes.map(row => [row.id, t('第 {{count}} 场', { count: row.scene_number })]))
+  const scope = (target: string) => !target ? t('全方案') : names.get(target) || items[target] || t('本镜安排')
   return <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
     <summary style={{ cursor: 'pointer' }}>{t('交付依据')}</summary>
     <section aria-label={t('交付依据')}>
-      <strong>{[sceneName, scene.source_number, scene.heading, scene.title, scene.location, scene.interior_exterior,
-        scene.time_of_day, scene.story_time, scene.narrative_form].filter(Boolean).join(' · ')}</strong>
-      <div>{[scene.notes, scene.requirements].filter(Boolean).join('\n')}</div>
-      {shot.item_ids.map(id => <div key={id}>{items[id]} {describe(shot.source_ranges?.[id])}</div>)}
+      {scenes.map(row => <div key={row.id}>
+        <strong>{[names.get(row.id), row.source_number, row.heading, row.title, row.location, row.interior_exterior,
+          row.time_of_day, row.story_time, row.narrative_form].filter(Boolean).join(' · ')}</strong>
+        {'shooting_number' in row && <> · {t('计划拍摄顺序')} · {row.shooting_number}</>}
+        <div>{[row.notes, row.requirements].filter(Boolean).join('\n')}</div>
+      </div>)}
+      {shot.item_ids.map(id => {
+        const source = basis.cross_scenes?.find(row => row.item_ids.includes(id))
+        return <div key={id}>{source && names.get(source.id)} {items[id]} {describe(shot.source_ranges?.[id])}</div>
+      })}
       {Object.entries(requirements ?? {}).map(([key, value]) => key !== 'timings' && value
         ? <div key={key}>{t('全方案')} · {t(labels[key as keyof typeof labels])} · {String(value)}</div> : null)}
       {Object.entries(requirements?.timings ?? {}).map(([id, timing]) => <div key={id}>

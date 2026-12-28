@@ -916,10 +916,18 @@ class DeliveredAppearance(BaseModel, extra="forbid"):
     reference_note: str
 
 
+class DeliveredSceneRange(ScriptHeader):
+    """跨场一镜在剧本及计划拍摄中的位置。条目顺序仍由本镜决定。"""
+    scene_number: int
+    shooting_number: int
+    item_ids: list[str]
+
+
 class DeliveredShotBasis(BaseModel, extra="forbid"):
     """按画布卡号固定交付时采用的分场、条目与本镜决定。"""
     scene: ScriptHeader
     scene_number: int
+    cross_scenes: list[DeliveredSceneRange] = Field(default_factory=list, exclude_if=lambda rows: not rows)
     items: dict[str, str]
     shot: PlanShot
     appearances: list[DeliveredAppearance] = Field(default_factory=list, exclude_if=lambda value: not value)
