@@ -22,6 +22,9 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
         if plan_id:
             raise HTTPException(404, '找不到该拍摄方案')
         return []
+    if plan_id and plans[0].first_delivery:
+        raise HTTPException(409, '已交付的方案不能单独放弃')
+
     def production_ids(plan):
         design = plan.design_data or {}
         return [file_id for _, file_id, _, _ in production_images(

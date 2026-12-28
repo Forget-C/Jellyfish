@@ -910,6 +910,7 @@ class CanvasFixedSource(BaseModel):
     source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     direct_understanding: dict[str, list[dict]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    shooting_plan_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
 
 

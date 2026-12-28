@@ -21,6 +21,8 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt
+from app.services.chapters import plan_delivery
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
 from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
@@ -952,6 +954,18 @@ async def edit_shooting_plan(
     chapter = await require_chapter(db, chapter_id, "update", lock={"read": True})
     await require_chapter(db, chapter_id, "read")
     return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/first-delivery", operation_id="deliver_first_shot")
+async def deliver_first_shot(
+    chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
+    db: TenantAsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
+) -> ApiResponse[FirstDeliveryReceipt]:
+    """按正式方案的一场一镜创建独立可编辑的对应画布。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/sync", operation_id="sync_shooting_plan")

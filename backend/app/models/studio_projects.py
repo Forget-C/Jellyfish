@@ -331,6 +331,13 @@ class ShootingPlan(Base):
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     editor: Mapped[dict | None] = mapped_column(JSON)
+    delivery_snapshot: Mapped[dict | None] = mapped_column(JSON)
+
+    @property
+    def first_delivery(self) -> dict | None:
+        """只向列表和详情公开定位回执，不重复发送首交全稿。"""
+        return self.delivery_snapshot and self.delivery_snapshot["receipt"]
+
     initial_name: Mapped[str] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(128))
     revision: Mapped[int] = mapped_column(Integer)

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const deliver = process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
@@ -39,6 +40,7 @@ const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
@@ -209,6 +211,64 @@ journey: try {
   else await click('保存镜头')
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
+  if (deliver) {
+    const other = await device()
+    const { send: read } = storyboardRequests(other, controls)
+    await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+    const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
+    await button.waitFor({ timeout: 5000 })
+    const endpoint = detail + '/first-delivery' + query
+    const edit = (await receipt).request().postDataJSON().edit_token
+    const body = { revision: result.revision, edit_token: edit, basis_version: result.basis_version,
+      scene_id: 'mill', shot_id: result.shots[0].id }
+    for (const change of [{ revision: 1 }, { shot_id: crypto.randomUUID() }, { scene_id: 'other' }]) {
+      assert.equal((await page.request.post(endpoint, { data: { ...body, ...change } })).status(), 409)
+    }
+    assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
+    const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await button.click()
+    const response = await delivered
+    assert.ok(response.ok(), await response.text())
+    const deliveryReceipt = (await response.json()).data
+    assert.deepEqual(await read(detail), { ...result, first_delivery: deliveryReceipt })
+    assert.equal(deliveryReceipt.shot_id, result.shots[0].id)
+    assert.equal(deliveryReceipt.basis_version, result.basis_version)
+    assert.equal(deliveryReceipt.scene_id, 'mill')
+    const canvas = await read(studio + '/generation-canvases/' + deliveryReceipt.canvas_id + query)
+    assert.equal(canvas.document.fixed_source.chapter_id, id)
+    assert.equal(canvas.document.cards.length, 2)
+    const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)
+    assert.equal(card.type, 'direction.shot')
+    assert.equal(card.visible_result.text, fields.画面)
+    assert.equal(card.sound.text, fields.声音)
+    assert.match(card.estimated_duration.text, /4\.5/)
+    assert.match(card.design_requirements.cinematography, /固定机位留白/)
+    await page.waitForURL('**/canvases/' + deliveryReceipt.canvas_id)
+    await page.getByText(fields.画面, { exact: false }).first().waitFor()
+    await page.getByText(fields.声音, { exact: false }).first().waitFor()
+    await page.getByText('4.5 秒', { exact: false }).first().waitFor()
+    await click('更多操作')
+    await click('专业设计')
+    await click('镜头 1 · 本镜安排')
+    assert.equal(await page.getByLabel('设计要求').inputValue(), '固定全景\n固定机位留白')
+    await page.reload()
+    await page.getByText(fields.画面, { exact: false }).first().waitFor()
+    await page.goto(list)
+    await click(plan.name)
+    await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+    const after = await send(controls)
+    for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+    const summary = await read(path + '/canvases' + query)
+    assert.equal(summary.pagination.total, 1)
+    assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
+    assert.equal((await page.request.get(detail + '/discard-preview')).status(), 409)
+    const remove = path + '/canvases/' + canvas.id + query + '&expected_revision=' + canvas.revision
+    assert.equal((await page.request.delete(remove)).status(), 409)
+    assert.equal((await read(path + '/canvases' + query)).pagination.total, 1)
+    console.log(deliveryReceipt)
+    break journey
+  }
   if (resume) {
     assert.equal(result.shots[0].intent, fields.创作意图)
     assert.equal(await intent.inputValue({ timeout: 3000 }), '续编镜头')

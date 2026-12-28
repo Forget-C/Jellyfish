@@ -2,10 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { FirstDeliveryReceipt } from './FirstDeliveryReceipt';
 export type PlanSummary = {
     id: string;
     name: string;
     revision: number;
+    first_delivery?: (FirstDeliveryReceipt | null);
     updated_at: string;
     scene_count: number;
     /**
