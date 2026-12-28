@@ -6,7 +6,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const retry = process.argv.includes('--retry')
 const lost = process.argv.includes('--lost-receipt')
 const recover = lost || process.argv.includes('--recover')
-const shrink = process.argv.includes('--shrink')
+const withdraw = process.argv.includes('--withdraw')
+const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
 const pendingWork = process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
@@ -38,6 +39,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
   ...(shrink ? { prefix: 's09b48-', port: 39748, apiPort: 39848 } : {}),
+  ...(withdraw ? { prefix: 's09b49-', port: 39749, apiPort: 39849 } : {}),
   ...(recover ? { prefix: 's09b60-', port: 39760, apiPort: 39860 } : {}),
   ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
@@ -828,6 +830,49 @@ journey: try {
       assert.deepEqual(await read(trialUrl), original)
       await verifyIdle()
       assert.deepEqual(await history(), runs)
+      if (withdraw) {
+        const choose = async cardId => {
+          await click('撤下镜卡 ' + cardId)
+          const dialog = page.getByRole('dialog', { name: '核对撤下影响' })
+          await dialog.getByText(cardId === retained.card_id ? extra : note.id, { exact: false }).first().waitFor({ timeout: 5000 })
+          assert.ok((await dialog.innerText()).includes(run.run_id))
+          return dialog
+        }
+        const cancel = await choose(retained.card_id)
+        assert.ok((await cancel.innerText()).includes(position.selection.file_id))
+        assert.match(await cancel.innerText(), /解除选片/)
+        await cancel.getByRole('button', { name: /取.*消/ }).click()
+        assert.deepEqual(await read(target), { ...deleted, additions: [second] })
+        assert.deepEqual(await read(file), usage)
+        assert.deepEqual(await canvas(), final)
+        const decision = page.waitForResponse(r => r.url().includes('/withdraw-shot?') && r.request().method() === 'POST')
+        await (await choose(receipt.card_id)).getByRole('button', { name: '确认撤下' }).click()
+        const result = await decision
+        assert.ok(result.ok(), await result.text())
+        const after = await canvas()
+        assert.equal(after.revision, final.revision + 1)
+        assert.deepEqual(after.document.cards, final.document.cards.filter(c => c.id !== receipt.card_id))
+        assert.deepEqual(await history(), runs)
+        assert.deepEqual(await read(file), usage)
+        assert.deepEqual(await read(trialUrl), original)
+        const outcome = (await result.json()).data
+        assert.equal(outcome.canvas_revision, after.revision)
+        assert.deepEqual(outcome.model_ids, [note.id])
+        assert.deepEqual(await send(result.url(), result.request().postDataJSON()), outcome)
+        assert.deepEqual(await read(target), { ...deleted, additions: [second], withdrawals: [outcome] })
+        for (const change of [{ card_id: second.card_id }, { card_id: retained.card_id, run_ids: [] },
+          { card_id: retained.card_id, canvas_revision: final.revision }]) {
+          const rejected = await page.request.post(result.url(), { headers: headers(),
+            data: { ...result.request().postDataJSON(), canvas_revision: after.revision, ...change } })
+          assert.equal(rejected.status(), 409)
+        }
+        assert.deepEqual(await canvas(), after)
+        console.log(outcome)
+        await click('返回画布列表')
+        await reopenPlan()
+        await page.getByText('已撤下镜卡 ' + receipt.card_id, { exact: false }).waitFor({ timeout: 5000 })
+        await verifyIdle()
+      }
       console.log(receipt, second, extra, run.run_id, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
       break journey
     }

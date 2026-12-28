@@ -205,6 +205,7 @@ export type { ApiResponse_SceneObjectTaskRead_ } from './models/ApiResponse_Scen
 export type { ApiResponse_SequenceRead_ } from './models/ApiResponse_SequenceRead_';
 export type { ApiResponse_ShootingCheckRead_ } from './models/ApiResponse_ShootingCheckRead_';
 export type { ApiResponse_ShootingExplanationRead_ } from './models/ApiResponse_ShootingExplanationRead_';
+export type { ApiResponse_ShotWithdrawal_ } from './models/ApiResponse_ShotWithdrawal_';
 export type { ApiResponse_SourceReceipt_ } from './models/ApiResponse_SourceReceipt_';
 export type { ApiResponse_SplitPreview_ } from './models/ApiResponse_SplitPreview_';
 export type { ApiResponse_SplitReceipt_ } from './models/ApiResponse_SplitReceipt_';
@@ -986,6 +987,7 @@ export type { ShotStaging } from './models/ShotStaging';
 export type { ShotTiming } from './models/ShotTiming';
 export type { ShotTransfer } from './models/ShotTransfer';
 export type { ShotVideoPlan } from './models/ShotVideoPlan';
+export type { ShotWithdrawal } from './models/ShotWithdrawal';
 export type { SoundDecision } from './models/SoundDecision';
 export type { Source } from './models/Source';
 export type { SourceAlias } from './models/SourceAlias';
@@ -1150,6 +1152,7 @@ export type { VideoPosition } from './models/VideoPosition';
 export type { VideoPromptSegmentEdit } from './models/VideoPromptSegmentEdit';
 export type { VideoSubjectMediaReference } from './models/VideoSubjectMediaReference';
 export type { VideoTextUse } from './models/VideoTextUse';
+export type { WithdrawShotRequest } from './models/WithdrawShotRequest';
 export type { WorkbenchSceneSummary } from './models/WorkbenchSceneSummary';
 export type { WorkbenchTaskSummary } from './models/WorkbenchTaskSummary';
 

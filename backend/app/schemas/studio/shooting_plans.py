@@ -784,7 +784,26 @@ class DesignUpdateReceipt(BaseModel):
     kept: dict[str, list[DesignKey]] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
+class WithdrawShotRequest(BaseModel, extra="forbid"):
+    """仅撤下一张退出交付范围的镜卡，不接受客户端提交替换文档。"""
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    card_id: str = Field(min_length=1, max_length=64)
+    run_ids: list[str]
+
+
+class ShotWithdrawal(BaseModel):
+    """按画布修订追查撤下决定，保留原交付对应。"""
+    card_id: str
+    canvas_revision: int
+    model_ids: list[str]
+    file_ids: list[str]
+
+
 class PlanRead(PlanIdentity):
+    withdrawals: list[ShotWithdrawal] = Field(default_factory=list, exclude_if=lambda value: not value)
     kept_designs: dict[str, dict[str, KeptDesign]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     applied_designs: dict[str, dict[str, str]] = Field(default_factory=dict, exclude_if=lambda value: not value,
                                                        description="按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据")

@@ -230,7 +230,10 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     </details>}
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {plan && request.notice}
-    {plan?.first_delivery && <DeliveryScopeImpact plan={plan} />}
+    {plan?.first_delivery && <DeliveryScopeImpact plan={plan} withdrawal={{
+      projectId: chapter.project_id, editToken: ownership.editToken,
+      disabled: canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection,
+    }} />}
     {canvasPending && <Alert type="warning" message={t('本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。')} />}
     {plan?.first_delivery && <PlanDesignComparison deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
       disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
