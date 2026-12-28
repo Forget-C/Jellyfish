@@ -368,6 +368,20 @@ try {
             assert.ok(res.ok(), await res.text())
             const receipt = (await res.json()).data
             console.log('取舍', choice, receipt)
+            const item = { [third.card_id]: ['camera'] }
+            assert.deepEqual(receipt.applied, choice === 'keep' ? {} : item)
+            assert.deepEqual(receipt.kept, choice === 'adopt' ? undefined : item)
+            if (choice === 'keep') {
+              const command = res.request().postDataJSON()
+              for (const [choices, status] of [
+                [{}, 409],
+                [{ [third.card_id]: { camera: { action: 'custom', text: ' ' } } }, 422],
+                [{ [third.card_id]: { intent: { action: 'adopt' } } }, 422],
+              ]) {
+                const rejected = await page.request.post(res.url(), { data: { ...command, choices }, headers: headers() })
+                assert.equal(rejected.status(), status)
+              }
+            }
             const after = await read(canvasPath)
             assert.equal(after.revision, receipt.canvas_revision)
             assert.equal(after.document.cards.find(c => c.id === third.card_id).design_requirements.cinematography, expected)

@@ -57,30 +57,30 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         .map(([name, value]) => name === t('本镜安排') ? value : name + ' · ' + value).join('\n')
       const moved = scope(old, items) !== scope(shot, items) || JSON.stringify(old.item_ids) !== JSON.stringify(shot.item_ids)
       const kept = plan.kept_designs?.[item.card_id]
-      const row = (key: Key | undefined, label: string, initial: string, next: string, actual: string, changed = false, local = false) => {
+      const row = (key: Key | undefined, label: string, initial: string, next: string, actual: string, changed = false, local = false, protectedField = false) => {
         const base = (key && applied?.[key]) ?? initial
         const samePlan = base === next && !changed
         const reason = samePlan
           ? !local && actual === base ? '' : t('仅画布改，保留画布调整')
           : !local && actual === base ? t('仅方案改，画布仍沿用原值')
             : !local && actual === next && !changed ? t('双方相同，无需重复写入') : t('双方不同，需要核对')
-        const conflict = !moved && !local && !changed && !samePlan && actual !== base && actual !== next ? key : undefined
+        const conflict = !protectedField && !moved && !local && !changed && !samePlan && actual !== base && actual !== next ? key : undefined
         const record = conflict && kept?.[conflict]
         const retained = record && record.base === base && record.actual === actual && record.proposed === next &&
           (record.source ?? undefined) === (key === 'camera' ? current?.source : undefined)
         return { label, base, next, actual, reason: retained ? t('已保留画布') : reason, initial, conflict, retained,
-          update: !moved && !local && !changed && !samePlan && actual === base ? key : undefined }
+          update: !protectedField && !moved && !local && !changed && !samePlan && actual === base ? key : undefined }
       }
-      const plain = (field: ReferenceDesignField) => !field.document && !field.extraction_context && !field.extraction_reason &&
+      const plain = (field?: ReferenceDesignField) => !field || (!field.document && !field.extraction_context && !field.extraction_reason &&
         (field.text ? field.authorship === 'user' : !field.authorship || field.authorship === 'unknown') &&
-        !field.source_locator && (!field.purpose || field.purpose === 'design')
+        !field.source_locator && (!field.purpose || field.purpose === 'design'))
       return { ...location, scene: basis.scene_number, rows: [
         row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
-        row('intent', t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t), false, !plain(card.narrative_role)),
-        row('picture', t('画面'), old.picture ?? '', shot.picture ?? '', fieldValue(card.visible_result, t), false, !plain(card.visible_result)),
-        row('sound', t('声音'), old.sound ?? '', shot.sound ?? '', fieldValue(card.sound, t), false, !plain(card.sound)),
-        row('duration', t('预计时长'), old.duration + ' 秒', shot.duration + ' 秒', fieldValue(card.estimated_duration, t), false, !plain(card.estimated_duration)),
+        row('intent', t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t), false, false, !plain(card.narrative_role)),
+        row('picture', t('画面'), old.picture ?? '', shot.picture ?? '', fieldValue(card.visible_result, t), false, false, !plain(card.visible_result)),
+        row('sound', t('声音'), old.sound ?? '', shot.sound ?? '', fieldValue(card.sound, t), false, false, !plain(card.sound)),
+        row('duration', t('预计时长'), old.duration + ' 秒', shot.duration + ' 秒', fieldValue(card.estimated_duration, t), false, false, !plain(card.estimated_duration)),
         ...(moved ? [row(undefined, t('剧本范围'), scope(old, items), scope(shot, items), scope(old, items), true)] : []),
       ] }
     }))

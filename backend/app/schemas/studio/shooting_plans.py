@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
@@ -625,13 +625,20 @@ class DesignUpdateRequest(BaseModel, extra="forbid"):
     selected: dict[str, list[DesignKey]] = Field(min_length=1)
     choices: dict[str, dict[DesignKey, DesignChoice]] = Field(default_factory=dict)
 
-    @model_validator(mode="after")
-    def validate_choices(self):
-        if any(not keys or len(keys) != len(set(keys)) for keys in self.selected.values()):
+    @field_validator("selected")
+    @classmethod
+    def validate_selected(cls, selected):
+        if any(not keys or len(keys) != len(set(keys)) for keys in selected.values()):
             raise ValueError("请选择不重复的设计字段")
-        if any(not set(keys).issubset(self.selected.get(card, [])) for card, keys in self.choices.items()):
+        return selected
+
+    @field_validator("choices")
+    @classmethod
+    def validate_choices(cls, choices, info: ValidationInfo):
+        selected = info.data.get("selected", {})
+        if any(not set(keys).issubset(selected.get(card, [])) for card, keys in choices.items()):
             raise ValueError("取舍必须属于所选字段")
-        return self
+        return choices
 
 
 class DesignUpdateReceipt(BaseModel):
