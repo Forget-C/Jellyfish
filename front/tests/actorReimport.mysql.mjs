@@ -57,7 +57,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await open()
   await button('再次导入').click()
-  await form.getByText('目标已有同名演员，请修改副本名称。').waitFor()
+  await form.getByText('项目已有同名演员，导入将新建独立副本。').waitFor()
   await form.getByRole('textbox', { name: '名称', exact: true }).fill('新副本')
   const response = page.waitForResponse(r => r.url().endsWith('/actor/image-source') && r.request().method() === 'POST')
   await button('导入').click()

@@ -22,7 +22,7 @@ const viewLabels: Record<string, string> = { FRONT: '正面', LEFT: '侧面', TO
 export type ResourceChoice = LibraryAsset & AssetFacts & { source: 'project' | 'library' }
 /** created locks the chosen source after a partial commit so retry cannot create another copy. */
 export type ResourceSelectionResult = { complete: boolean; created?: boolean; error?: string; cause?: unknown }
-export type CastingTarget = { character: string; current: string }
+export type CastingTarget = { plan?: string; character: string; current: string }
 type Props = {
   projectName?: string
   casting?: CastingTarget
@@ -149,9 +149,11 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
   const save = () => isCasting && (existing || created) ? Promise.resolve(true) : submit(isCasting)
   useWorkspaceDraft({ name: title, dirty, busy: pending, save, discard: onClose })
   const close = () => { if (previewOpen) { setPreviewOpen(false); return } if (lock.current) return; if (dirty) setCloseRequested(true); else onClose() }
-  const action = existing ? uiText('选用项目演员') : castStep ? uiText(created ? '重试刷新' : castStep === 'role' ? '核对选角' : actorImport ? '导入项目演员' : '选用项目演员') : casting ? uiText(created ? '重试指定' : '导入并指定')
+  const action = existing || (casting?.plan && checkCopies) ? uiText('选用项目演员')
+    : casting?.plan && !created ? uiText('导入并选用')
+    : castStep ? uiText(created ? '重试刷新' : castStep === 'role' ? '核对选角' : actorImport ? '导入项目演员' : '选用项目演员') : casting ? uiText(created ? '重试指定' : '导入并指定')
     : uiText(importing ? created ? '重试刷新' : '导入' : selected?.source === 'library' ? '导入并选用' : '确认选用')
-  return <><ResourceEditorFrame id={id} open drawer drawerWidth={720} className="resource-selection-drawer" title={title} backLabel={uiText("返回")} onClose={close}
+  return <><ResourceEditorFrame id={id} open drawer drawerWidth={720} className={casting?.plan ? "resource-selection-drawer plan-actor-import" : "resource-selection-drawer"} title={title} backLabel={uiText("返回")} onClose={close}
     actions={<>
       {casting && !created && reviewActor && !checkCopies && <Button disabled={blocked || pending}
         onClick={async () => { if (await submit(true)) onClose() }}>{uiText('仅导入')}</Button>}
@@ -169,9 +171,10 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       </div>
       <div ref={content} className="object-resource-picker-content resource-import-content">
       {introduction}
-      {casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
+      {casting?.plan ? <p className="break-all">{casting.plan} · {casting.character} · {uiText('本方案演员')} · {casting.current}</p>
+        : casting && <p className="break-all">{uiText('为「{{character}}」指定项目副本，当前默认演员为「{{current}}」。', casting)}</p>}
       {casting && (existing || repeat || copies?.length === 0) && selected && <p className="break-all">
-        {uiText('从「{{current}}」换为「{{next}}」。保留演员档案、角色设定、长期参考和已有定妆照。', { current: casting.current, next: existing?.name ?? copyName })}
+        {uiText('从「{{current}}」换为「{{next}}」。保留演员档案、角色设定、长期参考和已有定妆照。', { current: casting.current, next: existing ? existing.name + ' · ' + existing.id : copyName })}
       </p>}
       {casting && created && <p>{uiText("取消选角仍保留已导入的项目演员。")}</p>}
       {error && <Alert type="error" message={error} action={casting && created ? null : <Button disabled={pending} onClick={() => setRetry(value => value + 1)}>{importing ? uiText("重试来源") : uiText("重试资源")}</Button>} />}
@@ -186,7 +189,8 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
         />)}</div>
         {total > 12 && <Pagination size="small" current={page} pageSize={12} total={total} showSizeChanger={false} onChange={setPage} disabled={pending || created} />}
       </> : !error && <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={sameName ? uiText("未找到同名资源") : source === 'library' ? importing ? query ? uiText("未找到匹配的资产") : uiText("资产库暂无可导入资产") : uiText("未找到匹配的资产库资源") : uiText("未找到匹配的项目资源")} />}
-      {selected && <section className="resource-import-selection"><strong>{uiText("已选资源：")}{selected.name}</strong><p>{selected.description || uiText("未填写描述")}</p>
+      {selected && <section className="resource-import-selection"><strong>{uiText("已选资源：")}{selected.name}</strong>
+        {actorImport && <div className="break-all">{uiText('资产库')} · <span>{selected.id}</span></div>}<p>{selected.description || uiText("未填写描述")}</p>
         {checkCopies ? copyError ? <Alert type="error" message={copyError} action={<Button onClick={() => setRetry(value => value + 1)}>{uiText("重试来源")}</Button>} />
           : copies ? <ExistingImports copies={copies} disabled={pending} reuse={reuse} onReuse={casting ? setReuse : undefined} onRepeat={() => setRepeat(true)} /> : <Skeleton active />
           : selected.source === 'library' && <>{reviewActor ? <>
