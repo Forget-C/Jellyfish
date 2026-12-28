@@ -1849,6 +1849,9 @@ def controlled_model(**params):
     # 整章分析和划分时的缺口补分析都通过真实的 Deep Agents 入口。
     if getattr(active_budget.get(), 'kind', None) in ('chapter_analysis', 'directing_divide'):
         return HarnessProvider(**params)
+    # 联验时章节分析已走上方代理入口，独立画布试拍使用普通文字流。
+    if os.getenv('CANVAS_BROWSER_TRIAL_TEXT'):
+        return ControlledModel(**params)
     if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or os.getenv('CANVAS_BROWSER_ANALYSIS'):
         return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
