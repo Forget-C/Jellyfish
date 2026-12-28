@@ -1,3 +1,4 @@
+import { useActorNameConflict } from './useActorNameConflict'
 import { useUiText } from '../../../../uiText'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Alert, Button, ConfigProvider, Image, Input, Popover, Select, Tag, Upload, message, type UploadFile } from 'antd'
@@ -94,6 +95,7 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
   const uiText = useUiText()
   const id = useId(), requestId = useRef(crypto.randomUUID())
   const [name, setName] = useState(initialName ?? '')
+  const nameConflict = useActorNameConflict(name, setName, projectId)
   const actor = kind === 'actor'
   const [supplement, setSupplement] = useState('')
   const [primary, setPrimary] = useState<string>()
@@ -118,6 +120,7 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
     if (lock.current || uploading) return false
     if (!accepted.current && (!name.trim() || (!rows.length || rows.some(row => !row.fileId)))) { setError(uiText("请填写名称并准备至少一张有效图片；失败项须重试或移除")); return false }
     lock.current = true; setBusy(true); setError('')
+    nameConflict.clear()
     try {
       if (!accepted.current) {
         const requestBody: ImageSourceRequest = { id: requestId.current, name: name.trim(), project_id: projectId,
@@ -128,7 +131,11 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
       }
       await onCreated(requestId.current)
       return true
-    } catch (cause) { setError((accepted.current ? projectUpload ? uiText("资源已创建，选用或刷新失败；重试不会重复创建。") : uiText("资源已创建，列表刷新失败；重试不会重复创建。") : '') + apiErrorMessage(cause)); return false }
+    } catch (cause) {
+      if (actor && !accepted.current && await nameConflict.check(cause)) return false
+      setError((accepted.current ? projectUpload ? uiText("资源已创建，选用或刷新失败；重试不会重复创建。") : uiText("资源已创建，列表刷新失败；重试不会重复创建。") : '') + apiErrorMessage(cause))
+      return false
+    }
     finally { lock.current = false; setBusy(false) }
   }
   const host = useWorkspaceDraftStatus()
@@ -140,6 +147,7 @@ export function ResourceImageSourceDrawer({ kind, projectId, onClose, onCreated,
       <div className="resource-editor-fields resource-upload-form">
         <label>{uiText("名称")}<Input aria-label={uiText("名称")} maxLength={255} value={name} disabled={busy || accepted.current} onChange={event => setName(event.target.value)} /></label>
         {actor && <label>{uiText("补充信息")}<Input.TextArea aria-label={uiText("补充信息")} maxLength={8000} rows={2} value={supplement} disabled={busy || accepted.current} onChange={event => setSupplement(event.target.value)} /></label>}
+        {actor && nameConflict.notice}
         {error && <Alert type="error" message={error} />}
         <div className="resource-upload-heading"><strong>{uiText("图片")}</strong><span>{rows.length ? uiText("已上传 {{value1}} / {{value2}} 张", { value1: rows.filter(row => row.fileId).length, value2: rows.length }) : uiText("至少上传一张图片")}</span></div>
         <Upload.Dragger multiple accept="image/*" height={168} listType="picture" disabled={busy || accepted.current}

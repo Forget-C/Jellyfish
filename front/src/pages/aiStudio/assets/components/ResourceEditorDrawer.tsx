@@ -1,3 +1,4 @@
+import { useActorNameConflict } from './useActorNameConflict'
 import { photoAngles } from './ActorPhotoComparison'
 import { useLookSettings } from './useLookSettings'
 import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
@@ -125,6 +126,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
   const imageBased = needsDetailConfirmation(resource) && !openingDetails
   const detailsLocked = imageBased && (resource?.origin === 'upload' || kind === 'actor')
   const [name, setName] = useState('')
+  const nameConflict = useActorNameConflict(name, setName, resource?.project_id ?? projectId, resource?.id)
   const [description, setDescription] = useState('')
   const [facts, setFacts] = useState<AssetFacts>({})
   const [tags, setTags] = useState<string[]>([])
@@ -591,6 +593,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
     if (Object.keys(conflicts).length) { setError(uiText('请先核对冲突的设定')); return false }
     if (!payload.name) { setSection('settings'); setError(uiText("请输入名称")); requestAnimationFrame(() => nameInput.current?.focus()); return false }
     lock.current = true; setBusy(true); setError('')
+    nameConflict.clear()
     try {
       let response
       if (resource) {
@@ -641,6 +644,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
       catch { setFollowupPending(true); setError(uiText("对象已保存，但场次关联或列表刷新未完成；请重试保存，不会重复创建对象")); return false }
       return true
     } catch (cause) {
+      if (kind === 'actor' && await nameConflict.check(cause)) return false
       if (resource && cause instanceof ApiError && cause.status === 409 && (kind === 'actor' || kind === 'character')) {
         const current = await StudioEntitiesApi.get(kind, resource.id).catch(() => null)
         if (current?.data && savedResource.current?.id === resource.id && current.data.project_id === resource.project_id) {
@@ -1622,6 +1626,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
         <Alert key={entry.draftKey} type="info" showIcon message={uiText('本机未保存的设定')}
           description={[new Date(entry.updated).toLocaleString(), ...Object.values(entry.changes)].filter(Boolean).join(' · ')}
           action={<Button onClick={() => void recover(entry)}>{uiText('恢复本机草稿')}</Button>} />)}
+      {kind === 'actor' && nameConflict.notice}
       {error && <Alert type="error" showIcon message={error} action={loadFailed && <Button onClick={() => setLoadRetry(value => value + 1)}>{uiText("重试读取对象")}</Button>} />}
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
         <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
