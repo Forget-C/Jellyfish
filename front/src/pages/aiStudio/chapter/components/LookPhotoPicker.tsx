@@ -1,3 +1,5 @@
+import { LookTasks } from '../../assets/components/LookTasks'
+import { TaskResultDialog } from '../../components/TaskResultDialog'
 import { useDialogTrigger } from '../../hooks/useDialogTrigger'
 import { LookPhotoBasis } from './LookPhotoBasis'
 import { SelectiveLookUpdate } from './SelectiveLookUpdate'
@@ -61,6 +63,8 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
   const request = useRef(0)
   const [restricted, setRestricted] = useState(false)
   const [looks, setLooks] = useState<CharacterLookRead[]>()
+  const [history, setHistory] = useState<string>()
+  const [taskId, setTaskId] = useState<string>()
   const [saving, setSaving] = useState(false)
   const [pending, setPending] = useState(!!restored)
   const latest = useRef(draft)
@@ -116,6 +120,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
       setDraft(initial)
     }
     setOpen(true)
+    setHistory(undefined)
     void refresh()
   }
   const refresh = async () => {
@@ -294,6 +299,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
         {multiple && !selected && !use.no_look_photo && <Alert type="info" message={t(duplicates.size
           ? '有同名套别和多张图片，请核对套别编号并选择一张'
           : '有多张图片，请为本次出镜选择一张')} />}
+        {taskId && <TaskResultDialog key={taskId} taskId={taskId} onClose={() => setTaskId(undefined)} />}
         <Radio.Group value={selected} disabled={!editable} onChange={event => {
           const next = looks?.flatMap(row => row.images).find(row => row.id === event.target.value)
           const sameLook = next?.look_id === image?.look_id
@@ -314,7 +320,15 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
                 {(cover || (!look.derived_from && !look.tasks?.length)) && <SceneLookGeneration
                   projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
+                {!!look.tasks?.length && <Button disabled={saving} aria-expanded={history === look.id}
+                  onClick={() => setHistory(history === look.id ? undefined : look.id)}>{t('生成记录')}</Button>}
               </Space>
+              {history === look.id && <div className="mt-2 text-sm">
+                <Button size="small" disabled={saving} onClick={() => void refresh()}>{t('刷新')}</Button>
+                <LookTasks selected={look} looks={looks} saving={saving || disabled} setSaving={setSaving}
+                  generationDisabled={look.tasks?.some(task => ['queued', 'running'].includes(task.status)) ?? false}
+                  setError={setError} onCommitted={refresh} showRecord={setTaskId} recordLabel={t('查看任务详情')} />
+              </div>}
               {look.derived_from && <div className="text-sm">
                 <LookSource projectId={projectId} origin={look.derived_from} images={look.images} />
               </div>}

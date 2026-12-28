@@ -5439,6 +5439,7 @@
   "目标套别": "Target look",
   "已尝试取回，请查看归档任务": "Retrieval requested. See the archive task.",
   "重试此角度": "Retry this angle",
+  "提交结果未确认，请先返回原套核对生成记录": "Submission unconfirmed. Check generation records in the original look first.",
   "生成记录": "Generation record",
   "本图生成记录": "Generation records for this image",
   "本地内容的固定原文与服务器不同，请先核对后使用服务器内容": "The local snapshot uses different source text. Review it before using the server version.",

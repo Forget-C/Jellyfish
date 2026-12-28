@@ -1,8 +1,7 @@
 import { LookPerformers } from './LookPerformers'
 import { AppearanceCandidateDrawer } from './AppearanceCandidateDrawer'
 import { LookProfileDialog } from './LookProfileDialog'
-import { LookRegeneration } from './LookRegeneration'
-import { LookDelivery } from './LookDelivery'
+import { lookTaskLabel, LookTasks } from './LookTasks'
 import { readResourceImages } from '../resourceImages'
 import { personDraftScope } from './personDraft'
 import { readWorkDraft, removeWorkDraft, workDraftKeys, writeWorkDraft } from '../../../../store/workDraft'
@@ -13,7 +12,7 @@ import { useSearchParams } from 'react-router-dom'
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { Alert, message, Button, Image, Input, Modal, Popconfirm, Space, Spin, Tag } from 'antd'
 import { useUiText } from '../../../../uiText'
-import { ApiError, StudioGenerationTasksService, StudioFilesService, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead, type LookTaskRead } from '../../../../services/generated'
+import { ApiError, StudioFilesService, StudioCharacterLooksService, type LookAngleCorrection, type LookImageRead, type CastingDifference, type DeriveLook, type AssetViewAngle, type LookEditValues, type CharacterLookRead } from '../../../../services/generated'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { BorrowedImages, BorrowPicker, type BorrowDraft } from './BorrowLook'
@@ -27,18 +26,6 @@ import { AssetDetailLeaveGuard } from './AssetDetailLeaveGuard'
 import { useWorkspaceDraft } from '../../directing/WorkspaceDrafts'
 import { LookUploadForm } from './LookUploadForm'
 import { DeriveLookForm, notes } from './DeriveLookForm'
-
-function lookTaskLabel(task: LookTaskRead) {
-  if (task.submission_unknown) return '外发受理未知，请先核实原任务。再次生成可能重复消耗。'
-  if (task.archive_successor) return '已尝试取回，请查看归档任务'
-  if (task.archived_file_id && task.delivery_status !== 'published') return '已归档，未写入套别'
-  if (task.delivery_status === 'published') return '生成成功'
-  if (task.archive_action === 'unavailable') return '原图无法取回'
-  if (task.archive_action) return '已成图，未归档'
-  return ({
-    queued: '排队中', running: '生成中', succeeded: task.delivery_status === 'published' ? '生成成功' : '生成成功，结果未写入', failed: '生成失败', cancelled: '已取消',
-  } as Record<string, string>)[task.status] ?? task.status
-}
 
 function LookSwitcher({ looks, selected, disabled, onSelect }: {
   looks: CharacterLookRead[]
@@ -779,22 +766,9 @@ export function CharacterLooks({ panel, onOpen, onCommitted, onSelection, profil
           {selectionDisabled && <p>{t('对象设定尚未保存，请先保存再调整图片选择。')}</p>}
           <p><LookPerformers images={selected.images} /></p>
           {!selected.images.length && <p>{t('尚无可用图片')}</p>}
-          {selected.tasks?.map(task => <div key={task.task_id} className="mb-2 break-all" role="status">
-            {t(views.find(([value]) => value === task.view_angle)?.[1] ?? task.view_angle)} · <Tag>{t(lookTaskLabel(task))}</Tag>{!task.submission_unknown && task.error} {task.task_id}
-            <LookDelivery task={task} look={selected} looks={looks ?? []} busy={saving} setBusy={setSaving} onCommitted={onCommitted} />
-            {task.archive_source && <span>{t('原任务')} · {task.archive_source}</span>}
-            {task.archive_action && task.archive_action !== 'unavailable' &&
-              <Button size="small" disabled={saving} onClick={async () => {
-                setSaving(true)
-                try { await StudioGenerationTasksService.recoverAppearanceArchive({ taskId: task.task_id }) }
-                catch (e) { setError(apiErrorMessage(e)) }
-                finally { setSaving(false) }
-              }}>{t(task.archive_action === 'retrieve' ? '取回原图并重新归档' : '检查留存并重新归档')}</Button>}
-            {task.status === 'failed' && !task.archive_action && !task.archive_successor && !task.archived_file_id && task.generation && selected.tasks?.find(item => item.view_angle === task.view_angle) === task &&
-              <LookRegeneration taskId={task.task_id} basis={{ character_id: characterId, look_id: selected.id }}
-                retry={{ disabled: saving || generationDisabled, setBusy: setSaving, onCommitted }} />}
-            {task.generation && <Button type="link" onClick={() => setRecordId(task.task_id)}>{t('生成记录')}</Button>}
-          </div>)}
+          <LookTasks selected={selected} looks={looks ?? []} saving={saving} setSaving={setSaving}
+            generationDisabled={generationDisabled} setError={setError} onCommitted={onCommitted}
+            showRecord={setRecordId} recordLabel={t('生成记录')} />
           <Image.PreviewGroup key={selected.id} preview={{
             open: zoom !== undefined, current: zoom?.index,
             onOpenChange: visible => setZoom(visible ? {} : undefined),

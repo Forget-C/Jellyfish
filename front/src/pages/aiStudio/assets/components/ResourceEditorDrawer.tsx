@@ -790,6 +790,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
       if (generationLook) {
         if (!selectedModel || !selected.length) return
         const failed: Angle[] = []
+        let unconfirmed = false
         const errors: string[] = []
         // 每个角度独立受理。回执不明时保留原请求编号，避免重复生成。
         for (const view_angle of selected) {
@@ -807,13 +808,16 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
             acceptedAngles.current.add(view_angle)
             lookReceipts.current.delete(key)
           } catch (cause) {
+            if (!(cause instanceof ApiError) || cause.status >= 500) unconfirmed = true
             failed.push(view_angle)
             errors.push(uiText(angles.find(angle => angle.value === view_angle)?.label ?? view_angle) + ' · ' + apiErrorMessage(cause))
           }
         }
         if (failed.length) {
           setEditingAngles(failed)
-          setError(uiText(dirty ? '生成提交失败，请核对详情后重试' : '设定已保存，生成提交失败，可重试') + ' · ' + errors.join(' / '))
+          const notice = initialLook && unconfirmed ? '提交结果未确认，请先返回原套核对生成记录'
+            : dirty ? '生成提交失败，请核对详情后重试' : '设定已保存，生成提交失败，可重试'
+          setError(uiText(notice) + ' · ' + errors.join(' / '))
         } else {
           lookSettings.clear()
           setGenerationLook(undefined)
