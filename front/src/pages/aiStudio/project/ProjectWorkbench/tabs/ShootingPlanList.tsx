@@ -1,3 +1,4 @@
+import { deliveryItems } from '../../../chapter/components/deliveryItems'
 import { ProductionImpact } from '../../../chapter/components/ProductionImpact'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -223,7 +224,7 @@ export function DiscardPlan({ chapterId, planId, canvasId, close, onDeleted }: {
     : t('仅放弃这套方案，无法撤销。副本和独立画布不受影响。')
   const detail = preview?.detail
   const added = new Set([detail?.first_delivery, ...detail?.additions ?? []].flatMap(batch =>
-    batch?.added?.length ? batch.added.map(item => item.shot_id) : batch ? [batch.shot_id] : []))
+    batch ? deliveryItems(batch).map(item => item.shot_id) : []))
   const remaining = detail?.shots?.filter(shot => !added.has(shot.id)) ?? []
   return <Modal styles={{ body: { maxHeight: '55dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
     title={canvasId ? t('删除整套作品') : t('放弃拍摄方案')} open cancelText={t('取消')}

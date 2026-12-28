@@ -40,3 +40,9 @@
 最终库尾 3b520d5391，章 007ceb64，方案 aa292296，画布 9b83d95c。页面确认单镜后走公开撤销接口，修订 4 解除 b45bac47 局部覆盖，独立会话核实整张画布回到原样，两张卡均展开冷白光。再次按范围确认，四镜共同应用为修订 9。另一会话写入首镜手写蓝光及独立备注至修订 10。撤销修订 11 恢复 6ad781fe、9e1bf69d、b45bac47 原暖黄光并明确跳过手改 04d46a09。独立重读整稿、两张生成卡实际展开、原方案、历史和文件使用均符合预期。准备分析一次、媒体零次，交付及撤销未增任务和受控请求。未实测撤销中变更模型限制或撤权。各轮容器已退出并清理测试目录。
 
 `node --check front/tests/deliveryScope.browser.mjs`、`git diff --check` 通过。backend 运行 `uv run --frozen pytest -q tests/test_generation_canvas_saved_media.py tests/test_generation_canvas_shot_productions.py -k 'not mysql'`，31 通过、2 排除。 后端 `uv run pylint app` 10.00。
+
+## 回执明细复用复验
+
+基点 `feb009ca0`。复核发现 DynamicReview 和 structureGroups 仍内联旧单镜回执的回退规则。检索 front/src 同时发现 useDeliveryRequest 和 ShootingPlanList 的同义逻辑。四处复用 deliveryItems，列表仍先排除空批次，索引与筛选留在各调用处。复查仅 deliveryItems.ts 保留该回退表达式。纯重构未发现新的行为首败。
+
+`pnpm --dir front run typecheck`、上述四处和 deliveryItems.ts 的 ESLint 及 `git diff --check` 均通过。沿用隔离合成环境，执行 `bash /private/tmp/s09bfix3-run.sh 39741 39841 front/tests/deliveryScope.browser.mjs --dynamic`，库尾 6df4bad435，画布 14b71c86 修订 11 恢复三镜并保护手改 c5b45a04。执行 `bash /private/tmp/s09bfix3-run.sh 37445 38445 front/tests/planContinuityDelivery.browser.mjs --structure`，库尾 e19a2e0c56，画布 cb50049e，操作 7cd5491c 整组新增修订 5。两轮独立重读均通过，准备各分析一次，交付未增任务和受控请求，目录已清理。未另跑回执丢失及删除弹窗专项。

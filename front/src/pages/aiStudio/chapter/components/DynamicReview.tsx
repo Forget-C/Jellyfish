@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import { useEffect, useState } from 'react'
 import { Button, Checkbox } from 'antd'
 import { StudioChaptersService, type DynamicExpansion, type CanvasRead, type DynamicUpdateRequest, type PlanRead, type ShotDesignCard } from '../../../../services/generated'
@@ -35,7 +36,7 @@ export function DynamicReview({ plan, canvas, projectId, disabled, save }: {
   const reset = (value = '') => { setScope(value); expand(false) }
   const scenes = plan.structured_script.scenes
   const label = (id: string) => t('第 {{count}} 场', { count: scenes.findIndex(scene => scene.id === id) + 1 })
-  const history = [plan.first_delivery, ...(plan.additions ?? [])].flatMap(batch => batch.added?.length ? batch.added : [batch])
+  const history = [plan.first_delivery, ...(plan.additions ?? [])].flatMap(deliveryItems)
   const occupied = new Set(history.flatMap(row => [row.scene_id, ...(row.other_scene_ids ?? [])]))
   const targets = group.targets.filter(key => !plan.direction?.decisions?.[key])
   const rows = (plan.shots ?? []).flatMap((shot, i) => {

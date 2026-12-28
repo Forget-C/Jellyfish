@@ -1,10 +1,11 @@
+import { deliveryItems } from './deliveryItems'
 import type { PlanRead } from '../../../../services/generated'
 
 /** 从当前镜头向前追溯到实际交付的原镜。共享原镜或剧本条目的变更须同时核对。 */
 export function structureGroups(plan: PlanRead) {
   if (!plan.first_delivery) return []
   const delivered = new Map([plan.first_delivery, ...(plan.additions ?? [])].flatMap(batch =>
-    (batch.added?.length ? batch.added : [batch]).map(row => [row.shot_id, row.card_id] as const)))
+    deliveryItems(batch).map(row => [row.shot_id, row.card_id] as const)))
   const parents = new Map<string, string[]>()
   for (const split of plan.shot_splits ?? []) {
     for (const child of split.children) parents.set(child, [split.original.id])

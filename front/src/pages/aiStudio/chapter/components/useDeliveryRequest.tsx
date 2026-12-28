@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Button } from 'antd'
 import { ApiError, StudioChaptersService, type DeliveryImageChoice, type FirstDeliveryReceipt, type FirstDeliveryRequest, type PlanRead } from '../../../../services/generated'
@@ -115,7 +116,7 @@ export function useDeliveryRequest(owner: string | null, plan: PlanRead | undefi
       {message && <p>{message}</p>}
       {attempt.id && <Button loading={busy} onClick={check}>{t(attempt.failed ? '重新核对交付范围' : '核实原交付')}</Button>}
     </>} /> : receipt && <Alert type="success" message={t('已核实原交付')} description={
-      (receipt.added?.length ? receipt.added : [receipt]).map(row => {
+      deliveryItems(receipt).map(row => {
         const positions = [...plan?.still_positions ?? [], ...plan?.video_positions ?? [],
           ...plan?.alternatives?.flatMap(group => group.positions) ?? []]
         return <p key={row.card_id}>
