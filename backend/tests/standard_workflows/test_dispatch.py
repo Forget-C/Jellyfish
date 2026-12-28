@@ -71,7 +71,8 @@ class Draft(TypedDict):
     feedback: ae.ExecutionFeedback
 
 
-def paragraph_flow(received, kept, drafts, *, order=(), deliver=lambda reply: (reply,), rejected=None):
+def paragraph_flow(received, kept, drafts, *, order=(), deliver=lambda reply: (reply,), rejected=None,
+                   coordinate=None):
     rejected = [] if rejected is None else rejected
 
     def route(state, runtime: Runtime):
@@ -110,6 +111,9 @@ def paragraph_flow(received, kept, drafts, *, order=(), deliver=lambda reply: (r
                 rejected.append((reply.pin, "无效"))
             else:
                 valid[reply.pin] = reply.verb
+        if coordinate:
+            assert valid.keys() == set(pins), "修改协调样本要求全部来源均有效"
+            return {"feedback": coordinate(ctx, valid)}
         gaps = []
         for pin in pins:
             if pin in valid:
