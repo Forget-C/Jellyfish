@@ -198,18 +198,28 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
   const [replacements, setReplacements] = useState<Record<string, PromptReplacement>>({})
   const selectedPrompts = Object.values(replacements)
   const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
-  const load = async () => {
-    setPromptConflict(undefined)
-    setReplacements({})
-    setChoices({})
-    setSelected({})
-    setResult('loading')
+  const [previous, setPrevious] = useState<Record<string, { before: string; after: string }>>({})
+  const load = async (stale?: Snapshot) => {
+    if (!stale) setResult('loading')
     try {
       const [latest, canvas] = await Promise.all([
         StudioChaptersService.getShootingPlan({ planId: plan.id, chapterId: plan.chapter_id }),
         StudioGenerationCanvasesService.canvasGet({ canvasId: plan.first_delivery!.canvas_id, projectId }),
       ])
       if (!latest.data || !canvas.data) throw new Error()
+      // 同一版本的校验错误允许就地修改。换版后仅保留旧正文供对照。
+      if (stale && latest.data.revision === stale.plan.revision && canvas.data.revision === stale.canvas.revision) return
+      const drafts: typeof previous = {}
+      for (const choice of selectedPrompts) {
+        const item = stale?.prompts.find(target => target.card_id === choice.card_id)
+        if (item) drafts[choice.card_id] = { before: item.current ?? '', after: choice.text ?? item.text }
+      }
+      setPrevious(drafts)
+      setPromptConflict(undefined)
+      setReplacements({})
+      setChoices({})
+      setSelected({})
+      if (stale) setResult('loading')
       const review = latest.data.video_positions?.length
         ? (await StudioChaptersService.reviewVideoConfig({ planId: plan.id, chapterId: plan.chapter_id, projectId })).data
         : { revision: latest.data.revision, canvas_id: canvas.data.id, canvas_revision: canvas.data.revision, changes: [] }
@@ -226,6 +236,9 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
     }
   }
   const data = typeof result === 'object' && result
+  const refreshConflict = async (error: unknown) => {
+    if (data && error instanceof ApiError && error.status === 409) await load(data)
+  }
   const groups = data ? comparisons(data, t) : []
   const changedSegments = data && Object.values(data.canvas.document.fixed_source?.shot_basis ?? {}).some(basis =>
     basis.video_positions?.some(row => row.approach_id === basis.shot.id &&
@@ -295,6 +308,7 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
       setFeedback(t(action === 'keep' ? '已保存取舍' : '已更新生成卡配置') + ' · ' + result.position_id)
       await load()
     } catch (error) {
+      await refreshConflict(error)
       setFeedback(error instanceof ApiError && error.status === 409 ? apiErrorMessage(error) : t('未能确认更新结果，请重新查看设计差异'))
     } finally {
       setSaving(false)
@@ -317,6 +331,7 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
         receipt.kept.length && t('已保留画布') + ' · ' + receipt.kept.join('、')].filter(Boolean).join(' / '))
       await load()
     } catch (error) {
+      await refreshConflict(error)
       setFeedback(apiErrorMessage(error))
     } finally {
       setSaving(false)
@@ -377,7 +392,8 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
       }
       setFeedback(labels.length ? t('已更新') + ' · ' + labels.join('、') : t('没有差异'))
       await load()
-    } catch {
+    } catch (error) {
+      await refreshConflict(error)
       setFeedback(t('未能确认更新结果，请重新查看设计差异'))
     } finally {
       setSaving(false)
@@ -385,7 +401,7 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
   }
   return <>
     {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
-      : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
+      : <Button disabled={result === 'loading'} onClick={() => load()}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
       <DynamicReview projectId={projectId} plan={data.plan} canvas={data.canvas} disabled={disabled || saving || !!count || !!selectedPrompts.length}
@@ -402,6 +418,7 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
             setFeedback(t('已更新') + ' · ' + receipt.text)
             await load()
           } catch (error) {
+            await refreshConflict(error)
             setFeedback(apiErrorMessage(error))
           } finally {
             setSaving(false)
@@ -443,6 +460,8 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
         }
         if (typeof item.current === 'string') return <article key={key}>
           <strong>{group?.name} · {item.position_id} · {key}</strong>
+          {previous[key] && <TextComparison compact title={t('原依据')} beforeLabel={t('发起时正文')} afterLabel={t('候选全文')}
+            state={previous[key]} />}
           <p>{item.retained ? t('已保留画布') : t('双方不同，需要核对')}</p>
           {group && 'rows' in group && group.rows.filter(row => row.actual || row.next).map(row =>
             <p key={row.label}>{row.label} · {row.actual}{row.actual !== row.next && ' → ' + row.next}</p>)}

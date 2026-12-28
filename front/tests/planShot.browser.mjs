@@ -22,7 +22,8 @@ const jointConfig = process.argv.includes('--joint-config')
 const resolveConfig = undoDelivery || jointConfig || resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const jointReview = process.argv.includes('--joint-review')
-const replacePrompt = jointReview || process.argv.includes('--replace-prompt')
+const stalePreview = process.argv.includes('--stale-preview')
+const replacePrompt = stalePreview || jointReview || process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const deliverText = impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
@@ -99,6 +100,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
+  ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   env: { ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
@@ -1892,7 +1894,7 @@ journey: try {
       const before = await read(canvasUrl)
       const edited = structuredClone(before.document)
       edited.cards.find(c => c.id === trial).prompt.segments.push({ kind: 'text', id: crypto.randomUUID(), text: '手写晨光' })
-      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: before.revision, document: edited }, 'PUT')
+      await read(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: before.revision, document: edited }, 'PUT')
       const manual = await read(canvasUrl)
       const stale = await post(trial)
       assert.equal(stale.status(), 409)
@@ -1957,6 +1959,66 @@ journey: try {
         await choose(trial, '保留当前全文')
         await choose(stillId, '采用候选全文')
         await choose(videoId, '编辑候选全文')
+        let moved
+        const box = () => other.locator('article[data-card-id="' + shot.id + '"]').boundingBox({ timeout: 5000 })
+        if (stalePreview) {
+          const source = model(saved, videoId).input_bindings[0].source.card_id
+          for (const [label, change] of [
+            ['正文', doc => { model(doc, videoId).prompt.segments[0].text = '另一设备改写的翻窗全文' }],
+            ['参数', doc => { model(doc, videoId).config.seconds = 6 }],
+            ['局部例外', doc => { model(doc, shot.id).design_exceptions = { cinematography: '低机位' } }],
+            ['换图', doc => { model(doc, source).file_id = image }],
+          ]) {
+            const draft = structuredClone(saved)
+            change(draft)
+            await read(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document: draft.document }, 'PUT')
+            saved = await read(canvasUrl)
+            const candidate = '旧候选定稿' + label
+            await row(videoId).getByRole('textbox').fill(candidate)
+            const pending = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+            await click('确认选中正文')
+            assert.equal((await pending).status(), 409)
+            assert.deepEqual(await read(canvasUrl), saved)
+            await row(videoId).getByText(candidate, { exact: false }).first().waitFor({ timeout: 5000 })
+            assert.match(await row(videoId).innerText(), /另一设备改写的翻窗全文/)
+            assert.equal(await page.getByRole('button', { name: '确认选中正文' }).count(), 0)
+            console.log(label, saved.revision, model(saved, source).file_id)
+            if (label === '换图') {
+              assert.match(await row(videoId).innerText(), /正文引用或指令已变化/)
+              assert.equal(await row(videoId).getByRole('button', { name: '编辑候选全文' }).count(), 0)
+              await click('收起设计差异')
+              model(saved, source).file_id = stuntFile.id
+              await read(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document: saved.document }, 'PUT')
+              saved = await read(canvasUrl)
+              // 预览已在服务端生成，返回前另一窗口保存无关卡片。
+              await page.route('**/fill-prompt?*', async route => {
+                const response = await route.fetch()
+                const draft = structuredClone(saved)
+                draft.document.cards.push({ id: 'manual-note', type: 'content.text', text: '保留手写备注' })
+                await read(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document: draft.document }, 'PUT')
+                saved = await read(canvasUrl)
+                await route.fulfill({ response })
+              }, { times: 1 })
+              await click('查看设计差异')
+              await choose(videoId, '采用候选全文')
+              const late = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+              await click('确认选中正文')
+              assert.equal((await late).status(), 409)
+              await row(videoId).getByText(/发起时正文/).first().waitFor({ timeout: 5000 })
+              assert.deepEqual(await read(canvasUrl), saved)
+              assert.equal(model(saved, 'manual-note').text, '保留手写备注')
+            }
+            await choose(trial, '保留当前全文')
+            await choose(stillId, '采用候选全文')
+            await choose(videoId, '编辑候选全文')
+          }
+          await other.goto(canvasPage)
+          const initial = await box()
+          await moveCanvasCard(other, shot.id, initial.x - 180, initial.y)
+          moved = await box()
+          assert.ok(moved.x < initial.x - 150)
+          await other.goto(list)
+        }
         if (jointReview) {
           const reject = async (text, reason) => {
             await row(videoId).getByRole('textbox').fill(text)
@@ -1976,6 +2038,16 @@ journey: try {
         const files = [image, stuntFile.id]
         const usage = async () => Promise.all(files.map(async file => (await read(studio + '/files/' + file)).canvas_locations))
         const beforeUsage = await usage()
+        // 暂扣真实回执。另一窗口在提交成功后改稿，再放行旧回执。
+        let committed
+        if (stalePreview) await page.route('**/replace-prompts?*', async route => {
+          const response = await route.fetch()
+          committed = await read(canvasUrl)
+          const draft = structuredClone(committed)
+          model(draft, trial).prompt.segments[0].text = '回执前新写晨光'
+          await read(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: committed.revision, document: draft.document }, 'PUT')
+          await route.fulfill({ response })
+        }, { times: 1 })
         await click('确认选中正文')
         const res = await apply
         assert.ok(res.ok(), await res.text())
@@ -1983,7 +2055,7 @@ journey: try {
         console.log(result.id, result.revision, batch)
         assert.deepEqual(batch.applied.sort(), [stillId, videoId].sort())
         assert.deepEqual(batch.kept, [trial])
-        const next = await read(canvasUrl)
+        const next = committed ?? await read(canvasUrl)
         assert.equal(next.revision, saved.revision + 1)
         assert.equal(next.revision, batch.canvas_revision)
         const expected = structuredClone(saved)
@@ -1999,10 +2071,34 @@ journey: try {
         const choice = payload.choices.find(c => c.card_id === videoId)
         assert.equal((await retry({ ...invalid, choices: [{ ...choice, text: ' ' }] })).status(), 422)
         assert.equal((await retry({ ...invalid, choices: [choice, choice] })).status(), 409)
-        assert.deepEqual(await read(canvasUrl), next)
-        await row(trial).getByText('已保留画布', { exact: true }).waitFor({ timeout: 5000 })
+        const current = await read(canvasUrl)
+        const manualText = stalePreview ? '回执前新写晨光' : '手写晨光'
+        if (stalePreview) {
+          assert.equal(current.revision, next.revision + 1)
+          model(expected, trial).prompt.segments[0].text = manualText
+          assert.deepEqual(current.document, expected.document)
+          await row(trial).getByText(/回执前新写晨光/).first().waitFor({ timeout: 5000 })
+          await choose(trial, '保留当前全文')
+          const edit_token = crypto.randomUUID()
+          const expectedVersion = (await (await editing).json()).data.version
+          assert.ok((await read(detail + '/editor', { action: 'takeover', expected: expectedVersion, edit_token })).writable)
+          const prompt = result.position_prompts.find(item => item.position_id === 'opening')
+          const { shot_id, approach_id, position_id, purpose, references } = prompt
+          result = await read(detail, { edit_token, name: result.name, revision: result.revision, basis_version: result.basis_version,
+            write_prompt: { shot_id, approach_id, position_id, purpose, references, text: '接管后晨光' } }, 'PUT')
+          const rejected = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+          await click('确认选中正文')
+          assert.equal((await rejected).status(), 409)
+          assert.deepEqual(await read(canvasUrl), current)
+          await row(trial).getByText(/接管后晨光/).first().waitFor({ timeout: 5000 })
+          console.log('接管后', result.revision, current.revision, moved)
+        } else {
+          assert.deepEqual(current, next)
+          await row(trial).getByText('已保留画布', { exact: true }).waitFor({ timeout: 5000 })
+        }
         await other.goto(canvasPage)
-        for (const [id, text] of [[trial, '手写晨光'], [stillId, '晨光'], [videoId, '翻窗后落地']]) {
+        if (stalePreview) assert.deepEqual(await box(), moved)
+        for (const [id, text] of [[trial, manualText], [stillId, '晨光'], [videoId, '翻窗后落地']]) {
           const details = await openCanvasCard(other, id)
           await details.getByText(text.split('\n')[0], { exact: false }).first().waitFor({ timeout: 5000 })
           await closeCanvasDetails(other)
