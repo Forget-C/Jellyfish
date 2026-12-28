@@ -1,5 +1,6 @@
 """Optional development tracing, loaded only by serving processes."""
 
+from contextlib import nullcontext
 import logging
 import re
 
@@ -15,6 +16,7 @@ from opentelemetry.trace import SpanContext, Status
 
 ROUTE = "/text/simplification/tasks"
 ANALYSIS_ROUTE = "/studio/chapters/drafts/analysis/tasks"
+CHAPTER_ROUTE = "/studio/chapters/{chapter_id}/analysis/tasks"
 RETRY_ROUTE = "/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry"
 
 
@@ -26,6 +28,9 @@ def _identity(context):
 
 def _identifiers(task):
     attributes = {"task.id": task.id, "operation.name": task.kind}
+    operation = task.input_snapshot.get("operation_root")
+    if isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
+        attributes["operation.id"] = operation
     # Only expose the editor's UUID form, never arbitrary caller-provided text.
     request_id = task.input_snapshot.get("retry_request_id") or task.input_snapshot.get("agent_request_id")
     if isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
@@ -34,7 +39,7 @@ def _identifiers(task):
 
 
 def _traced_task(task):
-    return task.kind == "script_simplify" or task.target_type == "chapter_draft_analysis"
+    return task.kind == "script_simplify" or task.target_type in ("chapter_draft_analysis", "chapter_analysis")
 
 
 def trace_receipt(task, reused):
@@ -50,19 +55,17 @@ def trace_receipt(task, reused):
         task.input_snapshot["_traceparent"] = carrier["traceparent"]
 
 
-async def execute_task(provider, task, execute):
+def task_execution(provider, task):
     """Scope the consumer to this job, never the scheduler or another job."""
     if not _traced_task(task):
-        await execute(task.id)
-        return
+        return nullcontext()
     value = task.input_snapshot.get("_traceparent")
     carrier = {"traceparent": value} if isinstance(value, str) and len(value) == 55 else {}
     parent = TraceContextTextMapPropagator().extract(carrier, context=Context())
-    with provider.get_tracer(__name__).start_as_current_span(
+    return provider.get_tracer(__name__).start_as_current_span(
         "task.execute", context=parent, kind=trace.SpanKind.CONSUMER,
         attributes=_identifiers(task), record_exception=False, set_status_on_exception=False,
-    ):
-        await execute(task.id)
+    )
 
 
 class RequestBatch(BatchSpanProcessor):
@@ -99,7 +102,7 @@ class RequestBatch(BatchSpanProcessor):
                 self._http_status(attributes, safe)
                 self._enqueue(span, method, safe)
             return
-        if not route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE)) or method != "POST":
+        if not route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE)) or method != "POST":
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -119,7 +122,7 @@ class RequestBatch(BatchSpanProcessor):
 
     @staticmethod
     def _identifiers(attributes):
-        return {key: attributes[key] for key in ("task.id", "operation.name", "request.id") if key in attributes}
+        return {key: attributes[key] for key in ("task.id", "operation.id", "operation.name", "request.id") if key in attributes}
 
     def _enqueue(self, span, name, safe):
         super().on_end(ReadableSpan(
