@@ -1043,6 +1043,9 @@ class CanvasDocument(BaseModel):
     fixed_source: CanvasFixedSource | None = Field(default=None, exclude_if=lambda value: value is None)
     storyboard: CanvasStoryboard | None = Field(default=None, exclude_if=lambda value: value is None)
     design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    dynamic_requirements: dict[str, dict[Role, Text]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value,
+        description="按方案镜头编号固定的动态文字局部值，仅用于显式共同要求引用")
     archived_sources: list[CanvasFixedSource] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 

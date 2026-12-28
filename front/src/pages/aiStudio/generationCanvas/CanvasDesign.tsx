@@ -163,8 +163,15 @@ export function CanvasDesign({ doc, disabled, onChange, snapshot, start, dismiss
   const next = preview ? apply(doc, scope, role, text.trim()) : doc
   const models = (doc.cards || []).filter((card): card is ImageModelCard | TextModelCard | VideoModelCard => 'prompt' in card)
   const name = (id: string) => doc.display_titles?.['card:' + id] || id
-  const dynamic = common ? models.flatMap(card => (card.prompt?.segments || []).flatMap((segment, i) =>
+  const pinned = new Map<string, string>()
+  for (const owner of all) {
+    const id = doc.fixed_source?.shot_basis?.[owner.id]?.shot.id
+    const local = id && id === owner.shot_id && doc.dynamic_requirements?.[id]?.[role]
+    if (local) for (const link of owner.productions ?? []) pinned.set(link.model_card_id, local)
+  }
+  const references = common ? models.flatMap(card => (card.prompt?.segments || []).flatMap((segment, i) =>
     uses(segment, doc, role) ? [{ card, segment, index: i + 1 }] : [])) : []
+  const dynamic = references.filter(({ card }) => !pinned.has(card.id))
   const decisions = new Map(dynamic.map(({ segment }) => [segment, choices.get(segment) || '更新' as Decision]))
   const lines = common && promoting ? models.flatMap(card => (card.prompt?.segments || []).flatMap(segment =>
     segment.kind === 'text' ? (segment.text || '').split(/(?<=[。！？!?])|\n/).map(line => line.trim()).filter(Boolean)
@@ -227,6 +234,10 @@ export function CanvasDesign({ doc, disabled, onChange, snapshot, start, dismiss
           {!disabled && !preview && technique !== initial && <Button disabled={text !== initial}
             onClick={() => { setDraft(technique); setPreview(true) }}>{t('取回交付拍法')}</Button>}
         </div>}
+        {references.filter(({ card }) => pinned.has(card.id)).map(({ card, segment }) =>
+          <div key={JSON.stringify([card.id, segment.id])} style={{ overflowWrap: 'anywhere' }}>
+            {name(card.id)} · {t('动态输入')} · {t('局部例外')} · {pinned.get(card.id)}
+          </div>)}
         <Input.TextArea aria-label={t('设计要求')} rows={3} value={text} readOnly={disabled || preview}
           placeholder={t('清空后采用可解除此项要求')} onChange={e => setDraft(e.target.value)} />
         {!disabled && (preview ? <>

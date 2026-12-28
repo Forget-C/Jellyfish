@@ -3,7 +3,7 @@ import re
 from app.core.contracts.generation_canvas import DescriptionTextPayload
 from app.core.contracts.media import VideoMediaInput
 from app.schemas.generation_canvas import (
-    CanvasDocument, CanvasResolvedOutput, CanvasCompiledInput, CanvasDiagnostic,
+    ShotDesignCard, CanvasDocument, CanvasResolvedOutput, CanvasCompiledInput, CanvasDiagnostic,
     DesignTextPayload, ModelCard, NamedImageReferenceCard, NamedImagePayload, CanvasSourceMapping, NamedImageMapping, PromptReference, PromptInstruction,
     CanvasModelCapability, MissingPromptRequirement,
 )
@@ -60,7 +60,17 @@ def compile_card(document: CanvasDocument, card_id: str, *,
     from app.services.generation_canvas.subject_images import resolve_subject_images
     card, warnings, automatic = resolve_subject_images(context, card, capability, candidates)
     prepared = prepare_inputs(context, card, candidates, model_outputs, capability=capability)
-    result = compile_inputs(document.id, prepared, capability, requirements=document.design_requirements, label_sources=include_dependencies)
+    requirements = document.design_requirements
+    # 只允许当前画布正式镜头的局部值覆盖显式引用。没有引用的正文不变。
+    if document.dynamic_requirements and document.fixed_source:
+        for owner in document.cards:
+            if not isinstance(owner, ShotDesignCard) or not any(p.model_card_id == card_id for p in owner.productions):
+                continue
+            basis = document.fixed_source.shot_basis.get(owner.id)
+            if basis and str(basis.shot.id) == owner.shot_id:
+                requirements = {**requirements, **document.dynamic_requirements.get(owner.shot_id, {})}
+            break
+    result = compile_inputs(document.id, prepared, capability, requirements=requirements, label_sources=include_dependencies)
     if card.type == 'model.video':
         edit_ports = {'text', 'base_video', 'reference_image'}
         for binding in card.input_bindings:

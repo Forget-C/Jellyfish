@@ -10,14 +10,14 @@ from app.core.tenant_access import flush_request, request_initiator
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
 from app.schemas.studio.shooting_plans import PromptFillReview, PromptFillTarget, PromptFillReceipt, PromptReplaceReceipt
-from app.schemas.studio.shooting_plans import DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
+from app.schemas.studio.shooting_plans import DynamicExpansion, DynamicUpdateReceipt, DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
 from app.models.studio_projects import PlanDeliveryReceipt, ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredSharedDesign, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
-from app.schemas.generation_canvas import PromptReference, PromptText
+from app.schemas.generation_canvas import PromptInstruction, PromptReference, PromptText
 from app.services.studio.plan_references import player_images
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
@@ -871,6 +871,90 @@ def _paired_document(canvas, chapter, plan_id):
     if not fixed or fixed.shooting_plan_id != plan_id or fixed.chapter_id != chapter.id:
         raise HTTPException(409, "请重新核对画布交付依据")
     return document
+
+
+async def review_dynamic(db, chapter, plan_id, revision, canvas_revision, role, shared_index):
+    """按同一画布版本编译前后完整输入，不以字符串替换推断引用位置。"""
+    plan = detail(await read(db, chapter.id, plan_id))
+    if (not plan.first_delivery or plan.revision != revision or not plan.direction
+            or shared_index >= len(plan.direction.shared)):
+        raise HTTPException(409, "请重新核对动态文字来源")
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id)
+    document = _paired_document(canvas, chapter, plan_id)
+    if canvas.revision != canvas_revision or role not in document.design_requirements:
+        raise HTTPException(409, "画布已变化，请重新核对")
+    group = plan.direction.shared[shared_index]
+    targets = set(group.targets).difference(plan.direction.decisions)
+    applicable = {str(shot.id) for shot in plan.shots
+                  if targets.intersection(shot.item_ids + [scene.id for scene in _shot_scenes(plan, shot)])}
+    proposed = document.model_copy(deep=True)
+    cards = {card.id: card for card in document.cards}
+    result = {}
+    for key, basis in document.fixed_source.shot_basis.items():
+        owner = cards.get(key)
+        if (not isinstance(owner, ShotDesignCard) or owner.shot_id != str(basis.shot.id)
+                or owner.shot_id not in applicable):
+            continue
+        proposed.dynamic_requirements.setdefault(owner.shot_id, {})[role] = group.text
+        for link in owner.productions:
+            prompt = getattr(cards.get(link.model_card_id), "prompt", None)
+            if not prompt or not any(isinstance(part, PromptInstruction) and part.command == "画布共同要求"
+                                     and not part.references and part.parameters.get("canvas_id") == document.id
+                                     and part.parameters.get("role") == role for part in prompt.segments):
+                continue
+            before = await store.compile_document(document, link.model_card_id, expected_revision=canvas_revision)
+            after = await store.compile_document(proposed, link.model_card_id, expected_revision=canvas_revision)
+            result[link.model_card_id] = DynamicExpansion(before=before.text, after=after.text)
+    return result
+
+
+async def apply_dynamic(db, chapter, plan_id, body):
+    """局部动态值按获准的方案镜头固定，跨场镜头必须确认涉及的每一场。"""
+    plan = detail(await _locked_plan(db, chapter, plan_id, body, paired=True))
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
+    document = _paired_document(canvas, chapter, plan_id)
+    if (canvas.revision != body.canvas_revision or body.role not in document.design_requirements
+            or not plan.direction or body.shared_index >= len(plan.direction.shared)):
+        raise HTTPException(409, "请重新核对动态文字来源")
+    group = plan.direction.shared[body.shared_index]
+    targets = set(group.targets).difference(plan.direction.decisions)
+    history = {item.shot_id: item.card_id for batch in [plan.first_delivery, *plan.additions]
+               for item in batch.added or [batch]}
+    cards = {c.id: c for c in document.cards if isinstance(c, ShotDesignCard)}
+    fixed = document.fixed_source
+    shots = {s.id: s for s in plan.shots}
+    affected = set()
+    applied = []
+    for key in body.shot_ids:
+        shot = shots.get(key)
+        scenes = {s.id for s in _shot_scenes(plan, shot)} if shot else set()
+        if not shot or not targets.intersection(scenes.union(shot.item_ids)):
+            raise HTTPException(409, "所选镜头不在共同决定范围内")
+        if key in history:
+            card = cards.get(history[key])
+            basis = fixed.shot_basis.get(history[key])
+            if (not card or card.shot_id != str(key) or not basis or basis.shot.id != key
+                    or basis.shot.item_ids != shot.item_ids):
+                raise HTTPException(409, "请重新核对镜头与剧本范围")
+        affected.update(scenes)
+        local = document.dynamic_requirements.setdefault(str(key), {})
+        if local.get(body.role, document.design_requirements[body.role]) != group.text:
+            local[body.role] = group.text
+            applied.append(key)
+        if not local:
+            del document.dynamic_requirements[str(key)]
+    if affected != set(body.scene_ids):
+        raise HTTPException(409, "请确认所有受影响的场次")
+    if applied:
+        command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
+                             document=document.model_dump(mode="json"))
+        canvas = await store.save_scene_application(
+            canvas, command, store.command_digest(command.document), chapter_version=fixed.chapter_version,
+            evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+    return DynamicUpdateReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision,
+                                shot_ids=applied, role=body.role, text=group.text)
 
 
 async def review_video_config(db, chapter, plan_id):

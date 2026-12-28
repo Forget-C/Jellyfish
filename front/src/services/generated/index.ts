@@ -92,6 +92,7 @@ export type { ApiResponse_DeletionPreview_ } from './models/ApiResponse_Deletion
 export type { ApiResponse_DesignUpdateReceipt_ } from './models/ApiResponse_DesignUpdateReceipt_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
+export type { ApiResponse_dict_str__DynamicExpansion__ } from './models/ApiResponse_dict_str__DynamicExpansion__';
 export type { ApiResponse_dict_str__str__ } from './models/ApiResponse_dict_str__str__';
 export type { ApiResponse_DirectRelations_ } from './models/ApiResponse_DirectRelations_';
 export type { ApiResponse_DivisionAnalysisDetail_ } from './models/ApiResponse_DivisionAnalysisDetail_';
@@ -101,6 +102,7 @@ export type { ApiResponse_DivisionSaved_ } from './models/ApiResponse_DivisionSa
 export type { ApiResponse_DivisionVersionDetail_ } from './models/ApiResponse_DivisionVersionDetail_';
 export type { ApiResponse_DraftAnalysis_ } from './models/ApiResponse_DraftAnalysis_';
 export type { ApiResponse_DraftRead_ } from './models/ApiResponse_DraftRead_';
+export type { ApiResponse_DynamicUpdateReceipt_ } from './models/ApiResponse_DynamicUpdateReceipt_';
 export type { ApiResponse_EditorAccess_ } from './models/ApiResponse_EditorAccess_';
 export type { ApiResponse_EntityNameExistenceCheckResponse_ } from './models/ApiResponse_EntityNameExistenceCheckResponse_';
 export type { ApiResponse_EvidenceReport_ } from './models/ApiResponse_EvidenceReport_';
@@ -593,6 +595,9 @@ export type { DraftRead } from './models/DraftRead';
 export type { DraftScene } from './models/DraftScene';
 export type { DraftShootingNote } from './models/DraftShootingNote';
 export type { DuplicateChoice } from './models/DuplicateChoice';
+export type { DynamicExpansion } from './models/DynamicExpansion';
+export type { DynamicUpdateReceipt } from './models/DynamicUpdateReceipt';
+export type { DynamicUpdateRequest } from './models/DynamicUpdateRequest';
 export type { EditingDecision } from './models/EditingDecision';
 export type { EditorAccess } from './models/EditorAccess';
 export type { EditorCommand } from './models/EditorCommand';
