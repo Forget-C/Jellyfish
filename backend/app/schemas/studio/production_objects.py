@@ -67,7 +67,7 @@ class FixedLookPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
     look_image_id: str = Field(min_length=1, max_length=36)
     file_id: str = Field(min_length=1, max_length=64)
     purpose: str = Field(min_length=1, max_length=128)
-    order: int = Field(strict=True, ge=1, le=1)
+    order: int = Field(strict=True, ge=1, le=2147483647)
 
 
 class LookImportSource(BaseModel):

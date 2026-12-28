@@ -20,6 +20,8 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [selected, setSelected] = useState<string>()
   const [purpose, setPurpose] = useState('')
+  const [order, setOrder] = useState('1')
+  const validOrder = Number.isInteger(Number(order)) && Number(order) >= 1 && Number(order) <= 2147483647
   const [error, setError] = useState('')
   const [saved, setSaved] = useState('')
   const onSaved = (look: CharacterLookRead) => {
@@ -36,6 +38,7 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   const browse = () => {
     setBring(undefined)
     setPurpose(current?.purpose ?? '')
+    setOrder(String(current?.order ?? 1))
     setSelected(current?.look_image_id)
     setOpen(true)
     void refresh()
@@ -60,7 +63,7 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
   return <>
     {current && <Space wrap>
       <Image width={48} alt={use.look_photo_name ?? ''} src={buildFileDownloadUrl(current.file_id)} />
-      {use.look_photo_name} · {current.purpose}
+      {use.look_photo_name} · {current.purpose} · {t('参考顺序')} {current.order}
     </Space>}
     {use.look_photo_unavailable && <span>{t('定妆照无法核实，请重新选择')}</span>}
     <Button type="link" size="small" disabled={disabled} aria-label={title} onClick={browse}>{t('选用定妆照')}</Button>
@@ -69,9 +72,9 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
       footer={<Space wrap>
         <Button className="min-h-9" onClick={() => setOpen(false)}>{t('取消')}</Button>
         {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled} onClick={() => void submit(null)}>{t('解除引用')}</Button>}
-        <Button className="min-h-9" type="primary" disabled={disabled || !!incomplete || !image || !purpose.trim()} onClick={() => {
+        <Button className="min-h-9" type="primary" disabled={disabled || !!incomplete || !image || !purpose.trim() || !validOrder} onClick={() => {
           if (characterId && image) void submit({ character_id: characterId, look_id: image.look_id,
-            look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: 1 })
+            look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: Number(order) })
         }}>{t('保存到本次出镜')}</Button>
       </Space>}>
       <Space direction="vertical" className="w-full">
@@ -109,6 +112,8 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
         </Radio.Group>
         <label>{t('参考用途')}<Input value={purpose} maxLength={128} disabled={disabled}
           onChange={event => setPurpose(event.target.value)} /></label>
+        <label>{t('参考顺序')}<Input type="number" min={1} max={2147483647} step={1} value={order}
+          disabled={disabled} aria-invalid={!validOrder} onChange={event => setOrder(event.target.value)} /></label>
         {source && <BringPlanLook context={context} source={source} value={bring} change={setBring} disabled={disabled} />}
       </Space>
     </Modal>
