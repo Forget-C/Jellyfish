@@ -151,7 +151,7 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       await act(dialog.getByRole('button', { name: t('新建定妆照'), exact: true }))
       await dialog.getByLabel(t('套名')).fill('夜班')
       await act(btn('取消新建'))
-      const preview = figure(second).getByRole('button')
+      const preview = figure(second).getByRole('button', { name: /工装.*#2/ })
       const original = await selected()
       await act(preview)
       const image = page.locator('.ant-image-preview-img[src*="' + second.file_id + '"]')

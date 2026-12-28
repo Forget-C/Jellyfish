@@ -136,7 +136,7 @@ export async function checkInteraction({ page, read, send, target, button, studi
     assert.deepEqual(plan.plan_cast[role], { id: actor.id, name: actor.name })
     await capture('cast-return', cast)
     await act(entry)
-    const preview = figure(second).getByRole('button')
+    const preview = figure(second).getByRole('button', { name: /工装.*#2/ })
     await preview.waitFor()
     const selected = () => dialog.getByRole('radio', { checked: true }).evaluateAll(inputs => inputs.map(input => input.value))
     const original = await selected()
