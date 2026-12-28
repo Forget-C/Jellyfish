@@ -9,7 +9,8 @@ const recover = lost || process.argv.includes('--recover')
 const withdraw = process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const pendingWork = process.argv.includes('--pending-work')
+const mixedFirst = process.argv.includes('--mixed-first')
+const pendingWork = mixedFirst || process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
 const shared = dynamic || process.argv.includes('--shared')
 const updateDesign = process.argv.includes('--update-design')
@@ -35,6 +36,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
+  ...(mixedFirst ? { prefix: 's09b28-', port: 39728, apiPort: 39828 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
@@ -45,7 +47,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
-  env: { ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -148,6 +150,34 @@ journey: try {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
       ...(intent === '近景' ? { file_id } : {}),
     } }, 'PUT')
+  }
+  if (mixedFirst) {
+    const save = async patch => { batch = await send(target, { ...base, revision: batch.revision, ...patch }, 'PUT') }
+    const complete = crypto.randomUUID()
+    await save({ add_shot: { id: complete, item_ids: ['a9'], intent: '全景', technique: '平视', picture: '场景9', duration: 4 } })
+    const still = { shot_id: complete, approach_id: complete, purpose: 'start_frame', position_id: 'opening' }
+    await save({ plan_still: { shot_id: complete, approach_id: complete,
+      position: { purpose: still.purpose, position_id: still.position_id, intent: '雨中' } } })
+    await save({ write_prompt: { ...still, text: '雨中仓库' } })
+    const shot_id = batch.shots[3].id
+    const owner = { shot_id, approach_id: shot_id }
+    const model_id = 'story-video-model'
+    await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
+      text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
+    } } }, 'PATCH')
+    await save({ video_selection: { scene_id: 's8', model_id } })
+    await save({ plan_still: { ...owner, position: { position_id: 'sound', purpose: 'audio', intent: '门外雨声' } } })
+    const plan_video = ['front', 'back'].map((position_id, i) => ({
+      ...owner, position: { position_id, purpose: 'segment', start: i ? '抬手' : '进门', end: i ? '挥手' : '抬手',
+        handoff: i ? '' : '保持姿势', intent: '进门挥手' },
+      segment: i ? {} : { bridge: { kind: 'manual' } }, start_seconds: i * 2, end_seconds: i * 2 + 2,
+      model_id, mode: 'text_to_video', resolution: '720p', ratio: '16:9', seconds: 5,
+    }))
+    await save({ plan_video })
+    for (const [row, text] of [[batch.still_positions[0], '院门远景'], [plan_video[0], '进门抬手']]) {
+      const { position_id, purpose } = row.position
+      await save({ write_prompt: { ...owner, position_id, purpose, text } })
+    }
   }
   let candidate, correction, waiting, running
   const result = task => read(api + '/api/v1/film/tasks/' + task + '/result')
@@ -565,8 +595,26 @@ journey: try {
   const delivery = page.getByRole('region', { name: '交付准备预览' })
   if (pendingWork) {
     await page.getByLabel('拟交付第 5 场', { exact: true }).check()
+    if (mixedFirst) {
+      const yard = page.getByLabel('拟交付第 1 场', { exact: true })
+      await yard.uncheck()
+      assert.match(await delivery.innerText(), /没有可独立交付的镜头/)
+      assert.equal(await delivery.getByRole('button', { name: '交付并打开新画布' }).count(), 0)
+      assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
+      await yard.check()
+      await page.getByLabel('本次工作第 9 场', { exact: true }).check()
+      await page.getByLabel('拟交付第 9 场', { exact: true }).check()
+      await page.getByLabel('拟交付第 8 场', { exact: true }).check()
+    }
     const preview = await delivery.innerText()
-    assert.match(preview, /拟新增 1 镜/)
+    if (mixedFirst) {
+      assert.match(preview, /拟新增 3 镜/)
+      assert.match(preview, /0–2 秒 · 已有正文 · story-video-model · 生成 5 秒/)
+      assert.match(preview, /2–4 秒 · 缺正文，请编写 · story-video-model · 生成 5 秒 · 待素材 · 等待人工选帧/)
+      assert.match(preview, /纯声音 · 门外雨声 · 仅说明/)
+      assert.match(preview, /远景 · 已有正文/)
+      assert.ok(preview.includes('复用原件 · ' + file_id))
+    } else assert.match(preview, /拟新增 1 镜/)
     assert.match(preview, /只交付正式镜头.*候选.*设计进度/)
     const draft = await result(candidate)
     const pendingChoice = await result(correction)
@@ -581,14 +629,55 @@ journey: try {
     const response = await delivered
     assert.ok(response.ok(), await response.text())
     const receipt = (await response.json()).data
-    assert.deepEqual(receipt.added.map(row => row.scene_id), ['yard'])
-    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', '本批未选'])
+    assert.deepEqual(receipt.added.map(row => row.scene_id), mixedFirst ? ['yard', 's8', 's9'] : ['yard'])
+    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', ...(mixedFirst ? [] : ['本批未选'])])
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
     const canvas = await read(canvasPath)
-    assert.deepEqual(canvas.document.cards.filter(c => c.type === 'direction.shot').map(c => c.id), [receipt.added[0].card_id])
+    const cards = canvas.document.cards
+    assert.deepEqual(cards.filter(c => c.type === 'direction.shot').map(c => c.id), receipt.added.map(row => row.card_id))
+    if (!mixedFirst) assert.doesNotMatch(JSON.stringify(canvas.document), /留存8/)
+    if (mixedFirst) {
+      const [design, mixed, complete] = receipt.added.map(row => cards.find(c => c.id === row.card_id))
+      assert.deepEqual(design.productions ?? [], [])
+      assert.equal(mixed.productions.length, 3)
+      assert.equal(complete.productions.length, 1)
+      const basis = canvas.document.fixed_source.shot_basis[mixed.id]
+      assert.deepEqual(basis.incoming_bridges, { back: { kind: 'manual' } })
+      assert.deepEqual(basis.still_positions, batch.still_positions.filter(row => row.shot_id === batch.shots[3].id))
+      const model = (shot, key) => cards.find(c => c.id === shot.productions.find(p => p.position_id === key).model_card_id)
+      assert.equal(batch.position_prompts.length, 3)
+      assert.deepEqual(mixed.production_positions.filter(row => row.purpose === 'segment').map(row => row.use_seconds), [2, 2])
+      assert.equal(mixed.production_positions.find(row => row.position_id === 'sound').intent, '门外雨声')
+      for (const prompt of batch.position_prompts) {
+        const card = model(prompt.shot_id === batch.shots[4].id ? complete : mixed, prompt.position_id)
+        assert.equal(card.prompt.segments[0].text, prompt.text)
+      }
+      assert.deepEqual(model(mixed, 'back').prompt.segments, [])
+      for (const row of batch.video_positions) {
+        const card = model(mixed, row.position.position_id)
+        assert.equal(card.type, 'model.video')
+        assert.equal(card.model_id, row.model_id)
+        for (const key of ['seconds', 'resolution', 'ratio']) assert.equal(card.config[key], row[key])
+        assert.deepEqual(card.input_bindings, [])
+      }
+      assert.equal(cards.filter(c => c.type === 'model.image').length, 2)
+      const originals = cards.filter(c => c.type === 'content.image')
+      assert.deepEqual(originals.map(c => c.file_id), [file_id])
+      assert.deepEqual(mixed.production_positions.find(p => p.position_id === batch.still_positions[1].position.position_id).external_sources,
+        [{ card_id: originals[0].id, file_id }])
+      const used = await read(file)
+      assert.deepEqual(used.plan_locations, usages.plan_locations)
+      assert.ok(used.canvas_locations.some(row => row.canvas_id === canvas.id && row.card_id === originals[0].id))
+      usages = used
+      await page.reload()
+      await page.getByRole('button', { name: '画布配色', exact: true }).waitFor({ timeout: 10000 })
+      assert.deepEqual(await read(canvasPath), canvas)
+      assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      console.log(batch.id, batch.revision, canvas.id, canvas.revision, originals[0].id, mixed.productions, complete.productions)
+    }
     assert.match(JSON.stringify(canvas.document), /场景1/)
-    assert.doesNotMatch(JSON.stringify(canvas.document), /晨光下空厂|汽笛渐弱|场景5|留存8/)
+    assert.doesNotMatch(JSON.stringify(canvas.document), /晨光下空厂|汽笛渐弱|场景5|场景3/)
     const held = await result(running)
     assert.equal(held.status, 'running')
     assert.deepEqual(held.metadata, active.metadata)
