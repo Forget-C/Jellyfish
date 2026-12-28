@@ -53,7 +53,7 @@ export class StudioEntitiesService {
     }): CancelablePromise<ApiResponse_ActorNameSuggestion_> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/api/v1/studio/entities/actor/name-suggestion',
+            url: '/api/v1/studio/entities/actor/name/suggestion',
             query: {
                 'name': name,
                 'project_id': projectId,

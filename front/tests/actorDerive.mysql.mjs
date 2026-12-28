@@ -1,11 +1,13 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
-const { api, studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05a2_t03-', port: 38403, apiPort: 39403, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
+const { device, log, tasks } = recordLookTrace(newDevice, output, true)
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
@@ -54,6 +56,9 @@ try {
       assert.ok(await form.evaluate(node => node.scrollWidth <= node.clientWidth))
     }
     await start()
+    await form.getByRole('button', { name: '查看同名演员' }).click()
+    await form.getByText(source.id, { exact: true }).waitFor()
+    assert.equal(await form.getByRole('textbox', { name: '名称', exact: true }).inputValue(), '江涛（2）')
     await form.getByRole('button', { name: '返回' }).click()
     await form.waitFor({ state: 'hidden' })
     assert.equal((await send(list)).items.length, 1)
@@ -115,6 +120,9 @@ try {
     await send(controls, { subject: ['default', 'admin'] })
     assert.equal((await send(list)).items.length, 3)
   }
+} catch (error) {
+  log(['exception', error.stack])
+  throw error
 } finally {
-  await cleanup()
+  try { await Promise.all(tasks) } finally { await cleanup() }
 }

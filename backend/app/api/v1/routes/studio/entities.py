@@ -37,7 +37,7 @@ class ActorNameSuggestion(BaseModel):
     conflict_id: str | None
 
 
-@router.get("/actor/name-suggestion", operation_id="suggest_actor_name")
+@router.get("/actor/name/suggestion", operation_id="suggest_actor_name")
 async def suggest_actor_name(
     name: str, project_id: str | None = None, exclude_id: str | None = None,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
