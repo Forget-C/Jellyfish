@@ -5,7 +5,8 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.models.studio_projects import ShootingPlan
-from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, ShotDesignCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
+from app.schemas.structured_script import ScriptHeader
 from app.schemas.studio.shooting_plans import FirstDeliveryReceipt, FirstDeliveryRequest
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_editor import require_editor
@@ -28,6 +29,9 @@ def _shot_card(plan, body):
         raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
     shot = plan.shots[0]
     camera = plan.direction and plan.direction.camera.get(body.scene_id)
+    decision = next((d for d in plan.shot_designs.get(str(shot.id), []) if d.part == "camera"), None)
+    if decision and decision.status not in (None, "here"):
+        camera = None
     technique = f"{camera.text}\n{shot.technique}" if camera else shot.technique
 
     def field(text):
@@ -38,6 +42,24 @@ def _shot_card(plan, body):
         narrative_role=field(shot.intent), visible_result=field(shot.picture),
         sound=field(shot.sound), estimated_duration=field(f"{shot.duration:g} 秒"),
         design_requirements={"cinematography": technique},
+    )
+
+
+def _shot_basis(plan, shot, scene):
+    """保留原决定供对照，只收录实际关联的位置。"""
+    targets = {scene.id, *shot.item_ids}
+    direction = plan.direction
+    requirements = plan.requirements
+    if requirements:
+        timings = {k: v for k, v in requirements.timings.items() if not k or k in targets}
+        requirements = requirements.model_copy(update={"timings": timings})
+    return DeliveredShotBasis(
+        scene=ScriptHeader(**scene.model_dump(include=set(ScriptHeader.model_fields))),
+        scene_number=plan.structured_script.scenes.index(scene) + 1,
+        items={item.id: item.text for item in scene.items if item.id in targets},
+        shot=shot, requirements=requirements, designs=plan.shot_designs.get(str(shot.id), []),
+        continuity=[n for n in direction.continuity if n.edge.target in targets] if direction else [],
+        carry=[n for n in direction.carry if n.target in targets] if direction else [],
     )
 
 
@@ -55,6 +77,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     basis = CreativeBasisCard(id=uuid4().hex, text=text, selection_start=0, selection_end=len(text),
                               source_locator=plan.name)
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
+                               shot_basis={card.id: _shot_basis(plan, plan.shots[0], plan.structured_script.scenes[0])},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
     store = CanvasStore(db, chapter.project_id)
     canvas = await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(

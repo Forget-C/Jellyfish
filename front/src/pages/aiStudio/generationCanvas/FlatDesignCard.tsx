@@ -49,9 +49,13 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const models = new Set((card.productions || []).map(item => item.model_card_id))
   const production = [...models].some(id => !document.cards?.some(item => item.id === id))
     ? uiText('待核对') : models.size ? uiText('已关联') + ' ' + models.size : card.production_positions?.length ? uiText('已安排') + ' ' + card.production_positions.length : uiText('未安排')
+  const basis = document.fixed_source?.shot_basis?.[card.id]
   const metadata = [
-    { label: uiText('镜号'), text: String(number) },
+    { label: uiText('镜号'), text: [number, basis?.shot.original_number].filter(Boolean).join(' · ') },
     { label: uiText('镜头制作'), text: production },
+    ...(basis ? [{ label: uiText('场次'), text: [uiText('第 {{count}} 场', { count: basis.scene_number }),
+      basis.scene.location || basis.scene.title || basis.scene.heading].filter(Boolean).join(' · ') }] : []),
+    ...(basis?.designs.some(d => d.status === 'exception') ? [{ label: uiText('交付依据'), text: uiText('已确认例外') }] : []),
     ...(scenes.length ? [{ label: uiText('场次'), text: scenes.map(scene => scene.title).join('、') }] : []),
   ]
   const priorities = ['visible_result', 'sound', 'estimated_duration', 'narrative_role']

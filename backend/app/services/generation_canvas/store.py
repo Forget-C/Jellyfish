@@ -106,7 +106,7 @@ class CanvasStore:
         current = await self.read(canvas_id)
         document = current.document.model_copy(update={'name': name})
         await self.save(canvas_id, CanvasSave(request_id=uuid4().hex, expected_revision=expected_revision,
-                                             document=document.model_dump()))
+                                             document=document.model_dump(mode='json')))
         return await self.read(canvas_id)
 
     async def list(self) -> list[GenerationCanvas]:
@@ -210,7 +210,7 @@ class CanvasStore:
                                   fixed_source=scene.fixed_source if scene else None)
         canvas = GenerationCanvas(id=canvas_id, project_id=self.project_id, owner_user_id=request_initiator(self.db),
                                   sequence_id=scene.sequence_id if scene else None, kind='scene' if self.project_id else 'free',
-                                  document=document.model_dump(), revision=0,
+                                  document=document.model_dump(mode='json'), revision=0,
                                   card_types={scene.basis.id: scene.basis.type} if scene else {})
         if scene and scene.sequence_id:
             # Scene admission is serialized by the caller. Keep even equal clock readings ordered.
@@ -335,7 +335,7 @@ class CanvasStore:
             check_edge_revisions = {**(check_edge_revisions or {}), **dict.fromkeys(changed, command.expected_revision + 1)}
         result = await self.db.execute(update(GenerationCanvas).where(
             GenerationCanvas.id == canvas_id, GenerationCanvas.revision == command.expected_revision).values(
-                document=prepared.document.model_dump(), revision=command.expected_revision + 1,
+                document=prepared.document.model_dump(mode='json'), revision=command.expected_revision + 1,
                 card_types=prepared.identities, detached_proofs=prepared.detached_proofs, check_edge_revisions=check_edge_revisions))
         if result.rowcount != 1:
             raise diagnostic('REVISION_CONFLICT', '服务端已有新修订，请重新读取', {'canvas_id': canvas_id}, status=409)

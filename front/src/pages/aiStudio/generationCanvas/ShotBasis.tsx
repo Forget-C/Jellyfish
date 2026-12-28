@@ -1,0 +1,43 @@
+import type { DeliveredShotBasis, PlanRequirements } from '../../../services/generated'
+import { useUiText } from '../../../uiText'
+import { describe, parts, statuses } from '../shotDesignText'
+
+const labels: Record<Exclude<keyof PlanRequirements, 'timings'>, string> = {
+  creative_direction: '共同方向', directing_requirements: '导演要求', cinematography_requirements: '摄影要求',
+  art_requirements: '美术要求', performance_requirements: '表演要求', sound_requirements: '声音要求',
+  editing_requirements: '剪辑要求', style_reference: '风格参考', target_video_model: '目标视频模型',
+  visual_style: '视觉风格', video_ratio: '画面比例',
+}
+
+/** 只对照交付时固定的内容，不回读正在修改的方案或项目默认值。 */
+export function ShotBasis({ basis }: { basis: DeliveredShotBasis }) {
+  const t = useUiText()
+  const { scene, items, shot, designs, requirements } = basis
+  const sceneName = t('第 {{count}} 场', { count: basis.scene_number })
+  const scope = (target: string) => !target ? t('全方案') : target === scene.id ? sceneName : items[target] || t('本镜安排')
+  return <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
+    <summary style={{ cursor: 'pointer' }}>{t('交付依据')}</summary>
+    <section aria-label={t('交付依据')}>
+      <strong>{[sceneName, scene.source_number, scene.heading, scene.title, scene.location, scene.interior_exterior,
+        scene.time_of_day, scene.story_time, scene.narrative_form].filter(Boolean).join(' · ')}</strong>
+      <div>{[scene.notes, scene.requirements].filter(Boolean).join('\n')}</div>
+      {shot.item_ids.map(id => <div key={id}>{items[id]} {describe(shot.source_ranges?.[id])}</div>)}
+      {Object.entries(requirements ?? {}).map(([key, value]) => key !== 'timings' && value
+        ? <div key={key}>{t('全方案')} · {t(labels[key as keyof typeof labels])} · {String(value)}</div> : null)}
+      {Object.entries(requirements?.timings ?? {}).map(([id, timing]) => <div key={id}>
+        {scope(id)} · {t('时长')} · {describe(timing)}
+      </div>)}
+      {designs.map(row => <p key={row.source}>
+        {scope(row.target)} · {t(parts[row.part])} · {describe(row.content)}
+        <br />{row.changed && t('待核对')}{row.status && t(statuses[row.status])} {row.note}
+        {row.cue_start != null && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}
+      </p>)}
+      {basis.continuity.map(({ edge, observation, action, reason }, i) => <div key={i}>
+        {t('连续性')} · {edge.kind} · {edge.subject} · {observation} {action === 'exception' && t('已确认例外')} {reason}
+      </div>)}
+      {basis.carry.map((row, i) => <div key={i}>{t('连续性')} · {row.subject} · {row.explanation}</div>)}
+      <strong>{t('本镜安排')}</strong>
+      <div>{[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + t('秒')].filter(Boolean).join('\n')}</div>
+    </section>
+  </details>
+}
