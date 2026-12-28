@@ -23,7 +23,7 @@ export async function checkLocations({
     await files.getByRole('button', { name: '预览' + info.name, exact: true }).click()
     const modal = files.getByRole('dialog')
     await modal.getByText(/资产与封面/).waitFor()
-    await modal.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+    await files.waitForTimeout(500) // 仅待预览弹窗入场动画完成后再截取使用处。
     await modal.getByText(/资产与封面/).evaluate(el => el.scrollIntoView({ block: 'start' }))
     await files.screenshot({ path: output + '/' + step + '.png' })
     const links = modal.getByRole('link', { name: /拍摄方案/ })
