@@ -35,6 +35,16 @@ try {
   scenes[2].participants = [{ id: 'guest', name: '来客', object_id: 'person', position: '门外' }]
   scenes[2].items[0].participant_ids = ['guest']
   const objects = [{ id: 'person', name: '阿青', origin: 'manual' }]
+  if (partial) {
+    objects.push({ id: 'other', name: '阿青', origin: 'manual' }, { id: 'absent', name: '只提及', origin: 'manual' })
+    scenes[0].participants = ['person', 'person', 'person', 'other', 'absent'].map((object_id, i) => ({
+      id: 'p' + i, name: ['店主', '少年', '梦中人', '同名来客', '只提及'][i], object_id,
+    }))
+    Object.assign(scenes[0].items[0], {
+      participant_ids: scenes[0].participants.map(p => p.id), participation: { p4: { modes: ['mentioned'] } },
+      attributes: { objects: '怀表' },
+    })
+  }
   const chapter = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
   const query = '?project_id=canvas-project'
   const trial = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
@@ -60,11 +70,29 @@ try {
   let batch = await send(target, { ...base, revision: 0, direction: { carry: partial ? [] : [
     { source: 'end', target: 'a3', participant: 'guest', subject: '下车姿态', need: 'board', explanation: '' },
   ] } }, 'PUT')
+  if (partial) {
+    const update = async body => { batch = await send(target, { ...base, revision: batch.revision, ...body }, 'PUT') }
+    const original = crypto.randomUUID()
+    await update({ add_object: { id: original, name: '守门人', scene_id: 'yard', mode: 'present' } })
+    await update({ object_decision: { scene_id: 'yard', object_ids: ['manual:' + original], choice: { method: 'independent' } } })
+    const object_id = 'script:person'
+    const looks = [crypto.randomUUID(), crypto.randomUUID()]
+    for (const [i, name] of ['成年', '少年'].entries()) {
+      await update({ shared_look: { id: looks[i], name, object_id, description: name + '，头戴礼帽' } })
+      await update({ arrangement: { scene_id: 'yard', item_id: 'mist', participant_id: 'p' + i, separate: false,
+        state: '湿衣', position: '院内', look_id: looks[i] } })
+    }
+    for (const scene_id of ['yard', 's3']) await update({ object_design: {
+      scene_id, object_id, purposes: ['subject'], members: [], relations: [],
+      ...(scene_id === 's3' ? { look_id: looks[0], variation: '衣服已干', reference_note: '仓库用图', reference_file_id: file_id }
+        : { variation: '衣摆与雨幕混在一起' }),
+    } })
+  }
   for (const n of [1, 3, 5, 8]) {
     const shot_id = crypto.randomUUID()
     batch = await send(target, { ...base, revision: batch.revision, add_shot: {
       id: shot_id, item_ids: [scenes[n - 1].items[0].id], intent: '留存' + n, technique: '平视',
-      picture: '场景', duration: 4, ...(!partial && n === 5 ? { limit_seconds: 2 } : {}),
+      picture: '场景' + n, duration: 4, ...(!partial && n === 5 ? { limit_seconds: 2 } : {}),
     } }, 'PUT')
     if (n === 8) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
@@ -89,7 +117,7 @@ try {
   const before = await read(controls)
   assert.ok(before.analysis_calls.length > 0)
   const usages = await read(file)
-  assert.equal(usages.plan_locations.length, 1)
+  assert.equal(usages.plan_locations.length, partial ? 2 : 1)
   const tasks = await read(api + '/api/v1/film/tasks')
   await page.goto(url + '&canvases=' + id)
   const editor = () => page.waitForRequest(r => r.url().includes(batch.id + '/editor') && r.postDataJSON()?.action === 'open')
@@ -126,9 +154,32 @@ try {
     assert.ok(receipt.omitted.every(item => item.reason === '本批未选'))
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     const canvas = await read(studio + '/generation-canvases/' + receipt.canvas_id + query)
-    assert.equal(canvas.document.cards.length, 3)
+    const cards = canvas.document.cards
+    assert.deepEqual(cards.filter(c => c.type === 'content.character').map(c => c.name),
+      ['阿青-成年', '阿青-少年', '阿青', '阿青（2）', '守门人'])
+    assert.deepEqual(cards.filter(c => c.type === 'content.place').map(c => c.name), ['空院', '仓库3'])
+    assert.deepEqual(cards.filter(c => c.type === 'content.prop').map(c => c.name), ['怀表'])
+    assert.equal(cards.length, 11)
     assert.equal(receipt.basis_version, batch.basis_version)
     const fixed = canvas.document.fixed_source
+    const [yard, warehouse] = receipt.added.map(row => fixed.shot_basis[row.card_id].appearances)
+    const uses = yard.filter(row => row.object_id === 'script:person')
+    assert.equal(new Set(uses.map(row => row.card_id)).size, 3)
+    assert.deepEqual(uses.map(row => cards.find(c => c.id === row.card_id).text), ['成年，头戴礼帽', '少年，头戴礼帽', ''])
+    const guest = warehouse.find(row => row.object_id === 'script:person')
+    assert.equal(guest.card_id, uses[0].card_id)
+    assert.equal(guest.name, '来客')
+    assert.equal(guest.reference_file_id, file_id)
+    assert.equal(guest.variation, '衣服已干')
+    assert.equal(uses[0].variation, '衣摆与雨幕混在一起')
+    assert.equal(uses[0].name, '店主')
+    assert.equal(uses[0].state, '湿衣')
+    await page.getByText('场景1', { exact: false }).first().dblclick({ timeout: 15000 })
+    await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 4000 })
+    const evidence = page.getByRole('region', { name: '交付依据' })
+    assert.match(await evidence.innerText(), /店主 · 成年 · 院内 · 湿衣 · 衣摆与雨幕混在一起/)
+    assert.doesNotMatch(await evidence.innerText(), /仓库用图|只提及/)
+    console.log('跨场形象', receipt.canvas_id, guest.card_id, guest.look_id)
     assert.equal(fixed.shooting_plan_id, batch.id)
     assert.equal(fixed.whole_chapter, true)
     assert.equal(canvas.document.cards.find(c => c.id === fixed.card_id).text, batch.structured_script.source_text)
@@ -153,7 +204,7 @@ try {
     assert.deepEqual(one.added.map(row => row.scene_id), ['s5'])
     await page.waitForURL('**/canvases/' + one.canvas_id)
     assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
-    assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, 2)
+    assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, 3)
     console.log('单镜首交', single.id, one.canvas_id, one.card_id)
     if (increment) {
       const canvasPath = studio + '/generation-canvases/' + one.canvas_id + query
@@ -204,8 +255,8 @@ try {
       const second = await submit()
       assert.equal(second.added[0].shot_id, single.shots[0].id)
       const full = await read(canvasPath)
-      assert.deepEqual(full.document.cards.slice(0, 2), oldCanvas.document.cards)
-      assert.equal(full.document.cards.length, 3)
+      assert.deepEqual(full.document.cards.slice(0, oldCanvas.document.cards.length), oldCanvas.document.cards)
+      assert.equal(full.document.cards.length, 8)
       assert.equal(await add.count(), 0)
       assert.deepEqual(await send(singlePath + '/add-shots' + query, replay), second)
       assert.deepEqual(await read(canvasPath), full)
@@ -235,8 +286,8 @@ try {
       await select(2)
       const third = await submit()
       const final = await read(canvasPath)
-      assert.equal(final.document.cards.length, 4)
-      assert.deepEqual(final.document.cards.slice(0, 3), full.document.cards)
+      assert.equal(final.document.cards.length, 9)
+      assert.deepEqual(final.document.cards.slice(0, full.document.cards.length), full.document.cards)
       assert.deepEqual((await read(singlePath)), { ...designed, additions: [second, third] })
       for (const item of [one, second, third]) {
         const basis = final.document.fixed_source.shot_basis[item.card_id]

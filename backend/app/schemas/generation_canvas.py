@@ -900,12 +900,29 @@ class ChapterCanvasBasis(BaseModel):
     understanding: dict[str, list[dict]]
 
 
+class DeliveredAppearance(BaseModel, extra="forbid"):
+    """本镜实际使用的方案对象与画布描述卡对应。空形象编号表示默认形象。"""
+    object_id: str
+    look_id: str | None
+    look_name: str
+    card_id: str
+    item_id: str | None
+    participant_id: str | None
+    name: str
+    position: str
+    state: str
+    variation: str
+    reference_file_id: str | None
+    reference_note: str
+
+
 class DeliveredShotBasis(BaseModel, extra="forbid"):
     """按画布卡号固定交付时采用的分场、条目与本镜决定。"""
     scene: ScriptHeader
     scene_number: int
     items: dict[str, str]
     shot: PlanShot
+    appearances: list[DeliveredAppearance] = Field(default_factory=list, exclude_if=lambda value: not value)
     requirements: PlanRequirements | None = None
     designs: list[ShotDesign]
     continuity: list[ContinuityNote]

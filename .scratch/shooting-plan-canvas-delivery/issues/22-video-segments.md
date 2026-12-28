@@ -26,3 +26,5 @@
 准备后 1 项任务、1 次受控分析、0 次媒体请求，交付和重开任务及受控请求无增量，无连线、素材绑定、正文、运行或输出。未使用文件，未单验文件使用。实际时长与费用未知，未验真实供应商、媒体制作、已有正文、素材承接、备选或多主题。保留原 Vite CSS、动态导入与 Node 弃用警告。
 
 本树 FastAPI 导出仅首交说明及 DeliveredShotBasis 变化，执行 `pnpm --dir front run openapi:gen`、`pnpm --dir front run typecheck`、`git diff --check`。后端 `uv run --frozen pytest -q tests/test_generation_canvas_shot_productions.py -k 'not mysql'` 通过 23 项，排除 2 项。`uv run --frozen pylint app` 仅报 plan_delivery.py 的 R0916，拆分条件后同文件 Pylint 通过，未重跑全量。
+
+合入 16 至 5e2729998 后重新导出契约与客户端，差异仍为首交说明和 DeliveredShotBasis。方案 7862dc97 修订 3，镜头 b53283ce，画布 78be66ed 修订 1，镜头卡 d4bebec0。重跑 --deliver-video、typecheck、plan_delivery.py 的 Pylint 与 diff 检查均通过，独立重读、窄屏重开和任务及受控请求增量结论一致。

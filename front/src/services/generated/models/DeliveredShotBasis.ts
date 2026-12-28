@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ContinuityNote } from './ContinuityNote';
+import type { DeliveredAppearance } from './DeliveredAppearance';
 import type { PlanCarry } from './PlanCarry';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -17,6 +18,7 @@ export type DeliveredShotBasis = {
     scene_number: number;
     items: Record<string, string>;
     shot: PlanShot;
+    appearances?: Array<DeliveredAppearance>;
     requirements?: (PlanRequirements | null);
     designs: Array<ShotDesign>;
     continuity: Array<ContinuityNote>;

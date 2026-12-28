@@ -1,5 +1,5 @@
 import { DurationReview, VideoPositionReview } from '../VideoPositionReview'
-import type { DeliveredShotBasis, PlanRequirements } from '../../../services/generated'
+import type { CanvasDocument, DeliveredShotBasis, PlanRequirements } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { describe, parts, statuses } from '../shotDesignText'
 
@@ -11,9 +11,13 @@ const labels: Record<Exclude<keyof PlanRequirements, 'timings'>, string> = {
 }
 
 /** 只对照交付时固定的内容，不回读正在修改的方案或项目默认值。 */
-export function ShotBasis({ basis }: { basis: DeliveredShotBasis }) {
+export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: CanvasDocument['cards'] }) {
   const t = useUiText()
   const { scene, items, shot, designs, requirements } = basis
+  const cardName = (id: string) => {
+    const card = cards?.find(c => c.id === id)
+    return card && 'name' in card ? card.name : ''
+  }
   const sceneName = t('第 {{count}} 场', { count: basis.scene_number })
   const scope = (target: string) => !target ? t('全方案') : target === scene.id ? sceneName : items[target] || t('本镜安排')
   return <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
@@ -28,6 +32,10 @@ export function ShotBasis({ basis }: { basis: DeliveredShotBasis }) {
       {Object.entries(requirements?.timings ?? {}).map(([id, timing]) => <div key={id}>
         {[scope(id), timing.exact && t('指定时长') + ' ' + timing.exact + t('秒'),
           timing.target && t('目标秒数') + ' ' + timing.target, timing.pace].filter(Boolean).join(' · ')}
+      </div>)}
+      {basis.appearances?.map((row, i) => <div key={i}>
+        {[row.name, row.look_name || t('默认形象'), row.position, row.state, row.variation,
+          row.reference_note, row.reference_file_id, cardName(row.card_id)].filter(Boolean).join(' · ')}
       </div>)}
       {designs.map(row => <p key={row.source}>
         {scope(row.target)} · {t(parts[row.part])} · {describe(row.content)}

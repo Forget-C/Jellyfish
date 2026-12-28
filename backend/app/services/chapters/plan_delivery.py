@@ -10,6 +10,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, Can
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
+from app.services.chapters.plan_appearances import appearance_cards
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.shooting_plans import detail
 from app.services.directing.storyboard_save import StoryboardSaveEvidence
@@ -170,6 +171,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
                                shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
+    descriptions = appearance_cards(fixed, plan, selected)
     store = CanvasStore(db, chapter.project_id)
     canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
@@ -178,6 +180,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
         document.cards.append(card)
         document.cards.extend(_images(plan, shot, card))
         document.cards.extend(_videos(plan, shot, card, scene))
+    document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
     receipt = FirstDeliveryReceipt(
@@ -224,6 +227,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         document.cards.append(card)
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
         added.append(AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id))
+    document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
     result = await store.save_scene_application(
