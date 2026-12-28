@@ -12,6 +12,7 @@ from langchain_core.tools import tool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from app.output_tracing import design_result
 from app.schemas.studio.shooting_plans import ObjectProposal, BlockingDecision, EditingDecision, SoundDecision
 from app.services.chapters.storyboard_draft import DraftReview, DraftShot, generate_draft
 from app.services.directing.errors import DirectingOutputError, InterruptedDirection
@@ -296,7 +297,10 @@ def direct(llm, scope: DirectionScope) -> DirectionResult:
                 seen.add(key)
         return DirectionResult(target=scope.target, status='candidate' if accepted else 'unnecessary',
                                excerpt=data['text'], text='请核对制作建议' if accepted else '无需补充', proposals=accepted)
-    return _design(llm, scope)
+    result = _design(llm, scope)
+    if not scope.parts:
+        design_result(scope, result)
+    return result
 
 
 def _design(llm, scope):

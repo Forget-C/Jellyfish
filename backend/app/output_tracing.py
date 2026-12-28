@@ -220,6 +220,29 @@ def script_step(step):
         span.set_attribute('script.' + step, True)
 
 
+def design_result(scope, result):
+    """单项专业核对只看本次文字依据和既有裁定，不读取图片或重算依赖。"""
+    span = context.get_value(_EXECUTION)
+    if not span or not span.is_recording():
+        return
+    span.set_attribute('design.profession', scope.profession())
+    span.set_attribute('design.status', result.status)
+    fields = dict(statement=scope.statement, suggestion=scope.suggestion, script_requirements=scope.script_requirements,
+                  problem=scope.problem, text=result.text)
+    if review := result.review:
+        span.set_attribute('design.review_method', review.method)
+        span.set_attribute('design.review_dependencies', len(review.requires))
+        fields.update(director=review.director, staging=review.staging, recommendation=review.recommendation)
+    if len(scope.scenes) == 1:
+        fields['scene_requirement'] = scope.scenes[0].get('requirements')
+    for key in ('creative_direction', 'directing_requirements', 'cinematography_requirements',
+                'art_requirements', 'performance_requirements', 'editing_requirements', 'sound_requirements'):
+        fields[key] = scope.requirements.get(key)
+    for key, value in fields.items():
+        if value and approved_prose(value) and len(value) <= 2000:
+            span.set_attribute('design.' + key, value)
+
+
 def division_analysis(outcome):
     """只标记进入划分前实际取得的理解来源。"""
     if span := context.get_value(_EXECUTION):
