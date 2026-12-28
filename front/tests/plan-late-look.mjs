@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function changeDuringDelivery({ device, page, api, studio, send, read, plan, controls, count, task_id, first, candidate, usual, portrait, url, open, button, output, prompt }) {
+export async function changeDuringDelivery({ submission, device, page, api, studio, send, read, plan, controls, count, task_id, first, candidate, usual, portrait, url, open, button, output, prompt }) {
   const calls = async () => (await send(controls)).media_calls
   for (let n = 0; n < 100 && (await calls()).length === count; n++) await page.waitForTimeout(100)
   assert.equal((await calls()).at(-1).body.prompt, prompt)
@@ -21,7 +21,10 @@ export async function changeDuringDelivery({ device, page, api, studio, send, re
     return (await receipt.json()).data
   }
   let current = plan
-  if (takeover) {
+  if (process.env.LATE_CASE === 'member') {
+    const { memberTakeover } = await import('./plan-look-member.mjs')
+    current = await memberTakeover({ device, url, plan, first, candidate, output, read, submission, send, controls, studio })
+  } else if (takeover) {
     const { compete } = await import('./plan-look-takeover.mjs')
     current = await compete({ page, device, url, plan, first, candidate, output, read })
   } else if (process.env.LATE_CASE === 'cast') {
@@ -60,6 +63,7 @@ export async function changeDuringDelivery({ device, page, api, studio, send, re
   for (let n = 0; n < 100; n++) {
     const result = await read(api + '/api/v1/film/tasks/' + task_id + '/result')
     if (result.outputs?.[0]?.delivery_status === 'published') {
+      if (process.env.LATE_CASE === 'member') assert.equal(result.initiator_user_id, 'admin')
       if (switching) {
         assert.ok(await page.getByLabel('本次工作第 2 场').isChecked())
         assert.ok(!await page.getByLabel('本次工作第 1 场').isChecked())
