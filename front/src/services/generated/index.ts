@@ -241,6 +241,7 @@ export type { ApiResponse_Union_CanvasRead__NoneType__ } from './models/ApiRespo
 export type { ApiResponse_Union_CanvasRunAccepted__NoneType__ } from './models/ApiResponse_Union_CanvasRunAccepted__NoneType__';
 export type { ApiResponse_Union_CanvasSaved__NoneType__ } from './models/ApiResponse_Union_CanvasSaved__NoneType__';
 export type { ApiResponse_Union_ChapterRead__NoneType__ } from './models/ApiResponse_Union_ChapterRead__NoneType__';
+export type { ApiResponse_Union_DesignUpdateReceipt__DynamicUpdateReceipt__VideoConfigReceipt__PromptFillReceipt__PromptReplaceReceipt__ } from './models/ApiResponse_Union_DesignUpdateReceipt__DynamicUpdateReceipt__VideoConfigReceipt__PromptFillReceipt__PromptReplaceReceipt__';
 export type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from './models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 export type { ApiResponse_Union_DivisionSaved__NoneType__ } from './models/ApiResponse_Union_DivisionSaved__NoneType__';
 export type { ApiResponse_Union_list_str___NoneType__ } from './models/ApiResponse_Union_list_str___NoneType__';

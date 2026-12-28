@@ -625,6 +625,7 @@ class KeptDesign(BaseModel):
 
 
 class PromptFillRequest(BaseModel, extra="forbid"):
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
@@ -654,6 +655,7 @@ class PromptReplacement(BaseModel, extra="forbid"):
 
 
 class PromptReplaceRequest(BaseModel, extra="forbid"):
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
@@ -718,6 +720,7 @@ class VideoConfigRequest(BaseModel, extra="forbid"):
     prompts: list[PromptReplacement] = Field(default_factory=list)
     action: Literal["update", "keep", "adopt"] = "update"
     decision_revision: int = Field(default=0, ge=0)
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
@@ -735,6 +738,7 @@ class VideoConfigReceipt(BaseModel):
 
 class DynamicUpdateRequest(BaseModel, extra="forbid"):
     """按当前方案的共同决定更新所选镜头的显式动态引用。"""
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
@@ -761,6 +765,7 @@ class DynamicUpdateReceipt(BaseModel):
 
 class DesignUpdateRequest(BaseModel, extra="forbid"):
     """只有明确取舍的冲突可提交，未取舍的普通字段仍须沿用原值。"""
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
@@ -791,6 +796,9 @@ class DesignUpdateReceipt(BaseModel):
     canvas_revision: int
     applied: dict[str, list[DesignKey]]
     kept: dict[str, list[DesignKey]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+
+IncrementReceipt = DesignUpdateReceipt | DynamicUpdateReceipt | VideoConfigReceipt | PromptFillReceipt | PromptReplaceReceipt
 
 
 class WithdrawShotRequest(BaseModel, extra="forbid"):

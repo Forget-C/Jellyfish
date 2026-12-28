@@ -52,6 +52,7 @@ import type { ApiResponse_TaskCreatedRead_ } from '../models/ApiResponse_TaskCre
 import type { ApiResponse_TemporaryInputs_ } from '../models/ApiResponse_TemporaryInputs_';
 import type { ApiResponse_Union_CanvasSaved__NoneType__ } from '../models/ApiResponse_Union_CanvasSaved__NoneType__';
 import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiResponse_Union_ChapterRead__NoneType__';
+import type { ApiResponse_Union_DesignUpdateReceipt__DynamicUpdateReceipt__VideoConfigReceipt__PromptFillReceipt__PromptReplaceReceipt__ } from '../models/ApiResponse_Union_DesignUpdateReceipt__DynamicUpdateReceipt__VideoConfigReceipt__PromptFillReceipt__PromptReplaceReceipt__';
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
 import type { ApiResponse_UpdateReceipt_ } from '../models/ApiResponse_UpdateReceipt_';
@@ -2872,6 +2873,39 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Get Increment Receipt
+     * 按原主体和方案核实增量结果。空结果仍待核实。
+     * @returns ApiResponse_Union_DesignUpdateReceipt__DynamicUpdateReceipt__VideoConfigReceipt__PromptFillReceipt__PromptReplaceReceipt__ Successful Response
+     * @throws ApiError
+     */
+    public static getIncrementReceipt({
+        chapterId,
+        planId,
+        requestId,
+        projectId,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_Union_DesignUpdateReceipt__DynamicUpdateReceipt__VideoConfigReceipt__PromptFillReceipt__PromptReplaceReceipt__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/increment-receipts/{request_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+                'request_id': requestId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Get Plan Delivery Receipt
      * 只读本人提交的原交付范围。空结果仍待核实，不授权重送。
      * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
@@ -3102,7 +3136,7 @@ export class StudioChaptersService {
     }
     /**
      * Undo Delivery
-     * 仅撤销配对画布上本批仍可安全恢复的生成配置、制作输入与正文。
+     * 仅撤销配对画布上本批仍可安全恢复的镜头设计、生成配置、制作输入与正文。
      * @returns ApiResponse_DeliveryUndoReceipt_ Successful Response
      * @throws ApiError
      */

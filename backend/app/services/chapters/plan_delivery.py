@@ -1,5 +1,6 @@
 """在同一章锁和事务内建立首交画布、整稿依据与正式对应。"""
 from dataclasses import dataclass
+from functools import wraps
 from hashlib import sha256
 import re
 from uuid import uuid4
@@ -496,7 +497,7 @@ async def _check_images(db, chapter, fixed, selected):
             raise HTTPException(409, "、".join(images[file_id]) + " · " + error.detail) from error
 
 
-async def receipt_for(db, chapter_id: str, plan_id: str, request_id: str) -> FirstDeliveryReceipt | None:
+async def _receipt(db, chapter_id, plan_id, request_id):
     """只读当前主体在指定方案的原回执。无可见结果不能判定原请求未生效。"""
     result = await db.scalar(select(PlanDeliveryReceipt.result).where(
         PlanDeliveryReceipt.chapter_id == chapter_id,
@@ -505,7 +506,18 @@ async def receipt_for(db, chapter_id: str, plan_id: str, request_id: str) -> Fir
     ))
     if not result or result.get("plan_id") != plan_id:
         return None
-    return FirstDeliveryReceipt.model_validate(result)
+    return result
+
+
+async def receipt_for(db, chapter_id, plan_id, request_id):
+    result = await _receipt(db, chapter_id, plan_id, request_id)
+    return FirstDeliveryReceipt.model_validate(result) if result and "increment" not in result else None
+
+
+async def increment_receipt(db, chapter_id, plan_id, request_id):
+    """核实原增量结果，不以当前修订推断先前是否生效。"""
+    result = await _receipt(db, chapter_id, plan_id, request_id)
+    return result.get("increment") if result else None
 
 
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, paired=False) -> FirstDeliveryReceipt:
@@ -521,11 +533,25 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, pair
 
 async def _deliver_once(db, chapter, plan_id, body, paired):
     operation = add_shots if paired else _first_delivery
+    return await _record_once(db, chapter, plan_id, body, operation, {"paired": paired}, FirstDeliveryReceipt)
+
+
+def _increment(action, receipt_type):
+    """将增量与原操作回执放在相同的请求事务内。兼容无操作号的既有调用。"""
+    def decorate(operation):
+        @wraps(operation)
+        async def submit(db, chapter, plan_id, body):
+            return await _record_once(db, chapter, plan_id, body, operation, {"action": action}, receipt_type)
+        return submit
+    return decorate
+
+
+async def _record_once(db, chapter, plan_id, body, operation, scope, receipt_type):
     if not body.request_id:
         return await operation(db, chapter, plan_id, body)
     user = request_initiator(db)
     digest = CanvasStore.command_digest({
-        "chapter": chapter.id, "plan": plan_id, "paired": paired,
+        "chapter": chapter.id, "plan": plan_id, **scope,
         "selection": body.model_dump(mode="json", exclude={"edit_token", "request_id"}),
     })
     key = str(body.request_id)
@@ -535,11 +561,14 @@ async def _deliver_once(db, chapter, plan_id, body, paired):
     if prior:
         if prior.initiator_user_id != user or prior.fingerprint != digest:
             raise conflict
-        return FirstDeliveryReceipt.model_validate(prior.result)
+        return receipt_type.model_validate(prior.result.get("increment", prior.result))
     result = await operation(db, chapter, plan_id, body)
+    saved = result.model_dump(mode="json")
+    if "action" in scope:
+        saved = {"plan_id": plan_id, "increment": saved}
     await flush_request(db, PlanDeliveryReceipt(
         chapter_id=chapter.id, request_id=key, initiator_user_id=user,
-        fingerprint=digest, result=result.model_dump(mode="json")), conflict)
+        fingerprint=digest, result=saved), conflict)
     return result
 
 
@@ -901,6 +930,7 @@ def _check_continuity(plan, fixed, history, shots, selected):
         raise HTTPException(409, "请一起采用关联镜头的对白、说话人与动作交接")
 
 
+@_increment("apply_design", DesignUpdateReceipt)
 async def apply_design(db, chapter, plan_id, body):
     """按卡号和正式对应复验选择，在同一事务内写画布与逐项依据，保留原始交付快照。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=True)
@@ -1014,6 +1044,7 @@ async def review_dynamic(db, chapter, plan_id, revision, canvas_revision, role, 
     return result
 
 
+@_increment("apply_dynamic", DynamicUpdateReceipt)
 async def apply_dynamic(db, chapter, plan_id, body):
     """局部动态值按获准的方案镜头固定，跨场镜头必须确认涉及的每一场。"""
     plan = detail(await _locked_plan(db, chapter, plan_id, body, paired=True))
@@ -1147,6 +1178,7 @@ async def _replace_text(db, chapter, row, document, plan, choices):
     return applied, kept
 
 
+@_increment("apply_video_config", VideoConfigReceipt)
 async def apply_video_config(db, chapter, plan_id, body):
     """生成卡与逐项依据同事务落盘，原交付快照不动。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=True)
@@ -1267,6 +1299,7 @@ async def review_prompt(db, chapter, plan_id):
                             targets=[target for target, _, _ in targets])
 
 
+@_increment("apply_prompt", PromptFillReceipt)
 async def apply_prompt(db, chapter, plan_id, body):
     """按双修订复核空白及正式采用内容，只填入选定的生成卡。"""
     from app.services.studio.plan_references import require_plan_image
@@ -1301,6 +1334,7 @@ async def _save_prompts(store, canvas, document):
         evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
 
 
+@_increment("replace_prompts", PromptReplaceReceipt)
 async def replace_prompts(db, chapter, plan_id, body):
     """同一画布修订原子确认。保留只记双方原文，采用整份替换且不沿用旧创作依据。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=True)

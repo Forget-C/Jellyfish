@@ -22,7 +22,7 @@ from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PromptReplaceRequest, PromptReplaceReceipt
-from app.schemas.studio.shooting_plans import PromptFillRequest, PromptFillReview, PromptFillReceipt
+from app.schemas.studio.shooting_plans import IncrementReceipt, PromptFillRequest, PromptFillReview, PromptFillReceipt
 from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt, DeliveryUndoReceipt
 from app.schemas.studio.shooting_plans import WithdrawShotRequest, ShotWithdrawal
 from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
@@ -962,6 +962,17 @@ async def edit_shooting_plan(
     return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
 
 
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/increment-receipts/{request_id}", operation_id="get_increment_receipt")
+async def get_increment_receipt(
+    chapter_id: str, plan_id: UUID, request_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[IncrementReceipt]:
+    """按原主体和方案核实增量结果。空结果仍待核实。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.increment_receipt(db, chapter.id, str(plan_id), str(request_id)))
+
+
 @router.get("/{chapter_id}/shooting-plans/{plan_id}/delivery-receipts/{request_id}", operation_id="get_plan_delivery_receipt")
 async def get_plan_delivery_receipt(
     chapter_id: str, plan_id: UUID, request_id: UUID,
@@ -1035,7 +1046,7 @@ async def undo_delivery(
     delivery_revision: int = Query(gt=0),
     db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
 ) -> ApiResponse[DeliveryUndoReceipt]:
-    """仅撤销配对画布上本批仍可安全恢复的生成配置、制作输入与正文。"""
+    """仅撤销配对画布上本批仍可安全恢复的镜头设计、生成配置、制作输入与正文。"""
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.undo_delivery(
