@@ -124,6 +124,8 @@ def execute_thread(provider, function, *args):
 def install_hooks(provider):
     from app.core.integrations.openai.chat import OpenAIConnection
 
+    from app.tool_tracing import install
+    install(provider)
     OpenAIConnection.observe_call = staticmethod(partial(observe_call, provider.get_tracer(__name__)))
     register_configure_hook(_handler, inheritable=True)
     ThreadingInstrumentor().instrument()

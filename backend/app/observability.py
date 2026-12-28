@@ -78,6 +78,13 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             self._enqueue(span, span.name, self._identifiers(attributes))
             return
+        if span.instrumentation_scope.name == "app.tool_tracing":
+            safe = {key: attributes[key] for key in (
+                "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
+                "tool.output.characters", "tool.feedback.characters",
+            ) if key in attributes}
+            self._enqueue(span, span.name, safe)
+            return
         if span.instrumentation_scope.name == "app.workflow_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "workflow.node", "workflow.dependencies", "workflow.received",
