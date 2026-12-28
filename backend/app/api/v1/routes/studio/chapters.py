@@ -961,6 +961,17 @@ async def edit_shooting_plan(
     return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
 
 
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/delivery-receipts/{request_id}", operation_id="get_plan_delivery_receipt")
+async def get_plan_delivery_receipt(
+    chapter_id: str, plan_id: UUID, request_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[FirstDeliveryReceipt]:
+    """只读本人提交的原交付范围。空结果仍待核实，不授权重送。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.receipt_for(db, chapter.id, str(plan_id), str(request_id)))
+
+
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/first-delivery", operation_id="deliver_first_shot")
 async def deliver_first_shot(
     chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,

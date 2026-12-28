@@ -2863,6 +2863,39 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Get Plan Delivery Receipt
+     * 只读本人提交的原交付范围。空结果仍待核实，不授权重送。
+     * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static getPlanDeliveryReceipt({
+        chapterId,
+        planId,
+        requestId,
+        projectId,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_FirstDeliveryReceipt_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/delivery-receipts/{request_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+                'request_id': requestId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Deliver First Shot
      * 按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，复用指定项目图片，外部制作、黑场、纯声音与后期仅保留说明。主拍法下待生成的图片和视频位置各建一张生成卡，按位置带入已采用正文及核实的素材引用，缺正文时留空。
      * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response

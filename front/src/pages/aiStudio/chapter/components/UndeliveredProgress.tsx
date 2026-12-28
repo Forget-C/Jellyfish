@@ -1,3 +1,4 @@
+import type { DeliveryPreview } from './useDeliveryRequest'
 import { Checkbox } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
 import { boardReady, hasSavedPrompt } from './planBoards'
@@ -54,14 +55,15 @@ function ExistingShot({ receipt, projectId, revision }: { revision: number; rece
 }
 
 /** 正式成果独立于历史任务回执，缺正文时不采用编辑器内的规则预填。 */
-export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId }: {
+export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId, restored }: {
   projectId?: string
-  confirm?: (selection: DeliverySelection[]) => ReactNode
+  restored?: DeliveryPreview
+  confirm?: (selection: DeliverySelection[], preview: DeliveryPreview) => ReactNode
   plan: PlanRead; delivery?: string[]; locate: (focus: DesignFocus) => void
 }) {
   const t = useUiText()
-  const [images, setImages] = useState<Record<string, DeliveryImageChoice[]>>({})
-  const [excluded, setExcluded] = useState(new Set<string>())
+  const [images, setImages] = useState<Record<string, DeliveryImageChoice[]>>(restored?.images ?? {})
+  const [excluded, setExcluded] = useState(new Set<string>(restored?.excluded))
   const toggle = (keys: string[], included: boolean) => {
     const next = new Set(excluded)
     for (const key of keys) {
@@ -267,7 +269,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     {delivery && (included.length ? <>
       <DeliveryInputs plan={plan} labels={labels} positions={positions} />
       <p role="status">{t('拟新增 {{count}} 镜', { count: additions.length })} · {t('制作位置')} {positions.size}</p>
-      {selection.length === included.length && confirm?.(selection)}
+      {selection.length === included.length && confirm?.(selection, { revision: plan.revision, scenes: delivery ?? [], excluded: [...excluded], images })}
     </> : <p role="status">{t(shots.some(row => row.eligible) ? '请选择要纳入的镜头' : '没有可独立交付的镜头，请回到文字分镜补充或核对。')}</p>)}
   </div>
 }

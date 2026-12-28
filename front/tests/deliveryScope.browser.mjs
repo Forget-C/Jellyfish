@@ -4,7 +4,9 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const retry = process.argv.includes('--retry')
-const restore = retry || process.argv.includes('--restore')
+const lost = process.argv.includes('--lost-receipt')
+const recover = lost || process.argv.includes('--recover')
+const restore = recover || retry || process.argv.includes('--restore')
 const pendingWork = process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
 const shared = dynamic || process.argv.includes('--shared')
@@ -24,6 +26,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
+  ...(recover ? { prefix: 's09b60-', port: 39760, apiPort: 39860 } : {}),
   ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
@@ -522,6 +525,92 @@ journey: try {
     await select(1, false)
     await select(3, false)
     await select(8)
+    if (recover) {
+      const reopen = async (paired = true) => {
+        const back = page.getByRole('button', { name: '返回画布列表', exact: true })
+        if (await back.isVisible()) {
+          await back.click()
+          await back.waitFor({ state: 'hidden', timeout: 5000 })
+        }
+        await page.goto(url + '&canvases=' + id)
+        if (!paired) return click(base.name)
+        await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+          .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      }
+      let writes = 0
+      page.on('request', req => { if (/\/(first-delivery|add-shots)\?/.test(req.url())) writes++ })
+      for (const [action, endpoint, scene] of [['交付并打开新画布', 'first-delivery', 8], ['加入原画布', 'add-shots', 1]]) {
+        await select(scene)
+        await select(5)
+        const excluded = page.getByLabel('纳入第 3 镜', { exact: true })
+        await excluded.uncheck({ timeout: 5000 })
+        const pattern = '**/' + endpoint + '?*'
+        await page.route(pattern, route => route.continue({ postData: JSON.stringify({
+          ...route.request().postDataJSON(), revision: batch.revision + 100,
+        }) }), { times: 1 })
+        await click(action)
+        await page.getByText('交付未生效', { exact: true }).waitFor({ timeout: 5000 })
+        await reopen(scene !== 8)
+        await click('重新核对交付范围')
+        assert.ok(await page.getByLabel('拟交付第 5 场', { exact: true }).isChecked({ timeout: 3000 }))
+        assert.equal(await excluded.isChecked(), false)
+        await select(scene)
+        await page.getByText('本窗口正在编辑', { exact: true }).waitFor({ timeout: 5000 })
+        const interrupted = page.waitForEvent('requestfailed', req => req.url().includes('/' + endpoint + '?'))
+        let receipt
+        await page.route(pattern, async route => {
+          if (lost) {
+            const response = await route.fetch()
+            assert.ok(response.ok(), await response.text())
+            receipt = (await response.json()).data
+          }
+          await route.abort()
+        }, { times: 1 })
+        await click(action)
+        const req = await interrupted
+        await page.getByRole('button', { name: '核实原交付' }).click({ trial: true })
+        if (!lost) {
+          await click('核实原交付')
+          await page.getByText('尚未查到交付回执', { exact: true }).waitFor({ timeout: 5000 })
+          assert.equal(await page.getByRole('button', { name: action }).isEnabled(), false)
+          const popup = page.waitForEvent('popup')
+          await page.evaluate(() => window.open('about:blank', '_blank') && true)
+          const other = await popup
+          await other.goto(url + '&canvases=' + id)
+          if (scene === 8) await other.getByRole('button', { name: base.name, exact: true }).click()
+          else await other.getByRole('listitem').filter({ has: other.getByRole('link', { name: base.name, exact: true }) })
+            .getByRole('button', { name: '拍摄设计' }).click()
+          await other.getByRole('button', { name: '核实原交付' }).click({ timeout: 8000 })
+          await other.getByText('尚未查到交付回执', { exact: true }).waitFor({ timeout: 5000 })
+          assert.equal(await other.getByLabel('纳入第 3 镜', { exact: true }).isChecked(), false)
+          await other.close()
+          // 原请求到达后端前断开。仅由测试传输层延迟送达一次，编辑器不能主动重试。
+          receipt = await send(req.url(), req.postDataJSON())
+        }
+        const canvas = studio + '/generation-canvases/' + receipt.canvas_id
+        const saved = await read(canvas + query)
+        const formal = await read(target)
+        const usage = await read(file)
+        await reopen()
+        assert.equal(await excluded.isChecked({ timeout: 5000 }), false)
+        const lookup = target + '/delivery-receipts/' + req.postDataJSON().request_id + query
+        assert.deepEqual(await read(lookup), receipt)
+        assert.equal(await read(lookup.replace(batch.id, empty.id)), null)
+        await click('核实原交付')
+        await page.getByRole('button', { name: '定位已交付镜头' }).first().waitFor({ timeout: 5000 })
+        assert.deepEqual(await read(canvas + query), saved)
+        assert.deepEqual(await read(target), formal)
+        assert.deepEqual(await read(file), usage)
+        assert.deepEqual((await read(canvas + '/runtime' + query)).runs, [])
+        await verifyIdle()
+        console.log(req.postDataJSON().request_id, receipt, file_id, tasks.items.length, before.analysis_calls.length)
+        await page.getByRole('button', { name: '定位已交付镜头' }).first().click()
+        await page.waitForURL('**/canvases/' + receipt.canvas_id + '?card=' + receipt.card_id)
+        if (scene === 8) await reopen()
+      }
+      assert.equal(writes, 4)
+      break journey
+    }
     const duplicate = suffix => page.waitForRequest(r => r.url().includes(suffix)).then(
       req => page.request.post(req.url(), { headers: headers(), data: req.postDataJSON() }))
     const doubleFirst = retry && duplicate('/first-delivery?')

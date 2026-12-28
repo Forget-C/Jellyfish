@@ -1,23 +1,22 @@
-import { useDeliveryRequest } from './useDeliveryRequest'
+import type { Deliver } from './useDeliveryRequest'
 import { structureGroups } from './structureGroups'
 import { DeliveryRecovery } from './DeliveryRecovery'
 import { imagePurpose } from './stillPurpose'
 import { useState } from 'react'
 import { Alert, Button } from 'antd'
-import { StudioChaptersService, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead } from '../../../../services/generated'
+import { type DeliverySelection, type FirstDeliveryReceipt, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
 /** 只提交预览所见的正式镜头身份，首交后打开画布，补镜后留在原处并提供定位。 */
-export function FirstPlanDelivery({ plan, selection, projectId, editToken, disabled, recordAddition, open }: {
-  plan: PlanRead; selection: DeliverySelection[]; projectId: string; editToken: string
+export function FirstPlanDelivery({ plan, selection, projectId, deliver, disabled, recordAddition, open }: {
+  plan: PlanRead; selection: DeliverySelection[]; projectId: string; deliver: Deliver
   disabled: boolean; open: (id: string, card?: string) => void
   recordAddition: (receipt: FirstDeliveryReceipt) => void
 }) {
   const t = useUiText()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const deliveryRequest = useDeliveryRequest(plan, editToken)
   const paired = plan.first_delivery
   const existing = (paired ? [paired, ...(plan.additions ?? [])] : []).flatMap(batch =>
     batch.added?.length ? batch.added : [batch])
@@ -38,13 +37,8 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
     setSending(true)
     setError('')
     try {
-      const deliver = paired ? StudioChaptersService.addPlanShots : StudioChaptersService.deliverFirstShot
-      const selection = { revision: plan.revision, basis_version: plan.basis_version, ...first, additional }
-      const { data } = await deliver({
-        chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: deliveryRequest(selection),
-      })
-      if (!data) throw new Error(t('请重新打开方案核对交付结果'))
+      const data = await deliver({ revision: plan.revision, basis_version: plan.basis_version, ...first, additional })
+      if (!data) return
       if (paired) recordAddition(data)
       else open(data.canvas_id)
     } catch (cause) {
