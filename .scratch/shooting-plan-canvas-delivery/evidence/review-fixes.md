@@ -22,13 +22,21 @@
 | planContinuityDelivery --batch | 37135/38135，d221e8d133，复验 c3ecc98f78 | 双镜配套修订 4 原来缺少撤销号。按实际写入字段留逆向记录，配套一起恢复，独立项按当前值保护。首轮 8ce2d367 修订 6 撤销。复验 6b30facd 新增无关备注使旧提交 409，重核保留勾选、手写取舍与配套。意图操作 c1bbbf64 修订 4，配套 6e13a505 修订 5，拒绝半套。另一会话后改第三镜，撤销修订 7 恢复 4a4dedec 和 4e97fd6b，原画布卡片与人工编辑保留，方案镜头不变。 |
 | planShot --update-config | 37536/38536，4d3366cbfd | 原请求无操作号。配置、设计、动态文字和两种正文请求增加可选操作号，沿用原主体与事务保存，按方案及操作查询。真实 POST 生效后阻断响应。画布 e00bdbf0，原操作 7e2d50e1 修订 3，再编辑修订 4。退出再打开核实修订 3，重放原请求仍返回原结果，改卡复用操作号与新号旧版本均拒绝，人工 4 不变。后续更新 6、解除归属 7，文件使用 3 处。 |
 | planShot --stale-preview | 37557/38557，0df11956a0 | 原 409 清空所有勾选，确认选中正文按钮消失。保留双修订拦截，重读后按实际依赖筛选。画布 42f9a2d3，正文、参数、局部例外、换图为修订 7 至 10，受影响候选重选，独立选择保留。仅加备注后原决定仍选中。两份采用和一份保留修订 13，回执到达前另一设备写入 14。按原号查询与重放均返回 13，保留 14、文件使用和移卡位置。修正测试原地排序回执数组引发的顺序偏差。 |
-| deliveryScope --dynamic | 39741/39841，7299c820dc | 画布 f3c16121，动态要求按原号重放，另号过期和越界仍拒绝。最终修订 7，四镜范围，实际展开、原件使用、方案及历史符合预期。动态文字未扩展撤销。 |
+| deliveryScope --dynamic | 39741/39841，7299c820dc | 画布 f3c16121，动态要求按原号重放，另号过期和越界仍拒绝。最终修订 7，四镜范围，实际展开、原件使用、方案及历史符合预期。此轮未测撤销，后续复验见下。 |
 | planContinuityDelivery --takeover | 37156/38156，c3c18fc894 和 4425355cf9 | 56 曾在关闭两个弹窗后独立重读 500。保留同时提前关窗路径，两轮画布 a74b8c02、efc378fa 独立读取均通过，旧方案提交 409，最终操作 0e72e0e8 修订 3、dd160386 修订 4。两轮后端日志未见 Cancelled during execution 或 500，未能复现原偶发问题，未改数据库取消逻辑。 |
 
-各轮准备期间受控分析 1 次，备选、配置、配套和接管观测准备任务 1，跨设备正文样本 2。交付、核实和撤销期间按脚本逐项对比任务与受控请求，未观察到新增模型或媒体请求。未另测跨租户、异账号失权、原件永久删除或所有组合变体。未提供操作号的旧调用仍依修订检查。新增撤销覆盖镜头设计及配套，不扩展至首交、拆合或动态文字。
+各轮准备期间受控分析 1 次，备选、配置、配套和接管观测准备任务 1，跨设备正文样本 2。交付、核实和撤销期间按脚本逐项对比任务与受控请求，未观察到新增模型或媒体请求。未另测跨租户、异账号失权、原件永久删除或所有组合变体。未提供操作号的旧调用仍依修订检查。本轮撤销覆盖镜头设计及配套，动态文字见后续复验。未扩展至首交或拆合。
 
 ## 检查
 
 - 从本树隔离 FastAPI TestClient 导出接口，新增增量回执查询、五个请求操作号及联合响应，更新撤销描述。执行 `pnpm --dir front run openapi:gen`，清理无关尾空行。
 - `pnpm --dir front run typecheck`、变更组件与明细函数 ESLint、清单测试 6 项、`git diff --check` 通过。
 - backend 下 `uv run --frozen pytest -q tests/test_generation_canvas_api.py tests/test_generation_canvas_shot_productions.py tests/test_generation_canvas_video.py tests/test_generation_canvas_reference_save.py tests/test_generation_canvas_saved_media.py -k 'not mysql'` 198 通过，9 排除。`uv run pylint app` 10.00。保留既有 CSS 嵌套、Vite 动态导入和 Node 弃用提示。本记录不代替集成全量验收。
+
+## 动态共同要求撤销复验
+
+基点 `d20f60c0b`，修复 `702de0afa`。执行 `bash /private/tmp/s09bfix2-run.sh 39741 39841 front/tests/deliveryScope.browser.mjs --dynamic`，沿用上文隔离环境。原分支首次采用后修订 3 缺撤销号，库尾 16ad6d6478。改为只登记实际改变的镜头、角色、局部值、共同值和使用该要求的正文摘要，撤销逐镜复编核对。库尾 4b5214cdd1 已恢复三镜、保护一镜，完整稿断言因新建备注缺服务端补齐的 type_version 失败。补齐样本字段并保留完整稿断言。
+
+最终库尾 3b520d5391，章 007ceb64，方案 aa292296，画布 9b83d95c。页面确认单镜后走公开撤销接口，修订 4 解除 b45bac47 局部覆盖，独立会话核实整张画布回到原样，两张卡均展开冷白光。再次按范围确认，四镜共同应用为修订 9。另一会话写入首镜手写蓝光及独立备注至修订 10。撤销修订 11 恢复 6ad781fe、9e1bf69d、b45bac47 原暖黄光并明确跳过手改 04d46a09。独立重读整稿、两张生成卡实际展开、原方案、历史和文件使用均符合预期。准备分析一次、媒体零次，交付及撤销未增任务和受控请求。未实测撤销中变更模型限制或撤权。各轮容器已退出并清理测试目录。
+
+`node --check front/tests/deliveryScope.browser.mjs`、`git diff --check` 通过。backend 运行 `uv run --frozen pytest -q tests/test_generation_canvas_saved_media.py tests/test_generation_canvas_shot_productions.py -k 'not mysql'`，31 通过、2 排除。 后端 `uv run pylint app` 10.00。
