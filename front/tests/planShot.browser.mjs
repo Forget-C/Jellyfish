@@ -44,7 +44,8 @@ const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
 const margin = deliverVideo || bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const copying = process.argv.includes('--copy-shot')
-const alternative = copying || process.argv.includes('--alternative')
+const deliverAlternative = process.argv.includes('--alternatives')
+const alternative = deliverAlternative || copying || process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
 const uses = process.argv.includes('--uses')
@@ -57,7 +58,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
-  ...(supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(deliverAlternative ? { port: 37530, apiPort: 38530 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -1444,6 +1445,40 @@ journey: try {
     assert.deepEqual(await send(detail), result)
     await click('查看备选')
     await apply('确认采用备选')
+    if (deliverAlternative) {
+      const { send: read } = storyboardRequests(await device(), controls)
+      const prepared = await send(controls)
+      const baseline = await read(api + '/api/v1/film/tasks')
+      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+      const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
+      await button.waitFor({ timeout: 4000 })
+      const saved = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+      await button.click()
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      const receipt = (await response.json()).data
+      console.log(receipt)
+      await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      const url = studio + '/generation-canvases/' + receipt.canvas_id + query
+      const canvas = await read(url)
+      const shot = canvas.document.cards.find(c => c.id === receipt.card_id)
+      const alt = result.alternatives[0]
+      assert.equal(shot.alternatives[0].is_official, true)
+      assert.equal(shot.alternatives[0].alternative_id, alt.positions[0].approach_id)
+      assert.equal(shot.alternatives[0].replaces, 'whole')
+      assert.equal(shot.production_positions.reduce((n, p) => n + p.use_seconds, 0), 4.5)
+      assert.equal(shot.alternatives[0].production_positions.reduce((n, p) => n + p.use_seconds, 0), 4.5)
+      assert.deepEqual(shot.productions.map(p => p.position_id), [...primary, ...alt.positions].map(p => p.position.position_id))
+      await page.reload()
+      await openCanvasCard(page, receipt.card_id)
+      assert.deepEqual(await read(url), canvas)
+      assert.deepEqual((await read(detail)).first_delivery, receipt)
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+      const after = await send(controls)
+      for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+      console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+      break journey
+    }
     assert.equal(result.alternatives[0].selected, true)
     await click('返回画布列表')
     await click(plan.name)
