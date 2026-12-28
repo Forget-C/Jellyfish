@@ -38,6 +38,14 @@ class ParticipantArrangement(BaseModel):
     separate_medium: bool = False
 
 
+class SceneCharacter(BaseModel, extra="forbid"):
+    """从一次有效出镜定位本场参与者，沿用到该参与者的所有动作。"""
+    scene_id: str = Field(min_length=1)
+    participant_id: str = Field(min_length=1)
+    item_id: str | None = None
+    character_id: str = Field(pattern=r"\S", max_length=64)
+
+
 class FixedActorPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
     actor_id: str = Field(min_length=1, max_length=64)
     image_id: int = Field(gt=0, strict=True, le=2147483647)
@@ -55,6 +63,8 @@ class ActorPhotoChoice(BaseModel, extra="forbid"):
 class ProductionUse(BaseModel):
     actor_photo: FixedActorPhoto | None = Field(None, exclude_if=lambda v: v is None)
     photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
+    character_id: str | None = None
+    character_name: str | None = Field(None, description="选用时的项目制作角色名称")
     review_reason: Literal["appearance", "independent"] | None = None
     position: str = ""
     state: str = ""

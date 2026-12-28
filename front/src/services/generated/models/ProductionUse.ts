@@ -6,6 +6,11 @@ import type { FixedActorPhoto } from './FixedActorPhoto';
 export type ProductionUse = {
     actor_photo?: (FixedActorPhoto | null);
     photo_unavailable?: boolean;
+    character_id?: (string | null);
+    /**
+     * 选用时的项目制作角色名称
+     */
+    character_name?: (string | null);
     review_reason?: ('appearance' | 'independent' | null);
     position?: string;
     state?: string;

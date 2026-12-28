@@ -30,7 +30,7 @@ def arranged(script: AdoptedScript, current: dict | None, edit: ParticipantArran
         local["look_id"] = str(edit.look_id)
     if edit.separate_medium:
         local["separate_medium"] = True
-    return {**entries, pid: {"separate": edit.separate, "uses": {**uses, edit.item_id or edit.scene_id: local}}}
+    return {**entries, pid: {**entries.get(pid, {}), "separate": edit.separate, "uses": {**uses, edit.item_id or edit.scene_id: local}}}
 
 
 def enumerate_objects(script: AdoptedScript, additions: list[dict] | None = None,

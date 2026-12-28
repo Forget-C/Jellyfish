@@ -16,6 +16,7 @@ from app.schemas.studio.shooting_plans import ObjectQuestion, PositionPrompt
 
 from app.services.chapters.shot_structure import StructureRequest, attach_structure
 from app.services.chapters.direction_agent import DirectionScope
+from app.services.chapters.scene_character import pending_items
 from app.services.chapters.shooting_plans import blocking_positions, performance_targets, project_place, read
 from app.services.chapters.plan_impact import production_for_plan, visual_materials
 from app.services.chapters.plan_editor import require_editor
@@ -96,14 +97,6 @@ class DirectionRequest(BaseModel):
         return selected[0] if selected else 'direction'
 
 
-def _pending_items(script):
-    proof = script.get('conversion') or {}
-    pending = {row['target'] for row in proof.get('pending_participants', [])}
-    pending.update(key for row in proof.get('fact_waits', []) for key in row['targets'])
-    pending.update(key for row in script.get('recipient_edits', []) for key in row['pending'])
-    return pending
-
-
 def direction_scope(plan, target, redo=False, *, profession: Profession = 'direction'):
     """正向投影正文。未决仅阻止包含相应位置的任务，不以原文或旧解释补项。"""
     storyboard = profession == 'storyboard'
@@ -113,7 +106,7 @@ def direction_scope(plan, target, redo=False, *, profession: Profession = 'direc
     blocking = profession == 'blocking'
     editing = profession == 'editing'
     script = plan.structured_script
-    pending = _pending_items(script)
+    pending = pending_items(script)
     direction = plan.direction or {}
     statement = direction.get('statement', '')
     # 仅将实际生效的值投影到任务，例外优先于共同设计。
@@ -244,7 +237,7 @@ def _carry_states(plan, items):
     """只读取明确引用的状态。未实收的前场成果不能由说明代替。"""
     script = plan.structured_script
     direction = plan.direction or {}
-    pending = _pending_items(script)
+    pending = pending_items(script)
     sources = {item['id']: (scene, item) for scene in script['scenes'] for item in scene['items']}
     needs = {'look': '待造型', 'footage': '待选片', 'material': '待承接素材', 'board': '待前场分镜'}
     states = []

@@ -6,6 +6,7 @@ from app.models.studio import Actor, ActorImage
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.production_objects import FixedActorPhoto
 from app.services.chapters.production_objects import enumerate_objects
+from app.services.chapters.scene_character import pending_items
 from app.services.studio.asset_access import require_candidate_reference, verify_actor_member
 from app.services.studio.character_looks import verify_image_storage
 from app.services.studio.files import require_available_file
@@ -47,8 +48,9 @@ async def choose_photo(db, chapter, plan, change):
             if change.photo:
                 design = next((row for row in plan.object_designs or []
                                if row["scene_id"] == use.scene_id and row["object_id"] == obj.id), {})
-                method = design.get("choice", {}).get("method")
-                if (use.scene_id not in plan.shooting_order or (use.review_reason and not design)
+                method = (design.get("choice") or {}).get("method")
+                if (use.scene_id not in plan.shooting_order or use.review_reason
+                        or pending_items(plan.structured_script).intersection(target.values())
                         or method not in (None, "independent")):
                     raise HTTPException(422, "请先核对本场制作取舍和拍摄范围")
                 await require_photo(db, chapter, change.photo, saving=True)
