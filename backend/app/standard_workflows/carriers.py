@@ -146,6 +146,8 @@ class Facts:
     basis: ae.BasisCheck
     paused: bool = False
     operation: ae.Operation | None = None
+    # 当前载体仍需启动的完整计划。None 沿用原计划，空表释放全部计划预留。
+    plan: dict[str, ae.NecessaryStep] | None = None
 
 
 @dataclass(frozen=True)
