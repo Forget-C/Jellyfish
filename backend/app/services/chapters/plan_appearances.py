@@ -1,4 +1,5 @@
 """把已选镜头的制作对应固定到各镜，共享文字只存放在描述卡上。"""
+from collections import Counter
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -18,8 +19,7 @@ def _description(obj, design, look, locator):
         card = PropDescriptionCard
     elif purposes == ["costume"]:
         card = CostumeDescriptionCard
-    name = f"{obj.name}-{look.name}" if look else obj.name
-    return card(id=uuid4().hex, object_id=uuid4().hex, name=name[:255],
+    return card(id=uuid4().hex, object_id=uuid4().hex, name=obj.name[:255],
                 text=look.description if look else "", source_locator=locator)
 
 
@@ -59,15 +59,8 @@ def appearance_cards(fixed, plan, selected, existing=()):
                 raise HTTPException(409, "请核对本镜采用的对象形象")
             if key not in ids:
                 description = _description(obj, design, look, plan.name)
-                base = description.name
-                number = 1
-                while (description.type, description.name.strip()) in names:
-                    number += 1
-                    suffix = f"（{number}）"
-                    description.name = base[:255 - len(suffix)] + suffix
-                names.add((description.type, description.name.strip()))
                 ids[key] = description.id
-                cards.append(description)
+                cards.append((key, description))
             player = players.get(use.participant_id)
             # 已决定的本镜引用（含明确不用或待核对）不能退回本场图片。
             inherit = design and not (player and player.reference) and not use.review_reason and (
@@ -80,4 +73,16 @@ def appearance_cards(fixed, plan, selected, existing=()):
                 reference_file_id=design.reference_file_id if inherit else None,
                 reference_note=design.reference_note if inherit else "",
             ))
-    return cards
+    # 收齐本批与历史实际对应后，只给新卡消歧，保留画布已有名称。
+    counts = Counter(object_id for object_id, _ in ids)
+    for key, description in cards:
+        if key[1] and counts[key[0]] > 1:
+            description.name = f"{description.name}-{looks[key].name}"[:255]
+        base = description.name
+        number = 1
+        while (description.type, description.name.strip()) in names:
+            number += 1
+            suffix = f"（{number}）"
+            description.name = base[:255 - len(suffix)] + suffix
+        names.add((description.type, description.name.strip()))
+    return [description for _, description in cards]

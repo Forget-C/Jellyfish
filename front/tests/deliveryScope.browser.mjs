@@ -14,9 +14,11 @@ const separate = process.argv.includes('--separate')
 const placement = process.argv.includes('--placement')
 const progress = process.argv.includes('--progress')
 const increment = progress || placement || compare || separate || process.argv.includes('--increment')
-const partial = increment || process.argv.includes('--partial')
+const naming = process.argv.includes('--naming')
+const partial = naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
@@ -29,7 +31,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
-  if (pendingWork || restore || progress || shared) console.log(output)
+  if (naming || pendingWork || restore || progress || shared) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -55,9 +57,9 @@ journey: try {
   if (progress) scenes[4].items.push({ id: 'exit', kind: 'action', text: '门关上。' })
   scenes[2].participants = [{ id: 'guest', name: '来客', object_id: 'person', position: '门外' }]
   scenes[2].items[0].participant_ids = ['guest']
-  const objects = [{ id: 'person', name: '阿青', origin: 'manual' }]
+  const objects = [{ id: 'person', name: naming ? '林渡' : '阿青', origin: 'manual' }]
   if (partial) {
-    objects.push({ id: 'other', name: '阿青', origin: 'manual' }, { id: 'absent', name: '只提及', origin: 'manual' })
+    objects.push({ id: 'other', name: naming ? '林渡' : '阿青', origin: 'manual' }, { id: 'absent', name: '只提及', origin: 'manual' })
     scenes[0].participants = ['person', 'person', 'person', 'other', 'absent'].map((object_id, i) => ({
       id: 'p' + i, name: ['店主', '少年', '梦中人', '同名来客', '只提及'][i], object_id,
     }))
@@ -279,6 +281,67 @@ journey: try {
     assert.deepEqual(await read(file), usages)
     await verifyIdle()
     console.log(id, plan.id, first, extra, final.revision, file_id, before.analysis_calls.length, before.media_calls.length)
+    break journey
+  }
+  if (naming) {
+    const select = n => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    const submit = async (name, action) => {
+      const pending = page.waitForResponse(r => r.url().includes('/' + action + '?'))
+      await click(name)
+      const response = await pending
+      assert.ok(response.ok(), await response.text())
+      return (await response.json()).data
+    }
+    await click(base.name)
+    await select(3)
+    const first = await submit('交付并打开新画布', 'first-delivery')
+    await page.waitForURL('**/canvases/' + first.canvas_id)
+    const canvas = studio + '/generation-canvases/' + first.canvas_id + query
+    const people = doc => doc.cards.filter(c => c.type === 'content.character')
+    const initial = (await read(canvas)).document
+    assert.deepEqual(people(initial).map(c => c.name), ['林渡'])
+    const [adult] = people(initial)
+    const card = page.locator('article[data-card-id="' + adult.id + '"]')
+    await card.getByRole('button', { name: '林渡', exact: true }).click()
+    const title = card.getByLabel('卡片名称')
+    await title.fill('雨夜店主')
+    await title.press('Enter')
+    await click('保存画布')
+    await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+    const renamed = await read(canvas)
+    assert.equal(renamed.document.display_titles['card:' + adult.id], '雨夜店主')
+    await page.goto(url + '&canvases=' + id)
+    await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+      .getByRole('button', { name: '拍摄设计' }).click()
+    await select(1)
+    const pending = page.waitForRequest(r => r.url().includes('/add-shots?'))
+    const extra = await submit('加入原画布', 'add-shots')
+    const final = await read(canvas)
+    assert.equal(final.revision, renamed.revision + 1)
+    assert.deepEqual(people(final.document).map(c => c.name), ['林渡', '林渡-少年', '林渡（2）', '林渡（3）', '守门人'])
+    assert.deepEqual(final.document.display_titles, renamed.document.display_titles)
+    assert.deepEqual(people(final.document)[0], people(renamed.document)[0])
+    const basis = final.document.fixed_source.shot_basis
+    assert.deepEqual(basis[first.card_id], initial.fixed_source.shot_basis[first.card_id])
+    const appearances = row => basis[row.card_id].appearances.filter(a => a.object_id === 'script:person')
+    const [guest] = appearances(first)
+    const [owner, young, plain] = appearances(extra)
+    assert.deepEqual([guest.card_id, guest.name, guest.variation, guest.reference_file_id], [adult.id, '来客', '衣服已干', file_id])
+    assert.deepEqual([owner.card_id, owner.name, owner.variation], [adult.id, '店主', '衣摆与雨幕混在一起'])
+    assert.deepEqual([young.card_id, plain.card_id], people(final.document).slice(1, 3).map(c => c.id))
+    const replay = await page.request.post((await pending).url(), { data: (await pending).postDataJSON() })
+    assert.deepEqual((await replay.json()).data, extra)
+    await page.getByRole('region', { name: '交付准备预览' }).getByText(/打开对应镜头/).first().click()
+    await page.waitForURL('**/canvases/' + first.canvas_id + '?card=*')
+    await card.getByRole('button', { name: '雨夜店主', exact: true }).waitFor()
+    assert.deepEqual(await read(canvas), final)
+    assert.deepEqual(await read(target), { ...batch, first_delivery: first, additions: [extra] })
+    const used = await read(file)
+    assert.deepEqual(used.plan_locations, usages.plan_locations)
+    assert.deepEqual(used.canvas_locations.map(row => row.card_id), [first.card_id])
+    assert.deepEqual((await read(studio + '/generation-canvases/' + first.canvas_id + '/runtime' + query)).runs, [])
+    await verifyIdle()
+    console.log(id, batch.id, batch.revision, first, extra, adult.id, file_id, final.revision, before.analysis_calls.length, before.media_calls.length)
     break journey
   }
   const editor = () => page.waitForRequest(r => r.url().includes(batch.id + '/editor') && r.postDataJSON()?.action === 'open')
