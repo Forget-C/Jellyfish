@@ -571,6 +571,8 @@ class ProductionHistory(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    renamed_canvas_revision: int | None = Field(None, exclude_if=lambda value: value is None,
+                                                description="首交后双方仅改名时可复用的画布修订，仍需核对实际画布")
     first_delivery: FirstDeliveryReceipt | None = Field(None, exclude_if=lambda value: value is None)
     production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)

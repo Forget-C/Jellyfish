@@ -52,25 +52,25 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds
             const plan = paired.get(item.id)
             const to = chapterCanvasLocation(projectId, chapterId, item.id)
             return <li key={item.id}>
-            <ChapterCanvasRow name={item.name} search={q} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
-              to={to}
-              actions={<>
-                {plan && <Space direction="vertical" size={0} align="center">
-                  <Link to={to} state={{ canvasListSearch: q }}>{uiText('打开画布')}</Link>
-                  <Button type="link" size="small" onClick={() => open(plan.id)}>{uiText('拍摄设计')}</Button>
-                  <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
-                </Space>}
-                <ChapterCanvasActions paired={!!plan} projectId={projectId} chapterId={chapterId} item={item}
-                onChanged={deleted => {
-                  if (deleted) onDeleted()
-                  else if (plan) onRenamed()
-                  setQuery({ page, focus: deleted ? undefined : item.id })
-                }} /></>}
-              detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>
-                {typeof item.scene_count === 'number' && typeof item.storyboard_scene_count === 'number'
-                  ? <span className="chapter-canvas-progress">{uiText('共 {{total}} 场 · 已完成分镜 {{done}} 场 · 已加入画布 {{done}} 场 · 依据原文', {
-                    total: item.scene_count, done: item.storyboard_scene_count,
-                  })}</span>
+              <ChapterCanvasRow name={item.name} search={q} cover={item.cover_file_id} linkRef={query.focus === item.id ? target : undefined}
+                to={to}
+                actions={<>
+                  {plan && <Space direction="vertical" size={0} align="center">
+                    <Link to={to} state={{ canvasListSearch: q }}>{uiText('打开画布')}</Link>
+                    <Button type="link" size="small" onClick={() => open(plan.id)}>{uiText('拍摄设计')}</Button>
+                    <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
+                  </Space>}
+                  <ChapterCanvasActions paired={!!plan} projectId={projectId} chapterId={chapterId} item={item}
+                  onChanged={deleted => {
+                    if (deleted) onDeleted()
+                    else if (plan) onRenamed()
+                    setQuery({ page, focus: deleted ? undefined : item.id })
+                  }} /></>}
+                detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>
+                  {typeof item.scene_count === 'number' && typeof item.storyboard_scene_count === 'number'
+                    ? <span className="chapter-canvas-progress">{uiText('共 {{total}} 场 · 已完成分镜 {{done}} 场 · 已加入画布 {{done}} 场 · 依据原文', {
+                      total: item.scene_count, done: item.storyboard_scene_count,
+                    })}</span>
                   : item.scene_summary && ' · ' + item.scene_summary}</>} />
           </li>
           })}

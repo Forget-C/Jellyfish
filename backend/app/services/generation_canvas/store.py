@@ -16,6 +16,7 @@ from app.core.contracts.canvas_catalog import CanvasCatalog
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.directing import Sequence
 from app.models.generation_canvas import CanvasCheckReport, CanvasSaveReceipt, GenerationCanvas
+from app.models.studio_projects import ShootingPlan
 from app.models.studio import Chapter, FileItem, FileUsage, Project
 from app.services.studio.file_access import file_condition
 from app.models.task import Task
@@ -305,6 +306,24 @@ class CanvasStore:
         result = await self._write(canvas, command, digest, chapter_version=chapter_version, evidence=evidence)
         return CanvasRead.model_validate(result['scene_canvas'])
 
+    async def _rename_plan(self, previous: CanvasDocument, document: CanvasDocument, revision: int) -> None:
+        """配对后只同步创作名称，设计与首次回执保持原样。双方修订阻止另一窗口覆盖新名。"""
+        source = previous.fixed_source
+        if previous.name == document.name or not source or not source.shooting_plan_id:
+            return
+        if len(document.name) > 128:
+            raise diagnostic('INVALID_CANVAS_NAME', '拍摄方案名称不能超过 128 个字符', {'path': ['name']})
+        plan = await self.db.get(ShootingPlan, (source.chapter_id, source.shooting_plan_id), with_for_update=True)
+        if not plan or not plan.first_delivery or plan.first_delivery["canvas_id"] != previous.id:
+            raise HTTPException(409, "请核对方案与画布对应")
+        plan.name = document.name
+        plan.revision += 1
+        snapshot = plan.delivery_snapshot
+        # 不能让更早的画布编辑，或本次保存夹带的卡片修改，被后续改名掩盖。
+        if (revision == snapshot.get("renamed_canvas_revision", plan.first_delivery["canvas_revision"])
+                and previous.model_copy(update={"name": document.name}) == document):
+            plan.delivery_snapshot = dict(snapshot, renamed_canvas_revision=revision + 1)
+
     async def _write(self, canvas: GenerationCanvas, command: CanvasSave, digest: str,
                      *, chapter_version: str | None = None, evidence: 'StoryboardSaveEvidence | None' = None,
                      creating: bool = False, include_document: bool = False, receipt_fields: dict | None = None) -> dict:
@@ -324,6 +343,7 @@ class CanvasStore:
             raise diagnostic('EMPTY_CANVAS', '请先添加画布内容或修改设置', {'canvas_id': canvas_id})
         if canvas.sequence_id and prepared.document.name != prepared.previous_document.name and not prepared.document.name.strip():
             raise diagnostic('INVALID_CANVAS_NAME', '场次画布名称不能为空白', {'canvas_id': canvas_id, 'path': ['name']})
+        await self._rename_plan(prepared.previous_document, prepared.document, command.expected_revision)
         previous = prepared.previous_document.storyboard
         if canvas.sequence_id and evidence is None and previous and previous.visual_continuity:
             from app.services.directing.storyboard_visual_continuity import retain_removed_visual_continuity

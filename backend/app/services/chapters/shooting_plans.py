@@ -723,8 +723,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if fixed.get("chapter_id") != chapter.id or fixed.get("shooting_plan_id") != plan.id:
                 raise HTTPException(409, "请核对方案与画布对应")
             await store.rename(canvas.id, body.name, canvas.revision)
-        plan.name = body.name
-        plan.revision += 1
+        else:
+            plan.name = body.name
+            plan.revision += 1
     else:
         current = ChapterRead.model_validate(chapter)
         if body.revision or current.basis_version != body.basis_version:
@@ -858,6 +859,12 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)
+    if plan.delivery_snapshot and (revision := plan.delivery_snapshot.get("renamed_canvas_revision")):
+        # 与首次正式稿逐项核对，避免改名掩盖一并保存的设计变化。
+        ignored = {"name", "revision", "first_delivery"}
+        saved = PlanRead.model_validate(plan.delivery_snapshot["plan"])
+        if result.model_dump(exclude=ignored) == saved.model_dump(exclude=ignored):
+            result.renamed_canvas_revision = revision
     return result
 
 
