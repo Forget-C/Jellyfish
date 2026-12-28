@@ -2,7 +2,7 @@ import { groupMemberImpact } from './groupMemberImpact'
 import { useLocation } from 'react-router-dom'
 import { photoLocation } from './photoLocation'
 import { LookPhotoPicker } from './LookPhotoPicker'
-import { PlanCastPicker } from './PlanCastPicker'
+import { PlanCastPicker, useProjectActors } from './PlanCastPicker'
 import { DirectActorPhotoPicker } from './DirectActorPhotoPicker'
 import { visualParticipation } from './visualParticipation'
 import { SceneCharacterPicker } from './SceneCharacterPicker'
@@ -94,6 +94,8 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
   const [review, setReview] = useState<{ scene: string; id?: string }>()
   useEffect(() => { if (!writable) setReview(undefined) }, [writable])
   const objects = plan?.production_objects ?? preview
+  const defaults = useProjectActors(plan?.production_objects?.flatMap(obj =>
+    obj.uses.flatMap(use => use.character_id ? [use.character_id] : [])) ?? [])
   const [sceneFilter, setSceneFilter] = useState('')
   const [query, setQuery] = useState('')
   const term = query.trim().toLowerCase()
@@ -213,7 +215,7 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
             use={use} participant={member.id} item={item} save={saveCharacter}
             disabled={busy || planChanged || !!edit || !!review}
             method={designHere?.choice?.method} />}
-          {plan && member && use.character_id && <PlanCastPicker projectId={projectId} plan={plan}
+          {plan && member && use.character_id && <PlanCastPicker defaults={defaults} projectId={projectId} plan={plan}
             use={use} characterId={use.character_id} participant={member.id} save={saveCast}
             saveLocal={saveLocalCast} place={place} text={item?.text}
             disabled={busy || planChanged || !!edit || !!review || !!use.review_reason ||

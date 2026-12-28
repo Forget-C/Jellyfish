@@ -11,7 +11,35 @@ import { resolveAssetUrl } from '../../assets/utils'
 
 import { LocalCastRole } from './LocalCastRole'
 
+async function readDefault(characterId: string) {
+  const get = StudioEntitiesService.getEntityApiV1StudioEntitiesEntityTypeEntityIdGet
+  const { data } = await get({ entityType: 'character', entityId: characterId })
+  if (!data) throw new Error('Missing character')
+  if (!data.default_actor_id) return null
+  const actor = (await get({ entityType: 'actor', entityId: data.default_actor_id })).data
+  if (!actor) throw new Error('Missing actor')
+  return { name: actor.name, id: actor.id } as PlanActor
+}
+
+// 同一方案中多处出镜共享列表读数。打开弹窗时重新核实，提交仍以这次核实为准。
+export function useProjectActors(characterIds: string[]) {
+  const [actors, setActors] = useState<Record<string, PlanActor | null | undefined>>({})
+  const ids = JSON.stringify([...new Set(characterIds)].sort())
+  useEffect(() => {
+    let active = true
+    setActors({})
+    for (const id of JSON.parse(ids) as string[]) {
+      void readDefault(id).then(actor => {
+        if (active) setActors(prev => ({ ...prev, [id]: actor }))
+      }).catch(() => { /* 读取失败时保留待核对状态，打开选角可重试。 */ })
+    }
+    return () => { active = false }
+  }, [ids])
+  return { actors, setActors }
+}
+
 type Props = {
+  defaults: ReturnType<typeof useProjectActors>
   place: string; text?: string; saveLocal: (value: LocalCast) => Promise<boolean>
   projectId: string; plan: PlanRead; use: ProductionUse; characterId: string; participant: string
   disabled: boolean; save: (value: PlanCast) => Promise<boolean>
@@ -31,8 +59,10 @@ export function PlanCastPicker(props: Props) {
   const planTrigger = useDialogTrigger(open === 'plan')
   const localTrigger = useDialogTrigger(open === 'local')
   const current = props.plan.plan_cast?.[props.characterId]
+  const usual = props.defaults.actors[props.characterId]
   return <>
-    {current && <span>{t('本方案演员')} · {label(current)}</span>}
+    <span>{t('项目默认演员')} · {usual === undefined ? t('待核对') : usual ? label(usual) : t('未选角')}</span>
+    <span className="ms-2">{t('本方案演员')} · {current ? label(current) : t('未选角')}</span>
     <Button type="link" size="small" disabled={props.disabled} ref={planTrigger} onClick={() => setOpen('plan')}>{t('方案选角')}</Button>
     {props.use.scene_cast && <span>{t('本场选角')} · {castLabel(t, props.use.scene_cast)}</span>}
     {props.use.action_cast && <span>{t('本次动作选角')} · {castLabel(t, props.use.action_cast)}</span>}
@@ -41,7 +71,7 @@ export function PlanCastPicker(props: Props) {
   </>
 }
 
-function CastDialog({ local, saveLocal, place, text, projectId, plan, use, characterId, participant, save, disabled, close }: Props & { local: boolean; close: () => void }) {
+function CastDialog({ defaults: { setActors }, local, saveLocal, place, text, projectId, plan, use, characterId, participant, save, disabled, close }: Props & { local: boolean; close: () => void }) {
   const t = useUiText()
   const [scope, setScope] = useState<LocalCast['scope']>('scene')
   const [role, setRole] = useState<PlanActor>()
@@ -67,17 +97,13 @@ function CastDialog({ local, saveLocal, place, text, projectId, plan, use, chara
 
   useEffect(() => {
     let active = true
-    const get = StudioEntitiesService.getEntityApiV1StudioEntitiesEntityTypeEntityIdGet
-    const load = async () => {
-      const { data } = await get({ entityType: 'character', entityId: characterId })
-      if (!active || !data) return
-      const id = data.default_actor_id
-      const actor = id ? (await get({ entityType: 'actor', entityId: id })).data as Actor : null
-      if (active) setUsual(actor)
-    }
-    void load().catch(reason => { if (active) setError(apiErrorMessage(reason)) })
+    void readDefault(characterId).then(actor => {
+      if (!active) return
+      setUsual(actor)
+      setActors(prev => ({ ...prev, [characterId]: actor }))
+    }).catch(reason => { if (active) setError(apiErrorMessage(reason)) })
     return () => { active = false }
-  }, [characterId])
+  }, [characterId, setActors])
 
   useEffect(() => {
     setInherit(false)
