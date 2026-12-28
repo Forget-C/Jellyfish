@@ -9,10 +9,12 @@ const resolveDesign = process.argv.includes('--resolve-design')
 const compare = resolveDesign || updateDesign || process.argv.includes('--compare')
 const separate = process.argv.includes('--separate')
 const placement = process.argv.includes('--placement')
-const increment = placement || compare || separate || process.argv.includes('--increment')
+const progress = process.argv.includes('--progress')
+const increment = progress || placement || compare || separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
@@ -21,7 +23,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
-  if (restore) console.log(output)
+  if (restore || progress) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -44,6 +46,7 @@ journey: try {
       items: [{ id: 'a' + (i + 3), kind: 'action', text: '敲门 ' + (i + 3) }],
     })),
   ]
+  if (progress) scenes[4].items.push({ id: 'exit', kind: 'action', text: '门关上。' })
   scenes[2].participants = [{ id: 'guest', name: '来客', object_id: 'person', position: '门外' }]
   scenes[2].items[0].participant_ids = ['guest']
   const objects = [{ id: 'person', name: '阿青', origin: 'manual' }]
@@ -119,7 +122,7 @@ journey: try {
   let single
   if (partial) {
     single = await send(singlePath, { ...base, name: '单镜首交', revision: 0 }, 'PUT')
-    for (const item of ['mist', 'a5']) {
+    for (const item of progress ? ['mist', 'a5', 'exit'] : ['mist', 'a5']) {
       single = await send(singlePath, { ...base, revision: single.revision, name: '单镜首交', add_shot: {
         id: crypto.randomUUID(), item_ids: [item], intent: '单镜' + item, technique: '平视', picture: '场景', duration: 4,
       } }, 'PUT')
@@ -355,6 +358,7 @@ journey: try {
     await page.goto(url + '&canvases=' + id)
     await click(single.name)
     for (const n of [1, 5]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    if (progress) await delivery.getByLabel('纳入第 3 镜').uncheck()
     await delivery.getByLabel('纳入第 1 镜').uncheck()
     await delivery.getByLabel('纳入第 2 镜').uncheck()
     assert.equal(await button.count(), 0)
@@ -384,9 +388,36 @@ journey: try {
         await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: single.name, exact: true }) })
           .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
       }
+      const counts = async (done, added) => {
+        const summary = (await read(path + '/shooting-plans')).find(plan => plan.id === single.id)
+        assert.deepEqual([summary.scene_count, summary.storyboard_scene_count, summary.delivered_scene_count], [20, done, added])
+        const chapter = await read(path)
+        assert.deepEqual([chapter.canvas_count, chapter.undelivered_count], [3, 1])
+      }
+      const checkListing = async (done, added) => {
+        const listing = page.getByRole('region', { name: '已有画布' })
+        const row = listing.getByRole('listitem').filter({ has: page.getByRole('link', { name: single.name, exact: true }) })
+        await row.getByRole('button', { name: '拍摄设计' }).waitFor()
+        assert.equal(await listing.getByRole('listitem').count(), 3)
+        assert.ok((await row.innerText()).includes(`共 20 场 · 已完成分镜 ${done} 场 · 已加入画布 ${added} 场`))
+        await page.getByRole('region', { name: '尚未交付' }).getByRole('button', { name: empty.name, exact: true }).waitFor()
+        await counts(done, added)
+      }
+      if (progress) {
+        await page.goto(url + '&canvases=' + id)
+        await checkListing(2, 0)
+      }
       const openingSingle = page.waitForResponse(r => r.url().endsWith(single.id + '/editor') && r.request().postDataJSON()?.action === 'open')
       await reopen()
       const select = n => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+      if (progress) {
+        await select(5)
+        const position = n => delivery.getByRole('article').filter({ has: page.getByLabel('纳入第 ' + n + ' 镜') })
+        assert.match(await position(2).innerText(), /已交付/)
+        assert.match(await position(3).innerText(), /未加入画布/)
+        await counts(2, 0)
+        await click('取消拟交付')
+      }
       await select(1)
       const add = delivery.getByRole('button', { name: '加入原画布' })
       await add.waitFor({ timeout: 3000 })
@@ -457,6 +488,7 @@ journey: try {
         assert.deepEqual(await read(singlePath), plan)
         return plan
       }
+      if (progress) await counts(2, 1)
       await click('编辑摄影方向')
       await page.getByLabel('摄影场次').selectOption('later')
       const original = resolveDesign ? '固定机位' : '侧面跟拍'
@@ -468,6 +500,7 @@ journey: try {
         await page.getByLabel(label, { exact: true }).fill(value)
       const designed = await savePlan('保存镜头')
       assert.deepEqual(await read(canvasPath), full)
+      if (progress) await counts(3, 1)
       await select(2)
       const third = await submit()
       const final = await read(canvasPath)
@@ -486,6 +519,29 @@ journey: try {
       assert.ok(third.revision > second.revision)
       assert.equal((await read(path)).canvas_count, 3)
       console.log('补镜', second, third)
+      if (progress) {
+        await counts(3, 2)
+        await click('取消拟交付')
+        await select(5)
+        const fourth = await submit()
+        assert.deepEqual(fourth.added.map(row => row.shot_id), [single.shots[2].id])
+        assert.deepEqual((await read(singlePath)).additions, [second, third, fourth])
+        const completed = await read(canvasPath)
+        assert.equal(completed.revision, fourth.canvas_revision)
+        assert.deepEqual(completed.document.cards.filter(c => c.type === 'direction.shot').map(c => c.id).sort(),
+          [one, second, third, fourth].map(r => r.card_id).sort())
+        await click('返回画布列表')
+        await checkListing(3, 3)
+        await click(empty.name)
+        await click('返回画布列表')
+        await page.goto(url + '&canvases=' + id)
+        await checkListing(3, 3)
+        assert.deepEqual((await read(trialUrl)).revision, initial.revision + 1)
+        assert.deepEqual((await read(file)).canvas_locations, usages.canvas_locations)
+        await verifyIdle()
+        console.log('整场补齐', id, fourth, before.analysis_calls.length, before.media_calls.length)
+        break journey
+      }
       if (compare) {
         const review = async (snapshot, phrases) => {
           await click('查看设计差异')

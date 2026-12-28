@@ -38,18 +38,24 @@ async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[s
     return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
 
 
-def _storyboard_scene_count(plan):
+def _scene_counts(plan) -> dict[str, int]:
     """遗漏问题的相邻镜头仅供定位，按实际问题目标判断受阻场次。"""
     if not plan.shots:
-        return 0
+        return {}
     saved = detail(plan)
     pending = {issue.target for issue in saved.shot_issues}
     if "" in pending:
-        return 0
-    return sum(1 for scene in saved.structured_script.scenes
-               if scene.id in saved.shooting_order and scene.items and scene.id not in pending
-               and all(item.id not in pending for item in scene.items)
-               and all(person.id not in pending for person in scene.participants))
+        return {}
+    # 跨场镜头对所有承担的条目生效，回执里的首场只用于定位。
+    delivered = {row.shot_id for batch in [saved.first_delivery, *saved.additions] if batch
+                 for row in (batch.added or [batch])}
+    unadded = {item for shot in saved.shots if shot.id not in delivered for item in shot.item_ids}
+    complete = [scene for scene in saved.structured_script.scenes
+                if scene.id in saved.shooting_order and scene.items and scene.id not in pending
+                and all(item.id not in pending for item in scene.items)
+                and all(person.id not in pending for person in scene.participants)]
+    return {"storyboard_scene_count": len(complete),
+            "delivered_scene_count": sum(all(item.id not in unadded for item in scene.items) for scene in complete)}
 
 
 async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
@@ -59,7 +65,7 @@ async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
                             .where(ShootingPlan.chapter_id == chapter.id)
                             .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
     return [PlanSummary(id=row.id, first_delivery=row.first_delivery, updated_at=row.updated_at, name=row.name, revision=row.revision,
-                        storyboard_scene_count=_storyboard_scene_count(row),
+                        **_scene_counts(row),
                         scene_count=len(row.structured_script["scenes"]),
                         current_script=AdoptedScript.model_validate(row.structured_script) == current)
             for row in rows]

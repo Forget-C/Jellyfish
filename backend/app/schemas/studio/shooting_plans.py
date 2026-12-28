@@ -566,6 +566,7 @@ class PlanSummary(PlanIdentity):
     updated_at: datetime
     scene_count: int
     storyboard_scene_count: int = Field(0, description="正式分镜覆盖全部条目且规则核对通过的场次数")
+    delivered_scene_count: int = Field(0, description="完成分镜且全部正式镜头已加入画布的场次数")
     current_script: bool
 
 

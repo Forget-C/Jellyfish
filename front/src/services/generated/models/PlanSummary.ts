@@ -14,5 +14,9 @@ export type PlanSummary = {
      * 正式分镜覆盖全部条目且规则核对通过的场次数
      */
     storyboard_scene_count?: number;
+    /**
+     * 完成分镜且全部正式镜头已加入画布的场次数
+     */
+    delivered_scene_count?: number;
     current_script: boolean;
 };

@@ -191,6 +191,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
             })}
           </fieldset>
         })}
+        {first && !receipt && <div>{t('未加入画布')}</div>}
         {receipt && <div>
           {t('已交付')} · {t('修订')} {receipt.revision}
           {delivery && checked && projectId && (receipt.revision === plan.revision || typeof plan.renamed_canvas_revision === 'number'

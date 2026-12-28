@@ -67,7 +67,9 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds
                     setQuery({ page, focus: deleted ? undefined : item.id })
                   }} /></>}
                 detail={<><time dateTime={item.updated_at}>{new Date(item.updated_at).toLocaleString()}</time>
-                  {typeof item.scene_count === 'number' && typeof item.storyboard_scene_count === 'number'
+                  {plan ? <span className="chapter-canvas-progress">{uiText('共 {{total}} 场 · 已完成分镜 {{done}} 场 · 已加入画布 {{added}} 场', {
+                    total: plan.scene_count, done: plan.storyboard_scene_count ?? '—', added: plan.delivered_scene_count ?? '—',
+                  })}</span> : typeof item.scene_count === 'number' && typeof item.storyboard_scene_count === 'number'
                     ? <span className="chapter-canvas-progress">{uiText('共 {{total}} 场 · 已完成分镜 {{done}} 场 · 已加入画布 {{done}} 场 · 依据原文', {
                       total: item.scene_count, done: item.storyboard_scene_count,
                     })}</span>
