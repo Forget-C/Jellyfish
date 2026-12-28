@@ -120,7 +120,7 @@ if (upgrade) {
     assert.equal(migrate(backend, 'current'), 'c08013000001')
   }
   migrate(backend, 'upgrade', 'head')
-  assert.match(migrate(backend, 'current'), /^c02e06000004 /)
+  assert.match(migrate(backend, 'current'), /^c05b12000001 /)
 } else migratePortraitFixture()
 let release
 const next = await start('resume')
@@ -297,7 +297,7 @@ try {
 if (release) {
   if (upgrade) {
     migrate(backend, 'upgrade', 'head')
-    assert.match(migrate(backend, 'current'), /^c02e06000004 /)
+    assert.match(migrate(backend, 'current'), /^c05b12000001 /)
   }
   if (process.env.CHECK_STALE) execFileSync(process.env.CANVAS_TEST_PYTHON, ['-m', 'alembic', 'upgrade', 'head'], {
     cwd: new URL('../../backend/', import.meta.url), env: { ...process.env, DATABASE_URL: url }, stdio: 'inherit',

@@ -21,7 +21,7 @@ async def scope(connection, args):
     database, server = (await connection.execute(text("SELECT DATABASE(), @@server_uuid"))).one()
     revisions = (await connection.execute(text("SELECT version_num FROM alembic_version"))).scalars().all()
     url = connection.engine.url
-    if database != url.database or revisions != ["c02e06000004"] or not server:
+    if database != url.database or revisions != ["c05b12000001"] or not server:
         raise ValueError
     return {"database": database, "server": server, "db_port": url.port, "revision": revisions[0],
             "api_port": args.api_port, "tenant_id": args.tenant_id, "project_id": args.project_id}

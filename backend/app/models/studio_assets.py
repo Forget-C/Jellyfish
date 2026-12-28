@@ -217,6 +217,10 @@ class Actor(StructuredAssetMixin, Base, TimestampMixin):
     """
 
     __tablename__ = "actors"
+    # 仅租户资产库按名称唯一。项目演员按 ID 选择，允许同名独立副本。
+    name_scope: Mapped[str | None] = mapped_column(
+        String(64), Computed("CASE WHEN project_id IS NULL THEN '' END", persisted=False),
+    )
     derived_from_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tenant_id: Mapped[str] = mapped_column(String(64))
 
