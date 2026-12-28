@@ -866,6 +866,7 @@ export type { RoleWrite } from './models/RoleWrite';
 export type { SceneCanvasCreate } from './models/SceneCanvasCreate';
 export type { SceneCanvasesRead } from './models/SceneCanvasesRead';
 export type { SceneCanvasSummary } from './models/SceneCanvasSummary';
+export type { SceneCharacter } from './models/SceneCharacter';
 export type { SceneContext } from './models/SceneContext';
 export type { SceneContextEdit } from './models/SceneContextEdit';
 export type { SceneContinuity } from './models/SceneContinuity';

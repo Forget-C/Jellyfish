@@ -16,6 +16,7 @@ import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
 import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { PositionPrompt } from './PositionPrompt';
+import type { SceneCharacter } from './SceneCharacter';
 import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 import type { StillPosition } from './StillPosition';
@@ -81,6 +82,7 @@ export type PlanSave = {
     object_decision?: (ObjectDecision | null);
     shared_look?: (SharedLook | null);
     object_design?: (ObjectDesign | null);
+    scene_character?: (SceneCharacter | null);
     arrangement?: (ParticipantArrangement | null);
     object_review?: (ObjectReview | null);
     add_object?: (ManualObject | null);

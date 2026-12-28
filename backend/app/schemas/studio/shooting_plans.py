@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
-                                                  ParticipantArrangement, ProductionObject, SharedLook)
+                                                  ParticipantArrangement, ProductionObject, SceneCharacter, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.studio.shot_content import FixedImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
@@ -492,6 +492,7 @@ class PlanSave(BaseModel):
     object_decision: ObjectDecision | None = None
     shared_look: SharedLook | None = None
     object_design: ObjectDesign | None = None
+    scene_character: SceneCharacter | None = None
     arrangement: ParticipantArrangement | None = None
     object_review: ObjectReview | None = None
     add_object: ManualObject | None = None

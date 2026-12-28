@@ -162,8 +162,10 @@ def _objects(plan, before, after, mapping):
         uses = {key: value for key, value in row["uses"].items()
                 if mapping.keep(key, "参与安排", dict(value, separate=row["separate"]),
                                 person in mapping.safe and key in mapping.safe)}
-        if uses:
-            arrangements[person] = dict(row, uses=uses)
+        retained_role = row.get("character_id") and mapping.keep(
+            person, "本场制作角色", row["character_name"], person in mapping.safe)
+        if uses or retained_role:
+            arrangements[person] = dict(row if retained_role else {"separate": row["separate"]}, uses=uses)
     old = {obj.id: obj for obj in enumerate_objects(before, plan.manual_objects, plan.arrangements)}
     objects = enumerate_objects(after, manual, arrangements)
     available = {(use.scene_id, obj.id) for obj in objects for use in obj.uses}
