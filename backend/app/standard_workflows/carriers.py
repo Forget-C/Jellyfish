@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from app import agent_execution as ae
-from . import Workflow, _evaluate
+from . import Origin, Workflow, _evaluate, current_origin
 from .metering import Meter, Metered
 from .consultation import Advice, Consultation, Request
 
@@ -27,6 +27,35 @@ class Material:
 
     source: Source
     load: Callable[[], str]
+    kind: str = "source"
+    origin: ae.ExecutionContext | None = None
+    adoption: ae.AdoptionReceipt | None = None
+
+    def rejection(self, purpose: str) -> str | None:
+        """业务按固定来源查回原载体及回执。复用不构成本操作的新采用。"""
+        if self.kind == purpose and purpose in {"source", "check", "progress", "execution_receipt", "todo"}:
+            return None
+        if self.kind == "candidate" and purpose == "collaboration":
+            return None
+        if self.kind not in {"candidate", "formal"} or purpose != "formal":
+            return "purpose_mismatch"
+        origin, receipt = self.origin, self.adoption
+        if not origin or not isinstance(receipt, ae.AdoptionReceipt):
+            return "adoption_required"
+        if (receipt.scope != self.source.object_ref or receipt.scope not in origin.scope
+                or self.source.basis != origin.basis or not receipt.matches(origin, self.source.revision)):
+            return "adoption_required"
+        return None
+
+
+@dataclass(frozen=True)
+class MaterialUse:
+    """本次实际读取的原始资料及获准用途。"""
+
+    source: Source
+    kind: str
+    purpose: str
+    adoption: ae.AdoptionReceipt | None
 
 
 @dataclass(frozen=True)
@@ -38,6 +67,7 @@ class Step:
     result_ref: str
     task_id: str | None = None
     source: Source | None = None
+    purpose: str = "source"
 
 
 @dataclass(frozen=True)
@@ -61,6 +91,7 @@ class Submission:
     operation_id: str
     basis: str
     steps: tuple[Step, ...]
+    origin: Origin | None = None
 
     def matches(self, flow: Workflow, context: ae.ExecutionContext, operation: ae.Operation) -> bool:
         """核对宿主定位的原提交、实际目标及最新操作归属。"""
@@ -103,6 +134,7 @@ class Host:
     authorized: frozenset[Step] = frozenset()
     refresh: Callable[[Step], Facts] | None = None
     resolve: Callable[[Source], Material | None] | None = None
+    handoff: Origin | None = None
 
 
 @dataclass(frozen=True)
@@ -118,6 +150,7 @@ class Result:
     blocked: tuple[tuple[Step, ae.ExecutionDecision], ...] = ()
     reused: tuple[Source, ...] = ()
     advice: tuple[tuple[Step, Advice], ...] = ()
+    uses: tuple[MaterialUse, ...] = ()
 
 
 class Actions:
@@ -128,10 +161,15 @@ class Actions:
         self._accepted = accepted
         self._submission = submission
         self._host = host
-        self.reused: list[Source] = []
+        self.uses: list[MaterialUse] = []
         self.receipts: list[str] = []
         self.advice: list[tuple[Step, Advice]] = []
         self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
+
+    @property
+    def reused(self) -> tuple[Source, ...]:
+        """保留按读取顺序返回的来源。"""
+        return tuple(use.source for use in self.uses)
 
     def read(self, step: Step) -> str | None:
         """从宿主按原提交固定的来源读取该步骤所需正文。"""
@@ -150,9 +188,10 @@ class Actions:
             reason = "coverage_mismatch"
         elif material.source != pin or pin.object_ref != step.object_ref:
             reason = "source_changed"
-        else:
+        elif not (reason := material.rejection(step.purpose)):
             content = material.load()
-            self.reused.append(pin)
+            self.uses.append(MaterialUse(pin, material.kind, step.purpose,
+                                         material.adoption if step.purpose == "formal" else None))
             return content
         self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
         return None
@@ -219,15 +258,38 @@ class Actions:
         return decision
 
 
+def _origin_error(flow, context, source, submission, lookup):
+    # 实时调用链不可被交接资料覆盖。跨宿主时由原提交独立证明交接内容。
+    active = current_origin()
+    expected = submission.origin if submission else None
+    if (source is not None and source != expected) or (active and expected and active != expected):
+        return "origin_mismatch"
+    if expected and not (source or active):
+        return "origin_missing"
+    parent = active or source
+    if not parent:
+        return None
+    if not lookup and flow.name in parent.path:
+        return "recursive_workflow"
+    if (not parent.path or len(set(parent.path)) != len(parent.path)
+            or not parent.permits(context)
+            or not submission or parent.key != submission.key):
+        return "origin_mismatch"
+    return None
+
+
 def execute(
     flow: Workflow, context: ae.ExecutionContext, policy: ae.ExecutionPolicy, host: Host,
     *, request_id: str, original: ae.ExecutionCheckpoint | None = None,
 ) -> Result:
     """宿主提供原检查点时仅查回，否则使用当前载体执行确定性核对。"""
+    submission = host.submissions.get(request_id)
+    reason = _origin_error(flow, context, host.handoff, submission, original is not None)
+    if reason:
+        return Result(ae.ExecutionDecision(context, policy, "reject", reason, frozenset()))
     accepted = ae.admit(context, policy)
     if accepted.action != "request":
         return Result(accepted)
-    submission = host.submissions.get(request_id)
     operation = host.operations.get(context.operation_id)
     if ((context.carrier == "request" and context.carrier_id != request_id)
             or not submission or not operation or not submission.matches(flow, context, operation)):
@@ -238,11 +300,15 @@ def execute(
     if current.action != "continue":
         return Result(current, next_actor=host.next_actor)
     if original is not None:
-        if not submission.matches(flow, original.accepted.context, operation):
-            return Result(replace(accepted, action="reject", reason="original_mismatch"))
-        prior = ae.continue_work("lookup", original, operation, host.eligibility, host.basis)
-        return Result(prior.decision, submission, operation)
+        return _lookup(flow, accepted, submission, operation, host, original)
     return _run(flow, accepted, submission, operation, host)
+
+
+def _lookup(flow, accepted, submission, operation, host, original):
+    if not submission.matches(flow, original.accepted.context, operation):
+        return Result(replace(accepted, action="reject", reason="original_mismatch"))
+    prior = ae.continue_work("lookup", original, operation, host.eligibility, host.basis)
+    return Result(prior.decision, submission, operation)
 
 
 def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
@@ -253,7 +319,7 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     actions = Actions(accepted, submission, host) if (
         host.actions or any(step.source for step in submission.steps)
     ) else None
-    feedback = _evaluate(flow, accepted.context, actions or submission)
+    feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
     if actions:
         operation = actions.meter.operation
     rules = actions.meter.rules() if actions else ae.ExecutionRules(accepted, operation.ledger(accepted))
@@ -266,11 +332,12 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
                 return Result(denied, operation=updated, next_actor=host.next_actor,
                               receipts=tuple(actions.receipts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
-                              blocked=tuple(actions.blocked), reused=tuple(actions.reused))
+                              blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses))
     done = decision.outcome and decision.outcome.goal_met
     return Result(decision, submission, operation, None if done else host.next_actor, tasks,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
-                  tuple(actions.reused) if actions else (), tuple(actions.advice) if actions else ())
+                  actions.reused if actions else (), tuple(actions.advice) if actions else (),
+                  tuple(actions.uses) if actions else ())
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
