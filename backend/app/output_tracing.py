@@ -139,6 +139,12 @@ def chapter_location(outcome, index=None, cursor=None):
             span.set_attribute('chapter.cursor', cursor)
 
 
+def reference_input(reused):
+    """记录组装输入时选中的已有判断数，外发另看实际模型调用。"""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute('chapter.reused_references', reused)
+
+
 def fact_outcome(result):
     """仅记录已提交目标及单一归属缺口的原判，避免以局部结论概括多项疑问。"""
     if not context.get_value(_TRACER):

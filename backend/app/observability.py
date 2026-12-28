@@ -101,6 +101,10 @@ def _identifiers(task, request_id=None):
         attributes["task.retry_of_id"] = previous
     if getattr(task, "target_type", None) in CHAPTER_TARGETS:
         attributes["chapter.target"] = task.target_type
+    if attributes.get("chapter.target") in ("chapter_analysis", "chapter_draft_analysis"):
+        scope = (task.input_snapshot.get("agent_request") or {}).get("scope")
+        if scope in ("classification", "identity_reading", "references"):
+            attributes["chapter.scope"] = scope
     if getattr(task, "target_type", None) in PERSON_TARGETS:
         attributes["person.target"] = task.target_type
         if task.target_type == "actor_portrait":
@@ -212,7 +216,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
-                'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
                 'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
@@ -304,6 +308,7 @@ class RequestBatch(BatchSpanProcessor):
     @staticmethod
     def _identifiers(attributes):
         return {key: attributes[key] for key in (
+            "chapter.scope",
             "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
             "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
