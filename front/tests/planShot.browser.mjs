@@ -217,6 +217,11 @@ journey: try {
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
     await button.waitFor({ timeout: 5000 })
+    const include = page.getByLabel('纳入第 1 镜', { exact: true })
+    await include.uncheck()
+    assert.equal(await button.count(), 0)
+    assert.deepEqual(await read(detail), result)
+    await include.check()
     const endpoint = detail + '/first-delivery' + query
     const edit = (await receipt).request().postDataJSON().edit_token
     const body = { revision: result.revision, edit_token: edit, basis_version: result.basis_version,
@@ -261,6 +266,12 @@ journey: try {
     await page.goto(list)
     await click(plan.name)
     await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+    await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+    const scope = page.getByRole('region', { name: '交付准备预览' })
+    await scope.getByText('可复用原镜头', { exact: true }).waitFor({ timeout: 5000 })
+    assert.doesNotMatch(await scope.innerText(), /拟新增 1 镜/)
+    assert.equal(await button.count(), 0)
+    await click('取消拟交付')
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
     const after = await send(controls)
     for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
@@ -441,7 +452,16 @@ journey: try {
       const [first] = result.video_positions
       assert.deepEqual(first.segment.bridge, { kind: 'last_frame', position_id: first.position.position_id })
       assert.deepEqual(await send(detail), result)
-      if (follow) await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
+      if (follow) {
+        await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
+        await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+        const scope = page.getByRole('region', { name: '交付准备预览' })
+        await scope.getByLabel('纳入主拍法').uncheck()
+        await scope.getByLabel('主拍法 · 纳入视频位置 2').check()
+        assert.match(await scope.innerText(), /7–12 秒.*待素材.*等待前段输出的文件末帧.*拟新增 1 镜.*制作位置 1/s)
+        await click('取消拟交付')
+        assert.deepEqual(await storyboardRequests(await device(), controls).send(detail), result)
+      }
       for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
         await click('直配视频')
         assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())

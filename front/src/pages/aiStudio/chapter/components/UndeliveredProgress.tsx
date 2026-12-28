@@ -1,3 +1,5 @@
+import { Checkbox } from 'antd'
+import { useEffect, useState, type ReactNode } from 'react'
 import { boardReady, hasSavedPrompt } from './planBoards'
 import { pendingScriptTargets } from './scriptItems'
 import { expandPrompt } from './expandPrompt'
@@ -5,17 +7,51 @@ import { promptKey } from './PromptComparison'
 import { ScriptLink, ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
 import { bridgeCondition } from './videoDraft'
-import type { PlanRead, StillPosition, VideoPosition } from '../../../../services/generated'
+import { StudioGenerationCanvasesService, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { purposes } from './ShotStill'
 
+// 不同拍法可重用位置代号。与正文按同一组正式标识匹配。
+function positionKey(row: VideoPosition | StillPosition) {
+  return JSON.stringify([row.shot_id, row.approach_id, row.position.position_id, row.position.purpose])
+}
+
+/** 首交回执仅用于定位。两侧修订及原卡均未变化才提示可复用。 */
+function ExistingShot({ receipt, projectId }: { receipt: FirstDeliveryReceipt; projectId: string }) {
+  const t = useUiText()
+  const [matched, setMatched] = useState<boolean>()
+  useEffect(() => {
+    let current = true
+    const request = StudioGenerationCanvasesService.canvasGet({ projectId, canvasId: receipt.canvas_id })
+    request.then(({ data }) => {
+      if (current) setMatched(data?.revision === receipt.canvas_revision &&
+        data.document.fixed_source?.shooting_plan_id === receipt.plan_id &&
+        data.document.cards?.some(card => 'shot_id' in card && card.id === receipt.card_id && card.type === 'direction.shot' &&
+          card.shot_id === receipt.shot_id) === true)
+    }).catch(() => { if (current) setMatched(false) })
+    return () => { current = false; request.cancel() }
+  }, [projectId, receipt])
+  return <strong>{t(matched === undefined ? '正在核对画布状态' : matched ? '可复用原镜头' : '请核对原画布与方案差异')}</strong>
+}
+
 /** 正式成果独立于历史任务回执，缺正文时不采用编辑器内的规则预填。 */
-export function UndeliveredProgress({ plan, delivery, locate }: {
+export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId }: {
+  projectId?: string
+  confirm?: ReactNode
   plan: PlanRead; delivery?: string[]; locate: (focus: DesignFocus) => void
 }) {
   const t = useUiText()
+  const [excluded, setExcluded] = useState(new Set<string>())
+  const toggle = (keys: string[], included: boolean) => {
+    const next = new Set(excluded)
+    for (const key of keys) {
+      if (included) next.delete(key)
+      else next.add(key)
+    }
+    setExcluded(next)
+  }
   const body = (row: VideoPosition | StillPosition) => t(hasSavedPrompt(plan, row) ? '已有正文' : '缺正文，请编写')
-  if (!plan.shots?.length) return null
+  if (!delivery && !plan.shots?.length) return null
   const selected = new Set(plan.structured_script.scenes.filter(scene => delivery?.includes(scene.id))
     .flatMap(scene => scene.items.map(item => item.id)))
   const labels = new Map(plan.structured_script.scenes.flatMap((scene, i) =>
@@ -28,8 +64,40 @@ export function UndeliveredProgress({ plan, delivery, locate }: {
     const scene = plan.structured_script.scenes.find(s => s.items.some(item => item.id === row.source))
     return !scene || !boardReady(plan, scene.id)
   }) : []
-  return <div aria-label={delivery ? undefined : t('未交付成果')} role={delivery ? undefined : 'region'}>
-    {!delivery && <strong>{t('未交付成果')} · {t('整个方案')}</strong>}
+  const shots = (plan.shots ?? []).flatMap((shot, index) => {
+    if (delivery && !shot.item_ids.some(id => selected.has(id))) return []
+    const truncated = delivery && shot.item_ids.some(id => !selected.has(id))
+    const missing = waits.filter(row => shot.item_ids.includes(row.target))
+    // 遗漏条目的相邻镜只是补镜锚点，不应被当作冲突镜头。
+    const blocked = delivery && plan.shot_issues?.some(issue =>
+      issue.reason !== '缺少承担镜头' && (issue.shot_ids.includes(shot.id) || !issue.target))
+    const review = shot.item_ids.some(id => pending?.has(id))
+    const eligible = !truncated && !blocked && !missing.length && !review
+    const stills = plan.still_positions?.filter(row => row.shot_id === shot.id) ?? []
+    const main = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
+    const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
+    const replaced = new Set(alternatives.filter(alt => alt.selected).flatMap(alt => alt.source_ids))
+    const takes = [
+      { stills, videos: main, keys: [...stills, ...main.filter(row => !replaced.has(row.position.position_id))].map(positionKey) },
+      ...alternatives.map(alt => ({ stills: [], videos: alt.positions, keys: alt.selected ? alt.positions.map(positionKey) : [] })),
+    ]
+    return [{ shot, index, truncated, missing, review, eligible, takes }]
+  })
+  const included = shots.filter(({ eligible, shot }) => eligible && !excluded.has(shot.id))
+  const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
+  const receipt = plan.first_delivery
+  const heading = t(receipt ? '分镜成果' : '未交付成果')
+  const additions = included.filter(({ shot }) => receipt?.shot_id !== shot.id)
+  return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
+    {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
+    {delivery && plan.structured_script.scenes.map((scene, index) => {
+      if (!delivery.includes(scene.id) || !scene.items.length ||
+        shots.some(({ shot }) => scene.items.some(item => shot.item_ids.includes(item.id)))) return null
+      return <div key={scene.id}>
+        {t('第 {{count}} 场', { count: index + 1 })} · {t('缺少承担镜头')}
+        <ScriptLink id={scene.items[0].id} plan={plan} locate={locate} />
+      </div>
+    })}
     {plan.shot_issues?.map((issue, index) => {
       const scene = plan.structured_script.scenes.findIndex(row => row.id === issue.target ||
         row.items.some(item => item.id === issue.target) || row.participants?.some(person => person.id === issue.target))
@@ -40,60 +108,78 @@ export function UndeliveredProgress({ plan, delivery, locate }: {
         <ScriptLink id={issue.target} plan={plan} locate={locate} />
       </div>
     })}
-    {plan.shots.map((shot, index) => {
-      if (delivery && !shot.item_ids.some(id => selected.has(id))) return null
-      if (delivery && shot.item_ids.some(id => !selected.has(id))) return <p key={shot.id}>
+    {shots.map(({ shot, index, truncated, missing, review, eligible, takes }) => {
+      if (truncated) return <p key={shot.id}>
         {t('跨场截断，暂不纳入。请缩小范围或另行授权扩大范围。')} · {t('第 {{count}} 镜', { count: index + 1 })}
         {shot.item_ids.map(id => <span key={id}> · {labels.get(id)} · {shot.source_ranges?.[id]?.scope}
           {' '}{shot.source_ranges?.[id]?.handoff}</span>)}
       </p>
       const scenes = [...new Set(shot.item_ids.map(id => labels.get(id)))]
-      const stills = plan.still_positions?.filter(row => row.shot_id === shot.id) ?? []
-      const main = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
-      const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
-      const missing = waits.filter(row => shot.item_ids.includes(row.target))
-      // 遗漏条目的相邻镜只是补镜锚点，不应被当作冲突镜头。
-      const blocked = delivery && plan.shot_issues?.some(issue =>
-        issue.reason !== '缺少承担镜头' && (issue.shot_ids.includes(shot.id) || !issue.target))
-      const review = shot.item_ids.some(id => pending?.has(id))
+      const checked = eligible && !excluded.has(shot.id)
       return <article key={shot.id}>
         {delivery && <>
           {missing.map((row, i) => <div key={i}>{t('等待前场分镜')} · {labels.get(row.source)} · {row.subject}</div>)}
           {review && <div>{t('待核对')}</div>}
-          <strong>{t(blocked || missing.length || review ? '暂不纳入' : '可纳入')} · </strong>
+          <Checkbox aria-label={t('纳入第 {{count}} 镜', { count: index + 1 })} disabled={!eligible}
+            checked={checked} onChange={event => toggle([shot.id], event.target.checked)}>
+            {t(!eligible ? '暂不纳入' : excluded.has(shot.id) ? '本批未选' : '可纳入')}
+          </Checkbox>
         </>}
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
-          stills.length || main.length ? t('已规划') : t('仅设计，可继续安排制作')
+          takes[0].stills.length || takes[0].videos.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
-        {stills.map(row => <div key={row.position.position_id}>
-          {t(purposes[row.position.purpose as keyof typeof purposes])} · {row.position.intent} · {
-            row.position.purpose === 'external' ? row.source : <>
-              {body(row)} · {row.file_id ? t('已指定素材') + ' · ' + row.file_id : t('待素材，请指定图片')}
-            </>
-          }
-        </div>)}
-        {[main, ...alternatives.map(alt => alt.positions)].map((rows, take) => rows.map((row, i) => {
-          const condition = bridgeCondition(plan, rows[i - 1])
-          const label = take ? (alternatives[take - 1].selected ? t('正式采用备选') : t('备选拍法')) + ' ' + take
-            : alternatives.some(alt => alt.selected && alt.source_ids.includes(row.position.position_id))
-              ? t('主拍法，已由备选替代') : t('主拍法')
-          return <div key={row.position.position_id}>
-            {label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
-              row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
-            {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
-            {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}
-            {' · '}{t('方案内暂不可提交制作')}
+        {receipt?.shot_id === shot.id && <div>
+          {t('已交付')} · {t('修订')} {receipt.revision}
+          {delivery && checked && projectId && (receipt.revision === plan.revision
+            ? <ExistingShot receipt={receipt} projectId={projectId} />
+            : <strong>{t('请核对原画布与方案差异')}</strong>)}
+        </div>}
+        {takes.map(({ stills, videos, keys }, take) => {
+          if (!stills.length && !videos.length) return null
+          const label = take ? t(keys.length ? '正式采用备选' : '备选拍法') + ' ' + take : t('主拍法')
+          const count = keys.filter(key => positions.has(key)).length
+          return <div key={take}>
+            {delivery && keys.length > 0 && <Checkbox disabled={!checked} aria-label={t('纳入') + label}
+              checked={count === keys.length} indeterminate={count > 0 && count < keys.length}
+              onChange={event => toggle(keys, event.target.checked)}>{label}</Checkbox>}
+            {stills.map((row, i) => <div key={positionKey(row)}>
+              {delivery && <Checkbox disabled={!checked} aria-label={t('纳入图片位置 {{count}}', { count: i + 1 })}
+                checked={positions.has(positionKey(row))} onChange={event => toggle([positionKey(row)], event.target.checked)} />}
+              {t(purposes[row.position.purpose as keyof typeof purposes])} · {row.position.intent} · {
+                row.position.purpose === 'external' ? row.source : <>
+                  {body(row)} · {row.file_id ? t('已指定素材') + ' · ' + row.file_id : t('待素材，请指定图片')}
+                </>
+              }
+            </div>)}
+            {videos.map((row, i) => {
+              const condition = bridgeCondition(plan, videos[i - 1])
+              const key = positionKey(row)
+              const active = keys.includes(key)
+              return <div key={key}>
+                {delivery && active && <Checkbox disabled={!checked} aria-label={label + ' · ' + t('纳入视频位置 {{count}}', { count: i + 1 })}
+                  checked={positions.has(key)} onChange={event => toggle([key], event.target.checked)} />}
+                {!take && !active ? t('主拍法，已由备选替代') : label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
+                  row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
+                {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
+                {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}
+                {' · '}{t('方案内暂不可提交制作')}
+              </div>
+            })}
           </div>
-        }))}
+        })}
       </article>
     })}
-    {delivery && <DeliveryInputs plan={plan} labels={labels} selected={selected} />}
+    {delivery && (included.length ? <>
+      <DeliveryInputs plan={plan} labels={labels} positions={positions} />
+      <p role="status">{t('拟新增 {{count}} 镜', { count: additions.length })} · {t('制作位置')} {positions.size}</p>
+      {confirm}
+    </> : <p role="status">{t(shots.some(row => row.eligible) ? '请选择要纳入的镜头' : '没有可独立交付的镜头，请回到文字分镜补充或核对。')}</p>)}
   </div>
 }
 
 /** 只按正文中的明确引用找共同输入。未选场的例外仍需展示，不能用共同文字覆盖。 */
-function DeliveryInputs({ plan, labels, selected }: {
-  plan: PlanRead; labels: Map<string, string>; selected: Set<string>
+function DeliveryInputs({ plan, labels, positions }: {
+  plan: PlanRead; labels: Map<string, string>; positions: Set<string>
 }) {
   const t = useUiText()
   const rows = plan.position_prompts?.flatMap(prompt => {
@@ -103,7 +189,7 @@ function DeliveryInputs({ plan, labels, selected }: {
     const designs = plan.shot_designs?.[shot.id] ?? []
     const input = expandPrompt(prompt.text, designs)
     return input.uses.length ? [{ prompt, index, shot, designs, input,
-      included: shot.item_ids.every(id => selected.has(id)) }] : []
+      included: positions.has(promptKey(prompt)) }] : []
   }) ?? []
   const sources = new Set(rows.flatMap(row => row.included ? row.input.uses : []))
   if (!sources.size) return null
