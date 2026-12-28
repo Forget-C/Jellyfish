@@ -1057,10 +1057,17 @@ class TaskService:
             row.started_at = None
             row.deadline_at = utcnow() + timedelta(days=1)
             self._publish_status(row)
-        if trace_decision:
-            trace_decision(row, request_id, False, row.status == TaskStatus.queued)
+        self._trace_continuation(row, request_id, row.status == TaskStatus.queued)
         await self.db.flush()
         return receipt
+
+    @staticmethod
+    def _trace_continuation(row, request_id, queued):
+        """新受理替换执行父级。关闭观测时同样不能沿用上次请求。"""
+        if trace_decision:
+            trace_decision(row, request_id, False, queued)
+        elif queued and "_traceparent" in row.input_snapshot:
+            row.input_snapshot = {k: v for k, v in row.input_snapshot.items() if k != "_traceparent"}
 
     async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> tuple[int, bool]:
         """返回消息游标和本次是否首次受理，重放不能消费后续问题的暂存输入。"""
@@ -1073,6 +1080,8 @@ class TaskService:
         answer = command.model_dump(mode='json', exclude={'feedback_id'})
         if previous := answers.get(command.question_id):
             if previous['answer'] == answer:
+                if trace_decision:
+                    trace_decision(row, '', True, False)
                 return previous['cursor'], False
             raise HTTPException(409, '此问题已收到答复，请刷新后重新核对')
         question = state.get('pending')
@@ -1140,6 +1149,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.started_at = None
         row.deadline_at = utcnow() + timedelta(days=1)
+        self._trace_continuation(row, '', True)
         self._publish_status(row)
         await self.db.flush()
         return cursor, True

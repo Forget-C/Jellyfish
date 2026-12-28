@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
-from contextlib import AbstractAsyncContextManager, AsyncExitStack, nullcontext
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, ExitStack, suppress
 from typing import Any
 
 import httpx
@@ -17,6 +17,13 @@ from app.core.contracts.model_provider import (
     ProviderChatMessage,
     ProviderChatResult,
 )
+
+
+def notify_observer(observe, **fields):
+    """采集失败时继续原请求与结算，业务异常和取消照常传播。"""
+    if observe:
+        with suppress(Exception):
+            observe(**fields)
 
 
 async def settle_cancelled(receipt, reason, cancelled):
@@ -109,8 +116,21 @@ class OpenAIConnection:
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
     ) -> ProviderChatResult:
         """在一次完整调用内关联适配后的参数和所有传输尝试。"""
-        with (self.observe_call(self.endpoint) if self.observe_call else nullcontext()) as observe:
-            return await self._invoke(messages, options, observe)
+        if not self.observe_call:
+            return await self._invoke(messages, options, None)
+        scope = ExitStack()
+        observe = None
+        with suppress(Exception):
+            observe = scope.enter_context(self.observe_call(self.endpoint))
+        try:
+            result = await self._invoke(messages, options, observe)
+        except BaseException as error:
+            with suppress(Exception):
+                scope.__exit__(type(error), error, error.__traceback__)
+            raise
+        with suppress(Exception):
+            scope.close()
+        return result
 
     def stream(
         self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
@@ -149,8 +169,7 @@ class OpenAICompatibleChat(OpenAIConnection):
     async def _submit(self, messages, options, observe=None):
         async with self._client_factory() as client:
             body = self._payload(messages, options, stream=False)
-            if observe:
-                observe(body=body)
+            notify_observer(observe, body=body)
             receipt = await self._authorize(body) if self._authorize else None
             if receipt:
                 # 仅限本地请求构建，进入 send 后没有响应也不能推断未发。
@@ -178,8 +197,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                 await receipt("failed")
             raise
 
-        if observe:
-            observe(response=payload, result=result)
+        notify_observer(observe, response=payload, result=result)
         if receipt:
             await receipt(result)
         return result
@@ -192,8 +210,7 @@ class OpenAICompatibleChat(OpenAIConnection):
         parts = []
         calls = {}
         body = self._payload(messages, options, stream=True)
-        if observe:
-            observe(body=body)
+        notify_observer(observe, body=body)
         receipt = await self._authorize(body) if self._authorize else None
 
         async def settle_interruption(reason):
@@ -247,6 +264,7 @@ class OpenAICompatibleChat(OpenAIConnection):
                     if isinstance(report := chunk.get("usage"), dict) and report:
                         # 用量可跨片补报。只更新实报的字段，不相加多次累计快照。
                         usage = {**(usage or {}), **{k: v for k, v in report.items() if v is not None}}
+                        notify_observer(observe, usage=usage)
                     for choice in chunk.get("choices") or []:
                         delta = _choice(choice, streaming=True)
                         failure = "partial"
@@ -266,7 +284,7 @@ class OpenAICompatibleChat(OpenAIConnection):
             raise
         except (httpx.HTTPError, httpx.InvalidURL, SSEError, ValueError, TypeError, AttributeError) as exc:
             if observe and isinstance(exc, httpx.TimeoutException):
-                observe(timeout=True)
+                notify_observer(observe, timeout=True)
             if receipt:
                 await settle_interruption(failure)
             yield ProviderChatEvent(kind="error", error="Provider stream could not be read", http_status=status)

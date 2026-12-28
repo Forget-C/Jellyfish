@@ -25,3 +25,16 @@
 - python -m tests.export_failures Isolation.test_matrix Isolation.test_reload 两项通过（89.364 秒），无业务红灯。默认、OTEL_SDK_DISABLED=TrUe、无效地址、缺依赖、不可达、正常分别启动。误配和缺依赖均见两进程降级提示，无误配标记泄露。正常组在同进程继续经历 400、延迟 5 秒、读后断连、恢复转发。
 - 各组精简成功、提供方 400、实验室流式各实收一次，按请求摘要对照输入。精简按任务重读，除耗时外用量、状态、结果和错误一致，成功提供合成 120/30 tokens，失败保留 provider_failed。实验室 202 后按轮次核对完成事件和历史末条“阵雨”。流式样本未提供 token 用量，按实收次数核消耗。未见业务重发或历史补偿。
 - API 队列及批量上限均为 4，慢接收期间 16 次幂等重放共 0.083 秒，均返回原任务。触发文件重载到 API 换 PID、健康检查通过并停止旧 Worker 共 8.491 秒。重启 Worker 前后两轮合计实收四次，进程均在测试退出期限内停止。正常、恢复和重启后，Phoenix 按新链路核对每次精简唯一受理、执行和模型调用，执行父编号对应受理，流式轮次仅一次完成调用且未串入精简链路。仅核查测试窗口，不据此判断故障期传播、原生批量重试次数或长期资源上限。未查看界面。
+
+### 预审修复复核
+
+从 3ea104cda 在独立工作树复核。沿用上面的隔离环境，仅用合成材料、临时 SQLite、回环提供方、原生内存导出和本地接收端。
+
+- 03、06、45、48。非流式回复原无可见输出。单个候选仅投影既有 131072 字符上限内的非空获准中文，混合、超长或多候选仅标遗漏。嵌套工具参数省略后原缺 input.omitted，现保留声明同时标记。真实 Chat 适配器回环实收一次，Phoenix API 按合成轮次核对输入和输出；不代表实验室受理或人工界面结论。
+- 03、46。注入 RuntimeError 时，Chat 和 Responses 起初均在采集处中断。隔离采集后，两协议成功和 HTTP 400 各实收一次、各交回一次结算回执，成功保留原用量，失败仍抛原 HTTP 异常。未扩展到持久账务审计。
+- 05、30。分镜原答复错误接续创建请求。通过绑定会话提交并发相同答复，真实 Worker 接续首次受理，重放无改写；停用答复钩子后旧父级清除。两条答复路由共用任务服务，章节草稿答复路由仅静态核对。
+- 07、08。回环用量帧后中断和取消原丢失用量。现在与完成场景一样，单次报告输入 7、输出 0，未补总量。取消样本为消费者关闭生成器。
+- 09、11、37、43。工具原丢失受理身份。SQLite 阻断工具结果落库后由 Worker 接管，同轮原受理和重放保留相同任务编号及不同复用标志，用户侧仍只有原任务，工具结算一次。
+- 38、45。三处通用业务 UUID 判断共用无 SDK 谓词。验证紧凑与连字符小写格式、异常类型和长度，保留请求标识原有的更窄范围。
+
+在 backend 执行 `python -m pytest -q --tb=short tests/model_tracing.py tests/stream_tracing.py tests/test_model_delivery_receipts.py tests/worker_tracing.py tests/storyboard_tracing.py tests/delegation_background.py tests/lab_tracing.py`，64 项通过。另跑 `python -m pytest -q --tb=short tests/assistant_tracing.py tests/delegation_tracing.py`，5 项通过。8 个改动生产文件定向 pylint 10.00/10。未重跑全量、资源对照或人工界面检查。

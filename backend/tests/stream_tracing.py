@@ -136,3 +136,29 @@ def test_synchronous_agent_stream(setup):
     sdk.force_flush()
     call, = [s for s in sink.get_finished_spans() if s.attributes.get("openinference.span.kind") == "LLM"]
     assert call.attributes["stream.outcome"] == "completed"
+
+
+@pytest.mark.parametrize("outcome", ["interrupted", "cancelled", "completed"])
+async def test_usage_before_close(setup, segments, outcome):
+    from tests.model_tracing import usage_reports
+
+    sdk, sink, *_ = setup
+    server, requests, release = segments
+    server.reason = "stop" if outcome == "completed" else "eof"
+    server.usage = {"prompt_tokens": 7, "completion_tokens": 0}
+    model = provider(server, OpenAICompatibleChat)
+    events = model.stream([{"role": "user", "content": "天气"}])
+    assert (await anext(events)).text == "阵"
+    if outcome == "cancelled":
+        await events.aclose()
+        release.set()
+    else:
+        release.set()
+        tail = [event async for event in events]
+        assert tail[-1].kind == ("completed" if outcome == "completed" else "error")
+    assert len(requests) == 1
+    sdk.force_flush()
+    spans = sink.get_finished_spans()
+    assert usage_reports(spans) == [{"prompt": 7, "completion": 0}]
+    call, = [s for s in spans if s.name == "model.invoke"]
+    assert call.attributes["stream.outcome"] == outcome

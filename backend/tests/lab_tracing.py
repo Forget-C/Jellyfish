@@ -5,6 +5,7 @@ import json
 import pytest
 
 from tests.agent_validation.lab_safety import archived_image, setup as configure, tool as declare
+from tests.test_agent_tool_access import local_agent  # pylint: disable=unused-import
 from tests.chat_events import wait_for_chat_event
 from tests.model_tracing import setup  # pylint: disable=unused-import
 from tests.test_lab_chat_compaction_api import lab, canvas_client, canvas_file_store  # pylint: disable=unused-import
@@ -176,3 +177,19 @@ def test_remote_context(receiver):
     visible = json.loads(call["input.value"])
     assert [m["role"] for m in visible] == [m["role"] for m in receipt["request"]["input"]]
     assert visible[-1]["content"] == "继续"
+
+
+@pytest.mark.parametrize("canvas_client", ["app-handler-file"], indirect=True)
+async def test_recovered_submission(setup, lab, local_agent, monkeypatch):
+    from app import observability
+    from app.services import task_service
+    from tests.agent_validation import lab_tasks
+
+    sdk, sink, *_ = setup
+    monkeypatch.setattr(task_service, "trace_receipt", observability.trace_receipt)
+    await lab_tasks.test_worker_recovers_original_analysis_acceptance(lab, local_agent, monkeypatch, False)
+    task_id = json.loads(local_agent[1][-1]["request"]["messages"][-1]["content"])["task_id"]
+    sdk.force_flush()
+    submissions = [s.attributes for s in sink.get_finished_spans()
+                   if s.name == "tool.request" and s.attributes.get("tool.name") == "submit_analysis_task"]
+    assert [(s["task.id"], s["receipt.reused"]) for s in submissions] == [(task_id, False), (task_id, True)]

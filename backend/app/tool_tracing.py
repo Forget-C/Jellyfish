@@ -2,7 +2,6 @@
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
-import re
 from time import monotonic
 
 from langchain.agents.middleware import AgentMiddleware
@@ -10,6 +9,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
 
+from app.trace_ids import safe_id
 from app.model_inputs import KNOWN_TOOLS, approved_call_id, approved_prose
 
 _handler = ContextVar("chat_tool_handler", default=None)
@@ -267,7 +267,7 @@ def approval_call(source, automatic):
         yield
         return
     attributes = {"openinference.span.kind": "CHAIN"}
-    if re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", source):
+    if safe_id(source):
         attributes["turn.id"] = source
     with _operation("canvas.approval", attributes) as span:
         records = {}

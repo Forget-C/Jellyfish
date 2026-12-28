@@ -1,6 +1,6 @@
 """Observe text adapter calls and existing synchronous callbacks."""
 
-from contextlib import aclosing, contextmanager, nullcontext
+from contextlib import aclosing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from functools import partial
 import asyncio
@@ -16,6 +16,7 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 
 from app.turn_context import current_turn, lab_purpose
+from app.trace_ids import safe_id
 from app.model_inputs import adapted_inputs, approved_prose, framework_inputs
 
 _handler = ContextVar("worker_model_handler", default=None)
@@ -79,7 +80,7 @@ def _observe(span, endpoint, *, body=None, response=None, result=None):
         turn = current_turn.get()
         if (purpose := lab_purpose.get()) in ("history_compaction", "runtime_summary"):
             span.set_attribute("lab.purpose", purpose)
-        if isinstance(turn, str) and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", turn):
+        if safe_id(turn):
             span.set_attribute("turn.id", turn)
         adapted_inputs(span, body)
         _model(span, "llm.model_name", body.get("model"))
@@ -93,6 +94,10 @@ def _observe(span, endpoint, *, body=None, response=None, result=None):
         span.set_attribute("llm.invocation_parameters", json.dumps(params))
     if result is not None:
         _reported_usage(span, endpoint, result.usage)
+        if len(result.choices) == 1 and approved_prose(result.choices[0].text) and result.choices[0].text:
+            span.set_attribute("output.value", result.choices[0].text)
+        else:
+            span.set_attribute("output.omitted", True)
         _model(span, "gen_ai.response.model", response.get("model"))
         reasons = [choice.finish_reason for choice in result.choices[:16]]
         if reasons and all(reason in _FINISH_REASONS for reason in reasons):
@@ -130,56 +135,76 @@ def observe_call(tracer, endpoint):
 async def observe_stream(tracer, endpoint, stream, messages, options):
     """Only activate the model during a pull. The consumer can resume in a different task."""
     started = monotonic_ns()
-    current = _callback_span()
-    span = current or tracer.start_span("model.invoke", attributes={"openinference.span.kind": "LLM"})
-    span.set_attribute("model.protocol", endpoint)
+    current = span = None
+    with suppress(Exception):
+        current = _callback_span()
+        span = current or tracer.start_span("model.invoke", attributes={"openinference.span.kind": "LLM"})
+        span.set_attribute("model.protocol", endpoint)
+    if span is None:
+        async with aclosing(stream(messages, options, None)) as events:
+            async for event in events:
+                yield event
+        return
+    reported = None
     outcome = None
 
-    def report(*, body=None, timeout=False):
-        nonlocal outcome
-        if timeout:
+    def report(*, body=None, timeout=False, usage=None):
+        nonlocal outcome, reported
+        if usage is not None:
+            reported = usage
+        elif timeout:
             outcome = "timeout"
         else:
             _observe(span, endpoint, body=body)
 
-    observe = report if span.is_recording() else None
+    observe = None
+    with suppress(Exception):
+        observe = report if span.is_recording() else None
     first_text = first_tool = False
     try:
         async with aclosing(stream(messages, options, observe)) as events:
             while True:
-                parent = context.attach(trace.set_span_in_context(span))
+                parent = None
+                with suppress(Exception):
+                    parent = context.attach(trace.set_span_in_context(span))
                 token = _active.set(True)
                 try:
                     event = await anext(events, None)
                 finally:
                     _active.reset(token)
-                    context.detach(parent)
+                    if parent is not None:
+                        with suppress(Exception):
+                            context.detach(parent)
                 if event is None:
                     break
                 if event.kind == "completed":
                     if outcome != "completed":
-                        _reported_usage(span, endpoint, event.usage)
+                        reported = event.usage or reported
                     outcome = "completed"
                 elif event.kind == "error":
                     outcome = outcome or "interrupted"
-                if event.text and not first_text:
-                    first_text = True
-                    span.set_attribute("stream.first_text_ms", (monotonic_ns() - started) / 1e6)
-                if event.tool_calls and not first_tool:
-                    first_tool = True
-                    span.set_attribute("stream.first_tool_ms", (monotonic_ns() - started) / 1e6)
-                if event.kind == "completed" and event.finish_reason in _FINISH_REASONS:
-                    span.set_attribute("gen_ai.response.finish_reasons", [event.finish_reason])
+                with suppress(Exception):
+                    if event.text and not first_text:
+                        first_text = True
+                        span.set_attribute("stream.first_text_ms", (monotonic_ns() - started) / 1e6)
+                    if event.tool_calls and not first_tool:
+                        first_tool = True
+                        span.set_attribute("stream.first_tool_ms", (monotonic_ns() - started) / 1e6)
+                    if event.kind == "completed" and event.finish_reason in _FINISH_REASONS:
+                        span.set_attribute("gen_ai.response.finish_reasons", [event.finish_reason])
                 yield event
     except (asyncio.CancelledError, GeneratorExit):
         outcome = outcome or "cancelled"
         raise
     finally:
-        span.set_attribute("stream.outcome", outcome or "interrupted")
-        if outcome != "completed":
-            span.set_status(trace.StatusCode.ERROR)
+        with suppress(Exception):
+            span.set_attribute("stream.outcome", outcome or "interrupted")
+            if outcome != "completed":
+                span.set_status(trace.StatusCode.ERROR)
+            _reported_usage(span, endpoint, reported)
         if current is None:
-            span.end()
+            with suppress(Exception):
+                span.end()
 
 
 class ModelCalls(BaseCallbackHandler):

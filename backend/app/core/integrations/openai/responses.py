@@ -9,7 +9,7 @@ import httpx
 from httpx_sse import EventSource, SSEError
 
 from app.core.contracts.model_provider import UnsupportedModelInput, ProviderChatEvent, ProviderChatResult
-from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls, settle_cancelled
+from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls, notify_observer, settle_cancelled
 
 
 def _inputs(messages):
@@ -131,8 +131,7 @@ class OpenAIResponses(OpenAIConnection):
 
     async def _invoke(self, messages, options, observe):
         body = self._payload(messages, options, stream=False)
-        if observe:
-            observe(body=body)
+        notify_observer(observe, body=body)
         async with self._request(body) as (raw, receipt):
             await raw.aread()
         try:
@@ -153,8 +152,7 @@ class OpenAIResponses(OpenAIConnection):
                 await receipt("failed")
             raise
         result = ProviderChatResult([choice], usage)
-        if observe:
-            observe(response=response, result=result)
+        notify_observer(observe, response=response, result=result)
         if receipt:
             await receipt(result)
         if choice.finish_reason in ("failed", "cancelled"):
@@ -163,8 +161,7 @@ class OpenAIResponses(OpenAIConnection):
 
     async def _stream(self, messages, options, observe):
         body = self._payload(messages, options, stream=True)
-        if observe:
-            observe(body=body)
+        notify_observer(observe, body=body)
         has_calls = refused = False
         parts = []
         calls = {}
@@ -216,7 +213,7 @@ class OpenAIResponses(OpenAIConnection):
             raise
         except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError) as exc:
             if observe and isinstance(exc, httpx.TimeoutException):
-                observe(timeout=True)
+                notify_observer(observe, timeout=True)
             if receipt:
                 await receipt("partial" if parts or has_calls else "sent")
             yield ProviderChatEvent("error", error="Provider Responses stream could not be read")

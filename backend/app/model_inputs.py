@@ -19,7 +19,7 @@ def approved_prose(value):
     )
 
 
-def _item(message):
+def _item(span, message):
     kind = message.get("type")
     if kind in ("function_call", "function_call_output"):
         item = {"type": kind}
@@ -54,6 +54,8 @@ def _item(message):
                 declaration = {"name": function["name"]}
                 if function.get("arguments") == "{}":
                     declaration["arguments"] = "{}"
+                if len(function) != len(declaration) or len(call) != 3:
+                    span.set_attribute("input.omitted", True)
                 safe_calls.append({"id": call["id"], "type": "function", "function": declaration})
             else:
                 item["tool_calls"] = safe_calls
@@ -72,7 +74,7 @@ def _ordered(span, key, messages):
     for message in messages[:64]:
         if not isinstance(message, dict):
             break
-        item = _item(message)
+        item = _item(span, message)
         if len(item) != len(message):
             span.set_attribute("input.omitted", True)
         if "tool_call_id" in item and "content" not in item and isinstance(message.get("content"), str):

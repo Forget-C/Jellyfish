@@ -152,3 +152,51 @@ def test_chapter_generation(receiver):
     for task in tasks.values():
         job, = [s for s in spans if s.name == 'task.execute' and attributes([s], s.name)['task.id'] == task]
         assert (job.trace_id, job.parent_span_id) in parents
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+async def test_answer_handoff(tmp_path, monkeypatch, request, enabled):
+    from app import observability
+    from app.services import task_service
+    from tests.directing import test_api, test_interactive_storyboard as scenario
+
+    sink = InMemorySpanExporter()
+    worker_sdk = instrument_worker(sink)
+    request.addfinalizer(HTTPXClientInstrumentor().uninstrument)
+    request.addfinalizer(ThreadingInstrumentor().uninstrument)
+    request.addfinalizer(worker_sdk.shutdown)
+    providers = []
+    factory = test_api.FastAPI
+    worker = scenario.TaskWorker
+
+    def api():
+        app = factory()
+        sdk = observability.instrument_api(app, sink)
+        providers.append(sdk)
+        request.addfinalizer(sdk.shutdown)
+        return app
+
+    def traced_worker(*args, **kwargs):
+        instance = worker(*args, **kwargs)
+        instance.tracing = worker_sdk
+        return instance
+
+    monkeypatch.setattr(test_api, "FastAPI", api)
+    monkeypatch.setattr(scenario, "TaskWorker", traced_worker)
+    monkeypatch.setattr(task_service, "trace_receipt", observability.trace_receipt)
+    monkeypatch.setattr(task_service, "trace_decision", observability.trace_decision if enabled else None)
+    await scenario.test_interactive_storyboard_answers_resume_the_same_draft(tmp_path, monkeypatch, "reject")
+    for provider in providers:
+        provider.force_flush()
+    worker_sdk.force_flush()
+    spans = sink.get_finished_spans()
+    first, resumed = [s for s in spans if s.name == "task.execute"]
+    assert first.parent and first.context.trace_id != resumed.context.trace_id
+    assert first.attributes["task.id"] == resumed.attributes["task.id"]
+    if enabled:
+        answers = [s for s in spans if s.name.endswith("/answer") and "receipt.reused" in s.attributes]
+        assert sorted(s.attributes["receipt.reused"] for s in answers) == [False, True]
+        accepted, = [s for s in answers if not s.attributes["receipt.reused"]]
+        assert resumed.parent.span_id == accepted.context.span_id
+    else:
+        assert resumed.parent is None

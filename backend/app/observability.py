@@ -14,8 +14,9 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import SpanContext, Status
 
+from app.trace_ids import REQUEST_UUID, safe_id
+
 PERSON_TARGETS = ("appearance_candidate", "library_appearance_candidate", "actor_portrait", "character_look_image_slot")
-REQUEST_UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 DRAFT_ROUTE = "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/"
 PLAN_ROUTE = "/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/"
 RECEIPT_ROUTES = (PLAN_ROUTE + "increment-receipts/{request_id}", PLAN_ROUTE + "delivery-receipts/{request_id}")
@@ -43,17 +44,13 @@ def _identity(context):
     return SpanContext(context.trace_id, context.span_id, context.is_remote, context.trace_flags)
 
 
-def _safe_id(value):
-    return isinstance(value, str) and (REQUEST_UUID.fullmatch(value) or re.fullmatch("[a-f0-9]{32}", value))
-
-
 def _person_ids(**ids):
     """只接收业务 UUID，跳过任意客户端名称和旧标识。"""
-    return {f"person.{key}": value for key, value in ids.items() if _safe_id(value)}
+    return {f"person.{key}": value for key, value in ids.items() if safe_id(value)}
 
 
 def _storyboard_save(task_id, action):
-    if _safe_id(task_id):
+    if safe_id(task_id):
         trace.get_current_span().set_attributes({"task.id": task_id, "storyboard.action": action})
 
 
@@ -137,19 +134,19 @@ def _canvas_save(previous, document, revision):
     data = {}
     changed = [card.id for card in document.cards if isinstance(card, ModelCard)
                and isinstance(known.get(card.id), ModelCard) and card.prompt != known[card.id].prompt]
-    if 0 < len(changed) <= 32 and all(map(_safe_id, changed)):
+    if 0 < len(changed) <= 32 and all(map(safe_id, changed)):
         data["canvas.prompt_changed"] = changed
     for name, rows in (("canvas.selected", selected), ("canvas.history", history)):
-        if rows and len(rows) <= 32 and all(_safe_id(value) for row in rows for value in row):
+        if rows and len(rows) <= 32 and all(safe_id(value) for row in rows for value in row):
             data[name] = [":".join(row) for row in rows]
-    if data and _safe_id(document.id):
+    if data and safe_id(document.id):
         trace.get_current_span().set_attributes({**data, "canvas.action": "save", "canvas.id": document.id,
                                                  "canvas.revision": revision})
 
 
 def _canvas_images(refs):
     """保留整个有序参考列表，无法安全表示时不截断或跳项。"""
-    if not refs or len(refs) > 32 or any(not _safe_id(item.file_id) for item in refs):
+    if not refs or len(refs) > 32 or any(not safe_id(item.file_id) for item in refs):
         return {}
     return {"canvas.references": ["image:reference:" + item.file_id for item in refs]}
 
@@ -157,10 +154,10 @@ def _canvas_images(refs):
 def _canvas_input(canvas_id, compiled, action, prompt_basis):
     data = {"canvas.action": action}
     for key, value in (("canvas.id", canvas_id), ("canvas.card_id", compiled.card_id)):
-        if _safe_id(value):
+        if safe_id(value):
             data[key] = value
     sources = [item.card_id for item in prompt_basis]
-    if 0 < len(sources) <= 32 and all(map(_safe_id, sources)):
+    if 0 < len(sources) <= 32 and all(map(safe_id, sources)):
         data["canvas.prompt_basis"] = sources
     if not compiled.video_media and all(item.modality == "image" for item in compiled.media):
         data.update(_canvas_images(compiled.media))
@@ -169,7 +166,7 @@ def _canvas_input(canvas_id, compiled, action, prompt_basis):
 
 def _prompt_candidates(groups):
     cards = [edit.card_id for group in groups for edit in group.edits if edit.prompt_preview]
-    if 0 < len(cards) <= 32 and all(map(_safe_id, cards)):
+    if 0 < len(cards) <= 32 and all(map(safe_id, cards)):
         trace.get_current_span().set_attribute("canvas.prompt_candidates", cards)
 
 
@@ -182,7 +179,7 @@ def _canvas_review(provider, report, product):
     data = {"canvas.action": "review"}
     for key, value in (("canvas.card_id", report.basis.target_card_id), ("canvas.check_id", report.check_card_id),
                        ("canvas.report_id", report.id), ("canvas.file_id", product.file_id)):
-        if _safe_id(value):
+        if safe_id(value):
             data[key] = value
     return provider.get_tracer(__name__).start_as_current_span(
         "canvas.review", attributes=data, record_exception=False, set_status_on_exception=False)
@@ -235,7 +232,7 @@ def _identifiers(task, request_id=None):
     if attributes.get("chapter.target") == "storyboard_objects":
         inputs = task.input_snapshot.get("agent_input")
         scene = inputs.get("sequence_id") if isinstance(inputs, dict) else None
-        if _safe_id(scene):
+        if safe_id(scene):
             attributes["chapter.scene_id"] = scene
     if attributes.get("chapter.target") == "shooting_direction":
         source = (task.input_snapshot.get("agent_request") or {}).get("coordinate_from")
@@ -397,6 +394,9 @@ class RequestBatch(BatchSpanProcessor):
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
                 "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
             ) if key in attributes}
+            if (safe.get("tool.name") == "submit_analysis_task" and safe_id(attributes.get("task.id"))
+                    and isinstance(attributes.get("receipt.reused"), bool)):
+                safe.update({"task.id": attributes["task.id"], "receipt.reused": attributes["receipt.reused"]})
             self._enqueue(span, span.name, safe)
             return
         if span.instrumentation_scope.name == "app.workflow_tracing":
@@ -411,7 +411,7 @@ class RequestBatch(BatchSpanProcessor):
             safe = {key: attributes[key] for key in (
                 "storyboard.stage", "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
                 *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
-                "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted",
+                "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted", "output.omitted",
                 "lab.purpose", "turn.id", "stream.outcome", "stream.first_text_ms", "stream.first_tool_ms",
                 "model.protocol", "llm.model_name", "llm.invocation_parameters",
                 "gen_ai.response.model", "gen_ai.response.finish_reasons",
@@ -441,7 +441,10 @@ class RequestBatch(BatchSpanProcessor):
                    DRAFT_ROUTE + "object-organization/{task_id}/retry", DRAFT_ROUTE + "analysis", DRAFT_ROUTE + "generate",
                    "/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks")
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
-        chapter = method == "POST" and (cancel or route.endswith(allowed))
+        answer = "task.id" in attributes and route.endswith((
+            DRAFT_ROUTE + "tasks/{task_id}/answer", "/chat/sessions/{kind}/{session_id}/turns/{turn_id}/answer",
+        ))
+        chapter = method == "POST" and (cancel or answer or route.endswith(allowed))
         script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
         project = method == "POST" and "project.decision" in attributes
         outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes

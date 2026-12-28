@@ -334,3 +334,71 @@ async def test_restricted_tool_result(setup, caplog, capfd):
     out, err = capfd.readouterr()
     exported = "".join(span.to_json() for span in spans)
     assert not any(marker in exported + caplog.text + out + err for marker in ("-marker", "cHJpdmF0ZS1tYXJrZXI="))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["雨停了。", "私密-marker", "雨" * 131073], ids=["plain", "mixed", "large"])
+async def test_visible_reply(setup, reply):
+    sdk, sink, receipts, replies, config = setup
+    replies.append((reply, "stop"))
+    model = OpenAICompatibleChat(config, "gpt-4o-mini", {}, httpx.AsyncClient)
+    result = await model.invoke([{"role": "user", "content": TEXT}])
+    assert result.choices[0].text == reply and len(receipts) == 1
+    sdk.force_flush()
+    call, = [s for s in sink.get_finished_spans() if s.name == "model.invoke"]
+    if reply == "雨停了。":
+        assert call.attributes["output.value"] == reply
+    else:
+        assert "output.value" not in call.attributes
+        assert call.attributes["output.omitted"]
+
+
+@pytest.mark.parametrize("protocol", ["chat", "responses"])
+@pytest.mark.parametrize("failure", [False, True])
+async def test_observer_failure_preserves_receipts(setup, monkeypatch, protocol, failure):
+    from dataclasses import replace
+    from app.core.integrations.openai.responses import OpenAIResponses
+
+    _, _, receipts, replies, config = setup
+    settlements = []
+
+    async def authorize(_body):
+        async def settle(value):
+            settlements.append(value)
+        return settle
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("collector failed")
+
+    monkeypatch.setattr("app.worker_tracing._observe", broken)
+    adapter = OpenAICompatibleChat if protocol == "chat" else OpenAIResponses
+    model = adapter(replace(config, authorize=authorize), "gpt-4o", {}, httpx.AsyncClient)
+    if failure:
+        replies.append(("", 400))
+        with pytest.raises(httpx.HTTPStatusError):
+            await model.invoke([{"role": "user", "content": TEXT}])
+        assert settlements == ["failed"]
+    else:
+        replies.append(("雨停了。", "stop") if protocol == "chat" else ({
+            "status": "completed", "output": [{"type": "message", "content": [
+                {"type": "output_text", "text": "雨停了。"}]}], "usage": {"input_tokens": 7},
+        }, "raw_json"))
+        result = await model.invoke([{"role": "user", "content": TEXT}])
+        assert result.choices[0].text == "雨停了。" and settlements == [result]
+        assert result.usage["prompt_tokens"] == (120 if protocol == "chat" else 7)
+    assert len(receipts) == 1
+
+
+async def test_nested_arguments_omission(setup):
+    sdk, sink, receipts, replies, config = setup
+    replies.append(("完成", "stop"))
+    model = OpenAICompatibleChat(config, "gpt-4o", {}, httpx.AsyncClient)
+    messages = [{"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call_1", "type": "function", "function": {"name": "read_canvas", "arguments": '{"key":"private-marker"}'}},
+    ]}]
+    await model.invoke(messages)
+    assert receipts[0]["request"]["messages"] == messages
+    sdk.force_flush()
+    call, = [s for s in sink.get_finished_spans() if s.name == "model.invoke"]
+    assert "private-marker" not in call.to_json()
+    assert call.attributes["input.omitted"]
