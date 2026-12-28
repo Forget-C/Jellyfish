@@ -33,3 +33,14 @@ class RoleCasting(BaseModel):
     candidates: list[CastingCharacter]
     default_id: str | None
     basis: str
+
+
+class PlanCastingSuggestion(BaseModel):
+    """只有适用的明确默认才提供可提交的依据。"""
+    scene_id: str
+    name: str
+    stage: str = ''
+    candidates: list[CastingCharacter] = Field(default_factory=list)
+    default_id: str | None = None
+    basis: str | None = None
+    reason: Literal['stage', 'review', 'unlinked', 'invalid', 'candidate', 'empty'] | None = None

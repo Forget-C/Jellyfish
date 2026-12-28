@@ -41,4 +41,5 @@ async def select_character(db, project_id, plan, edit):
     character = await db.get(Character, edit.character_id, with_for_update=True)
     if not character or character.project_id != project_id or character.id != edit.character_id:
         raise HTTPException(422, "请选择本项目可用的制作角色")
+    entry = {key: value for key, value in entry.items() if key != "from_project_default"}
     return {**(plan.arrangements or {}), edit.participant_id: dict(entry, character_id=character.id, character_name=character.name)}

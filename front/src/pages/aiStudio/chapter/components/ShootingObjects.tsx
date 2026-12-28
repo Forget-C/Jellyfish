@@ -209,6 +209,7 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
               look_id: use.look_id, modes: use.modes, separate_medium: !!use.separate_medium,
               position: use.position ?? '', state: use.state ?? '', separate: !!use.separate,
             }) }}>{t('安排')}</Button>}
+          {use.from_project_default && <span>{t('沿用项目默认')} · {use.character_name}</span>}
           {plan && member && <SceneCharacterPicker projectId={projectId} place={place} plan={plan}
             use={use} participant={member.id} item={item} save={saveCharacter}
             disabled={busy || planChanged || !!edit || !!review}

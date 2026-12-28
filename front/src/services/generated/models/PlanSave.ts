@@ -27,6 +27,10 @@ import type { StillPosition } from './StillPosition';
 import type { VideoAlternative } from './VideoAlternative';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    /**
+     * 新建方案按参与者提交项目默认选角预览依据
+     */
+    project_defaults?: (Record<string, string> | null);
     local_cast?: (LocalCast | null);
     look_photo?: (LookPhotoChoice | null);
     actor_photo?: (ActorPhotoChoice | null);

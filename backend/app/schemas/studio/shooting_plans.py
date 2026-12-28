@@ -484,6 +484,8 @@ class LocalCast(SceneCharacter):
 
 
 class PlanSave(BaseModel):
+    project_defaults: dict[str, Annotated[str, Field(pattern="^[a-f0-9]{64}$")]] | None = Field(
+        None, min_length=1, description="新建方案按参与者提交项目默认选角预览依据")
     local_cast: LocalCast | None = None
     look_photo: LookPhotoChoice | None = None
     actor_photo: ActorPhotoChoice | None = None

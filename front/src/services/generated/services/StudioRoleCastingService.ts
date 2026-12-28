@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApiResponse_dict_str__PlanCastingSuggestion__ } from '../models/ApiResponse_dict_str__PlanCastingSuggestion__';
 import type { ApiResponse_RoleCasting_ } from '../models/ApiResponse_RoleCasting_';
 import type { CastingChange } from '../models/CastingChange';
 import type { CastingPosition } from '../models/CastingPosition';
@@ -30,6 +31,33 @@ export class StudioRoleCastingService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Preview
+     * 预览新方案可沿用的项目默认选角及待核对项。
+     * @returns ApiResponse_dict_str__PlanCastingSuggestion__ Successful Response
+     * @throws ApiError
+     */
+    public static previewPlanCasting({
+        projectId,
+        chapterId,
+    }: {
+        projectId: string,
+        chapterId: string,
+    }): CancelablePromise<ApiResponse_dict_str__PlanCastingSuggestion__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/projects/{project_id}/role-casting/preview',
+            path: {
+                'project_id': projectId,
+            },
+            query: {
+                'chapter_id': chapterId,
+            },
             errors: {
                 422: `Validation Error`,
             },

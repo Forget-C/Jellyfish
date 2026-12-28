@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
 from app.schemas.common import ApiResponse, success_response
-from app.schemas.studio.role_casting import CastingChange, CastingPosition, RoleCasting
+from app.schemas.studio.role_casting import CastingChange, CastingPosition, PlanCastingSuggestion, RoleCasting
+from app.services.chapters import default_adoption
 from app.services.studio import role_casting
 
 router = APIRouter(prefix="/projects/{project_id}/role-casting")
@@ -17,6 +18,13 @@ async def resolve(project_id: str, body: CastingPosition,
                   db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[RoleCasting]:
     """核对所选位置的项目关联和现值，不改变方案。"""
     return success_response(await role_casting.resolve(db, project_id, body))
+
+
+@router.get("/preview", operation_id="previewPlanCasting")
+async def preview(project_id: str, chapter_id: str,
+                  db: TenantAsyncSession = Depends(get_tenant_db, scope="function")) -> ApiResponse[dict[str, PlanCastingSuggestion]]:
+    """预览新方案可沿用的项目默认选角及待核对项。"""
+    return success_response(await default_adoption.preview(db, project_id, chapter_id))
 
 
 @router.get("/{identity_id}", operation_id="readRoleCasting")
