@@ -5,10 +5,10 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const separate = process.argv.includes('--separate')
 const increment = separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(separate ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {
@@ -116,11 +116,16 @@ try {
     }
     await send(singlePath + '/editor', { edit_token: base.edit_token, action: 'release' })
   }
-  const before = await read(controls)
+  let before = await read(controls)
   assert.ok(before.analysis_calls.length > 0)
   const usages = await read(file)
   assert.equal(usages.plan_locations.length, partial ? 2 : 1)
-  const tasks = await read(api + '/api/v1/film/tasks')
+  let tasks = await read(api + '/api/v1/film/tasks')
+  const verifyIdle = async () => {
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+    const after = await read(controls)
+    for (const key of ['calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
+  }
   await page.goto(url + '&canvases=' + id)
   const editor = () => page.waitForRequest(r => r.url().includes(batch.id + '/editor') && r.postDataJSON()?.action === 'open')
   const opening = editor()
@@ -303,12 +308,67 @@ try {
       assert.ok(third.revision > second.revision)
       assert.equal((await read(path)).canvas_count, 3)
       console.log('补镜', second, third)
+      let sample = final
+      let material
+      if (separate) {
+        await verifyIdle()
+        const note = { id: 'note', type: 'model.text', model_id: process.env.CANVAS_BROWSER_DATABASE_URL ? 'canvas-project-text' : 'canvas-runtime-text',
+          prompt: { segments: [{ id: 'prompt', kind: 'text', text: '车门试拍记录' }] } }
+        const picture = await page.evaluate(() => {
+          const canvas = document.createElement('canvas')
+          canvas.width = 12
+          return canvas.toDataURL().split(',')[1]
+        })
+        const upload = await page.request.post(studio + '/files/upload', { multipart: {
+          project_id: 'canvas-project', file: { name: 'door.png', mimeType: 'image/png', buffer: Buffer.from(picture, 'base64') },
+        } })
+        assert.ok(upload.ok(), await upload.text())
+        const file_id = (await upload.json()).data.id
+        await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: final.revision,
+          document: { ...final.document, cards: [...final.document.cards, note, { type: 'content.image', id: 'door-image', file_id }] } }, 'PUT')
+        sample = await read(canvasPath)
+        material = await read(studio + '/files/' + file_id)
+        assert.ok(material.canvas_locations.some(row => row.canvas_id === one.canvas_id && row.card_id === 'door-image'))
+        const baseUrl = studio + '/generation-canvases/' + one.canvas_id
+        const precheck = await send(baseUrl + '/precheck' + query, { card_id: note.id })
+        assert.ok(precheck.preview_token, JSON.stringify(precheck.diagnostics))
+        await send(controls, { release: 2 })
+        const run = await send(baseUrl + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: precheck.preview_token })
+        let record
+        for (let i = 0; i < 120; i++) {
+          record = (await read(baseUrl + '/runtime' + query)).runs.find(r => r.id === run.run_id)
+          if (record?.lifecycle === 'finished') break
+          await page.waitForTimeout(250)
+        }
+        assert.ok(record?.nodes[0].result_set_id, JSON.stringify(record))
+        const prepared = await read(controls)
+        assert.equal(prepared.calls.length, before.calls.length + 1)
+        assert.equal(prepared.calls.at(-1).text, note.prompt.segments[0].text)
+        assert.deepEqual(prepared.media_calls, before.media_calls)
+        before = prepared
+        tasks = await read(api + '/api/v1/film/tasks')
+        console.log('素材和试拍记录', file_id, run)
+      }
       await delivery.getByText(/打开对应镜头/).click()
       await page.waitForURL('**/canvases/' + one.canvas_id + '?card=' + third.card_id, { timeout: 5000 })
       if (separate) {
         const { openCanvasCard, closeCanvasDetails } = await import('./generationCanvasWorkbench.browser-helpers.mjs')
-        const before = await read(path)
+        const chapterBefore = await read(path)
+        const runtimePath = studio + '/generation-canvases/' + one.canvas_id + '/runtime' + query
+        const history = await read(runtimePath)
         const project = await read(studio + '/projects/canvas-project')
+        await openCanvasCard(page, third.card_id)
+        await closeCanvasDetails(page)
+        for (const name of ['经典深色', '雾蓝纯色', '雾蓝微渐变']) {
+          await page.getByRole('button', { name: '画布配色', exact: true }).press('Enter')
+          await page.getByRole('menuitemradio', { name, exact: true }).click({ timeout: 5000 })
+          await openCanvasCard(page, third.card_id)
+          await click('当前画布设计')
+          await page.getByLabel('设计要求', { exact: true }).click({ trial: true })
+          await page.screenshot({ animations: 'disabled', path: output + '/design-' + name + '.png' })
+          await click('完成')
+          await closeCanvasDetails(page)
+        }
         const detail = await openCanvasCard(page, third.card_id)
         await detail.getByRole('button', { name: '当前画布设计' }).click({ timeout: 5000 })
         const input = page.getByLabel('设计要求', { exact: true })
@@ -333,7 +393,7 @@ try {
           return read(canvasPath)
         }
         const changed = await save()
-        const expected = structuredClone(final.document)
+        const expected = structuredClone(sample.document)
         expected.design_requirements = { cinematography: '保留晨雾' }
         const edited = expected.cards.find(c => c.id === third.card_id)
         edited.design_requirements.cinematography = '手持低机位'
@@ -343,6 +403,9 @@ try {
         await click('当前画布设计')
         await click('取回交付拍法')
         assert.equal(await input.inputValue(), originalCamera)
+        assert.equal(await page.getByLabel('影响镜头').innerText(), '无')
+        assert.match(await page.getByRole('dialog', { name: '当前画布设计' }).innerText(), /局部例外优先生效.*只拍车门/)
+        await page.screenshot({ animations: 'disabled', path: output + '/restore.png' })
         await click('取消预览')
         assert.equal(await input.inputValue(), '手持低机位')
         assert.deepEqual(await read(canvasPath), changed)
@@ -351,15 +414,27 @@ try {
         const restored = await save()
         edited.design_requirements.cinematography = originalCamera
         assert.deepEqual(restored.document, expected)
-        assert.ok(restored.revision > changed.revision)
-        assert.deepEqual(await read(path), before)
+        assert.equal(restored.revision, changed.revision + 1)
+        assert.deepEqual(await read(studio + '/files/' + material.id), material)
+        assert.deepEqual((await read(runtimePath)).runs, history.runs)
+        assert.deepEqual(await read(path), chapterBefore)
         assert.deepEqual(await read(studio + '/projects/canvas-project'), project)
         assert.deepEqual(await read(singlePath), { ...designed, additions: [second, third] })
         await openCanvasCard(page, third.card_id)
+        const viewport = page.viewportSize()
+        await page.setViewportSize({ width: 390, height: 844 })
         await click('继续完善拍摄方案')
         await page.getByText(/正在编辑拍摄方案/).waitFor({ timeout: 8000 })
         await click('当前画布设计')
         await page.waitForURL('**/canvases/' + one.canvas_id)
+        const modal = page.getByRole('dialog', { name: '当前画布设计' })
+        await modal.waitFor({ timeout: 8000 })
+        assert.equal(await input.inputValue(), '保留晨雾')
+        await input.click({ trial: true })
+        await page.screenshot({ animations: 'disabled', path: output + '/switch.png' })
+        assert.ok(await modal.evaluate(el => el.scrollWidth <= el.clientWidth))
+        await click('完成')
+        await page.setViewportSize(viewport)
         assert.deepEqual(await read(canvasPath), restored)
         console.log('取回前后', changed.revision, restored.revision)
       }
@@ -433,8 +508,6 @@ try {
   assert.deepEqual(await read(trialUrl), original)
   if (!partial) assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
   assert.deepEqual(await read(file), usages)
-  assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
-  const after = await read(controls)
-  for (const key of ['calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
+  await verifyIdle()
   console.log('分批准备', batch.id, batch.revision, file_id, before.analysis_calls.length, before.media_calls.length)
 } finally { await cleanup() }

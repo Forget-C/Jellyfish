@@ -105,6 +105,7 @@ export type WorkbenchModelMenuContext = CanvasModelCardMenuContext & {
 interface GenerationCanvasWorkspaceProps {
   chapterId?: string
   freeDraft?: boolean
+  openCanvasDesign?: boolean
   sceneSave?: (projectId: string, canvas: CanvasRead, command: PendingSave) => Promise<CanvasRead>
   renderFeedback?: (current?: CanvasRead) => ReactNode
   layoutPolicy?: CanvasLayoutPolicy
@@ -140,7 +141,7 @@ export function GenerationCanvasWorkspace(props: GenerationCanvasWorkspaceProps)
 }
 
 function OwnedCanvasWorkspace({
-  freeDraft, sceneSave, renderFeedback, chapterId, projectId, canvasId, back, renderCanvasManagement, renderSceneActions, renderModelCardAction, renderModelCardMenu, modelCardSources, onCanvasRead, hostError, hostErrorAction,
+  freeDraft, openCanvasDesign, sceneSave, renderFeedback, chapterId, projectId, canvasId, back, renderCanvasManagement, renderSceneActions, renderModelCardAction, renderModelCardMenu, modelCardSources, onCanvasRead, hostError, hostErrorAction,
   targetCard, targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
   const uiText = useUiText()
@@ -241,7 +242,8 @@ function OwnedCanvasWorkspace({
   const localVersion = editor.recovery?.document ?? document
   const serverVersion = (editor.conflict ? editor.conflictServer : current)?.document
   const pendingRecovery = editor.recovery?.pending
-  const [design, setDesign] = useState<{ scope: string; start: string }>()
+  const [design, setDesign] = useState<{ scope: string; start: string } | undefined>(
+    openCanvasDesign ? { scope, start: 'canvas' } : undefined)
   const [recoveryHidden, setRecoveryHidden] = useState(false)
   useEffect(() => setRecoveryHidden(false), [editor.recovery, editor.conflict, ownership.editable])
   const assistantApprovalRecovery = ownership.editable && !editor.unconfirmed && pendingRecovery?.assistantConfirmationText && pendingRecovery.assistantProposalId &&

@@ -42,7 +42,7 @@ function CanvasEditor({ canvasId }: { canvasId?: string }) {
       }
     }}
     back={{ label: chapterId ? uiText("返回章节画布") : uiText("返回画布列表"), onClick: () => navigate(listLocation) }} hostError={error}
-    chapterId={chapterId}
+    chapterId={chapterId} openCanvasDesign={!!chapterId && state?.openCanvasDesign === true}
     renderFeedback={current => chapterId && current?.source_changed && <Alert type="warning" message={uiText("章节原文已变化，画布仍使用创建时的原文。")} />}
     targetCard={search.get('card')} targetRun={search.get('run')} targetNode={search.get('node')} targetCheck={null} targetReport={null}
     onCloseRunHistory={() => setSearch(withoutRunTarget, { replace: true, state: window.history.state?.usr ?? state })}
