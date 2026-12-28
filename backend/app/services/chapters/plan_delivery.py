@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from app.core.tenant_access import flush_request, request_initiator
 
@@ -508,6 +509,16 @@ async def receipt_for(db, chapter_id: str, plan_id: str, request_id: str) -> Fir
 
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, paired=False) -> FirstDeliveryReceipt:
     """先持章锁核实原操作。重放只返回历史结果，新的写入仍需持有编辑权并核对正式版本。"""
+    try:
+        return await _deliver_once(db, chapter, plan_id, body, paired)
+    except OperationalError as error:
+        # 只处理提交前的锁超时和死锁，异常退出由请求事务整组回滚。断连仍需查原回执。
+        if error.orig.args and error.orig.args[0] in (1205, 1213):
+            raise HTTPException(409, "交付保存冲突，请重新核对交付范围") from error
+        raise
+
+
+async def _deliver_once(db, chapter, plan_id, body, paired):
     operation = add_shots if paired else _first_delivery
     if not body.request_id:
         return await operation(db, chapter, plan_id, body)
