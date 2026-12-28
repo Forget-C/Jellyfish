@@ -1,3 +1,5 @@
+import { ShotLink } from './PlanLocation'
+import type { DesignFocus } from './designFocus'
 import { DynamicReview } from './DynamicReview'
 import type { Deliver } from './useDeliveryRequest'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -171,7 +173,8 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
     }))
 }
 
-export function PlanDesignComparison({ plan, projectId, editToken, deliver, disabled, recordAddition }: {
+export function PlanDesignComparison({ locate, plan, projectId, editToken, deliver, disabled, recordAddition }: {
+  locate: (focus: DesignFocus) => void
   deliver: Deliver
   recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => void
   plan: PlanRead; projectId: string; editToken: string; disabled: boolean
@@ -505,6 +508,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, deliver, disa
         <strong>{group.name} · {t('加入时方案版本')} {group.revision}</strong>
         {'rows' in group ? <>
           <span> · {t('第 {{count}} 场', { count: group.scene })}</span>
+          <ShotLink plan={plan} locate={locate} id={group.after.shot.id} />
           {group.rows.filter(row => !part || row.key === part).map(row => {
             const key = row.conflict
             const choice = key && choices[group.id]?.[key]
