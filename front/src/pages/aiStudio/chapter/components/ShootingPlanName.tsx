@@ -193,6 +193,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         row.description === brought.description.trim()))) throw new Error(t('保存失败'))
       if (lookPhoto && !data.production_objects?.some(obj => obj.uses.some(use =>
         use.scene_id === lookPhoto.scene_id && use.item_id === lookPhoto.item_id &&
+        (!lookPhoto.retain || (use.look_retained && use.look_actor?.id === lookPhoto.retain.actual_actor_id)) &&
         use.participant_id === lookPhoto.participant_id && (!brought || use.look_id === brought.id) && !use.look_photo_unavailable &&
         use.look_photo?.character_id === lookPhoto.photo?.character_id && use.look_photo?.look_id === lookPhoto.photo?.look_id &&
         use.look_photo?.look_image_id === lookPhoto.photo?.look_image_id && use.look_photo?.file_id === lookPhoto.photo?.file_id &&

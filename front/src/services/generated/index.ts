@@ -678,6 +678,7 @@ export type { LookPhotoChoice } from './models/LookPhotoChoice';
 export type { LookProfile } from './models/LookProfile';
 export type { LookRegenerationPreview } from './models/LookRegenerationPreview';
 export type { LookRemoval } from './models/LookRemoval';
+export type { LookRetention } from './models/LookRetention';
 export type { LookTaskBasis } from './models/LookTaskBasis';
 export type { LookTaskRead } from './models/LookTaskRead';
 export type { LookUploadBatch } from './models/LookUploadBatch';

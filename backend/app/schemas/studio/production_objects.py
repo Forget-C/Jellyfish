@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.asset_prompts import LookActorRead
 
 ProductionMode = Literal["present", "voice", "hidden", "media", "memory", "imagined", "reflection"]
 
@@ -70,6 +71,12 @@ class FixedLookPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
     order: int = Field(strict=True, ge=1, le=2147483647)
 
 
+class LookRetention(BaseModel, extra="forbid"):
+    """仅确认本次选图与此处有效选角之间的已知差异。"""
+    actual_actor_id: str = Field(min_length=1, max_length=64)
+    cast_actor_id: str = Field(min_length=1, max_length=64)
+
+
 class LookImportSource(BaseModel):
     """仅记录带入时的出处，实际用图仍逐处核验。"""
     name: str
@@ -95,6 +102,7 @@ class LookPhotoChoice(BaseModel, extra="forbid"):
     participant_id: str
     item_id: str
     photo: FixedLookPhoto | None
+    retain: LookRetention | None = None
 
 
 class LocalCastRead(BaseModel):
@@ -110,6 +118,8 @@ class ProductionUse(BaseModel):
     scene_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
     action_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
     look_photo: FixedLookPhoto | None = Field(None, exclude_if=lambda v: v is None)
+    look_actor: LookActorRead | None = Field(None, exclude_if=lambda v: v is None)
+    look_retained: bool = Field(False, exclude_if=lambda v: not v)
     look_photo_name: str | None = Field(None, exclude_if=lambda v: v is None)
     look_photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
     actor_photo: FixedActorPhoto | None = Field(None, exclude_if=lambda v: v is None)

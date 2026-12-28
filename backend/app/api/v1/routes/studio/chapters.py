@@ -921,8 +921,9 @@ async def get_shooting_plan(
     """读取指定方案实际采用的正式剧本。"""
     chapter = await require_chapter(db, chapter_id, "read")
     plan = await shooting_plans.read(db, chapter.id, str(plan_id))
-    view = await show_photos(db, chapter, plan, shooting_plans.detail(plan))
+    view = shooting_plans.detail(plan)
     await show_cast(db, chapter, plan, view)
+    await show_photos(db, chapter, plan, view)
     return success_response(view)
 
 
@@ -978,8 +979,9 @@ async def save_shooting_plan(
     chapter = await require_chapter(db, chapter_id, "update", lock={"read": True} if body.revision else True)
     await require_chapter(db, chapter_id, "read")
     plan = await shooting_plans.save(db, chapter, str(plan_id), body)
-    view = await show_photos(db, chapter, plan, shooting_plans.detail(plan))
+    view = shooting_plans.detail(plan)
     await show_cast(db, chapter, plan, view)
+    await show_photos(db, chapter, plan, view)
     return success_response(view)
 
 
