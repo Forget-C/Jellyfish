@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 
-export async function checkPrepareLook({ device, assignment, page, read, send, controls, target, detail, role, button, output, writes, character, original, studio }) {
+export async function checkPrepareLook({ script, device, assignment, page, read, send, controls, target, detail, role, button, output, writes, character, original, studio }) {
   const retry = process.argv.includes('--retry-look')
   const record = (event, value) => appendFileSync(output + '/receipts.jsonl', JSON.stringify({ event, value }) + '\n')
   const mutations = []
@@ -182,6 +182,11 @@ export async function checkPrepareLook({ device, assignment, page, read, send, c
   assert.deepEqual(await read(target), first)
   assert.deepEqual((await read(file)).plan_locations.map(row => row.plan_id).sort(), [first.id, second.id].sort())
   assert.equal((await read(character + '/' + role)).default_actor_id ?? null, null)
+  if (process.argv.includes('--exit-look')) {
+    const { checkExitLook } = await import('./plan-exit-look.mjs')
+    await checkExitLook({ script, first, second, page, button, read, send, target, file, look, url, buffer,
+      projectView, put, capture, select, action })
+  }
   await projectView(page)
   record('file', await read(file))
   record('mutations', mutations)
