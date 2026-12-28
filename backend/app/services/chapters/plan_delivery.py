@@ -1140,7 +1140,7 @@ async def apply_video_config(db, chapter, plan_id, body):
         await _replace_video_inputs(db, chapter, document, plan, proposal, body.card_id, preserved)
     prompts, _ = await _replace_text(db, chapter, row, document, plan, body.prompts) if body.prompts else ([], [])
     await _check_inputs(store, canvas, document, [body.card_id, *prompts])
-    result = await _save_batch(row, store, canvas, document, [body.card_id, *prompts], body.card_id)
+    result = await _save_batch(row, store, canvas, document, [body.card_id, *prompts], applied)
     row.delivery_snapshot = dict(row.delivery_snapshot, video_cards=records)
     await db.flush()
     return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=result.revision, applied=applied, prompts=prompts)
@@ -1365,11 +1365,21 @@ async def _save_batch(row, store, canvas, document, keys, config=None):
     if changes:
         old = {c.id for c in before.cards}
         added = {c.id: c.model_dump(mode="json") for c in after.cards if c.id not in old}
-        undo = {"revision": result.revision, "changes": changes, "added": added, "config": config}
+        undo = {"revision": result.revision, "changes": changes, "added": added}
         if config:
-            undo["video_cards"] = row.delivery_snapshot.get("video_cards", {})
+            undo["config"] = config.card_id
+            undo["fields"] = list(config.proposed)
         row.delivery_snapshot = dict(row.delivery_snapshot, undo=undo)
     return result
+
+
+def _uses_card(value, card_id):
+    """新增原图卡可能出现在连线、绑定、编组、标题或其他已保存决定里。"""
+    if isinstance(value, dict):
+        return card_id in value or any(_uses_card(child, card_id) for child in value.values())
+    if isinstance(value, list):
+        return any(_uses_card(child, card_id) for child in value)
+    return value == card_id
 
 
 async def _restore_target(store, chapter, canvas, document, key, change, added):
@@ -1403,7 +1413,7 @@ async def _restore_target(store, chapter, canvas, document, key, change, added):
     for source in added.keys() & after["images"].keys():
         if added[source] in raw["cards"]:
             rest = [c for c in raw["cards"] if c["id"] != source]
-            if source not in str(dict(raw, cards=rest)):
+            if not _uses_card(dict(raw, cards=rest), source):
                 raw["cards"] = rest
     checked = await prepare_document(store.db, chapter.project_id, canvas, raw, scene_sources=fixed_source_state(document))
     await _check_inputs(store, canvas, checked.document, [key])
@@ -1437,11 +1447,11 @@ async def undo_delivery(db, chapter, plan_id, canvas_id, canvas_revision, delive
     result = await _save_prompts(store, canvas, document)
     snapshot = dict(row.delivery_snapshot)
     snapshot.pop("undo")
-    if undo["config"] in restored:
+    if undo.get("config") in restored:
+        # 上次实际采用值留作三方比较；只有明确撤销过的字段需要重新对照实值。
         records = dict(snapshot["video_cards"])
-        owner = records.pop(undo["config"])
-        records.update({k: v for k, v in undo["video_cards"].items()
-                        if (v["shot"], v["position"]) == (owner["shot"], owner["position"])})
+        owner = undo["config"]
+        records[owner] = dict(records[owner], undone=undo["fields"])
         snapshot["video_cards"] = records
     row.delivery_snapshot = snapshot
     await db.flush()

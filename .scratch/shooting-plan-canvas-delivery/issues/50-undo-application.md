@@ -14,3 +14,11 @@
 - [ ] 重读相应原值、位置、关联和文件使用，确认未改动未选卡、原方案、首次配对、原任务、历史和素材。
 - [ ] 分别加入后续人工编辑、新引用及已不可用原件，仅恢复仍安全的内容，不能覆盖后来的决定或复活无效依赖。
 - [ ] 撤销后按当前真实值重新比较，不自动补回已撤销内容，不调用模型或重发任务。
+
+## Comments
+
+- 从 6e37923a7 起步，依次合入 ddd1a134d、789bc241e 和 2da5fe0c6。首次冷启动超时后沿用 60 秒导航等待，业务首败为选中全文后「整卡取舍」禁用。新增「确认配置和选中正文」，复用逐卡核定和最终输入校验，一次保存一张视频卡及所选全文。画布历史区「撤销本批交付」复核画布与批次修订、制作位置、绑定、原件和恢复后的输入。再比较首败为上次采用的 8 秒退成「未自动应用」，已保留实际应用依据并按撤销字段重算。
+- bash /private/tmp/s09b50.sh front/tests/planShot.browser.mjs --undo-delivery 通过。37550/38550，独立 MySQL 8.0.39 fc75744ca2、隔离文件及真实 Worker，人工核定章 f561770d、方案 f64566ba、依据 e36e7e12、镜 cfc7e06f，修订 9 首交至画布 5d18f78c、镜卡 5dfa6eda。方案修订 12 时，画布修订 7 同时写入试验卡 b668e69b 的模型、比例、秒数、选图 6dc1e20b 和输入关系，以及 1048358e 的整份正文。撤销至 8，独立获准会话重读完整文档与更新前相同，未选卡、制作位置和绑定顺序不变，文件使用从 4 回到 3。再次比较上次采用 8 秒、画布 5 秒、方案 8 秒，需再次明确选择。
+- 修订 10 应用三卡，11 后改正文并临时移走 4bbed03a 对应原件。撤销至 12，仅恢复试验卡并分别说明跳过原因，恢复原件后核对整稿。13 再次应用，14 在正文新增绑定引用，撤销至 15 保留新引用与文件使用，仅恢复另一卡原文。每次重放旧撤销返回 409。方案及首次配对未动，制备分析 1 次、历史运行 ca59c03e 视频受控提交 1 次，任务由 1 到 2。独立重读运行历史、任务和产物 699cf33d 下载字节一致。首交及更新撤销期间任务、文字、检查、分析、方向、媒体、视频提交、查询与下载计数均无新增。未使用真实模型或媒体制作，未观测用量未知。
+- 本树 FastAPI TestClient 隔离导出与 pnpm --dir front run openapi:gen，差异限 undo-delivery 路径、撤销回执及包装、CanvasRead 和 VideoConfig 请求回执。pnpm --dir front run typecheck、三处组件与编辑器 ESLint、uv run --offline pylint app（10.00）、git diff --check 通过。backend 下 .venv/bin/python -m pytest -q tests/test_generation_canvas_saved_media.py tests/test_generation_canvas_api.py tests/test_generation_canvas_shot_productions.py tests/test_generation_canvas_video.py -k 'not mysql' 通过 186，排除 9。用本树虚拟环境执行 PLAYWRIGHT_CHANNEL=chrome pnpm --dir front exec node tests/run-browser.mjs workbench-ui 通过预检及控件用例。整套工作台由集成统一验收。保留既有 Vite 样式嵌套、动态导入和 Node 弃用提示。
+- 撤销仅保留最近一次实际写入生成配置、补入或替换正文的批次，按制作卡整体判定安全性。未扩展至首交、增补镜头、拆合、动态要求和独立设计字段。失效用本轮隔离存储原件不可读模拟，未做永久删除竞争、跨账号权限变化或网络中断。已核验每轮服务退出、容器停止并清理本轮目录。

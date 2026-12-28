@@ -109,7 +109,8 @@ def changes(document, plan, records):
             record = records.get(key, {})
             previous = {**_values(original), **record.get("applied", {})}
             proposed = _values(proposal)
-            keys = [field for field, value in proposed.items() if value != previous[field]]
+            undone = record.get("undone", ())
+            keys = [field for field, value in proposed.items() if value != previous[field] or field in undone]
             if not keys:
                 continue
             candidates, blocked = _candidates(cards.get(shot_id), original, key, cards)
@@ -117,10 +118,10 @@ def changes(document, plan, records):
             for target in candidates or [key]:
                 card = cards.get(target)
                 actual = _actual(card, cards) if isinstance(card, VideoModelCard) else {}
-                full = target != key or any(proposed[k] != previous[k] or actual.get(k) != previous[k]
+                full = target != key or "references" in undone or any(proposed[k] != previous[k] or actual.get(k) != previous[k]
                                             for k in ("model_id", "mode", "references"))
                 swap = (_image_swap(original, proposal, record, card, cards)
-                        if target == key and not blocked and keys == ["references"]
+                        if target == key and not blocked and not undone and keys == ["references"]
                         and actual["model_id"] == proposal.model_id and actual["mode"] == proposal.mode else None)
                 effective = {**proposed, "references": swap[0]} if swap else proposed
                 fields = list(proposed) if full and not swap else keys

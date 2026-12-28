@@ -74,7 +74,7 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = impact || resegment ? await mkdtemp(tmpdir() + (impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
@@ -2060,6 +2060,29 @@ journey: try {
         return read(canvasUrl)
       }
       const before = await adjust(canvas, 5)
+      let history
+      const observed = ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']
+      const endpoint = suffix => studio + '/generation-canvases/' + receipt.canvas_id + suffix + query
+      if (undoDelivery) {
+        const delivered = await send(controls)
+        for (const key of observed) assert.deepEqual(delivered[key], prepared[key])
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+        const preview = await send(endpoint('/precheck'), { card_id: videoOwners[0].model_card_id })
+        assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+        const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+        for (let i = 0; i < 100; i++) {
+          const { runs } = await read(endpoint('/runtime'))
+          if (runs[0]?.lifecycle === 'finished') {
+            const node = runs[0].nodes[0]
+            assert.equal(node.status, 'succeeded', node.error_message)
+            history = { runs, file: node.outputs[0].file_id, tasks: await read(api + '/api/v1/film/tasks'), counts: await send(controls) }
+            console.log('历史', run_id, history.file, history.tasks.items?.length ?? history.tasks.length, history.counts.video_posts.length)
+            break
+          }
+          await page.waitForTimeout(150)
+        }
+        assert.ok(history)
+      }
       const fileUrl = studio + '/files/' + stuntFile.id
       const locations = (await read(fileUrl)).canvas_locations
       await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
@@ -2235,10 +2258,10 @@ journey: try {
         await target.waitFor({ timeout: 4000 })
         assert.equal(await target.inputValue(), '')
         await target.selectOption(id)
-        const decide = async action => {
+        const decide = async (action, withPrompts = false) => {
           await page.getByLabel('整卡取舍').selectOption(action)
           const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
-          await page.getByRole('button', { name: undoDelivery && action === 'adopt' && await target.inputValue() === trial ? '确认配置和选中正文' : '确认整卡取舍' }).click({ timeout: 5000 })
+          await page.getByRole('button', { name: withPrompts ? '确认配置和选中正文' : '确认整卡取舍' }).click({ timeout: 5000 })
           const response = await post
           assert.ok(response.ok(), await response.text())
           const data = (await response.json()).data
@@ -2311,7 +2334,7 @@ journey: try {
         }
         const firstId = videoOwners[0].model_card_id
         if (undoDelivery) await page.getByRole('article').filter({ hasText: firstId }).getByRole('button', { name: '采用候选全文' }).click({ timeout: 5000 })
-        const switched = await decide('adopt')
+        const switched = await decide('adopt', undoDelivery)
         assert.equal(switched.applied.card_id, trial)
         assert.equal(switched.applied.actual.mode, 'text_to_video')
         assert.equal(switched.applied.actual.ratio, '9:16')
@@ -2332,24 +2355,94 @@ journey: try {
         if (undoDelivery) {
           assert.equal(final.document.cards.find(c => c.id === firstId).prompt.segments[0].text, '敲三声后停住')
           assert.equal(final.revision, changed.revision + 2)
-          await page.goto(canvasPage)
-          const response = page.waitForResponse(r => r.url().includes('/undo-delivery?') && r.request().method() === 'POST')
-          await page.getByRole('button', { name: '撤销本批交付' }).click({ timeout: 8000 })
-          const res = await response
-          assert.ok(res.ok(), await res.text())
-          console.log('撤销', (await res.json()).data)
+          const undo = async () => {
+            await click('收起设计差异')
+            await click('返回画布列表')
+            await page.getByRole('link', { name: result.name, exact: true }).waitFor()
+            await page.goto(canvasPage)
+            const response = page.waitForResponse(r => r.url().includes('/undo-delivery?') && r.request().method() === 'POST')
+            await page.getByRole('button', { name: '撤销本批交付' }).click({ timeout: 8000 })
+            const res = await response
+            assert.ok(res.ok(), await res.text())
+            const data = (await res.json()).data
+            console.log('撤销', data)
+            if (data.skipped.length) await page.getByText(/未恢复/).first().waitFor({ timeout: 5000 })
+            assert.equal((await other.request.post(res.url())).status(), 409)
+            return data
+          }
+          assert.deepEqual((await undo()).restored.sort(), [firstId, trial].sort())
           assert.deepEqual((await read(canvasUrl)).document, expected)
           assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
-          assert.ok((await read(reviewUrl)).changes.length)
+          assert.equal((await read(canvasUrl)).delivery_undo_revision, undefined)
+          const compared = (await read(reviewUrl)).changes.find(c => c.card_id === trial)
+          assert.equal(compared.previous.seconds, '8')
+          assert.equal(compared.actual.seconds, '5')
+          assert.equal(compared.proposed.seconds, '8')
+          assert.equal(compared.selectable, true)
+          const anotherBatch = async ids => {
+            await page.goto(list)
+            await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+              .getByRole('button', { name: '拍摄设计' }).click()
+            const claim = page.getByRole('button', { name: /接管方案|重新申请编辑/ })
+            const writable = page.getByText('本窗口正在编辑', { exact: true })
+            await writable.or(claim).first().waitFor()
+            if (await claim.isVisible()) await claim.click()
+            await writable.waitFor()
+            await click('查看设计差异')
+            await target.selectOption(trial)
+            for (const key of ids) await page.getByRole('article').filter({ hasText: key })
+              .getByRole('button', { name: '采用候选全文' }).click({ timeout: 5000 })
+            await decide('adopt', true)
+            return read(canvasUrl)
+          }
+          const editCanvas = async (snapshot, edit) => {
+            const document = structuredClone(snapshot.document)
+            edit(document.cards)
+            await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: snapshot.revision, document }, 'PUT')
+            return read(canvasUrl)
+          }
+          const stillId = shot.productions.find(link => link.position_id === 'opening').model_card_id
+          const editText = (cards, key, text) => { cards.find(c => c.id === key).prompt.segments[0].text = text }
+          await editCanvas(await read(canvasUrl), cards => editText(cards, stillId, '画布原稿'))
+          const batch = await anotherBatch([firstId, stillId])
+          const changedAgain = await editCanvas(batch, cards => editText(cards, firstId, '后来的决定'))
+          const stillImage = changedAgain.document.cards.find(c => c.id === stillId).input_bindings[0].source.card_id
+          const original = output + '/media/' + changedAgain.document.cards.find(c => c.id === stillImage).file_id + '.png'
+          await rename(original, original + '.offline')
+          try {
+            const partial = await undo()
+            assert.deepEqual(partial.restored, [trial])
+            assert.ok(partial.skipped.some(msg => msg.includes(firstId) && msg.includes('变化')))
+            assert.ok(partial.skipped.some(msg => msg.includes(stillId) && msg.includes('参考图')))
+          } finally {
+            await rename(original + '.offline', original)
+          }
+          const safe = structuredClone(expected)
+          editText(safe.cards, firstId, '后来的决定')
+          assert.deepEqual((await read(canvasUrl)).document, safe)
+          const again = await anotherBatch([firstId])
+          const later = await editCanvas(again, cards => {
+            const target = cards.find(c => c.id === trial)
+            target.prompt.segments.push({ id: 'later', kind: 'reference', binding_id: target.input_bindings[0].id })
+          })
+          const partial = await undo()
+          assert.deepEqual(partial.restored, [firstId])
+          assert.ok(partial.skipped[0].includes(trial))
+          editText(later.document.cards, firstId, '后来的决定')
+          assert.deepEqual((await read(canvasUrl)).document, later.document)
+          assert.equal((await read(fileUrl)).canvas_locations.length, locations.length + 1)
+          const file = await other.request.get(studio + '/files/' + history.file + '/download')
+          assert.ok(file.ok())
+          assert.deepEqual(await file.body(), await readFile(fixture + '/sample.mp4'))
         }
         for (const card of expected.cards.filter(c => c.id !== trial && (!undoDelivery || c.id !== firstId))) assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
         assert.deepEqual(await read(detail), secondPlan)
         if (!undoDelivery) assert.deepEqual((await read(reviewUrl)).changes, [])
-        assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
+        assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, history?.runs ?? [])
         console.log('方案', secondPlan.id, secondPlan.revision, '使用', (await read(fileUrl)).canvas_locations.length)
-        assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), history?.tasks ?? baseline)
         const after = await send(controls)
-        for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+        for (const key of observed) assert.deepEqual(after[key], (history?.counts ?? prepared)[key])
         console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length, '使用', locations.length)
         break journey
       }
