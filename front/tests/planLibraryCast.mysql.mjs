@@ -176,7 +176,7 @@ async function run() {
   assert.deepEqual([local.name, library.name, one.name], ['江涛', '江涛', '江涛'])
   const request = (await firstImport).postDataJSON()
   assert.equal((await send(actors + '/image-source', request)).id, one.id)
-  for (const data of [{ ...request, name: '改名重放' }, { ...request, reimport_actor: true, id: crypto.randomUUID() }]) {
+  for (const data of [{ ...request, name: '改名重放' }, { ...request, name: one.name, reimport_actor: true, id: crypto.randomUUID() }]) {
     assert.equal((await page.request.post(actors + '/image-source', { data })).status(), 409)
   }
   assert.equal((await copies()).pagination.total, 1)
