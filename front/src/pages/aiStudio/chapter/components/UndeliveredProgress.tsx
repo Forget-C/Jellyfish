@@ -20,16 +20,19 @@ function positionKey(row: VideoPosition | StillPosition) {
 // 只采用已保存的位置输入。局部图片不能扩展到动作区间以外，也不能在撤回后回退为整镜图。
 function videoSourceReady(row: VideoPosition, shot: PlanShot, choices: DeliveryImageChoice[] = []) {
   if (row.mode === 'text_to_video') return !row.references?.length && !row.image_inputs?.length
-  if (row.mode !== 'reference_images' || row.references?.length !== 1 ||
-      row.references[0] !== 'image' || row.image_inputs?.length !== 1) return false
-  const [image] = row.image_inputs
-  if (image.role !== 'reference' || image.treatment !== '原图' || image.sources.length !== 1) return false
-  const [source] = image.sources
-  const player = shot.staging?.players?.find(p => p.participant_id === source.participant_id)
-  const span = player?.spans?.find(s => s.id === source.span_id)
-  if (!span || span.start_seconds > row.start_seconds || span.end_seconds < row.end_seconds) return false
-  const ref = choices.find(c => c.participant_id === source.participant_id && c.span_id === span.id)?.reference ?? span.reference
-  return !!ref && typeof ref === 'object' && ref.file_id === image.file_id
+  const inputs = row.image_inputs ?? []
+  if (!inputs.length || row.references?.length !== inputs.length || row.references.some(kind => kind !== 'image')) return false
+  return inputs.every(image => image.treatment === '原图' && image.sources.every(source => {
+    const player = shot.staging?.players?.find(p => p.participant_id === source.participant_id)
+    if (!player) return false
+    const selected = (id?: string) => choices.find(c => c.participant_id === player.participant_id && c.span_id === id)?.reference
+    const span = player.spans?.find(s => s.id === source.span_id)
+    if (source.span_id && (!span || span.start_seconds > row.start_seconds || span.end_seconds < row.end_seconds)) return false
+    if (!span && player.spans?.some(s => s.start_seconds < row.end_seconds && s.end_seconds > row.start_seconds &&
+      (selected(s.id) || s.reference || s.performer))) return false
+    const ref = selected(span?.id) ?? (span ? span.reference : player.reference)
+    return !!ref && typeof ref === 'object' && ref.file_id === image.file_id
+  }))
 }
 
 /** 首交回执仅用于定位。除共名外两侧修订及原卡均未变化才提示可复用。 */
@@ -225,8 +228,12 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
                   row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
                 {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
                 {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}
-                {delivery && !!row.image_inputs?.length && !videoSourceReady(row, shot, images[shot.id]) &&
-                  <> · {t('图片待核对')}</>}
+                {delivery && row.image_inputs?.map((input, index) => <div key={index}>
+                  {index + 1} · {t(({ reference: '参考图', subject: '主体', start_frame: '首帧', end_frame: '尾帧', key_frame: '关键帧' })[input.role])}
+                  {' · '}{input.treatment} · {input.sources.map(source => source.participant_id).join('、')} · {input.file_id}
+                </div>)}
+                {delivery && !videoSourceReady(row, shot, images[shot.id]) &&
+                  <> · {t('图片待核对')} · {t('请核对参与者、片段范围和原图处理')}</>}
                 {' · '}{t('方案内暂不可提交制作')}
               </div>
             })}

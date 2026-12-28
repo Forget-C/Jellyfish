@@ -14,6 +14,8 @@ from app.schemas.generation_canvas import DeliveredSceneRange, GenerationCanvasE
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
+from app.services.chapters.plan_video import check_video, check_video_images
+from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.plan_still import IMAGE_PURPOSES, NOTE_PURPOSES
 from app.services.chapters.shooting_plans import detail
@@ -145,29 +147,52 @@ def _images(plan, shot, card, originals):
         yield image
 
 
-def _video_source(document, shot, row, video):
-    """只按已核定的位置和片段绑定原图，不把文字替身或本镜图片推断成输入。"""
-    if row.mode == "text_to_video" and not row.image_inputs and not row.references:
-        return
-    if row.mode != "reference_images" or row.references != ["image"] or len(row.image_inputs) != 1:
-        raise HTTPException(409, "请重新核对视频位置的参考模式与数量")
-    image = row.image_inputs[0]
-    if image.role != "reference" or image.treatment != "原图" or len(image.sources) != 1:
-        raise HTTPException(409, "请重新核对视频位置的参考用途与处理")
-    source = image.sources[0]
-    span = next((s for player in shot.staging.players if player.participant_id == source.participant_id
-                 for s in player.spans if s.id == source.span_id), None) if shot.staging else None
-    if (not span or span.start_seconds > row.start_seconds or span.end_seconds < row.end_seconds
-            or getattr(span.reference, "file_id", None) != image.file_id):
-        raise HTTPException(409, "视频位置与动作片段的范围或用图不一致，请重新核对")
+async def _check_video_sources(db, selected, plan):
+    """核定后模型能力或本次用图可能改变。保存前重新核对每个已指定输入。"""
+    for _, shot, _ in selected:
+        for row in plan.video_positions:
+            if row.shot_id != shot.id or row.mode == "text_to_video" and not row.references and not row.image_inputs:
+                continue
+            location = row.position.position_id
+            if (not row.image_inputs or row.references != ["image"] * len(row.image_inputs)
+                    or any(image.treatment != "原图" for image in row.image_inputs)):
+                raise HTTPException(409, f"{location} · 请核对参考数量与图片处理，仅可直接采用原图")
+            capability = (await get_video_planning_option(db, row.model_id)).capability
+            if not capability:
+                raise HTTPException(409, f"{location} · 视频模型不可用，请重新核对")
+            try:
+                check_video(capability, row)
+                check_video_images(shot.model_dump(mode="json"), capability, row)
+            except HTTPException as error:
+                raise HTTPException(409, f"{error.detail} · 请重新核对视频位置") from error
+            for image in row.image_inputs:
+                for source in image.sources:
+                    player = next(p for p in shot.staging.players if p.participant_id == source.participant_id)
+                    for span in player.spans:
+                        if span.end_seconds <= row.start_seconds or span.start_seconds >= row.end_seconds:
+                            continue
+                        if source.span_id == span.id:
+                            if span.start_seconds > row.start_seconds or span.end_seconds < row.end_seconds:
+                                raise HTTPException(409, f"{location} · 片段范围或用图不一致，请重新分段")
+                        elif source.span_id is None and (span.reference is not None or span.performer):
+                            raise HTTPException(409, f"{location} · 片段有独立决定，请重新分段或指定片段原图")
+
+
+def _video_source(document, image, video):
+    """一项已核定处理对应一次绑定，参与者指向按相同顺序保存在交付依据。"""
+    port = {"reference": "reference_image", "subject": "subject_image", "start_frame": "first_frame",
+            "end_frame": "last_frame", "key_frame": "key_frame"}[image.role]
+    subject = None
+    if image.role == "subject":
+        subject = "、".join(sorted({source.participant_id for source in image.sources}))
     content = ImageContentCard(id=uuid4().hex, file_id=image.file_id)
     edge = GenerationCanvasEdge(id=uuid4().hex, source_card=content.id, source_port="image",
-                                target_card=video.id, target_port="reference_image")
+                                target_card=video.id, target_port=port)
     document.cards.append(content)
     document.edges.append(edge)
-    document.input_order[video.id] = {edge.target_port: [edge.id]}
+    document.input_order.setdefault(video.id, {}).setdefault(port, []).append(edge.id)
     video.input_bindings.append(InputBinding(
-        id=uuid4().hex, input_port=edge.target_port,
+        id=uuid4().hex, input_port=port, subject_name=subject,
         source=OutputIdentity(canvas_id=document.id, card_id=content.id, port_id="image", position=0)))
 
 
@@ -187,7 +212,8 @@ def _videos(document, plan, shot, card, scene):
             **position.model_dump(), use_seconds=row.end_seconds - row.start_seconds))
         card.productions.append(ShotProduction(
             model_card_id=video.id, position_id=position.position_id, role="segment"))
-        _video_source(document, shot, row, video)
+        for image in row.image_inputs:
+            _video_source(document, image, video)
         yield video
 
 
@@ -281,6 +307,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
                                shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
     descriptions = appearance_cards(fixed, plan, selected)
+    await _check_video_sources(db, selected, plan)
     await _check_images(db, chapter, fixed, selected)
     store = CanvasStore(db, chapter.project_id)
     canvas = await store.create(plan.name, scene=SceneCanvasSeed(

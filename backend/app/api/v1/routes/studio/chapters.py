@@ -961,7 +961,7 @@ async def deliver_first_shot(
     chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
     db: TenantAsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
 ) -> ApiResponse[FirstDeliveryReceipt]:
-    """按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，复用指定项目图片，外部制作、黑场、纯声音与后期仅保留说明。主拍法下无正文的空白图片、文生视频或已指定片段原图的参考视频位置各建一张生成卡。"""
+    """按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，复用指定项目图片，外部制作、黑场、纯声音与后期仅保留说明。主拍法下无正文的空白图片、文生视频或已按参与者和用途指定原图的视频位置各建一张生成卡。"""
     chapter = await require_chapter(db, chapter_id, "update")
     await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
