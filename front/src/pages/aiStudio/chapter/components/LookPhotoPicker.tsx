@@ -121,7 +121,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
     if (!use.participant_id || !use.item_id || !draft) return
     setSaving(true)
     setError('')
-    update(draft, true)
+    if (photo) update(draft, true)
     const ok = await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id,
       photo, retain: photo ? retain : undefined, bring: photo ? bring : undefined })
     setSaving(false)
@@ -186,7 +186,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
         {pending && !saving && <Alert type={failed || stale ? 'warning' : 'info'}
           message={t(failed ? '本机暂存失败，请保留窗口并重试保存' : '本机待保存')}
           description={<>
-            <div>{t('方案已保存')} · {current?.purpose} · {current?.look_image_id} · {previous?.name} · {previous?.description}</div>
+            <div className="break-all">{[t('方案已保存'), current?.purpose, current?.look_image_id, previous?.name, previous?.description].filter(Boolean).join(' · ')}</div>
             {stale && <Button disabled={!image || mismatch || disabled} onClick={() => edit({ revision })}>{t('已核对正式稿，继续编辑')}</Button>}
           </>} />}
         {looks && mismatch && <Alert type="warning" message={t('定妆照无法核实，请重新选择')} description={selected} />}
@@ -200,7 +200,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
           const next = looks?.flatMap(row => row.images).find(row => row.id === event.target.value)
           const sameLook = next?.look_id === image?.look_id
           const newLook = looks?.find(row => row.id === next?.look_id)
-          const keepText = pending && bring?.create && newLook && bring ? {
+          const keepText = pending && bring?.create && newLook ? {
             ...bring, source_name: newLook.name, source_description: newLook.description ?? null,
           } : undefined
           edit({ selected: next?.id, file: next?.file_id, bring: sameLook ? bring : keepText }, false)
