@@ -1,3 +1,4 @@
+import { imagePurpose } from './stillPurpose'
 import { DurationReview, SegmentDuration, VideoPositionReview } from '../../VideoPositionReview'
 import { buildFileDownloadUrl } from '../../assets/utils'
 import { VideoImages, imageIssue } from './VideoImages'
@@ -71,7 +72,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const saved = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
   const scene = plan.structured_script.scenes.find(s => s.items.some(item => shot.item_ids.includes(item.id)))
   const model = scene && plan.video_models?.[scene.id]
-  const stills = plan.still_positions?.filter(item => item.shot_id === shot.id && item.position.purpose !== 'external') ?? []
+  const stills = plan.still_positions?.filter(item => item.shot_id === shot.id && imagePurpose(item.position.purpose)) ?? []
   const followStill = (id: string) => {
     const source = stills.find(item => item.position.position_id === id)
     return <>{t('动态跟随替代画面')} · {id} · {!source ? t('请核对图片来源') :

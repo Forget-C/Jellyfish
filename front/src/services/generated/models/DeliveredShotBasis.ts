@@ -11,6 +11,7 @@ import type { PlanShot } from './PlanShot';
 import type { ScriptHeader } from './ScriptHeader';
 import type { ShotDesign } from './ShotDesign';
 import type { ShotTiming } from './ShotTiming';
+import type { StillPosition } from './StillPosition';
 import type { VideoPosition } from './VideoPosition';
 /**
  * 按画布卡号固定交付时采用的分场、条目与本镜决定。
@@ -27,5 +28,6 @@ export type DeliveredShotBasis = {
     designs: Array<ShotDesign>;
     continuity: Array<ContinuityNote>;
     carry: Array<PlanCarry>;
+    still_positions?: Array<StillPosition>;
     video_positions?: Array<VideoPosition>;
 };

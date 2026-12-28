@@ -1,3 +1,4 @@
+import { imagePurpose } from './stillPurpose'
 import { hasSavedPrompt } from './planBoards'
 import { useEffect, useState } from 'react'
 import { FilmService, type TaskResultRead } from '../../../../services/generated'
@@ -41,7 +42,7 @@ export function ProductionImpact({ plan, stages, cut, exit, checked }: { exit?: 
       </p>)}
       {data.still_positions?.filter(v => v.shot_id === id).map(v => <p key={v.position.position_id}>
         {!exit && t('留原镜核对') + ' · '} {v.position.purpose} · {v.position.position_id} · {v.source} {v.file_id}
-        {exit && v.position.purpose !== 'external' && <>
+        {exit && imagePurpose(v.position.purpose) && <>
           {' · '}{t(hasSavedPrompt(plan, v) ? '已有正文' : '缺正文，请编写')}
           {' · '}{t(v.file_id ? '已指定素材' : '待素材，请指定图片')}
         </>}

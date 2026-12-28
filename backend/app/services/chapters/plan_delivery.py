@@ -8,7 +8,8 @@ from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
-from app.schemas.generation_canvas import DeliveredSceneRange
+from app.schemas.generation_canvas import DeliveredSceneRange, ImageContentCard, ShotExternalSource
+from app.services.chapters.plan_still import IMAGE_PURPOSES, NOTE_PURPOSES
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
@@ -114,18 +115,29 @@ def _selected(plan, body):
         yield scene, shot, _shot_card(plan, shot, scene, index)
 
 
-def _images(plan, shot, card):
+def _images(plan, shot, card, originals):
     """主拍法沿用镜头身份。归属通过位置记录，不建立素材输入或生成任务。"""
     for row in plan.still_positions:
         if row.shot_id != shot.id:
             continue
         position = row.position
-        if (row.file_id or row.source or row.approach_id != shot.id
-                or position.purpose not in {"image", "start_frame", "end_frame", "key_frame"}
+        if (row.approach_id != shot.id
+                or position.purpose not in IMAGE_PURPOSES | NOTE_PURPOSES
+                or (position.purpose in NOTE_PURPOSES and row.file_id)
                 or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
             raise HTTPException(409, "请重新核对图片位置的来源与正文")
+        target = CanvasProductionPosition(**position.model_dump())
+        card.production_positions.append(target)
+        if row.file_id:
+            if row.file_id not in originals:
+                originals[row.file_id] = ImageContentCard(id=uuid4().hex, file_id=row.file_id)
+                yield originals[row.file_id]
+            target.external_sources.append(ShotExternalSource(
+                card_id=originals[row.file_id].id, file_id=row.file_id))
+            continue
+        if position.purpose in NOTE_PURPOSES or row.source:
+            continue
         image = ImageModelCard(id=uuid4().hex)
-        card.production_positions.append(CanvasProductionPosition(**position.model_dump()))
         card.productions.append(ShotProduction(
             model_card_id=image.id, position_id=position.position_id,
             role="image" if position.purpose == "key_frame" else position.purpose))
@@ -192,6 +204,7 @@ def _shot_basis(plan, shot, scene):
         shot=shot, timing=plan.shot_timing.get(str(shot.id)), requirements=requirements,
         designs=plan.shot_designs.get(str(shot.id), []),
         continuity=[n for n in direction.continuity if n.edge.target in targets] if direction else [],
+        still_positions=[row for row in plan.still_positions if row.shot_id == shot.id],
         video_positions=[row for row in plan.video_positions if row.shot_id == shot.id],
         carry=[n for n in direction.carry if n.target in targets] if direction else [],
     )
@@ -214,7 +227,8 @@ async def _check_images(db, chapter, fixed, selected):
 
     images = {}
     for _, shot, card in selected:
-        for file_id in shot_reference_ids(fixed.shot_basis[card.id]):
+        basis = fixed.shot_basis[card.id]
+        for file_id in set(shot_reference_ids(basis)) | {row.file_id for row in basis.still_positions if row.file_id}:
             images.setdefault(file_id, []).append(shot.intent)
     for file_id in sorted(images):
         try:
@@ -245,9 +259,10 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
+    originals = {}
     for scene, shot, card in selected:
         document.cards.append(card)
-        document.cards.extend(_images(plan, shot, card))
+        document.cards.extend(_images(plan, shot, card, originals))
         document.cards.extend(_videos(plan, shot, card, scene))
     document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
