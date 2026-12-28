@@ -143,7 +143,9 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     } finally { lock.current = false; setPending(false) }
   }
   const title = castStep ? uiText(castStep === 'actor' ? '选择演员' : '选择制作角色') : uiText(importing ? '从资产库导入' : sameName ? '选用同名资源' : source === 'library' ? '选用资产库资源' : '选用项目资源')
-  const dirty = !accepted.current && (created || selected?.source === 'library')
+  // 项目副本已落库。关闭后从方案重新读取人选，避免用冲突前的旧值重试。
+  const reviewPlan = !!casting?.plan && created
+  const dirty = !reviewPlan && !accepted.current && (created || selected?.source === 'library')
   const host = useWorkspaceDraftStatus()
   // 离开时的通用保存不代替明确选角。已有副本和仅待重试指定的结果均无需再保存。
   const save = () => isCasting && (existing || created) ? Promise.resolve(true) : submit(isCasting)
@@ -157,7 +159,8 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
     actions={<>
       {casting && !created && reviewActor && !checkCopies && <Button disabled={blocked || pending}
         onClick={async () => { if (await submit(true)) onClose() }}>{uiText('仅导入')}</Button>}
-      <Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit() && !castStep) onClose() }}>{action}</Button>
+      {reviewPlan ? <Button type="primary" onClick={close}>{uiText('返回方案核对')}</Button>
+        : <Button type="primary" aria-label={action} loading={pending} disabled={blocked} onClick={async () => { if (await submit() && !castStep) onClose() }}>{action}</Button>}
     </>}>
     <div className="object-resource-picker resource-import-form resource-editor-fields">
       <div className="object-resource-picker-toolbar">
@@ -176,6 +179,7 @@ export function ResourceSelectionDrawer({ mode, castStep, introduction, casting,
       {casting && (existing || repeat || copies?.length === 0) && selected && <p className="break-all">
         {uiText('从「{{current}}」换为「{{next}}」。保留演员档案、角色设定、长期参考和已有定妆照。', { current: casting.current, next: existing ? existing.name + ' · ' + existing.id : copyName })}
       </p>}
+      {reviewPlan && <p className="break-all">{uiText('项目演员')} · {copyName.trim()} · {requestId.current}</p>}
       {casting && created && <p>{uiText("取消选角仍保留已导入的项目演员。")}</p>}
       {error && <Alert type="error" message={error} action={casting && created ? null : <Button disabled={pending} onClick={() => setRetry(value => value + 1)}>{importing ? uiText("重试来源") : uiText("重试资源")}</Button>} />}
       {casting && created ? null : loading ? <Skeleton active title={false} paragraph={{ rows: 3 }} /> : rows.length ? <>

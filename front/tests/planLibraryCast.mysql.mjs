@@ -1,7 +1,8 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|15|55)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -12,10 +13,12 @@ const identities = [{
   ],
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
-const { api, studio, origin, device, cleanup, output } = await storyRuntime({
+const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31214), apiPort: Number(process.env.CAST_PORT || 31214) + 100,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
+const recover = process.argv.includes('--recover-cast')
+const { device, tasks, log } = recordLookTrace(newDevice, output, recover)
 async function run() {
   const page = await device({ viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(30000)
@@ -103,7 +106,7 @@ async function run() {
   async function prepare(name) {
     await page.goto(url)
     await button('新建拍摄方案').click()
-    await page.getByRole('textbox', { name: '方案名称' }).fill(name)
+    if (!recover) await page.getByRole('textbox', { name: '方案名称' }).fill(name)
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
     await button('保存方案').click()
     const target = (await saved).url()
@@ -128,6 +131,20 @@ async function run() {
     studio + '/projects/' + project_id + '/story-identities', roles + '/' + originalRole.id + '/looks',
     roles + '/' + originalRole.id, path].map(url => read(url)))
   const before = await snapshot()
+  if (recover) {
+    const { recoverCast } = await import('./recoverCast.mjs')
+    await recoverCast({ page, button, open, drawer, first, actors, roles, role, twin, usual, project_id,
+      destination, url, send, read, library, buffer, studio, output, log }).catch(async error => {
+      log(['body', await page.locator('body').innerText()])
+      await page.screenshot({ path: output + '/failure.png' })
+      throw error
+    })
+    const after = await send(controls)
+    assert.deepEqual(after.media_calls, [])
+    assert.deepEqual(after.calls, [])
+    assert.equal(after.analysis_calls.length, count)
+    return
+  }
   await open()
   await drawer.getByText('将复制 1 张档案照').waitFor()
   await button('查看同名演员').click()
@@ -244,4 +261,9 @@ async function run() {
   assert.equal(after.analysis_calls.length, count)
   console.log(JSON.stringify({ project_id, role, twin: twin.id, default: usual.id, analysis: count, media: 0, calls: 0 }))
 }
-try { await run() } catch (error) { console.error(error); throw error } finally { await cleanup() }
+try { await run() } catch (error) {
+  if (recover) log(['exception', error.stack])
+  throw error
+} finally {
+  try { await Promise.all(tasks) } finally { await cleanup() }
+}
