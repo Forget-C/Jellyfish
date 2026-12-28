@@ -1,4 +1,6 @@
 import { DeliveryScopeImpact } from './DeliveryScopeImpact'
+import { canvasDraftKey, readLegacyCanvasItem } from '../../generationCanvas/canvasDraft'
+import { canvasRecoveryKey } from '../../generationCanvas/useGenerationCanvasEditor'
 import { useDeliveryRequest } from './useDeliveryRequest'
 import { PlanDesignComparison } from './PlanDesignComparison'
 import { ProductionImpact } from './ProductionImpact'
@@ -33,7 +35,7 @@ import { ShootingObjectCheck } from './ShootingObjectCheck'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type ShotReview, type PlanCarry, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -133,6 +135,15 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const [work, setWork] = useState<string[]>([])
   const openDelivered = (id: string, card?: string) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
     (card ? '?' + new URLSearchParams({ card }) : '')))
+  const canvasId = plan?.first_delivery?.canvas_id
+  const canvasPending = useSyncExternalStore(subscribeCanvasDraft, () => {
+    if (!canvasId) return false
+    try {
+      const key = canvasDraftKey(chapter.project_id, canvasId, 'recovery')
+      return localStorage.getItem(key) !== null || localStorage.getItem(key + ':previous') !== null ||
+        readLegacyCanvasItem(canvasRecoveryKey(chapter.project_id, canvasId)) !== null
+    } catch { return true }
+  })
   const request = useDeliveryRequest(key, plan, chapter.project_id, ownership.editToken, recordAddition, openDelivered)
   const [delivery, setDelivery] = useState<string[]>(request.scenes)
   const changeOrder = (order: string[]) => {
@@ -211,8 +222,9 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {plan && request.notice}
     {plan?.first_delivery && <DeliveryScopeImpact plan={plan} />}
+    {canvasPending && <Alert type="warning" message={t('本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。')} />}
     {plan?.first_delivery && <PlanDesignComparison deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
-      disabled={request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
+      disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
       key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
     {plan?.first_delivery && <Button disabled={busy}
       onClick={() => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, plan.first_delivery!.canvas_id), { state: { openCanvasDesign: true } }))}>
@@ -266,7 +278,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
         <UndeliveredProgress key={plan.id + ':' + plan.revision} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
           restored={request.preview} confirm={(selection, preview) => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id}
             deliver={selection => request.deliver(selection, preview)}
-            disabled={request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
+            disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
             recordAddition={recordAddition}
             open={openDelivered} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
@@ -697,4 +709,10 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
       </div>
     })}
   </section>
+}
+
+// 只观察同一用户和画布的恢复记录，浏览偏好、临时选择和远端草稿不参与判断。
+function subscribeCanvasDraft(refresh: () => void) {
+  window.addEventListener('storage', refresh)
+  return () => window.removeEventListener('storage', refresh)
 }
