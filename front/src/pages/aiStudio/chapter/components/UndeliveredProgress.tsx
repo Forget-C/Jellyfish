@@ -1,5 +1,5 @@
 import { Checkbox } from 'antd'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { boardReady, hasSavedPrompt } from './planBoards'
 import { pendingScriptTargets } from './scriptItems'
 import { expandPrompt } from './expandPrompt'
@@ -7,7 +7,7 @@ import { promptKey } from './PromptComparison'
 import { ScriptLink, ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
 import { bridgeCondition } from './videoDraft'
-import type { PlanRead, StillPosition, VideoPosition } from '../../../../services/generated'
+import { StudioGenerationCanvasesService, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { purposes } from './ShotStill'
 
@@ -16,8 +16,27 @@ function positionKey(row: VideoPosition | StillPosition) {
   return JSON.stringify([row.shot_id, row.approach_id, row.position.position_id, row.position.purpose])
 }
 
+/** 首交回执仅用于定位。两侧修订及原卡均未变化才提示可复用。 */
+function ExistingShot({ receipt, projectId }: { receipt: FirstDeliveryReceipt; projectId: string }) {
+  const t = useUiText()
+  const [matched, setMatched] = useState<boolean>()
+  useEffect(() => {
+    let current = true
+    const request = StudioGenerationCanvasesService.canvasGet({ projectId, canvasId: receipt.canvas_id })
+    request.then(({ data }) => {
+      if (current) setMatched(data?.revision === receipt.canvas_revision &&
+        data.document.fixed_source?.shooting_plan_id === receipt.plan_id &&
+        data.document.cards?.some(card => 'shot_id' in card && card.id === receipt.card_id && card.type === 'direction.shot' &&
+          card.shot_id === receipt.shot_id) === true)
+    }).catch(() => { if (current) setMatched(false) })
+    return () => { current = false; request.cancel() }
+  }, [projectId, receipt])
+  return <strong>{t(matched === undefined ? '正在核对画布状态' : matched ? '可复用原镜头' : '请核对原画布与方案差异')}</strong>
+}
+
 /** 正式成果独立于历史任务回执，缺正文时不采用编辑器内的规则预填。 */
-export function UndeliveredProgress({ plan, delivery, locate, confirm }: {
+export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId }: {
+  projectId?: string
   confirm?: ReactNode
   plan: PlanRead; delivery?: string[]; locate: (focus: DesignFocus) => void
 }) {
@@ -66,8 +85,11 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm }: {
   })
   const included = shots.filter(({ eligible, shot }) => eligible && !excluded.has(shot.id))
   const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
-  return <div aria-label={delivery ? undefined : t('未交付成果')} role={delivery ? undefined : 'region'}>
-    {!delivery && <strong>{t('未交付成果')} · {t('整个方案')}</strong>}
+  const receipt = plan.first_delivery
+  const heading = t(receipt ? '分镜成果' : '未交付成果')
+  const additions = included.filter(({ shot }) => receipt?.shot_id !== shot.id)
+  return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
+    {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
     {delivery && plan.structured_script.scenes.map((scene, index) => {
       if (!delivery.includes(scene.id) || !scene.items.length ||
         shots.some(({ shot }) => scene.items.some(item => shot.item_ids.includes(item.id)))) return null
@@ -106,6 +128,12 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm }: {
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           takes[0].stills.length || takes[0].videos.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
+        {receipt?.shot_id === shot.id && <div>
+          {t('已交付')} · {t('修订')} {receipt.revision}
+          {delivery && checked && projectId && (receipt.revision === plan.revision
+            ? <ExistingShot receipt={receipt} projectId={projectId} />
+            : <strong>{t('请核对原画布与方案差异')}</strong>)}
+        </div>}
         {takes.map(({ stills, videos, keys }, take) => {
           if (!stills.length && !videos.length) return null
           const label = take ? t(keys.length ? '正式采用备选' : '备选拍法') + ' ' + take : t('主拍法')
@@ -143,7 +171,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm }: {
     })}
     {delivery && (included.length ? <>
       <DeliveryInputs plan={plan} labels={labels} positions={positions} />
-      <p role="status">{t('拟新增 {{count}} 镜', { count: included.length })} · {t('制作位置')} {positions.size}</p>
+      <p role="status">{t('拟新增 {{count}} 镜', { count: additions.length })} · {t('制作位置')} {positions.size}</p>
       {confirm}
     </> : <p role="status">{t(shots.some(row => row.eligible) ? '请选择要纳入的镜头' : '没有可独立交付的镜头，请回到文字分镜补充或核对。')}</p>)}
   </div>

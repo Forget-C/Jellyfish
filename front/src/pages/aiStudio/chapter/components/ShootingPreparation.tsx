@@ -201,7 +201,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
     </details>}
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
     {plan && !!plan.shots?.length && <details>
-      <summary>{t('查看未交付成果')}</summary>
+      <summary>{t(plan.first_delivery ? '查看分镜成果' : '查看未交付成果')}</summary>
       <UndeliveredProgress plan={plan} locate={setFocus} />
     </details>}
     {ownership.status}
@@ -245,11 +245,11 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
         }))}
       {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
-        <UndeliveredProgress plan={plan} locate={setFocus} delivery={delivery} />
+        <UndeliveredProgress key={plan.id} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
+          confirm={<FirstPlanDelivery plan={plan} delivery={delivery} projectId={chapter.project_id} editToken={ownership.editToken}
+            disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
+            open={id => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id)))} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
-        <FirstPlanDelivery plan={plan} delivery={delivery} projectId={chapter.project_id} editToken={ownership.editToken}
-          disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
-          open={id => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id)))} />
       </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>
         {proof && <ShootingContinuity handoff script={script} proof={proof} order={delivery} waits={waits}

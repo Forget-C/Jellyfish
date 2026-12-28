@@ -217,6 +217,11 @@ journey: try {
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
     await button.waitFor({ timeout: 5000 })
+    const include = page.getByLabel('纳入第 1 镜', { exact: true })
+    await include.uncheck()
+    assert.equal(await button.count(), 0)
+    assert.deepEqual(await read(detail), result)
+    await include.check()
     const endpoint = detail + '/first-delivery' + query
     const edit = (await receipt).request().postDataJSON().edit_token
     const body = { revision: result.revision, edit_token: edit, basis_version: result.basis_version,
@@ -256,6 +261,12 @@ journey: try {
     await page.goto(list)
     await click(plan.name)
     await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+    await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+    const scope = page.getByRole('region', { name: '交付准备预览' })
+    await scope.getByText('可复用原镜头', { exact: true }).waitFor({ timeout: 5000 })
+    assert.doesNotMatch(await scope.innerText(), /拟新增 1 镜/)
+    assert.equal(await button.count(), 0)
+    await click('取消拟交付')
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
     const after = await send(controls)
     for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
