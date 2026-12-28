@@ -10,7 +10,7 @@ import { bridgeCondition } from './videoDraft'
 import { StudioGenerationCanvasesService, type DeliveryImageChoice, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead, type PlanShot, type StillPosition, type VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { PlayerReference } from './ShotStagingFields'
-import { purposes } from './ShotStill'
+import { imagePurpose, purposes } from './stillPurpose'
 
 // 不同拍法可重用位置代号。与正文按同一组正式标识匹配。
 function positionKey(row: VideoPosition | StillPosition) {
@@ -117,7 +117,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
       !positions.has(positionKey(row)) || !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]) ||
       row.segment?.bridge || hasSavedPrompt(plan, row))) return []
     if (main.stills.some(row =>
-      !positions.has(positionKey(row)) || row.file_id || row.source || row.position.purpose === 'external' ||
+      !positions.has(positionKey(row)) ||
       hasSavedPrompt(plan, row))) return []
     return [{ shot_id: shot.id, scene_id: scene.id, image_choices: images[shot.id], other_scene_ids: others.map(row => row.id) }]
   })
@@ -207,9 +207,11 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
               {delivery && <Checkbox disabled={!checked} aria-label={t('纳入图片位置 {{count}}', { count: i + 1 })}
                 checked={positions.has(positionKey(row))} onChange={event => toggle([positionKey(row)], event.target.checked)} />}
               {t(purposes[row.position.purpose as keyof typeof purposes])} · {row.position.intent} · {
-                row.position.purpose === 'external' ? row.source : <>
-                  {body(row)} · {row.file_id ? t('已指定素材') + ' · ' + row.file_id : t('待素材，请指定图片')}
-                </>
+                !delivery && row.file_id ? [body(row), t('已指定素材'), row.file_id].join(' · ') :
+                row.file_id ? [t('复用原件'), row.file_id, row.source].filter(Boolean).join(' · ') :
+                  row.source || !imagePurpose(row.position.purpose)
+                    ? [t('仅说明'), row.source || (row.position.purpose === 'external' && t('来源待补'))].filter(Boolean).join(' · ')
+                    : <>{body(row)} · {t('待素材，请指定图片')}</>
               }
             </div>)}
             {videos.map((row, i) => {

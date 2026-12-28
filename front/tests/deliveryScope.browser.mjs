@@ -145,7 +145,7 @@ try {
     const edit_token = (await opening).postDataJSON().edit_token
     const first = { scene_id: 'yard', shot_id: batch.shots[0].id }
     for (const invalid of [first, { scene_id: 'later', shot_id: batch.shots[1].id },
-      { scene_id: 's8', shot_id: batch.shots[3].id }]) {
+      { scene_id: 's8', shot_id: crypto.randomUUID() }]) {
       const failed = await page.request.post(target + '/first-delivery' + query, { data: {
         edit_token, revision: batch.revision, basis_version: batch.basis_version, ...first, additional: [invalid],
       } })

@@ -4,6 +4,7 @@ from collections import Counter
 from fastapi import HTTPException
 
 from app.models.studio import Chapter
+from app.services.chapters.plan_still import IMAGE_PURPOSES
 from app.services.studio.plan_references import require_plan_image
 from app.services.generation_canvas.capabilities import (
     canvas_video_ratios, video_mode_reference_issues, video_planning_seconds,
@@ -148,7 +149,7 @@ async def validate_video(db, plan, positions, source_ids=None):
         if bridge and bridge.kind == "follow_still":
             target = next((item for item in saved.get("_still_positions", [])
                            if item["shot_id"] == key and item["position"]["position_id"] == bridge.still_id
-                           and item["position"]["purpose"] != "external"), None)
+                           and item["position"]["purpose"] in IMAGE_PURPOSES), None)
             if not target:
                 raise HTTPException(409, "请核对本镜动态承接图片位置")
             if target.get("file_id"):

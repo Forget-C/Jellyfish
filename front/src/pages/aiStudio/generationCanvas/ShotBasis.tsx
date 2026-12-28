@@ -1,3 +1,5 @@
+import { positionLabels } from './ShotPositions'
+import { imagePurpose } from '../chapter/components/stillPurpose'
 import { ShotTimingReview } from '../chapter/components/ShotBeats'
 import { DurationReview, VideoPositionReview } from '../VideoPositionReview'
 import type { CanvasDocument, DeliveredShotBasis, PlanRequirements, ShotPlayer } from '../../../services/generated'
@@ -95,6 +97,11 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
       <strong>{t('本镜安排')}</strong>
       <div>{[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + t('秒')].filter(Boolean).join('\n')}</div>
       <ShotTimingReview beats={shot.beats} timing={basis.timing} />
+      {basis.still_positions?.map(({ position, file_id, source }) => <p key={position.position_id}>
+        {[t(positionLabels[position.purpose]), position.intent, position.start, position.end, position.handoff,
+          file_id ? t('复用原件') : source || !imagePurpose(position.purpose) ? t('仅说明') : null,
+          file_id, source || (position.purpose === 'external' && t('来源待补'))].filter(Boolean).join(' · ')}
+      </p>)}
       <DurationReview rows={basis.video_positions ?? []} expected={shot.duration} />
       {basis.video_positions?.map(row => <p key={row.position.position_id}><VideoPositionReview row={row} /></p>)}
     </section>

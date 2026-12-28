@@ -6,6 +6,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
+const sources = process.argv.includes('--deliver-sources')
 const stunt = process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
@@ -15,7 +16,7 @@ const splitImage = process.argv.includes('--deliver-split')
 const overrideImage = process.argv.includes('--deliver-override')
 const portraits = sharedImage || splitImage || overrideImage
 const twins = portraits || process.argv.includes('--deliver-twins')
-const deliver = twins || deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
+const deliver = sources || twins || deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
@@ -56,6 +57,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
+  ...(sources ? { port: 39723, apiPort: 39823 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
@@ -279,14 +281,22 @@ journey: try {
     await click('返回画布列表')
     await click(plan.name)
   }
-  async function planStills(purposes, file) {
+  async function uploadStill() {
+    const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', file: { name: 'mill.png', mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64') },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    return (await upload.json()).data.id
+  }
+  async function planStills(purposes, file, pending = false) {
     for (const purpose of purposes) {
       await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
       await page.getByLabel('制作用途').selectOption(purpose)
       await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
       await page.getByLabel('范围起点').fill('汽笛前')
       await page.getByLabel('范围终点').fill('汽笛后转身')
-      if (purpose === 'external') await page.getByLabel('制作来源').fill('外拍组')
+      if (purpose === 'external' && !pending) await page.getByLabel('制作来源').fill('外拍组')
       if (purpose === 'image' && file) {
         await click('复用项目图片')
         await page.getByTitle('mill', { exact: true }).click()
@@ -300,6 +310,12 @@ journey: try {
       await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
     }
   }
+  if (sources) {
+    await planStills(['image', 'external', 'black', 'audio', 'post'], await uploadStill())
+    await planStills(['external'], null, true)
+    console.log('准备', before.analysis_calls.length, before.media_calls.length, tasks.items?.length ?? tasks.length)
+    assert.ok(before.analysis_calls.length > 0)
+  }
   if (deliverImages) await planStills(['start_frame', 'end_frame', 'key_frame', 'image'])
   if (deliver) {
     const other = await device()
@@ -307,6 +323,11 @@ journey: try {
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
     await button.waitFor({ timeout: 5000 })
+    if (sources) {
+      const preview = await page.getByRole('region', { name: '交付准备预览' }).innerText()
+      for (const text of ['复用原件', result.still_positions[0].file_id, '外拍组', '来源待补', '仅说明', '黑场', '纯声音', '后期']) assert.ok(preview.includes(text), text)
+      assert.doesNotMatch(preview, /新增一张生成卡/)
+    }
     if (deliverImages) {
       const position = page.getByLabel('纳入图片位置 1', { exact: true })
       await position.uncheck()
@@ -355,9 +376,19 @@ journey: try {
       assert.equal((await page.request.post(endpoint, { data: { ...body, ...change } })).status(), 409)
     }
     assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
-    if (sharedImage) {
-      const file = studio + '/files/' + image
-      const original = output + '/media/' + image + '.png'
+    if (sources) {
+      const invalid = await page.request.put(detail, { data: {
+        name: plan.name, revision: result.revision, edit_token: edit, basis_version: result.basis_version,
+        plan_still: { ...result.still_positions[2], file_id: result.still_positions[0].file_id },
+      } })
+      assert.equal(invalid.status(), 422)
+      assert.match(await invalid.text(), /纯说明位置不能绑定项目图片/)
+      assert.deepEqual(await read(detail), result)
+    }
+    if (sharedImage || sources) {
+      const fileId = sources ? result.still_positions[0].file_id : image
+      const file = studio + '/files/' + fileId
+      const original = output + '/media/' + fileId + '.png'
       const beforeUsage = await read(file)
       assert.deepEqual(beforeUsage.canvas_locations, [])
       await rename(original, original + '.offline')
@@ -373,8 +404,10 @@ journey: try {
         await rename(original + '.offline', original)
       }
     }
+    if (sources) await page.getByText('无法核实本项目参考图', { exact: false }).first().waitFor()
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
-    await button.click()
+    if (sources) await button.press('Enter')
+    else await button.click()
     const response = await delivered
     assert.ok(response.ok(), await response.text())
     const deliveryReceipt = (await response.json()).data
@@ -389,8 +422,23 @@ journey: try {
     assert.equal(chapter.canvas_count, 1)
     assert.equal(chapter.undelivered_count, 0)
     assert.equal(canvas.document.fixed_source.chapter_id, id)
-    assert.equal(canvas.document.cards.length, deliverImages ? 7 : twins ? 4 : 3)
+    assert.equal(canvas.document.cards.length, deliverImages ? 7 : sources ? 4 : twins ? 4 : 3)
     const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)
+    if (sources) {
+      const file = result.still_positions[0].file_id
+      const original = canvas.document.cards.find(c => c.type === 'content.image')
+      assert.equal(original.file_id, file)
+      assert.deepEqual(card.productions ?? [], [])
+      assert.deepEqual(card.production_positions, result.still_positions.map(({ position, file_id }) =>
+        file_id ? { ...position, external_sources: [{ card_id: original.id, file_id }] } : position))
+      assert.deepEqual(canvas.document.fixed_source.shot_basis[card.id].still_positions, result.still_positions)
+      const uses = await read(studio + '/files/' + file)
+      assert.ok(uses.canvas_locations.some(row => row.canvas_id === canvas.id && row.card_id === original.id))
+      assert.ok(uses.plan_locations.length)
+      assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      assert.deepEqual(canvas.document.edges, [])
+      console.log('原件', file, original.id, card.id, result.still_positions[0].position.position_id)
+    }
     if (deliverImages) {
       assert.deepEqual(card.production_positions, result.still_positions.map(row => row.position))
       assert.equal(new Set(card.productions.map(row => row.model_card_id)).size, 4)
@@ -438,6 +486,14 @@ journey: try {
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.getByText(fields.声音, { exact: false }).first().waitFor()
     await page.getByText('4.5 秒', { exact: false }).first().waitFor()
+    if (sources) {
+      await other.goto(page.url())
+      await other.getByText(fields.画面, { exact: false }).first().dblclick()
+      await other.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 5000 })
+      const proof = await other.getByRole('region', { name: '交付依据' }).innerText()
+      for (const text of ['复用原件', result.still_positions[0].file_id, '外拍组', '来源待补', '仅说明', '汽笛前', '汽笛后转身', '黑场', '纯声音', '后期']) assert.ok(proof.includes(text), text)
+      await other.goto(list)
+    }
     if (twins) {
       const basis = canvas.document.fixed_source.shot_basis[card.id]
       const rows = basis.appearances.filter(a => a.name === '林渡')
@@ -662,12 +718,7 @@ journey: try {
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
   if (still || bridge) {
-    const buffer = await page.evaluate(() => document.createElement('canvas').toDataURL().split(',')[1])
-    const upload = await page.request.post(studio + '/files/upload', { multipart: {
-      project_id: 'canvas-project', file: { name: 'mill.png', mimeType: 'image/png', buffer: Buffer.from(buffer, 'base64') },
-    } })
-    assert.ok(upload.ok(), await upload.text())
-    const file = (await upload.json()).data.id
+    const file = await uploadStill()
     const expected = result.shots
     const purposes = bridge ? ['start_frame', 'end_frame', 'image'] : ['start_frame', 'end_frame', 'key_frame', 'image', 'external']
     await planStills(purposes, file)
