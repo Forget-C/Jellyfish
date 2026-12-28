@@ -10,11 +10,12 @@ type Props = {
   chapterId: string
   item: { id: string; name: string; revision: number }
   draft?: boolean
+  paired?: boolean
   onChanged: (deleted: boolean) => void
 }
 
 /** 固定打开菜单时的修订，防止后台刷新后误删新成果。 */
-export function ChapterCanvasActions({ projectId, chapterId, item, draft, onChanged }: Props) {
+export function ChapterCanvasActions({ projectId, chapterId, item, draft, paired, onChanged }: Props) {
   const uiText = useUiText()
   const [action, setAction] = useState<{ key: string; revision: number; name: string }>()
   const [name, setName] = useState('')
@@ -59,7 +60,7 @@ export function ChapterCanvasActions({ projectId, chapterId, item, draft, onChan
   const abandon = uiText("放弃创建")
   const menu = <Dropdown trigger={['click']} menu={{
       items: [{ key: 'rename', label: uiText("重命名") },
-        draft ? { key: 'abandon', danger: true, label: abandon } : { key: 'delete', danger: true, label: uiText("删除画布") }],
+        ...paired ? [] : [draft ? { key: 'abandon', danger: true, label: abandon } : { key: 'delete', danger: true, label: uiText("删除画布") }]],
       onClick: ({ key }) => {
         setError('')
         setImpact(undefined)
@@ -91,7 +92,7 @@ export function ChapterCanvasActions({ projectId, chapterId, item, draft, onChan
       okButtonProps={{ danger: deleting, disabled: !deleting && !name.trim() }}
       onOk={() => void submit()} confirmLoading={saving} onCancel={close}>
       {deleting ? <p>{uiText("将删除「{{name}}」及其运行记录，此操作不可撤销。", { name: action?.name ?? '' })}</p>
-        : <Input aria-label={uiText("新名称")} value={name} maxLength={255} disabled={saving}
+        : <Input aria-label={uiText("新名称")} value={name} maxLength={paired ? 128 : 255} disabled={saving}
           onChange={event => setName(event.target.value)} onPressEnter={() => void submit()} />}
       {error && <Alert type="error" message={error} />}
     </Modal>

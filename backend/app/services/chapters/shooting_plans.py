@@ -715,6 +715,14 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if not same_order or not same_requirements:
                 raise HTTPException(409, "请先保存方案变化")
             reveal_target = await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
+        if plan.first_delivery and plan.name != body.name:
+            from app.services.generation_canvas.store import CanvasStore
+            store = CanvasStore(db, chapter.project_id)
+            canvas = await store.get(plan.first_delivery["canvas_id"], lock=True)
+            fixed = canvas.document.get("fixed_source") or {}
+            if fixed.get("chapter_id") != chapter.id or fixed.get("shooting_plan_id") != plan.id:
+                raise HTTPException(409, "请核对方案与画布对应")
+            await store.rename(canvas.id, body.name, canvas.revision)
         plan.name = body.name
         plan.revision += 1
     else:

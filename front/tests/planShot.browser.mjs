@@ -264,7 +264,21 @@ journey: try {
     await page.reload()
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.goto(list)
-    await click(plan.name)
+    const existing = page.getByRole('region', { name: '已有画布' })
+    const link = name => existing.getByRole('link', { name, exact: true })
+    await link(plan.name).waitFor({ timeout: 5000 })
+    await existing.getByRole('button', { name: '拍摄设计' }).waitFor({ timeout: 5000 })
+    assert.equal(await page.getByRole('region', { name: '尚未交付' }).count(), 0)
+    assert.equal(await existing.getByRole('listitem').count(), 1)
+    for (const entry of [link(plan.name).getByText(plan.name), link(plan.name), link('打开画布')]) {
+      await entry.click({ position: { x: 12, y: 12 } })
+      await page.waitForURL('**/canvases/' + deliveryReceipt.canvas_id)
+      await page.getByText(fields.画面, { exact: false }).first().waitFor()
+      await page.goto(list)
+    }
+    await page.goto(url + '&edit=' + id + '&panel=script')
+    await click('查看画布')
+    await click('拍摄设计')
     await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const scope = page.getByRole('region', { name: '交付准备预览' })
@@ -272,6 +286,15 @@ journey: try {
     assert.doesNotMatch(await scope.innerText(), /拟新增 1 镜/)
     assert.equal(await button.count(), 0)
     await click('取消拟交付')
+    const name = '空厂长镜'
+    await page.getByLabel('方案名称', { exact: true }).fill(name)
+    const savedName = page.waitForResponse(r => r.url().includes('/shooting-plans/' + plan.id) && r.request().method() === 'PUT')
+    await click('保存方案')
+    assert.ok((await savedName).ok())
+    const canvasUrl = studio + '/generation-canvases/' + canvas.id + query
+    const renamed = await read(canvasUrl)
+    assert.deepEqual(renamed.document, { ...canvas.document, name })
+    assert.deepEqual(await read(detail), (await (await savedName).json()).data)
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
     const after = await send(controls)
     for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
@@ -279,7 +302,7 @@ journey: try {
     assert.equal(summary.pagination.total, 1)
     assert.equal((await page.request.post(endpoint, { data: body })).status(), 409)
     assert.equal((await page.request.get(detail + '/discard-preview')).status(), 409)
-    const remove = path + '/canvases/' + canvas.id + query + '&expected_revision=' + canvas.revision
+    const remove = path + '/canvases/' + canvas.id + query + '&expected_revision=' + renamed.revision
     assert.equal((await page.request.delete(remove)).status(), 409)
     assert.equal((await read(path + '/canvases' + query)).pagination.total, 1)
     console.log(deliveryReceipt)
