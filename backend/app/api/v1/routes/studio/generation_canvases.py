@@ -227,9 +227,12 @@ from app.services.generation_canvas.runs import canvas_check_runs, canvas_runs
 
 
 @router.post('/{canvas_id}/precheck', response_model=ApiResponse[CanvasPrecheck], operation_id='canvas_precheck')
-async def precheck_canvas(canvas_id: str, body: CanvasPrecheckRequest, project_id: str = '', db: AsyncSession = Depends(canvas_db('read'), scope='function')):
+async def precheck_canvas(request: Request, canvas_id: str, body: CanvasPrecheckRequest, project_id: str = '', db: AsyncSession = Depends(canvas_db('read'), scope='function')):
     """核实已保存单卡的实际输入、模型及配置，返回短期预检凭据。"""
-    return success_response(await canvas_generation_inputs(db, project_id).precheck(canvas_id, body))
+    result = await canvas_generation_inputs(db, project_id).precheck(canvas_id, body)
+    if observe := getattr(request.app.state, 'trace_canvas_preview', None):
+        observe(canvas_id, result.input)
+    return success_response(result)
 
 
 @router.post('/{canvas_id}/run-receipt', response_model=ApiResponse[CanvasRunAccepted | None],

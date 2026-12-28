@@ -15,12 +15,12 @@ from tests.output_tracing import attributes, receiver  # pylint: disable=unused-
 from tests.simplification_baseline import workload
 
 
-def images(receipts, _case):
+def images(receipts, _case, *, expected_prompt='private-marker'):
     class Provider(BaseHTTPRequestHandler):
         def do_POST(self):
             body = self.rfile.read(int(self.headers['Content-Length']))
             request = json.loads(body)
-            receipts.append((self.path, reference_colors(request), request['prompt'] == 'private-marker',
+            receipts.append((self.path, reference_colors(request), request['prompt'] == expected_prompt,
                              b'_traceparent' in body))
             image = BytesIO()
             Image.new('RGB', (16, 16), (len(receipts), 0, 0)).save(image, 'PNG')

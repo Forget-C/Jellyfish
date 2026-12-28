@@ -37,6 +37,9 @@ from app.services.generation_canvas.generation_inputs import canvas_generation_i
 from app.services.generation_canvas.lifecycle import canvas_lifecycle, free_canvas_lifecycle
 
 
+trace_prompt_preview = None
+
+
 class CanvasPlanningPreview(BaseModel):
     """服务端保存的预演及面向对话的摘要。"""
 
@@ -245,7 +248,10 @@ class CanvasPlanningTools:
     async def preview(self, groups: list[ProposedCanvasBatchGroup | dict]) -> CanvasPlanningPreview:
         """Serialize attempts so parallel tools share one allowance for each problem."""
         async with self._preview_lock:
-            return await self._preview(groups)
+            result = await self._preview(groups)
+            if trace_prompt_preview and result.proposal:
+                trace_prompt_preview(result.proposal.groups or ())
+            return result
 
     async def _preview(self, groups: list[ProposedCanvasBatchGroup | dict]) -> CanvasPlanningPreview:
         attempts = CanvasPreviewAttempts(groups, self.latest.attempt_state)

@@ -3,7 +3,7 @@
 import json
 import re
 
-KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas", "load_canvas_skill", "delegate_canvas_tasks",
+KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas", "preview_canvas_changes", "load_canvas_skill", "delegate_canvas_tasks",
                "search_source", "submit_facts")
 
 
