@@ -22,3 +22,4 @@
 - 同脚本 `--narrow` 通过，章 3178b15a，方案 dd69f16b 修订 6，缩回门口后画布 1a104543 修订 1 仅一张镜头卡 cb7d8d79，镜头 a59dd4f4 仅含门口条目，跨场镜留在方案。两轮样本准备各一次受控分析。交付前后任务列表、分析、方向和媒体调用记录无增量。未使用真实模型或制作媒体，未观测用量未知。
 - 本树隔离 FastAPI 导出 OpenAPI 并运行 `pnpm --dir front run openapi:gen`，合入后重新导出，路径不变，仅 5 个相关类型变化。前端 typecheck、workbenchUi.browser.mjs、git diff --check 通过。后端 `uv run pytest -q tests/test_tenant_access.py tests/test_tenant_requests.py tests/test_tenant_writes.py` 15 通过、2 跳过。Pylint 首次提示判断过长，拆开授权检查后 `uv run pylint app` 10.00。保留既有 CSS 嵌套、动态导入与 Node 弃用警告。未跑完整工作台套件，未单独联验跨场补镜、带用图指定的调度、跨镜对白与三声敲击。
 - 回归 `node front/tests/deliveryScope.browser.mjs --increment`（39708、39808）通过。方案 0a6f42c1 两镜部分首交至 fa2fb3ab，方案 28452516 原画布 a1ef454d 补镜后修订 2，独立试拍 da497b24 保持修订 1。
+- 2ad8d5474 合入 8025c9097，重跑 typecheck 和 --delivery 通过。方案 c8b6c88e 修订 6，画布 bf7f61c7 修订 1，卡 fcdd0396。
