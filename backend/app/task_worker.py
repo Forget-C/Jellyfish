@@ -2174,7 +2174,8 @@ class TaskWorker:
             args = {**args, 'structure_checkpoint': checkpoint}
         work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
         options = {}
-        if self.tracing and task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_storyboard", "directing_divide"):
+        if self.tracing and (task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_storyboard", "directing_divide")
+                             or task.target_type in ("storyboard_objects", "storyboard_clues", "storyboard_organization")):
             if task.kind == "directing_storyboard":
                 options["storyboard_stage"] = {
                     None: "draft", draft_storyboard: "draft",

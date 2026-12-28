@@ -11,6 +11,10 @@ from .test_shooting_batch import data, prepare
 
 
 def test_partial_organization_and_retry():
+    partial_organization()
+
+
+def partial_organization(endpoint=None):
     assert not (BACKEND / '.env').exists()
 
     def extract(request):
@@ -20,9 +24,10 @@ def test_partial_organization_and_retry():
 
     replies = iter([('{"clues":[]}', 'stop'), (extract, 'chunks'), ('', 'error'), (extract, 'chunks'),
                     (independent, 'stop'), (extract, 'chunks'), (independent, 'stop')])
-    with workload(replies, provider_handler=provider, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
-        path, body = prepare(client)
-        body['targets'] = dict.fromkeys('abc')
+    with workload(replies, endpoint, endpoint, provider_handler=provider, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
+        keys = [uuid4().hex for _ in range(3)]
+        path, body = prepare(client, keys=keys)
+        body['targets'] = dict.fromkeys(keys)
         query = dict(project_id='project')
 
         def submit():
@@ -60,6 +65,7 @@ def test_partial_organization_and_retry():
         usage = [result(key)['usage'] for key in ids]
         assert sum(stage['requests'] for item in usage for stage in item['stages'].values()) == 7
         assert all(item['plan']['requests'] == 7 for item in usage)
+        return clue, tasks, first, failed
 
 
 def test_failed_scene_alone_does_not_trigger_organization():
