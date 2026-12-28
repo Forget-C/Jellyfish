@@ -30,6 +30,10 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   assert.ok(response.ok(), await response.text())
   const copy = (await response.json()).data
   assert.equal(copy.id, request.id)
+  if (process.argv.includes('--replay')) {
+    const changed = await page.request.post(response.url(), { data: { ...request, name: '改名重放' } })
+    assert.equal(changed.status(), 409, await changed.text())
+  }
   assert.equal((await rejected).status(), 409)
   assert.deepEqual(await read(first.target), first.plan)
   assert.equal((await read(character)).default_actor_id, twin.id)
@@ -64,6 +68,31 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffer)
   await page.screenshot({ path: output + '/recovered.png' })
   console.log({ role, default: twin.id, copy: copy.id, plan: receipt.id, file })
+
+  if (process.argv.includes('--replay')) {
+    const binding = (await savedCast).request().postDataJSON()
+    await button('方案选角').click()
+    await page.getByRole('radio', { name: '解除选角' }).check()
+    const cleared = page.waitForResponse(r => r.url() === first.target && r.request().method() === 'PUT')
+    await button('确认解除选角').click()
+    const current = (await (await cleared).json()).data
+    assert.equal(current.revision, receipt.revision + 1)
+    assert.equal(current.plan_cast, undefined)
+    assert.equal((await page.request.put(first.target, { data: binding })).status(), 409)
+    const actor = actors + '/' + copy.id
+    const review = (await read(actor + '/removal')).review
+    const removed = await page.request.fetch(actor + '?review=' + review, { method: 'DELETE' })
+    assert.ok(removed.ok(), await removed.text())
+    const retired = await page.request.post(response.url(), { data: request })
+    assert.equal(retired.status(), 404, await retired.text())
+    assert.deepEqual(await copies(), [])
+    assert.deepEqual(await read(first.target), current)
+    await button('返回画布列表').click()
+    await button(current.name).click()
+    await page.getByText('项目默认演员 · 江涛 · ' + twin.id, { exact: true }).waitFor()
+    await page.screenshot({ path: output + '/unbound.png' })
+    return
+  }
 
   // 放弃新角色后重开同一入口，明确选择前次保存的演员。
   const field = name => page.getByRole('textbox', { name, exact: true })

@@ -4,7 +4,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|37|38|40|42|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|37|38|40|42|44|55)\w*$/)
 const stop = process.argv.includes('--stop-look')
 const late = process.argv.includes('--late-look')
 if (late) assert.ok(['switch', 'cast', 'select', 'takeover', 'member'].includes(process.env.LATE_CASE))
@@ -20,7 +20,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31212), apiPort: Number(process.env.CAST_PORT || 31212) + 100,
-  env: { PORTRAIT_TEST_BILLING: late || stop ? '1' : '0', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { PORTRAIT_TEST_BILLING: late || stop || process.argv.includes('--replay') ? '1' : '0', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 const { device, tasks, log } = recordLookTrace(newDevice, output, process.argv.includes('--trace'))
 async function run() {
@@ -108,13 +108,19 @@ async function run() {
     actors + '/' + candidate.id + '/images'].map(endpoint => read(endpoint)))
   const count = (await send(controls)).analysis_calls.length
   const url = project + '?tab=chapters&canvases=' + chapter.id
+  const replay = process.argv.includes('--replay')
+    ? (await import('./operationReplay.mjs')).operationReplay({ page, button, url, read, log, output }) : null
   async function prepare(name) {
     await page.goto(url)
     await button('新建拍摄方案').click()
-    await page.getByRole('textbox', { name: '方案名称' }).fill(name)
-    const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
-    await button('保存方案').click()
-    const target = (await saved).url()
+    let target
+    if (replay) target = await replay.create()
+    else {
+      await page.getByRole('textbox', { name: '方案名称' }).fill(name)
+      const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
+      await button('保存方案').click()
+      target = (await saved).url()
+    }
     await button(/选用制作角色.*林渡/).first().click({ timeout: 5000 })
     await page.getByRole('dialog').getByRole('radio').check()
     const selected = page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === target)
@@ -230,7 +236,7 @@ async function run() {
   if (stop || process.argv.includes('--generate-look')) {
     const { checkGeneration } = await import('./plan-generate-look.mjs')
     try {
-      await checkGeneration({ stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls })
+      await checkGeneration({ replay, stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls })
     } catch (error) {
       console.log(await page.locator('body').innerText())
       await page.screenshot({ path: output + '/failed.png' })
