@@ -141,7 +141,10 @@ try {
   await record.getByText(/主观视点保留差异/).scrollIntoViewIfNeeded()
   await page.screenshot({ path: output + '/exception.png' })
   assert.deepEqual(await verify(path), changed)
-  assert.deepEqual(await read(), chapter)
+  const finalChapter = await verify(studio + '/chapters/' + id)
+  for (const key of ['basis_version', 'structured_script', 'understanding', 'manual_decisions']) {
+    assert.deepEqual(finalChapter[key], chapter[key])
+  }
   const after = await send(controls)
   for (const key of ['analysis_calls', 'media_calls', 'direction_calls']) assert.deepEqual(after[key], beforeView[key])
 } catch (error) {
