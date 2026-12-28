@@ -19,6 +19,7 @@ export type { ActorImageParametersRead } from './models/ActorImageParametersRead
 export type { ActorImageRead } from './models/ActorImageRead';
 export type { ActorLibraryReceipt } from './models/ActorLibraryReceipt';
 export type { ActorLibraryUpdate } from './models/ActorLibraryUpdate';
+export type { ActorNameSuggestion } from './models/ActorNameSuggestion';
 export type { ActorPhotoChoice } from './models/ActorPhotoChoice';
 export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';
 export type { ActorUpdate } from './models/ActorUpdate';
@@ -39,6 +40,7 @@ export type { AnalysisFollowup } from './models/AnalysisFollowup';
 export type { ApiResponse_Abandonment_ } from './models/ApiResponse_Abandonment_';
 export type { ApiResponse_ActorImageRead_ } from './models/ApiResponse_ActorImageRead_';
 export type { ApiResponse_ActorLibraryReceipt_ } from './models/ApiResponse_ActorLibraryReceipt_';
+export type { ApiResponse_ActorNameSuggestion_ } from './models/ApiResponse_ActorNameSuggestion_';
 export type { ApiResponse_ActorPhotoRemoval_ } from './models/ApiResponse_ActorPhotoRemoval_';
 export type { ApiResponse_bool_ } from './models/ApiResponse_bool_';
 export type { ApiResponse_CandidateBatchRead_ } from './models/ApiResponse_CandidateBatchRead_';

@@ -8,6 +8,7 @@ import type { ActorLibraryUpdate } from '../models/ActorLibraryUpdate';
 import type { ActorUpdate } from '../models/ActorUpdate';
 import type { AdoptReferenceMainRequest } from '../models/AdoptReferenceMainRequest';
 import type { ApiResponse_ActorLibraryReceipt_ } from '../models/ApiResponse_ActorLibraryReceipt_';
+import type { ApiResponse_ActorNameSuggestion_ } from '../models/ApiResponse_ActorNameSuggestion_';
 import type { ApiResponse_ActorPhotoRemoval_ } from '../models/ApiResponse_ActorPhotoRemoval_';
 import type { ApiResponse_CastRemoval_ } from '../models/ApiResponse_CastRemoval_';
 import type { ApiResponse_dict_str__Any__ } from '../models/ApiResponse_dict_str__Any__';
@@ -35,6 +36,34 @@ import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioEntitiesService {
+    /**
+     * Suggest Actor Name
+     * 核对目标项目或资产库中的演员名称，编辑时可排除当前演员。
+     * @returns ApiResponse_ActorNameSuggestion_ Successful Response
+     * @throws ApiError
+     */
+    public static suggestActorName({
+        name,
+        projectId,
+        excludeId,
+    }: {
+        name: string,
+        projectId?: (string | null),
+        excludeId?: (string | null),
+    }): CancelablePromise<ApiResponse_ActorNameSuggestion_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/entities/actor/name-suggestion',
+            query: {
+                'name': name,
+                'project_id': projectId,
+                'exclude_id': excludeId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * Derive Actor
      * 在原演员所属范围新建演员，仅记录直接衍生出处。

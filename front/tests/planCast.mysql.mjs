@@ -51,7 +51,8 @@ async function run() {
   const actors = studio + '/entities/actor'
   assert.equal((await read(actors + '/' + candidate.id + '/images')).items[0].file_id, photo.file)
   const create = (name, id = project_id) => send(actors, { id: crypto.randomUUID(), project_id: id, name })
-  const twin = await create('江涛')
+  await assert.rejects(create(' 江涛 '), /409/)
+  const twin = await create('江涛（2）')
   assert.notEqual(twin.id, candidate.id)
   const library = await create('江涛', null)
   await assert.rejects(create('江涛', null), /409/)
@@ -157,6 +158,7 @@ async function run() {
   const search = async () => {
     await modal.getByPlaceholder('搜索演员').fill('江涛')
     await choice(candidate).waitFor()
+    await choice(twin).waitFor()
     assert.equal(await modal.getByRole('radio', { name: /江涛/ }).count(), 2)
   }
   await open()
@@ -268,14 +270,23 @@ async function run() {
   await cast(second, twin)
   assert.notEqual(first.plan.id, second.plan.id)
   await leave()
+  // 选角回执保留当时名称，重开后的列表用当前名称按编号标记实际人选。
+  const rename = name => send(actors + '/' + twin.id, { name, expected_settings: { name: twin.name } }, 'PATCH')
+  await assert.rejects(rename(candidate.name), /409/)
+  assert.equal((await read(actors + '/' + twin.id)).name, twin.name)
+  const renamed = await rename('江涛乙')
+  assert.equal(renamed.id, twin.id)
+  assert.equal(renamed.name, '江涛乙')
   for (const [row, actor, width] of [[first, candidate, 1440], [second, twin, 390]]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
     await page.goto(url)
     await button(row.plan.name).click()
-    await page.getByText('本方案演员 · 江涛 · ' + actor.id, { exact: true }).waitFor()
+    await page.getByText('本方案演员 · ' + actor.name + ' · ' + actor.id, { exact: true }).waitFor()
     await open()
     await search()
-    await modal.getByText('当前选角', { exact: true }).waitFor()
+    const current = actor.id === twin.id ? renamed : candidate
+    const selected = page.getByRole('radio', { name: current.name + ' · ' + current.id, exact: true })
+    await modal.locator('div.flex').filter({ has: selected }).getByText('当前选角', { exact: true }).waitFor()
     assert.equal(await modal.evaluate(node => node.scrollWidth <= node.clientWidth), true)
     await page.screenshot({ path: output + '/reopen-' + width + '.png' })
     await modal.getByRole('button', { name: /取.*消/ }).click()
