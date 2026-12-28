@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { selectImage } from './lookConfirmations.mjs'
 
-export async function checkLookPhoto({ page, send, read, studio, controls, target, detail, role, button, output, writes }) {
+export async function checkLookPhoto({ device, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
   const url = studio + '/entities/character/' + role + '/looks'
   const buffers = new Map()
   async function add(color) {
@@ -39,6 +39,9 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   assert.match(await dialog.innerText(), /常用/)
   assert.equal(await dialog.getByRole('radio', { checked: true }).count(), 0)
   await dialog.getByRole('img', { name: /工装.*右侧.*#2/ }).evaluate(img => img.decode())
+  if (process.argv.includes('--usage-locations')) return (await import('./plan-usage-locations.mjs')).checkLocations({
+    device, page, dialog, read, send, target, button, controls, before, second, third, studio, buffers, writes, output, base, detail,
+  })
   await dialog.getByRole('radio', { name: /工装.*右侧.*#2/ }).check()
   await dialog.getByLabel('参考用途').fill('递水姿势')
   const file = studio + '/files/' + second.file_id

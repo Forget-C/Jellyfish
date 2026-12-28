@@ -1,3 +1,5 @@
+import { useLocation } from 'react-router-dom'
+import { photoLocation } from './photoLocation'
 import { LookPhotoPicker } from './LookPhotoPicker'
 import { PlanCastPicker } from './PlanCastPicker'
 import { DirectActorPhotoPicker } from './DirectActorPhotoPicker'
@@ -34,6 +36,11 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
   writable: boolean; busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
   const t = useUiText()
+  const { hash } = useLocation()
+  const location = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    location.current?.scrollIntoView({ block: 'center' })
+  }, [hash, plan?.id])
   const { restored, persist, failed } = usePlanDraft<{ look?: SharedLook; design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
     draftKey, input => !!input && !!(input.addition || input.edit || input.design || input.look) &&
       (!input.look || [input.look.id, input.look.object_id, input.look.name, input.look.description].every(v => typeof v === 'string')) &&
@@ -160,7 +167,11 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
         const actual = visual(use) ? looks.find(row => row.id === (use.look_id ?? designHere?.look_id)) : undefined
         const place = [sceneLabel(n), i >= 0 && i + 1,
           member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`].filter(Boolean).join(' · ')
-        return <div key={index} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
+        const located = member && item && hash.startsWith('#photo=') && [use.look_photo, use.actor_photo].some(photo =>
+          photo && hash === photoLocation(scene.id, member.id, item.id, photo.file_id,
+            'look_image_id' in photo ? photo.look_image_id : photo.image_id))
+        return <div key={index} ref={located ? location : undefined} aria-current={located ? 'location' : undefined}
+          className={located ? 'outline outline-2 outline-current' : undefined} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
           {[place, stage, use.position || member?.position, use.state, use.separate && t('单独制作'),
           ...detail?.roles?.map(role => t(roles[role])) ?? [], ...activeModes.map(m => t(modes[m])),
           use.medium_id && script.objects?.find(object => object.id === use.medium_id)?.name,
