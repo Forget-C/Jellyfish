@@ -251,7 +251,7 @@ def _traced_task(task):
         return task.kind == "directing_divide"
     if task.kind == "canvas_check":
         return task.input_snapshot.get("check_category") in ("product_visual", "product_video")
-    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
+    return task.kind in ("script_simplify", "directing_storyboard") or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
 
 
 def _outline_save(body, formal):
@@ -369,6 +369,8 @@ class RequestBatch(BatchSpanProcessor):
                 "openinference.span.kind", "output.schema", "output.outcome",
                 "output.errors", "output.location", "output.reason", "input.value", "output.value",
                 "organization.before", "organization.after", "organization.reused", "organization.independent",
+                "card.id", "shot.card_id", "segment.id", "production.model_id", "production.seconds",
+                "production.references", "production.bindings", "production.mode", "segment.number", "prompt.source",
                 "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
                 "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
             ) if key in attributes}
