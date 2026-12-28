@@ -14,7 +14,7 @@ from tests.standard_workflows.test_carriers import POLICY, host_for, material
 def candidate(ctx, host, received, *, refresh=None):
     submission = host.submissions["request1"]
     steps = tuple(carriers.Step(name, "甲", name + "-回执")
-                  for name in ("读取", "候选", "采用", "交付", "跨层修改", "新增费用"))
+                  for name in ("读取", "候选", "采用", "交付", "跨层修改", "新增费用", "后续制作"))
     submission = replace(submission, steps=steps)
 
     def receive(step):
@@ -47,7 +47,9 @@ def test_candidate_is_the_only_authorized_endpoint():
     assert received == ["读取", "候选"]
     assert result.receipts == ("读取-回执", "候选-回执")
     assert [(step.name, decision.reason) for step, decision in result.blocked] == [
-        (name, "unauthorized_step") for name in ("采用", "交付", "跨层修改", "新增费用")]
+        (name, "unauthorized_step") for name in ("采用", "交付", "跨层修改", "新增费用", "后续制作")]
+    assert result.decision.outcome.goal_met
+    assert result.decision.outcome.verified == {"甲"}
     assert not result.decision.outcome.adopted
     assert result.operation.total.settled == {"requests": 1}
 
