@@ -51,7 +51,8 @@ def _person_ids(**ids):
 
 
 def _storyboard_save(task_id, action):
-    trace.get_current_span().set_attributes({"task.id": task_id, "storyboard.action": action})
+    if _safe_id(task_id):
+        trace.get_current_span().set_attributes({"task.id": task_id, "storyboard.action": action})
 
 
 def _candidate_save(task_id):

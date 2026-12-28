@@ -112,7 +112,7 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
         raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜检查只能通过确认应用或撤销恢复',
                          {'canvas_id': canvas.id}, status=409)
     if not storyboard or before and storyboard.task_id == before.task_id:
-        if trace_storyboard_save and storyboard and storyboard.task_id:
+        if trace_storyboard_save and storyboard and storyboard.task_id and document.cards != previous.cards:
             trace_storyboard_save(storyboard.task_id, "edit")
         planned = planned_tail_predecessors(storyboard)
         modes = planned_frame_modes(storyboard)
