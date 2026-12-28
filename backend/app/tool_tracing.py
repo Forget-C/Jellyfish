@@ -9,11 +9,12 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
 
-from app.model_inputs import KNOWN_TOOLS, approved_call_id
+from app.model_inputs import KNOWN_TOOLS, approved_call_id, approved_prose
 
 _handler = ContextVar("chat_tool_handler", default=None)
 register_configure_hook(_handler, inheritable=False)
 _tracer = None
+_specialist_index = ContextVar("specialist_index", default=None)
 
 
 def install(provider):
@@ -38,6 +39,8 @@ class ToolCall(BaseCallbackHandler):
         self.span = span
         self.call_id = call_id
         self.outcome = None
+        self.specialists = {}
+        self.reused = set()
 
     def decide(self, outcome):
         self.outcome = outcome
@@ -114,6 +117,75 @@ def tool_decision(outcome):
 
 
 @contextmanager
+def specialist_scope(task_id):
+    """Associate concurrent preparation and invocation without timing skipped work."""
+    current = _handler.get()
+    token = _specialist_index.set(current.specialists.get(task_id) if current else None)
+    try:
+        yield
+    finally:
+        _specialist_index.reset(token)
+
+
+@contextmanager
+def specialist_call(result, prerequisites, selected):
+    """Only the actual specialist invocation owns time, never preparation or replay."""
+    if _tracer is None:
+        yield None
+        return
+    span = token = None
+    with suppress(Exception):
+        span = _tracer.start_span("canvas.specialist", attributes={
+            "openinference.span.kind": "AGENT", "specialist.role": result.role,
+            "specialist.cards": len(result.card_ids), "specialist.attachments": len(selected),
+            "specialist.prerequisites": len(prerequisites),
+        })
+        if _specialist_index.get() is not None:
+            span.set_attribute("specialist.index", _specialist_index.get())
+        token = context.attach(trace.set_span_in_context(span))
+    try:
+        yield span
+    except BaseException:
+        with suppress(Exception):
+            span.set_status(trace.StatusCode.ERROR)
+        raise
+    finally:
+        if token is not None:
+            with suppress(Exception):
+                context.detach(token)
+        if span is not None:
+            with suppress(Exception):
+                span.end()
+
+
+def specialist_answer(span, answer):
+    """Project only plain prose from the agent return, before business checks."""
+    if span is not None:
+        with suppress(Exception):
+            content = answer["messages"][-1].content
+            if approved_prose(content):
+                span.set_attribute("output.value", content)
+
+
+def specialist_batch(tasks, completed):
+    """Keep arbitrary model-selected IDs local. Export only position in the tool batch."""
+    current = _handler.get()
+    if current:
+        with suppress(Exception):
+            current.specialists = {item.id: index for index, item in enumerate(tasks)}
+            current.reused = current.specialists.keys() & completed.keys()
+
+
+def specialist_results(results):
+    current = _handler.get()
+    if current:
+        with suppress(Exception):
+            current.span.set_attribute("specialist.outcomes", [
+                "reused" if item.id in current.reused else item.status for item in results
+            ])
+
+
+@contextmanager
 def observe_skill(skill, origin):
     """Only project metadata of product packages. Never pass the body to the tracer."""
     current = _handler.get() if origin == "tool" else None
@@ -136,6 +208,8 @@ def observe_skill(skill, origin):
             if origin in ("storyboard-design", "footage-continuity-review"):
                 span.set_attribute("skill.source", "delegated")
                 span.set_attribute("skill.role", origin)
+                if _specialist_index.get() is not None:
+                    span.set_attribute("specialist.index", _specialist_index.get())
             else:
                 span.set_attribute("skill.source", origin if origin in ("preload", "tool") else "direct")
             root = Path(__file__).parent
