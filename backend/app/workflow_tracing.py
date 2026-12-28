@@ -1,6 +1,6 @@
 """Observe deterministic workflow runs through synchronous LangGraph callbacks."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -8,7 +8,7 @@ from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
 
 from app.standard_workflows import current_origin
-from app.standard_workflows.carriers import NodeFacts, node_facts
+from app.standard_workflows.carriers import NodeFacts, call_observer, node_facts
 
 _handler = ContextVar("workflow_handler", default=None)
 register_configure_hook(_handler, inheritable=True)
@@ -23,6 +23,43 @@ class WorkflowCalls(BaseCallbackHandler):
         self.tracer = tracer
         self.nodes = frozenset(nodes)
         self.calls = {}
+
+    @contextmanager
+    def boundary(self, kind):
+        """Do not export payloads, errors or arbitrary decision text."""
+        span = token = None
+        facts = {}
+        with suppress(Exception):
+            category = "TOOL" if kind == "restricted" else "CHAIN"
+            span = self.tracer.start_span(f"workflow.{kind}", attributes={"openinference.span.kind": category})
+            token = context.attach(trace.set_span_in_context(span))
+        try:
+            yield facts
+        finally:
+            with suppress(Exception):
+                if token is not None:
+                    context.detach(token)
+            if span is not None:
+                with suppress(Exception):
+                    self._decision(span, kind, facts)
+                with suppress(Exception):
+                    span.end()
+
+    @staticmethod
+    def _decision(span, kind, facts):
+        if "action" not in facts:
+            span.set_status(trace.StatusCode.ERROR)
+            return
+        action = facts["action"]
+        if kind == "restricted":
+            entry = action if action in ("lookup", "reject") else "submit"
+            if facts["reason"] == "recursive_workflow":
+                entry = "recursive_workflow"
+            span.set_attribute("workflow.entry", entry)
+        elif kind == "resume" and facts["reason"] == "verify_effect":
+            span.set_attribute("workflow.recovery", "verify_effect")
+        elif kind == "lookup":
+            span.set_attribute("workflow.checkpoint", "lookup" if action == "lookup" else "rejected")
 
     def on_chain_start(self, serialized, inputs, *, run_id, parent_run_id=None, metadata=None, name=None, **kwargs):
         if not current_origin():
@@ -54,6 +91,10 @@ class WorkflowCalls(BaseCallbackHandler):
             if failed:
                 span.set_status(trace.StatusCode.ERROR)
             if facts:
+                if facts.references:
+                    span.set_attribute("workflow.references", facts.references)
+                if facts.specialist:
+                    span.set_attribute("workflow.specialist", facts.specialist)
                 if facts.received:
                     span.set_attribute("workflow.received", facts.received)
                 if facts.dependencies:
@@ -65,8 +106,11 @@ class WorkflowCalls(BaseCallbackHandler):
 @contextmanager
 def observe(provider, nodes):
     """Scope the callback to the current synchronous execution and its branches."""
-    token = _handler.set(WorkflowCalls(provider.get_tracer(__name__), nodes))
+    handler = WorkflowCalls(provider.get_tracer(__name__), nodes)
+    token = _handler.set(handler)
+    calls = call_observer.set(handler.boundary)
     try:
         yield
     finally:
+        call_observer.reset(calls)
         _handler.reset(token)
