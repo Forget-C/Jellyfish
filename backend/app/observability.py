@@ -119,6 +119,13 @@ class RequestBatch(BatchSpanProcessor):
             ) if key in attributes}
             self._enqueue(span, span.name, safe)
             return
+        if span.instrumentation_scope.name == "app.tool_tracing":
+            safe = {key: attributes[key] for key in (
+                "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
+                "tool.output.characters", "tool.feedback.characters",
+            ) if key in attributes}
+            self._enqueue(span, span.name, safe)
+            return
         if span.instrumentation_scope.name == "app.workflow_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "workflow.node", "workflow.dependencies", "workflow.received",
@@ -129,6 +136,9 @@ class RequestBatch(BatchSpanProcessor):
             return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
+                "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
+                *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
+                "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted",
                 "model.protocol", "llm.model_name", "llm.invocation_parameters",
                 "gen_ai.response.model", "gen_ai.response.finish_reasons",
                 "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",

@@ -136,6 +136,7 @@ class AgentBase(ABC, Generic[T]):
     """通用 Agent 基类：子类固化 prompt_template 与 output_model。"""
 
     enable_thinking: bool = True
+    observe_render = None
 
     def __init__(
         self,
@@ -191,6 +192,8 @@ class AgentBase(ABC, Generic[T]):
         """仅渲染用户提示词（不包含 system_prompt）。"""
         prompt = self.prompt_template
         try:
+            if self.observe_render:
+                return self.observe_render(prompt, kwargs)
             return prompt.format(**kwargs)
         except KeyError as e:
             missing = str(e).strip("'")
