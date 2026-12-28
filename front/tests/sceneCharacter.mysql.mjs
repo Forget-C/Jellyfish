@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|21|23|26|29)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|20|21|23|26|29)\w*$/)
 const mixed = process.argv.includes('--mixed-actors')
 const quick = process.argv.includes('--quick-create')
 const cross = process.argv.includes('--cross-look')
 const retryLook = process.argv.includes('--retry-look')
-const port = retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const derive = process.argv.includes('--derive-look')
+const port = derive ? 31220 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -122,6 +123,10 @@ async function run() {
   }
   assert.deepEqual(detail, expected)
   assert.deepEqual((await read(people)).items, [])
+  if (derive) {
+    const { checkDerive } = await import('./plan-derive-look.mjs')
+    return checkDerive({ page, send, read, studio, controls, target, detail, role, button, output, writes })
+  }
   if (mixed) {
     const { checkMixedActors } = await import('./plan-mixed-actors.mjs')
     return checkMixedActors({ page, send, read, studio, controls, target, detail, role, button, output, writes })
@@ -192,7 +197,7 @@ async function run() {
 }
 try { await run() } finally {
   try {
-    if (cross || quick || mixed || retryLook) {
+    if (derive || cross || quick || mixed || retryLook) {
       const response = await fetch(api + '/test/runtime-controls')
       const { writeFileSync } = await import('node:fs')
       writeFileSync(output + '/controls.json', await response.text())
