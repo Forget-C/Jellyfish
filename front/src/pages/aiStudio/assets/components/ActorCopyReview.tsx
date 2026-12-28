@@ -83,10 +83,11 @@ export function ExistingImports({ copies, onRepeat, reuse, onReuse, disabled }: 
   const [visible, setVisible] = useState<string>()
   return <div className="break-all">
     <p>{t('本项目已有以下直接导入的演员')}</p>
-    {copies.map(copy => <div key={copy.id}>
+    {copies.map(copy => <div key={copy.id} className="flex flex-wrap items-center gap-1 py-1">
       {onReuse ? <Radio checked={reuse === copy.id} disabled={disabled} onChange={() => onReuse(copy.id)}
-        aria-label={t('复用{{name}}', { name: copy.name }) + (copies.some(row => row.id !== copy.id && row.name === copy.name) ? ' · ' + copy.id : '')}>{copy.name}</Radio> : <strong>{copy.name}</strong>}
-      <span className="mx-1">{copy.id}</span>
+        aria-label={t('复用{{name}}', { name: copy.name }) + (copies.some(row => row.id !== copy.id && row.name === copy.name) ? ' · ' + copy.id : '')}>
+        {copy.name} · <span>{copy.id}</span>
+      </Radio> : <><strong>{copy.name}</strong> · <span>{copy.id}</span></>}
       <Button type="link" onClick={() => setVisible(visible === copy.id ? undefined : copy.id)}>
         {t(visible === copy.id ? '收起' : '查看已有演员')}
       </Button>

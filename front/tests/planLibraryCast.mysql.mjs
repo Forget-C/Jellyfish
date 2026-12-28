@@ -179,7 +179,8 @@ try {
   assert.ok(await button('选用项目演员').isDisabled())
   await radio(one).check()
   const checkVisible = async () => {
-    await radio(one).scrollIntoViewIfNeeded()
+    await drawer.evaluate(node => Promise.all(node.getAnimations({ subtree: true }).filter(a => a.effect.getTiming().iterations === 1).map(a => a.finished.catch(() => {}))))
+    await radio(one).evaluate(input => input.closest('label').scrollIntoView({ block: 'center' }))
     assert.ok(await radio(one).evaluate(input => {
       const bounds = input.getBoundingClientRect()
       return input.closest('label').contains(document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2))
