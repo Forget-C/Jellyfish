@@ -94,10 +94,16 @@ def test_scene_look(receiver, enabled):
         late = execute(client, worker, more)
         assert late['status'] == 'succeeded', late.get('error')
         with httpx.Client(base_url=client.base_url, trust_env=False) as reopened:
-            for job, result in [(create, original), (more, late)]:
-                recovered = data(reopened.get('/api/v1/film/tasks/' + data(job)['task_id'] + '/result'))
-                assert recovered['outputs'] == result['outputs']
-            members = {i['file_id']: i for i in data(reopened.get(looks))[0]['images']}
+            history, = data(reopened.get(looks, params=dict(include_pending=True)))
+            expected = {data(create)['task_id']: original, data(more)['task_id']: late}
+            assert {r['task_id'] for r in history['tasks']} == expected.keys()
+            for receipt in history['tasks']:
+                task_id = receipt['task_id']
+                recovered = data(reopened.get('/api/v1/film/tasks/' + task_id + '/result'))
+                assert recovered['outputs'] == expected[task_id]['outputs']
+                assert receipt['archived_file_id'] == recovered['outputs'][0]['file_id']
+                assert receipt['delivery_status'] == 'published'
+            members = {i['file_id']: i for i in history['images']}
             assert set(members) == {file, late['outputs'][0]['file_id']}
             image = members[late['outputs'][0]['file_id']]
             assert image['actual_actor']['id'] == actor
