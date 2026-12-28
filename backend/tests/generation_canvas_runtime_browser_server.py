@@ -2056,7 +2056,13 @@ async def lifespan(_app):
                 if os.environ.get('RECORD_IMAGE_DIGEST') == '1':
                     from hashlib import sha256
                     call['digest'] = sha256(result.getvalue()).hexdigest()
-                return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
+                response_body = {'data': [{'b64_json': b64encode(result.getvalue()).decode()}]}
+                if os.getenv('PORTRAIT_TEST_BILLING') == '1':
+                    usage = {'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40}
+                    response_body['usage'] = usage
+                    charge = {'request': ordinal, 'images': payload['n'], 'usage': usage}
+                    control.setdefault('image_charges', []).append(charge)
+                return httpx.Response(200, json=response_body)
             if storyboard_video_fixture and request.url.host == 'video.test' and request.url.path.endswith('/cancel'):
                 remote = request.url.path.split('/')[-2]
                 assert request.method == 'POST' and json.loads(request.content) == {'id': remote}
