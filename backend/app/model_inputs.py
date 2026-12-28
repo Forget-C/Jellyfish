@@ -75,7 +75,7 @@ def _ordered(span, key, messages):
         item = _item(message)
         if len(item) != len(message):
             span.set_attribute("input.omitted", True)
-        if "tool_call_id" in item and isinstance(message.get("content"), str):
+        if "tool_call_id" in item and "content" not in item and isinstance(message.get("content"), str):
             item["characters"] = len(message["content"])
         value = json.dumps(item, ensure_ascii=False)
         size += len(value) + 1
