@@ -463,6 +463,19 @@ class PositionPromptRead(PositionPrompt):
     basis: dict
 
 
+class PlanCast(SceneCharacter):
+    """按制作角色选用本方案演员。明确传 null 解除，须核对当前方案和项目默认。"""
+    actor_id: str | None = Field(max_length=64, pattern=r"\S")
+    expected_actor_id: str | None
+    expected_default_actor_id: str | None
+
+
+class PlanActor(BaseModel):
+    """实际选用的项目演员与选用时的名称。"""
+    id: str
+    name: str
+
+
 class PlanSave(BaseModel):
     write_prompt: PositionPrompt | None = None
     corrections: CorrectionChoice | None = None
@@ -492,6 +505,7 @@ class PlanSave(BaseModel):
     object_decision: ObjectDecision | None = None
     shared_look: SharedLook | None = None
     object_design: ObjectDesign | None = None
+    plan_cast: PlanCast | None = None
     scene_character: SceneCharacter | None = None
     arrangement: ParticipantArrangement | None = None
     object_review: ObjectReview | None = None
@@ -549,6 +563,8 @@ class ProductionHistory(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    plan_cast: dict[str, PlanActor] = Field(default_factory=dict, exclude_if=lambda value: not value,
+                                            description="按制作角色编号保存的本方案实际选角")
     production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)

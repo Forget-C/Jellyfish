@@ -16,10 +16,10 @@ import { readResourceImages, type ResourcePicture } from '../resourceImages'
 import { ResourceCardMetadata, resourceSources } from './ResourceCardMetadata'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
 
-type Actor = { id: string; name: string; description?: string; thumbnail?: string; origin?: string; source_character_id?: string; created_at?: string }
+export type Actor = { id: string; name: string; description?: string; thumbnail?: string; origin?: string; source_character_id?: string; created_at?: string }
 type Source = keyof typeof resourceSources
 
-function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void }) {
+export function ActorProfile({ actor, onClose }: { actor: Actor; onClose: () => void }) {
   const t = useUiText()
   const [pictures, setPictures] = useState<ResourcePicture[]>()
   const [error, setError] = useState('')

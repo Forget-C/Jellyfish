@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
+from app.schemas.studio.shooting_plans import PlanActor, PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.story_change_log import fingerprint
@@ -21,6 +21,7 @@ from app.services.chapters.shot_merge import join_designs, join_stages
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
 from app.services.chapters.shot_designs import apply_design, changes_original, shot_designs
+from app.services.chapters.plan_cast import cast_actor
 from app.services.chapters.scene_character import select_character
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
@@ -568,7 +569,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     shot_actions = (body.write_prompt, body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
-    actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.scene_character, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.plan_cast, body.scene_character, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     choice = body.video_selection
@@ -583,7 +584,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if any(shot_actions) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
-    if body.scene_character and (not plan or not body.revision):
+    if (body.scene_character or body.plan_cast) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再选用制作角色")
     if body.object_review and not plan:
         raise HTTPException(422, "请先创建方案并补查")
@@ -628,7 +629,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         same_content = same_choice and body.name == plan.name and same_order and same_direction and same_requirements
         same_arrangements = arrangements is None or arrangements == plan.arrangements
         same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
-        if (any(shot_actions) or body.scene_character) and not same_content:
+        if (any(shot_actions) or body.plan_cast or body.scene_character) and not same_content:
             raise HTTPException(409, "请先保存方案变化")
         if body.adopt_draft and (record := (plan.design_data or {}).get("_adopted_drafts", {}).get(body.adopt_draft)):
             if not record.get("batch") and record["revision"] == body.revision == plan.revision - 1:
@@ -667,13 +668,15 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
                 return plan
-        unchanged = not any((*shot_actions, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
+        unchanged = not any((*shot_actions, body.plan_cast, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
         if replay or (unchanged and body.revision + 1 == plan.revision):
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
         before = {(shot["id"], pid, span_id): _image_binding(ref) for shot, pid, span_id, ref in player_images(plan.shots)}
-        if body.apply_design:
+        if body.plan_cast:
+            await cast_actor(db, chapter.project_id, plan, body.plan_cast)
+        elif body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
                         and body.apply_design.technique != row["technique"]):
@@ -825,6 +828,8 @@ def preview_production_objects(chapter, basis_version):
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.plan_cast = {key: PlanActor.model_validate(value) for key, value in
+                        (plan.design_data or {}).get("_plan_cast", {}).items()}
     result.adopted_drafts = {key: row["ids"] for key, row in (plan.design_data or {}).get("_adopted_drafts", {}).items()}
     current = {shot["id"] for shot in plan.shots}
     result.position_prompts = [PositionPromptRead.model_validate(row) for row in

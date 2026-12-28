@@ -279,6 +279,8 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
     retired = list((plan.design_data or {}).get("_retired_shots", []))
+    if cast := (plan.design_data or {}).get("_plan_cast"):
+        data["_plan_cast"] = cast
     if models := (plan.design_data or {}).get("_video_models"):
         data["_video_models"] = {key: value for key, value in models.items()
                                  if mapping.keep(key, "目标模型", value or "仅做设计", key in mapping.scenes)}
