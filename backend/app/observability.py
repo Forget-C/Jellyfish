@@ -25,6 +25,7 @@ DELIVERY_ROUTES = tuple(
 )
 IDEA_ROUTE = "/text/idea/tasks"
 CHAPTER_TARGETS = (
+    "storyboard_division", "directing_chapter",
     "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis",
 )
 ROUTE = "/text/simplification/tasks"
@@ -201,6 +202,8 @@ def _identifiers(task, request_id=None):
 
 
 def _traced_task(task):
+    if getattr(task, "target_type", None) == "directing_chapter":
+        return task.kind == "directing_divide"
     return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
 
 
@@ -297,6 +300,7 @@ class RequestBatch(BatchSpanProcessor):
             safe.update({key: attributes[key] for key in (
                 'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
                 'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
+                'division.analysis',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
                 'script.existing_rules', 'script.model_rules', 'script.direct',
                 'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
@@ -309,7 +313,7 @@ class RequestBatch(BatchSpanProcessor):
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "output.schema", "output.outcome",
                 "output.errors", "output.location", "output.reason", "input.value", "output.value",
-                "chapter.location", "chapter.passage", "chapter.cursor",
+                "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
                 "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
             ) if key in attributes}
             self._enqueue(span, span.name, safe)
@@ -360,7 +364,9 @@ class RequestBatch(BatchSpanProcessor):
         route = attributes.get("http.route", "")
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
-        allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
+        allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES,
+                   "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/analysis",
+                   "/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks")
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
         script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
