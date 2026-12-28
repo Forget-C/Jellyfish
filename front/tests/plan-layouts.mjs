@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
+import { createActorCopies } from './plan-actor-copies.mjs'
 import { personLayouts } from './personLayouts.mjs'
 import english from '../src/locales/en-US/ui.json' with { type: 'json' }
 
 export async function checkLayouts({ page, read, send, target, button, studio, output, role, second, third, controls, before, batch, add }) {
-  const name = '江涛·海岸医院急诊室夜班护士长特别出演'
   const create = (kind, name, data) => send(studio + '/entities/' + kind, { id: crypto.randomUUID(), project_id: 'canvas-project', name, ...data })
   for (let i = 0; i < 7; i++) await create('actor', '群众' + i)
-  const actors = [await create('actor', name), await create('actor', name)]
+  const { library, actors } = await createActorCopies({ studio, send, read })
+  const { name } = library
   const other = await create('character', '青年林渡', { default_actor_id: actors[0].id, description: '青年病人' })
   await button(/选用制作角色.*#2 青年林渡/).first().click()
   await page.getByText('青年病人', { exact: true }).click()
@@ -89,7 +90,7 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       console.log(key, actual)
       assert.deepEqual(actual, [width, height, theme, language])
       await openCast(youth, name + ' · ' + actors[0].id, plan.plan_cast?.[other.id])
-      const choice = actor => picker.getByRole('radio', { name: new RegExp(actor.id) })
+      const choice = actor => picker.getByRole('radio', { name: actor.name + ' · ' + actor.id, exact: true })
       if (!index) {
         await act(choice(actors[1]))
         await save(btn('确认方案选角'))
@@ -97,18 +98,38 @@ export async function checkLayouts({ page, read, send, target, button, studio, o
       } else await act(picker.locator('.ant-modal-close'))
       await picker.waitFor({ state: 'hidden' })
       await openCast(nurse, '张晨', plan.plan_cast?.[role])
+      await act(btn('从资产库导入演员'))
+      const drawer = page.getByRole('dialog', { name: t('从资产库导入'), exact: true })
+      await act(button(t('选择{{name}}').replace('{{name}}', name)))
+      await drawer.getByText(library.id, { exact: true }).waitFor()
+      for (const copy of actors) {
+        await drawer.getByText(copy.id, { exact: true }).scrollIntoViewIfNeeded()
+        await shot('library-' + copy.id)
+      }
+      await act(drawer.getByRole('button', { name: t('返回'), exact: true }))
+      await act(btn('放弃修改并离开'))
+      await drawer.waitFor({ state: 'hidden' })
+      assert.deepEqual(await read(target), plan)
+      await act(row(nurse).getByRole('button', { name: t('方案选角'), exact: true }))
       await act(picker.locator('.ant-pagination-next'))
       await picker.getByRole('radio', { name: /张晨/ }).waitFor()
       await act(picker.locator('.ant-pagination-prev'))
+      for (const copy of actors) {
+        const label = choice(copy).locator('xpath=ancestor::label')
+        await label.locator('..').getByText(t('资产库导入'), { exact: true }).waitFor()
+        await label.scrollIntoViewIfNeeded()
+        assert.ok(await label.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+      }
       const actor = actors[index % 2]
       await act(choice(actor))
       await act(picker.locator('div.flex').filter({ has: page.getByRole('radio', { name: new RegExp(actor.id) }) }).getByRole('button', { name: t('查看档案') }))
-      const profile = page.getByRole('dialog', { name: new RegExp(name) })
+      const profile = page.getByRole('dialog', { name: new RegExp(actor.name) })
       await profile.getByText(t('暂无档案照')).waitFor()
       await shot('profile')
       await act(profile.locator('.ant-modal-close'))
       assert.ok(await choice(actor).isChecked())
       await picker.getByRole('status').filter({ hasText: actor.id }).waitFor()
+      await picker.getByText(t('应用于本方案该角色未局部指定的出镜。保留项目默认、其他方案、已有定妆照和任务。')).waitFor()
       await shot('cast')
       await save(btn('确认方案选角'))
       await picker.waitFor({ state: 'hidden' })
