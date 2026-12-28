@@ -14,6 +14,10 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import SpanContext, Status
 
+IDEA_ROUTE = "/text/idea/tasks"
+CHAPTER_TARGETS = (
+    "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis",
+)
 ROUTE = "/text/simplification/tasks"
 ANALYSIS_ROUTE = "/studio/chapters/drafts/analysis/tasks"
 CHAPTER_ROUTE = "/studio/chapters/{chapter_id}/analysis/tasks"
@@ -32,6 +36,8 @@ def _identifiers(task, request_id=None):
     previous = vars(task).get("retry_of_task_id")
     if isinstance(previous, str) and re.fullmatch(r"[a-f0-9]{32}", previous):
         attributes["task.retry_of_id"] = previous
+    if getattr(task, "target_type", None) in CHAPTER_TARGETS:
+        attributes["chapter.target"] = task.target_type
     operation = task.input_snapshot.get("operation_root")
     if isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
         attributes["operation.id"] = operation
@@ -44,7 +50,7 @@ def _identifiers(task, request_id=None):
 
 
 def _traced_task(task):
-    return task.kind == "script_simplify" or task.target_type in ("chapter_draft_analysis", "chapter_analysis")
+    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS
 
 
 def trace_receipt(task, reused):
@@ -116,6 +122,7 @@ class RequestBatch(BatchSpanProcessor):
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "output.schema", "output.outcome",
                 "output.errors", "output.location", "output.reason",
+                "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
             ) if key in attributes}
             self._enqueue(span, span.name, safe)
             return
@@ -154,7 +161,7 @@ class RequestBatch(BatchSpanProcessor):
                 self._enqueue(span, method, safe)
             return
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
-        if method != "POST" or not (cancel or route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE))):
+        if method != "POST" or not (cancel or route.endswith((IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE))):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -176,7 +183,9 @@ class RequestBatch(BatchSpanProcessor):
 
     @staticmethod
     def _identifiers(attributes):
-        return {key: attributes[key] for key in ("task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id") if key in attributes}
+        return {key: attributes[key] for key in (
+            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target",
+        ) if key in attributes}
 
     def _enqueue(self, span, name, safe):
         super().on_end(ReadableSpan(
