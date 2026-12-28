@@ -120,3 +120,37 @@ def test_required_full_source_without_grant_cannot_finish():
     result = run_read(full, {full: "全部"}, reads, received, authorized=False)
     assert reads == received == []
     assert result.decision.reason == "unauthorized_step"
+
+
+@pytest.mark.parametrize("change", ["missing", "revision", "location", "unauthorized"])
+def test_local_source_failure_keeps_other_verified_result(change):
+    seed = material("甲", "op1")
+    host = host_for(seed)
+    scope = seed.scope | {"乙"}
+    ctx = replace(seed, scope=scope, authorized_scope=scope)
+    key = ae.operation_key(ctx, "首次")
+    pin = carriers.Source("乙", "原文", "r1", "v1", "尾段")
+    step = carriers.Step("读取", "乙", "原文", source=pin)
+    submission = replace(host.submissions["request1"], key=key, steps=(step,))
+
+    def resolve(source):
+        if change == "missing":
+            return None
+        return carriers.Material(replace(source, **{change: "已改变"}), lambda: pytest.fail("不可读取"))
+
+    def read(state, runtime: Runtime):
+        assert runtime.context.read(step) is None
+        return state
+
+    flow = assemble("script.check", ctx.goal, StateGraph(dict).add_node("read", read)
+                    .add_edge(START, "read").add_edge("read", END), prepare=lambda _: {},
+                    feedback=lambda _: ae.ExecutionFeedback(scope, deliverable=scope))
+    host = replace(host, submissions={"request1": submission},
+                   eligibility=replace(host.eligibility, scope=scope),
+                   operations={"op1": replace(host.operations["op1"], key=key)},
+                   authorized=frozenset() if change == "unauthorized" else frozenset({step}),
+                   resolve=resolve, refresh=lambda _: carriers.Facts(
+                       replace(host.eligibility, scope=frozenset({"乙"})), host.basis))
+    result = carriers.execute(flow, ctx, POLICY, host, request_id="request1")
+    assert result.decision.action == "stop" and not result.uses
+    assert result.deliverable == seed.scope and result.decision.scope == {"乙"}

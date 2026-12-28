@@ -35,6 +35,14 @@ class Metered:
     assignment: ae.Assignment | None = None
     retry: Retry | None = None
     review: Callable[[ae.CallRef], ae.Query] | None = None
+    tool: str | None = None
+
+    @property
+    def action(self) -> str:
+        """模型外发、工具取证和工具写入各自核对委派权限。"""
+        if self.work.ref.kind == "model":
+            return "dispatch"
+        return "write" if self.work.tool_value == "effect" else "read"
 
 
 class Meter:
@@ -54,14 +62,29 @@ class Meter:
         """每次申请和最终裁决都读取最新操作。"""
         return ae.ExecutionRules(self.accepted, self.operation.ledger(self.accepted), self.history)
 
+    def _prepare_rules(self, action, facts):
+        """估算和预占使用相同的委派路径、最新计划和累计。"""
+        if blocked := self._prepare(action, facts):
+            return None, blocked
+        if not action.assignment:
+            return self.rules(), None
+        if action.assignment.context != self.accepted.context:
+            reason = "wrong_assignment"
+        else:
+            ledger = self.operation.delegated_ledger(self.accepted, action.assignment)
+            if ledger is not None:
+                return ae.ExecutionRules(self.accepted, ledger, self.history), None
+            reason = "assignment_changed"
+        return None, replace(self.accepted, action="stop", reason=reason, scope=action.work.ref.scope)
+
     def perform(self, action: Metered, facts, receipts: list[str]):
         """只向已获预占的动作交付一次申请。"""
         ref = action.work.ref
         with self._lock:
-            blocked = self._prepare(action, facts)
+            rules, blocked = self._prepare_rules(action, facts)
             if blocked:
                 return blocked
-            result = self.rules().decide(
+            result = rules.decide(
                 facts.eligibility, facts.basis, action.feedback, work=action.work,
                 reviewed=frozenset(self.reviewed),
                 problem=action.retry.problem if action.retry else None,
@@ -70,7 +93,7 @@ class Meter:
             if facts.joint_required is not None and result.decision.reason in {
                 "reserved", "protected", "verify", "exhausted",
             }:
-                blocked = self._joint_limit(result.decision, action.work, facts.joint_required)
+                blocked = self._joint_limit(rules, result.decision, action.work, facts.joint_required)
             if not blocked and facts.unavailable and result.decision.reason == "reserved":
                 blocked = replace(result.decision, action="wait", reason=f"{facts.unavailable}_unavailable",
                                   capacity=None)
@@ -83,6 +106,7 @@ class Meter:
                 # 共享裁决先试算，委派只提交含真实分工与限额的原操作结果。
                 reserved = self.operation.record(
                     self.accepted, ref, "reserve", assignment=action.assignment,
+                    tool=action.tool, action=action.action,
                     eligibility=facts.eligibility, tokens=action.work.tokens,
                     step=action.work.step, correction=action.work.correction,
                 )
@@ -112,11 +136,12 @@ class Meter:
                 self.reviewed.add(ref)
         return result.decision
 
-    def _joint_limit(self, decision, work, required):
+    @staticmethod
+    def _joint_limit(rules, decision, work, required):
         """整体需求只试算，单次申请仍须通过原裁决才能真正预占。"""
         unit = "requests" if work.ref.kind == "model" else "tools"
         try:
-            capacity = self.rules().check(required, step=work.step)
+            capacity = rules.check(required, step=work.step)
             if not required.get(unit):
                 raise ValueError("缺少本次申请")
         except ValueError:
@@ -154,15 +179,25 @@ class Meter:
             ).decision
             if prior.action == "verify" and prior.reason != "review_goal":
                 return prior
-        try:
-            planned = ae.plan_budget(rules.ledger.budget, facts.plan)
-        except ValueError:
-            return replace(self.accepted, action="stop", reason="invalid_plan")
-        ledger = replace(rules.ledger, budget=planned.budget)
-        self.operation = self.operation.apply(self.accepted, ledger)
+        if rejected := self._apply_plan(facts.plan):
+            return rejected
         if action.work.step is not None and action.work.step not in facts.plan:
             return replace(self.accepted, action="stop", reason="step_not_planned")
         return None
+
+    def _apply_plan(self, plan):
+        ledger = self.rules().ledger
+        try:
+            planned = ae.plan_budget(ledger.budget, plan)
+        except ValueError:
+            return replace(self.accepted, action="stop", reason="invalid_plan")
+        self.operation = self.operation.apply(self.accepted, replace(ledger, budget=planned.budget))
+        return None
+
+    def refresh_plan(self, plan):
+        """普通动作也可查回复用或取消后的必要工作，不制造新调用。"""
+        with self._lock:
+            return self._apply_plan(plan)
 
     def refresh(self, facts):
         """普通动作和计量动作均先对照宿主累计，分叉时停止推进。"""

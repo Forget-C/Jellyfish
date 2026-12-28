@@ -64,6 +64,30 @@ def test_delegated_receipts_use_original_assignment_once():
     assert result.operation.quotas[("turn", "turn1"), ("作者", "编辑")].settled == {"requests": 1}
 
 
+def test_metered_diagnosis_limits_actual_delivery():
+    item = goal(material("甲", "op1"), [])
+    step, = item.host.authorized
+    issue = ae.Problem(item.context.goal, "甲", "正文", "保真", "v1")
+    query = ae.Query(issue, (ae.Finding(issue, "diagnosis"),))
+    action = replace(item.host.actions[step], review=lambda _: query)
+    feedback = ae.ExecutionFeedback(item.context.scope, deliverable=item.context.scope)
+    result, = run(replace(item, flow=replace(item.flow, feedback=lambda _: feedback),
+                          host=replace(item.host, actions={step: action})))
+    assert result.decision.reason == "unresolved"
+    assert not result.decision.outcome.deliverable and not result.deliverable
+
+
+def test_delegated_joint_work_checks_limit_before_first_request():
+    received = []
+    item = goal(material("甲", "op1"), received, delegated=True, used=0)
+    step, = item.host.authorized
+    facts = replace(item.host.refresh(step), joint_required={"requests": 2})
+    result, = run(replace(item, host=replace(item.host, refresh=lambda _: facts)))
+    assert not received and not result.receipts
+    assert result.decision.reason == "exhausted"
+    assert result.decision.capacity.checks["delegation:2", "requests"].gap == 1
+
+
 @pytest.mark.parametrize("split", [False, True])
 def test_grouped_or_split_then_switch_to_task(split):
     received = []

@@ -130,12 +130,48 @@ def test_input_contract_rejects_wrong_object_before_reading():
     ({"goal": ""}, "script.review.*目标"),
     ({"feedback": None}, "script.review.*feedback"),
     ({"prepare": None}, "script.review.*prepare"),
+    ({"build": None}, "script.review.*build"),
+    ({"prepare": lambda arg, missing: None}, "script.review.*prepare"),
+    ({"feedback": lambda: None}, "script.review.*feedback"),
 ])
 def test_incomplete_contract_rejected_before_start(changes, reason):
     received = []
     with pytest.raises(ValueError, match=reason):
         assemble_catalog([replace(review(received), **changes)])
     assert received == []
+
+
+@pytest.mark.parametrize("change", ["user", "tenant", "narrowed_scope", "missing_principal"])
+def test_standalone_child_inherits_current_caller(change):
+    received = []
+    child = review(received)
+    ctx = REQUEST
+    if change == "narrowed_scope":
+        ctx = replace(ctx, authorized_scope=SELECTION | {"other"})
+    principal = ctx.principal
+    if change == "missing_principal":
+        principal = None
+    if change == "user":
+        principal = principal.model_copy(update={"user": principal.user.model_copy(update={"user_id": "other"})})
+    if change == "tenant":
+        membership = principal.membership.model_copy(update={"tenant_id": "other"})
+        principal = principal.model_copy(update={"membership": membership})
+
+    def parent(name, target, target_ctx):
+        def build(targets):
+            def check(state: Review):
+                decision = targets[target.name].run(target_ctx, POLICY)
+                received.append(decision.reason)
+                return {"checked": frozenset()}
+
+            return StateGraph(Review).add_node("check", check).add_edge(START, "check").add_edge("check", END)
+        return replace(child, name=name, build=build, calls={target.name: target.goal})
+
+    middle = parent("middle", child, replace(ctx, principal=principal))
+    root = parent("root", middle, REQUEST)
+    assemble_catalog([child, middle, root])["root"].run(ctx, POLICY)
+    reason = "invalid_context" if change == "missing_principal" else "origin_mismatch"
+    assert received == [reason, "unresolved"]
 
 
 def test_declared_target_after_finite_local_correction():

@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from app import agent_execution as ae
+from app.core.contracts.task import TaskStatus
 from app.standard_workflows import assemble, carriers as c
 from tests.standard_workflows.test_carriers import POLICY, host_for
 from tests.standard_workflows.test_replay import B, C, CTX, SAVED
@@ -20,7 +21,7 @@ def test_only_one_source_writes_and_neither_resends_accepted_task(first, second)
     accepted = ae.admit(CTX, POLICY)
     operation = host.operations["op1"]
     point = ae.ExecutionCheckpoint(accepted, operation.ledger(accepted))
-    task = c.Task(submission.key, "v1", "accepted", "甲", "核验")
+    task = c.Task(submission.key, "v1", TaskStatus.queued, "甲", "核验")
     host = replace(host, submissions={"request1": submission}, tasks={"task-c": task},
                    authorized=frozenset({B, C}), refresh=lambda _: c.Facts(
                        replace(host.eligibility, edit=True), host.basis))

@@ -39,6 +39,18 @@ def candidate(ctx, host, received, *, refresh=None):
     return carriers.execute(flow, ctx, POLICY, host, request_id="request1")
 
 
+def test_action_rechecks_dependencies_from_host_progress():
+    ctx = material("甲", "op1")
+    host = host_for(ctx)
+    problem = ae.Problem(ctx.goal, "甲", "正文", "证据", "v1", dependencies=frozenset({"原文"}))
+    query = ae.Query(problem, (ae.Finding(problem, "verified_result", "r1"), ae.Finding(problem, "resolved")))
+    host = replace(host, histories={"op1": ae.Exploration().observe("核对", (query,))})
+    facts = carriers.Facts(host.eligibility, replace(host.basis, changed=frozenset({"原文"})))
+    received = []
+    result = candidate(ctx, host, received, refresh=lambda _: facts)
+    assert not received and result.decision.reason == "basis_changed"
+
+
 def test_candidate_is_the_only_authorized_endpoint():
     ctx = material("甲", "op1")
     received = []

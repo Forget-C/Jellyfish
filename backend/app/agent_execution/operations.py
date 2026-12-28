@@ -154,6 +154,21 @@ class Operation:
             quotas[key] = replace(layer, settled=layer.settled | {"seconds": _duration(intervals[key])})
         return replace(self, quotas=quotas, quota_activity=intervals)
 
+    def delegated_ledger(self, work: ExecutionDecision, assignment: Assignment) -> CallLedger | None:
+        """为试算与实际核算附加同一条委派路径。分工限额已变时不沿用旧额度。"""
+        ledger = self.ledger(work)
+        carrier = work.context.carrier, work.context.carrier_id
+        layers = ledger.budget.layers.copy()
+        for depth, key, limits in _quota_paths(carrier, assignment):
+            name = f"delegation:{depth}"
+            if name in layers:
+                raise ValueError("委派层名称冲突")
+            layer = self.quotas.get(key, BudgetLayer(limits))
+            if layer.limits != limits:
+                return None
+            layers[name] = layer
+        return replace(ledger, budget=replace(ledger.budget, layers=layers))
+
     def record(
         self, work: ExecutionDecision, ref: CallRef, event: str, *,
         eligibility: Eligibility | None = None, assignment: Assignment | None = None,
@@ -171,29 +186,20 @@ class Operation:
                 return OperationResult(reason, self, work)
         if event != "reserve":
             assignment = self.assignments.get(ref.call_id)
-        ledger = self.ledger(work)
         if not assignment:
-            result = record_call(ledger, ref, event, **facts)
+            result = record_call(self.ledger(work), ref, event, **facts)
             return OperationResult(result.reason, self.apply(work, result.ledger), work)
-        layers = ledger.budget.layers.copy()
-        paths = {}
-        for depth, key, limits in _quota_paths(carrier, assignment):
-            name = f"delegation:{depth}"
-            if name in layers:
-                raise ValueError("委派层名称冲突")
-            paths[name] = key
-            layer = self.quotas.get(key, BudgetLayer(limits))
-            if layer.limits != limits:
-                return OperationResult("assignment_changed", self, work)
-            layers[name] = layer
-        ledger = replace(ledger, budget=replace(ledger.budget, layers=layers))
+        ledger = self.delegated_ledger(work, assignment)
+        if ledger is None:
+            return OperationResult("assignment_changed", self, work)
         result = record_call(ledger, ref, event, approved=event == "reserve", **facts)
         if result.ledger == ledger:
             return OperationResult(result.reason, self, work)
         owners = self.owners | {ref.call_id: carrier}
         layers = result.ledger.budget.layers.copy()
         total = layers.pop("operation")
-        quotas = self.quotas | {key: layers.pop(name) for name, key in paths.items()}
+        quotas = self.quotas | {key: layers.pop(f"delegation:{depth}")
+                                for depth, key, _ in _quota_paths(carrier, assignment)}
         local = result.ledger.local()
         local = replace(local, budget=replace(local.budget, layers=layers))
         updated = replace(self, total=total, owners=owners, carriers=self.carriers | {carrier: local},

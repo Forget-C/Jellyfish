@@ -7,6 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from app import agent_execution as ae
+from app.core.contracts.task import TaskStatus
 from app.standard_workflows import assemble, carriers as c
 from tests.standard_workflows.test_carriers import POLICY, host_for, material
 
@@ -27,7 +28,7 @@ def replay(events, *, initial=False, repeat=1, lookup=False, skip=False, changes
     submission = replace(host.submissions["request1"], steps=steps, key=key)
     accepted = ae.admit(ctx, POLICY)
     point = ae.ExecutionCheckpoint(accepted, host.operations["op1"].ledger(accepted))
-    task = c.Task(submission.key, "v1", "accepted", "甲", "核验")
+    task = c.Task(submission.key, "v1", TaskStatus.queued, "甲", "核验")
     history = c.Replay(submission, point, {B: SAVED} if adopted else {}, **facts)
 
     def receive(step):
@@ -70,7 +71,7 @@ def test_redelivery_only_returns_original_receipts():
     assert result.decision.action == "lookup"
     assert result.submission.execution_id == "run-甲"
     assert result.adoptions == (SAVED,)
-    assert result.tasks[0].status == "accepted"
+    assert result.tasks[0].status == TaskStatus.queued
     assert not events and not result.receipts
     for changes in ({"goal": "其它"}, {"basis": "v3"}):
         rejected = replay(events, lookup=True, changes=changes)
@@ -82,7 +83,7 @@ def test_lagging_graph_links_both_receipts_without_new_work():
     events = []
     result = replay(events)
     assert events == ["B", "saved-b", "task-c"]
-    assert result.adoptions == (SAVED,) and result.tasks[0].status == "accepted"
+    assert result.adoptions == (SAVED,) and result.tasks[0].status == TaskStatus.queued
     assert not result.receipts and result.operation.total.settled == {"requests": 1}
     assert not result.decision.outcome or not result.decision.outcome.goal_met
 
@@ -122,5 +123,5 @@ def test_finished_graph_cannot_skip_missing_effect():
 @pytest.mark.parametrize("initial", [True, False])
 def test_accepted_task_blocks_goal_even_with_full_feedback(initial):
     result = replay([], initial=initial, steps=(C,))
-    assert result.tasks[0].status == "accepted"
+    assert result.tasks[0].status == TaskStatus.queued
     assert not result.decision.outcome or not result.decision.outcome.goal_met

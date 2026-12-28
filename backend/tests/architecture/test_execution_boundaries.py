@@ -263,16 +263,42 @@ def test_chapter_cannot_expand_running_budget(source):
     assert violations("services/chapters/run.py", source) == ["services/chapters/run.py:1 budget mutation"]
 
 
+def preceding_statements(body, target):
+    """Follow the delivery branch, ignoring decisions in branches it can skip."""
+    for stmt in body:
+        if target in ast.walk(stmt):
+            for field in ("body", "orelse"):
+                nested = getattr(stmt, field, [])
+                if any(target in ast.walk(child) for child in nested):
+                    yield from preceding_statements(nested, target)
+            break
+        # Meter.perform reserves under a lock, then calls the receiver outside it.
+        if isinstance(stmt, (ast.With, ast.AsyncWith)):
+            yield from preceding_statements(stmt.body, target)
+        else:
+            yield stmt
+
+
 def metered_delivery_allowed(owner, node, resolved):
-    """Check direct calls on typed Metered parameters, including local receiver aliases."""
+    """Check typed and narrowed Metered receivers, including local receiver aliases."""
     if not isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
         return True
     receiver = resolved.removesuffix(".receive")
-    if not any(arg.arg == receiver and arg.annotation and ast.unparse(arg.annotation).split(".")[-1] == "Metered"
-               for arg in (*owner.args.posonlyargs, *owner.args.args, *owner.args.kwonlyargs)):
+    typed = any(arg.arg == receiver and arg.annotation and ast.unparse(arg.annotation).split(".")[-1] == "Metered"
+                for arg in (*owner.args.posonlyargs, *owner.args.args, *owner.args.kwonlyargs))
+    narrowed = any(
+        isinstance(branch, ast.If) and isinstance(branch.test, ast.Call)
+        and ast.unparse(branch.test.func) == "isinstance" and len(branch.test.args) == 2
+        and ast.unparse(branch.test.args[0]) == receiver
+        and ast.unparse(branch.test.args[1]).split(".")[-1] == "Metered"
+        and any(node in ast.walk(stmt) for stmt in branch.body)
+        for branch in ast.walk(owner)
+    )
+    if not typed and not narrowed and not any(ast.unparse(arg) == f"{receiver}.work.ref" for arg in node.args):
         return True
     # Require an early exit on refusal for the same request, not a discarded decision.
-    for assignment in ast.walk(owner):
+    preceding = list(preceding_statements(owner.body, node))
+    for index, assignment in enumerate(preceding):
         if not isinstance(assignment, ast.Assign) or not isinstance(assignment.value, ast.Call):
             continue
         call = assignment.value
@@ -282,8 +308,8 @@ def metered_delivery_allowed(owner, node, resolved):
             continue
         result = ast.unparse(assignment.targets[0])
         refused = {f"{result}.decision.action != 'continue'", f"{result}.decision.reason != 'reserved'"}
-        for guard in ast.walk(owner):
-            if not isinstance(guard, ast.If) or not assignment.lineno < guard.lineno < node.lineno:
+        for guard in preceding[index + 1:]:
+            if not isinstance(guard, ast.If):
                 continue
             if (isinstance(guard.test, ast.BoolOp) and isinstance(guard.test.op, ast.Or)
                     and refused <= {ast.unparse(term) for term in guard.test.values}
@@ -502,4 +528,23 @@ def bypass(item: Metered):
 """
     assert violations("standard_workflows/entry.py", source) == [
         "standard_workflows/entry.py:5 missing control"
+    ]
+
+
+@pytest.mark.parametrize("source", [
+    """def route(item):
+    if isinstance(item, Metered):
+        return item.receive(item.work.ref)
+""",
+    """def route(item: Metered):
+    if conditional:
+        result = rules.decide(facts, basis, feedback, work=item.work)
+        if result.decision.action != 'continue' or result.decision.reason != 'reserved':
+            return result.decision
+    return item.receive(item.work.ref)
+""",
+])
+def test_workflow_requires_guard_on_actual_delivery_path(source):
+    assert violations("standard_workflows/entry.py", source) == [
+        f"standard_workflows/entry.py:{len(source.splitlines())} missing control"
     ]

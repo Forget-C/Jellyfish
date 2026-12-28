@@ -110,8 +110,11 @@ def test_lookup_and_repeated_submission_return_original_without_restarting():
     assert not received
     first = entry.call({"action": "submit"})
     original = ae.ExecutionCheckpoint(first.decision, first.operation.ledger(first.decision))
+    replay = carriers.Replay(first.submission, original, {})
+    restored = replace(entry, host=replace(host, replays={"request1": replay}))
     for action in ("lookup", "submit"):
         result = replace(entry, original=original).call({"action": action})
+        assert restored.call({"action": action}) == result
         assert result.decision.action == "lookup"
         assert result.decision.outcome == first.decision.outcome
         assert result.operation == first.operation

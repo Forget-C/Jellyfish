@@ -63,6 +63,47 @@ def test_retry_keeps_terminal_history_and_only_checks_remaining_work():
     assert events == [SECOND] and result.receipts == ("乙",)
 
 
+def test_unknown_retry_retains_independently_verified_result():
+    events = []
+    flow, host = scenario(events, "unknown")
+    host = replace(host, retained_feedback=ae.ExecutionFeedback(A | B, deliverable=A | B))
+    result = c.execute(flow, NEXT, POLICY, host, request_id="new", retry_from="old")
+    assert result.decision.action == "hold" and result.decision.scope == B
+    assert not events and result.continuation.completed == A
+    assert result.deliverable == A
+
+
+def test_local_resume_only_runs_eligible_step_while_other_call_is_unknown():
+    events = []
+    flow, host = scenario(events, coverage=A | B)
+    point, op = start("unknown")
+    point = ae.ExecutionCheckpoint(ae.admit(OLD, POLICY), op.ledger(point.accepted))
+    replay = replace(host.replays["old"], original=point, absent=frozenset({FIRST, SECOND}))
+    host = replace(host, replays={"old": replay}, operations={"op": op},
+                   eligibility=replace(CURRENT, scope=A))
+    flow = replace(flow, prepare=lambda _: {"steps": (FIRST, SECOND)})
+    result = c.execute(flow, OLD, POLICY, host, request_id="old", resume=True)
+    assert events == [FIRST] and result.receipts == ("甲",)
+    assert result.deliverable == A and result.decision.reason != "goal_met"
+    assert [r.ref.scope for r in result.pending_calls] == [B]
+    assert result.decision.reason == "unknown" and result.decision.scope == B
+
+
+def test_local_resume_cannot_credit_another_object_from_graph_feedback():
+    events = []
+    flow, host = scenario(events, coverage=A | B)
+    point, op = start()
+    point = replace(point, exploration=None, accepted=ae.admit(OLD, POLICY), completed=B)
+    replay = replace(host.replays["old"], original=point, absent=frozenset({FIRST, SECOND}))
+    host = replace(host, replays={"old": replay}, operations={"op": op},
+                   eligibility=replace(CURRENT, scope=A))
+    flow = replace(flow, prepare=lambda _: {"steps": (FIRST,)})
+    result = c.execute(flow, OLD, POLICY, host, request_id="old", resume=True)
+    assert events == [FIRST] and result.receipts == ("甲",)
+    assert result.deliverable == A and result.decision.reason != "goal_met"
+    assert not result.blocked
+
+
 INTENT = "独立复核"
 TARGET = replace(NEW, basis="v2")
 ADOPTED = ae.AdoptionReceipt("op", "task", "first", "乙", "v1", "v2", "written")

@@ -15,7 +15,8 @@ STEP = c.Step("重送", "乙", "稿")
 FULL = ae.ExecutionFeedback(A | B, deliverable=A | B, agent_ended=True)
 
 
-def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, feedback=FULL, latest=None, prior=True):
+def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, feedback=FULL, latest=None,
+        prior=True, kind="write", reviewed=frozenset()):
     def check(state, runtime: Runtime):
         events.append("核对甲")
         if resend:
@@ -31,9 +32,10 @@ def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, fe
     submission = c.Submission(flow.name, "run", op.key, "op", "v1", (STEP,))
     host = c.Host({"id": submission}, {"op": op}, {}, eligibility, basis, "worker",
                   retained_feedback=feedback if prior else None,
-                  actions={STEP: c.Action("write", lambda _: events.append("重送") or "saved")},
+                  actions={STEP: c.Action(kind, lambda _: events.append("重送") or "saved")},
                   authorized=frozenset({STEP}),
-                  refresh=lambda _: c.Facts(replace(eligibility, scope=B, edit=True), basis, operation=latest))
+                  refresh=lambda _: c.Facts(replace(eligibility, scope=B, edit=True), basis,
+                                            operation=latest, reviewed=reviewed))
     return c.execute(flow, NEXT, point.accepted.policy, host, request_id="id")
 
 
@@ -139,6 +141,19 @@ def local_call(event):
     if event != "reserved":
         op = op.record(work, ref, event).operation
     return point, op
+
+
+@pytest.mark.parametrize("kind", ["write", "start_task"])
+@pytest.mark.parametrize("event", ["success", "saved"])
+def test_review_before_effect(kind, event):
+    point, op = local_call(event)
+    events = []
+    result = run(point, op, events, resend=True, kind=kind)
+    assert events == ["核对甲"] and not result.receipts
+    assert result.decision.reason == "received" and result.deliverable == A
+    original = op.ledger(ae.admit(NEXT, point.accepted.policy)).calls["first"].ref
+    verified = run(point, op, [], resend=True, kind=kind, reviewed=frozenset({original}))
+    assert verified.receipts == ("saved",)
 
 
 @pytest.mark.parametrize("feedback", [FULL, ae.ExecutionFeedback(B, deliverable=B)])

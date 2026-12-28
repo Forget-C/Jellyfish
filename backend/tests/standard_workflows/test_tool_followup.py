@@ -38,6 +38,35 @@ def test_unverified_evidence_label_cannot_bypass_followup():
     assert result.decision.reason == "unknown_tool_value"
 
 
+@pytest.mark.parametrize("value,allowed,tool_name,reason", [
+    ("evidence", "read", "extract", "received"),
+    ("evidence", "read", "other", "tool_denied"),
+    ("effect", "read", "extract", "action_denied"),
+    ("effect", "write", "extract", "received"),
+    ("inference", "read", "extract", "no_followup"),
+])
+def test_delegated_tool_respects_assignment(value, allowed, tool_name, reason):
+    received = []
+    item = tool(received, value)
+    step, = item.host.authorized
+    accepted = ae.admit(item.context, item.policy)
+    primary = ae.Assignment.main(accepted, "作者", frozenset({"extract"}), actions={"read", "write"})
+    child = primary.delegate("编辑", actions={allowed}, limits={"tools": 1, "requests": 0})
+    facts = item.host.refresh(step)
+    facts = replace(facts, eligibility=replace(facts.eligibility, edit=True))
+    action = replace(item.host.actions[step], assignment=child, tool=tool_name)
+    host = replace(item.host, actions={step: action}, refresh=lambda _: facts)
+    result, = run(replace(item, host=host))
+    assert result.decision.reason == reason
+    if reason == "received":
+        assert received == [action.work.ref]
+        assert result.receipts == ("executed", "duplicate")
+        assert result.operation.total.settled == {"tools": 1}
+        assert result.operation.quotas[("turn", "turn1"), child.path].settled == {"tools": 1}
+    else:
+        assert not received and not result.receipts and not result.operation
+
+
 def trial(item):
     step, = item.host.authorized
     accepted = ae.admit(item.context, item.policy)

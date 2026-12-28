@@ -9,6 +9,7 @@ from threading import Lock
 from typing import Literal
 
 from app import agent_execution as ae
+from app.core.contracts.task import TaskStatus
 from . import Origin, Workflow, _evaluate, current_origin
 from .metering import Meter, Metered
 from .consultation import Advice, Consultation, Request, Specialist
@@ -57,7 +58,7 @@ class Task:
 
     key: ae.OperationKey
     basis: str
-    status: str
+    status: TaskStatus
     object_ref: str
     result_ref: str
     required: bool = True
@@ -266,8 +267,12 @@ def _unreviewed(ledger, reviewed=frozenset()):
     return tuple(record for record in ledger.calls.values() if record.needs_review(reviewed))
 
 
-def _delivery(accepted, feedback, calls):
-    outcome = ae.verify(accepted, feedback).outcome
+def _delivery(accepted, feedback, calls, *, outcome=None):
+    """优先使用共享裁决。仅独立重核时按当前反馈计算，不能沿用旧终态的成果。"""
+    if outcome is None:
+        # 仅作核对，不重开原工作，也不向动作接收方传递重核用的决定。
+        check = replace(accepted, action="request", outcome=None) if accepted.action == "finish" else accepted
+        outcome = ae.verify(check, feedback).outcome
     valid = outcome.deliverable - feedback.dependencies if outcome else frozenset()
     for record in calls:
         valid -= record.ref.scope or accepted.context.scope
@@ -295,6 +300,11 @@ class Actions:
         self._assignments: dict[Step, ae.Assignment] = {}
         self.advice: list[tuple[Step, Advice]] = []
         self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
+
+    @property
+    def steps(self) -> tuple[Step, ...]:
+        """首次执行与接续均提供本次范围内的只读步骤。"""
+        return tuple(step for step in self._submission.steps if step.object_ref in self._host.eligibility.scope)
 
     @property
     def reused(self) -> tuple[Source, ...]:
@@ -403,7 +413,7 @@ class Actions:
     def _material(self, step: Step) -> tuple[Material | None, ae.ExecutionDecision]:
         pin = step.source
         if not pin or step not in self._submission.steps or step not in self._host.authorized:
-            return None, replace(self._accepted, action="stop", reason="unauthorized_step")
+            return None, self._refuse(step, "unauthorized_step")
         decision = self._review(step, "read")
         if decision.action != "continue":
             return None, decision
@@ -416,7 +426,10 @@ class Actions:
             reason = "source_changed"
         elif not (reason := material.rejection(step.purpose)):
             return material, decision
-        return None, replace(self._accepted, action="stop", reason=reason)
+        return None, self._refuse(step, reason)
+
+    def _refuse(self, step, reason):
+        return replace(self._accepted, action="stop", reason=reason, scope=frozenset({step.object_ref}))
 
     def read(self, step: Step) -> str | None:
         """从宿主按原提交固定的来源读取该步骤所需正文。"""
@@ -434,7 +447,7 @@ class Actions:
     def recover(self, replay: Replay) -> None:
         """即使图从结束处返回，也必须独立核实原提交中的业务动作。"""
         self.replay = replay
-        for step in self._submission.steps:
+        for step in self.steps:
             action = self._host.actions.get(step)
             if step.task_id or replay.adoption(step) or step.source:
                 continue
@@ -452,6 +465,9 @@ class Actions:
 
     def perform(self, step: Step, *, request: Request | None = None) -> str | Advice | None:
         """仅提交中已获授权的步骤可交给对应接收方。"""
+        if self.replay and step.object_ref not in self._host.eligibility.scope:
+            # 全图可能重入。范围外的步骤仍由原回执核对，不把它误报为本次失败。
+            return None
         action = self._host.actions.get(step)
         if step.source or not action or step not in self._submission.steps or step not in self._host.authorized:
             reason = "unauthorized_step"
@@ -461,7 +477,7 @@ class Actions:
         else:
             reason = None
         if reason:
-            self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
+            self.blocked.append((step, self._refuse(step, reason)))
             return None
         if any(gap.object_ref == step.object_ref for gap in self.gaps.values()) or self._pending(step):
             return None
@@ -534,26 +550,45 @@ class Actions:
         return None
 
     def _review(self, step: Step, kind: str, facts: Facts | None = None) -> ae.ExecutionDecision:
+        if step.object_ref not in self._accepted.scope:
+            return self._refuse(step, "unauthorized_scope")
         if self._host.refresh is None:
-            return replace(self._accepted, action="verify", reason="facts_unavailable")
+            return replace(self._refuse(step, "facts_unavailable"), action="verify")
         current = facts or self._host.refresh(step)
         if conflict := self.meter.refresh(current):
             return replace(conflict, scope=frozenset({step.object_ref}))
         eligibility = current.eligibility
         if eligibility.scope != frozenset({step.object_ref}):
-            return replace(self._accepted, action="stop", reason="unauthorized_scope")
+            return self._refuse(step, "unauthorized_scope")
+        decision = self._check_current(kind, current)
+        if decision.action == "continue" and facts is None and current.plan is not None:
+            if rejected := self.meter.refresh_plan(current.plan):
+                return replace(rejected, scope=decision.scope)
+        return decision
+
+    def _check_current(self, kind, current):
+        eligibility = current.eligibility
+        accepted = self._accepted
+        if self.meter.history:
+            accepted = replace(accepted, progress=self.meter.history.progress)
         if kind == "start_task":
-            check = ae.check_eligibility(self._accepted, "start_task", eligibility)
+            check = ae.check_eligibility(accepted, "start_task", eligibility)
             if check.action != "continue":
                 return check
-            kind = "read"
-        decision = ae.check_basis(self._accepted, kind, eligibility, current.basis).decision
+        decision = ae.check_basis(accepted, "read" if kind == "start_task" else kind,
+                                  eligibility, current.basis).decision
         if decision.action == "continue" and current.paused:
             decision = replace(decision, action="wait", reason="paused")
         if decision.action == "continue":
-            for record in _unsettled(self.meter.rules().ledger):
-                if not record.ref.scope or step.object_ref in record.ref.scope:
+            ledger = self.meter.rules().ledger
+            for record in _unsettled(ledger):
+                if not record.ref.scope or eligibility.scope & record.ref.scope:
                     return replace(decision, action="verify", reason=record.status)
+            # 允许读取待核材料，但核实前不能再写入或受理同范围工作。
+            if kind in ("write", "start_task"):
+                for record in _unreviewed(ledger, self.meter.reviewed):
+                    if not record.ref.scope or eligibility.scope & record.ref.scope:
+                        return replace(decision, action="verify", reason="received")
         return decision
 
 
@@ -568,13 +603,11 @@ def _origin_error(flow, context, source, submission, lookup):
     parent = active or source
     if not parent:
         return None
-    if not lookup and flow.name in parent.path:
-        return "recursive_workflow"
-    if (not parent.path or len(set(parent.path)) != len(parent.path)
-            or not parent.permits(context)
-            or not submission or parent.key != submission.key):
+    if reason := parent.rejection(flow, context, lookup=lookup):
+        return reason
+    if not submission or parent.key != submission.key:
         return "origin_mismatch"
-    return "undeclared_workflow" if not lookup and (flow.name, flow.goal) not in parent.calls else None
+    return None
 
 
 def execute(
@@ -584,16 +617,16 @@ def execute(
     reanalyze_from: str | None = None,
 ) -> Result:
     """原提交默认只查回。resume 原地恢复，改稿、关联重试或独立重做须指定原提交。"""
+    accepted = ae.admit(context, policy)
+    if accepted.action != "request":
+        return Result(accepted)
     submission = host.submissions.get(request_id)
     replay = host.replays.get(request_id)
     if replay and original is None:
         original = replay.original
     reason = _origin_error(flow, context, host.handoff, submission, original is not None and not resume)
     if reason:
-        return Result(ae.ExecutionDecision(context, policy, "reject", reason, frozenset()))
-    accepted = ae.admit(context, policy)
-    if accepted.action != "request":
-        return Result(accepted)
+        return Result(replace(accepted, action="reject", reason=reason, scope=frozenset()))
     operation = host.operations.get(context.operation_id)
     wrong_request = context.carrier == "request" and context.carrier_id != request_id
     if (wrong_request or not submission
@@ -624,9 +657,12 @@ class _Execution:
 
 def _open(run, replay, original, resume):
     accepted, operation, host = run.accepted, run.operation, run.host
+    if history := host.histories.get(accepted.context.operation_id):
+        accepted = replace(accepted, progress=history.progress)
+        run = replace(run, accepted=accepted)
     current = (ae.check_eligibility(accepted, "read", host.eligibility) if resume and replay else
                ae.check_basis(accepted, "read", host.eligibility, host.basis).decision)
-    if current.action == "continue" and current.scope != accepted.context.scope:
+    if current.action == "continue" and current.scope != accepted.context.scope and not (resume and replay):
         current = replace(current, action="stop", reason="unauthorized_scope")
     if current.action != "continue":
         if current.reason in {"basis_changed", "target_deleted", "human_edit"}:
@@ -689,9 +725,11 @@ def _stopped(prior, link, host):
     ledger = link.operation.ledger(accepted)
     calls = _unsettled(ledger)
     kept = frozenset()
-    if host.retained_feedback and link.decision.reason in {"basis_changed", "human_edit", "target_deleted"}:
-        kept = _delivery(accepted, host.retained_feedback, calls + _unreviewed(ledger))
-        kept = (kept & link.completed) - link.decision.scope
+    if host.retained_feedback and (link.decision.reason in {"basis_changed", "human_edit", "target_deleted"}
+                                   or link.decision.action in {"hold", "verify_response", "reconcile"}):
+        kept = _delivery(replace(accepted, progress=link.exploration.progress),
+                         host.retained_feedback, calls + _unreviewed(ledger))
+        kept = (kept & link.completed & host.eligibility.scope) - link.decision.scope
     return replace(prior, decision=link.decision, operation=link.operation,
                    continuation=link, pending_calls=calls, exploration=link.exploration, deliverable=kept)
 
@@ -748,41 +786,42 @@ def _run(run: _Execution, replay: Replay | None = None,
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
-    actions = Actions(accepted, submission, host) if (
-        continuation or replay or host.gaps or host.actions or host.requirements
-        or any(step.source for step in submission.steps)
-    ) else None
+    actions = Actions(accepted, submission, host)
     if continuation:
         actions.meter.history = continuation.exploration
-    if actions and replay:
+    if replay:
         actions.recover(replay)
-    feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
-    dependencies = tuple(actions.dependencies) if actions else ()
+    context = accepted.context
+    if replay and host.eligibility.scope != context.scope:
+        context = replace(context, scope=host.eligibility.scope, authorized_scope=host.eligibility.scope)
+    feedback = _evaluate(flow, context, actions, key=submission.key, source=host.handoff)
+    dependencies = tuple(actions.dependencies)
     waiting: dict[str, set[Step]] = {}
     for dep in dependencies:
         if dep.decision_key:
             waiting.setdefault(dep.decision_key, set()).add(dep.consumer)
     todos = tuple(Todo(key, actions.questions[key], frozenset(steps)) for key, steps in waiting.items())
     pending = frozenset(d.consumer.object_ref for d in dependencies if d.blocks)
-    gaps = tuple(actions.gaps.values()) if actions else ()
+    gaps = tuple(actions.gaps.values())
     pending |= frozenset(gap.object_ref for gap in gaps)
     if replay:
         pending |= frozenset(step.object_ref for step in actions.remaining)
-    pending |= frozenset(task.object_ref for task in tasks if task.required and task.status != "completed")
+        pending |= accepted.context.scope - host.eligibility.scope
+    pending |= frozenset(task.object_ref for task in tasks if task.required and task.status != TaskStatus.succeeded)
     if pending:
         feedback = replace(feedback, dependencies=feedback.dependencies | pending)
-    if actions:
-        operation = actions.meter.operation
-    rules = actions.meter.rules() if actions else ae.ExecutionRules(accepted, operation.ledger(accepted))
-    reviewed = frozenset(actions.meter.reviewed) if actions else frozenset()
+    operation = actions.meter.operation
+    rules = actions.meter.rules()
+    reviewed = frozenset(actions.meter.reviewed)
     final = rules.decide(host.eligibility, host.basis, feedback, reviewed=reviewed)
     decision = final.decision
     calls = _unsettled(rules.ledger)
     # 裁决只定位首笔风险，交付须逐项排除全部在途和本载体待核范围。
     risks = calls + _unreviewed(rules.ledger, reviewed)
-    delivery = (_delivery(accepted, feedback, risks)
+    accepted = replace(accepted, progress=final.exploration.progress)
+    delivery = (_delivery(accepted, feedback, risks, outcome=decision.outcome)
                 if calls or decision.outcome or decision.reason == "received" else frozenset())
-    if actions:
+    if actions.blocked:
         # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
         for step, denied in actions.blocked:
             if replay or step in host.authorized or (step.source and step in submission.steps):
@@ -805,9 +844,8 @@ def _run(run: _Execution, replay: Replay | None = None,
     owners = {gap.owner for gap in gaps} | {todo.gap.owner for todo in todos}
     actor = owners.pop() if len(owners) == 1 else host.next_actor
     return Result(decision, submission, operation, None if done else actor, tasks,
-                  tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
-                  actions.reused if actions else (), tuple(actions.advice) if actions else (),
-                  tuple(actions.uses) if actions else (), dependencies, gaps=gaps, todos=todos,
+                  tuple(actions.receipts), tuple(actions.blocked), actions.reused, tuple(actions.advice),
+                  tuple(actions.uses), dependencies, gaps=gaps, todos=todos,
                   exploration=final.exploration, pending_calls=calls, deliverable=delivery)
 
 
@@ -841,7 +879,7 @@ class RestrictedEntry:
         if self.visible is not True:
             return self._reject("not_exposed")
         if payload == {"action": "lookup"}:
-            if self.original is None:
+            if self.original is None and self.host.replays.get(self.request_id) is None:
                 return self._reject("original_missing")
         elif payload != {"action": "submit"}:
             return self._reject("unsupported_action")

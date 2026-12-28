@@ -37,7 +37,8 @@ class Draft(TypedDict):
     reviewed: bool
 
 
-def run(received, *, order=(B, C), status="ready", joint=False, answer=None, overlap=False, used=None, revise=None):
+def run(received, *, order=(B, C), status="ready", joint=False, answer=None, overlap=False, used=None,
+        revise=None, retained=None):
     seed = material("首段", "op1")
     ctx = replace(seed, scope=ALL, authorized_scope=ALL)
     key = ae.operation_key(ctx, "首次")
@@ -148,7 +149,7 @@ def run(received, *, order=(B, C), status="ready", joint=False, answer=None, ove
         replay = c.Replay(revise.submission, point, saved)
         new = replace(submission, execution_id="second", basis="v2", steps=(B, D))
         host = replace(host, submissions={"request1": submission, "new": new},
-                       retained_feedback=revise.decision.outcome.feedback,
+                       retained_feedback=retained or revise.decision.outcome.feedback,
                        operations={"op1": revise.operation}, replays={"request1": replay},
                        basis=replace(host.basis, changed=frozenset({"首段"}), revision="v2"))
         return c.execute(flow, replace(ctx, basis="v2", carrier_id="turn2"), POLICY, host,
@@ -157,6 +158,12 @@ def run(received, *, order=(B, C), status="ready", joint=False, answer=None, ove
     if used != 3:
         assert result.operation.total.settled == {"requests": 2 if used else 1}
     return result
+
+
+def test_old_completion_cannot_override_current_recheck():
+    previous = run([])
+    revised = run([], revise=previous, retained=ae.ExecutionFeedback(frozenset()))
+    assert previous.deliverable and not revised.deliverable
 
 
 @pytest.mark.parametrize("joint", [False, True])

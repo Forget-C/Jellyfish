@@ -7,9 +7,10 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from app import agent_execution as ae
+from app.core.contracts.task import TaskStatus
 from app.core.identity import Principal
 from app.standard_workflows import assemble
-from app.standard_workflows.carriers import Host, Submission, Step, Task, execute
+from app.standard_workflows.carriers import Actions, Gap, Host, Submission, Step, Task, execute
 
 
 def material(ref, op_id):
@@ -34,7 +35,7 @@ def host_for(ctx, intent="首次", used=1):
 
 
 def workflow(received):
-    def read(state, runtime: Runtime[Submission]):
+    def read(state, runtime: Runtime[Actions]):
         ctx = state["ctx"]
         received.append(("读取", ctx.carrier_id, ctx.scope))
         for step in runtime.context.steps:
@@ -130,9 +131,9 @@ def test_one_step_reuses_two_verified_task_results_without_new_work(foreign):
     host = host_for(ctx)
     submission = host.submissions["request1"]
     key = submission.key
-    first = Task(key, "v1", "completed", "甲", "甲-正文")
+    first = Task(key, "v1", TaskStatus.succeeded, "甲", "甲-正文")
     second = Task(replace(key, tenant="foreign") if foreign else key,
-                  "v1", "completed", "甲", "甲-注释")
+                  "v1", TaskStatus.succeeded, "甲", "甲-注释")
     tasks = {"source": first, "notes": second}
     steps = (Step("读取", "甲", "甲-正文", "source"),
              Step("读取", "甲", "甲-注释", "notes"), submission.steps[1])
@@ -158,3 +159,22 @@ def test_request_carrier_cannot_select_another_submission_even_for_same_operatio
     result = execute(workflow(received), ctx, POLICY, host_for(ctx), request_id="request1")
     assert received == []
     assert result.decision.reason == "submission_mismatch"
+
+
+def test_pure_graph_respects_unresolved_progress():
+    ctx = material("甲", "op1")
+    problem = ae.Problem(ctx.goal, "甲", "正文", "保真", ctx.basis)
+    history = ae.Exploration().observe("诊断", (ae.Query(problem, (ae.Finding(problem, "diagnosis"),)),))
+    host = replace(host_for(ctx), histories={"op1": history})
+    result = execute(workflow([]), ctx, POLICY, host, request_id="request1")
+    assert result.decision.reason == "unresolved" and not result.deliverable
+    assert problem in result.exploration.progress.unresolved
+
+
+def test_step_references_survive_host_metadata_changes():
+    ctx = material("甲", "op1")
+    host = host_for(ctx)
+    flow = workflow([])
+    initial = execute(flow, ctx, POLICY, host, request_id="request1")
+    host = replace(host, gaps={"later": Gap("待核对", "文字", "甲", "作者", ("选项",))})
+    assert execute(flow, ctx, POLICY, host, request_id="request1") == initial

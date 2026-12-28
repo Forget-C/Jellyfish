@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 
 from app import agent_execution as ae
+from app.standard_workflows.carriers import Action
 from tests.standard_workflows.test_metering import goal, material, run
 
 
@@ -55,6 +56,24 @@ def test_review_consumes_plan_once_and_prior_receipt_prevents_reissue():
     assert replay.decision.reason == "received"
     assert (replay.operation or result.operation) == result.operation
     assert len(received) == 1
+
+
+def test_reused_review_releases_plan_without_another_request():
+    item = goal(material("甲", "op1"), [])
+    host = item.host
+    step, = host.authorized
+    accepted = ae.admit(item.context, item.policy)
+    op = host.operations["op1"]
+    ledger = op.ledger(accepted)
+    budget = ae.plan_budget(ledger.budget, {"review": REVIEW}).budget
+    op = op.apply(accepted, replace(ledger, budget=budget))
+    facts = replace(host.refresh(step), plan={})
+    host = replace(host, actions={step: Action("read", lambda _: "已核实")},
+                   operations={"op1": op}, refresh=lambda _: facts)
+    result, = run(replace(item, host=host))
+    assert result.receipts == ("已核实",)
+    assert result.operation.total == op.total
+    assert not result.operation.ledger(accepted).budget.plan
 
 
 def test_refresh_only_reserves_remaining_work_and_skips_cancelled_step():

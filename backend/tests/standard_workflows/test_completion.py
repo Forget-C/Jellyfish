@@ -6,6 +6,7 @@ import pytest
 from langgraph.graph import END, START, StateGraph
 
 from app import agent_execution as ae
+from app.core.contracts.task import TaskStatus
 from app.standard_workflows import assemble, carriers as c
 from app.standard_workflows.completion import Review, conclude
 from tests.standard_workflows.test_carriers import POLICY, host_for, material
@@ -25,7 +26,7 @@ def run(events, *, whole=False, extra=None, policy=POLICY, **options):
                        submissions={"request1": replace(host.submissions["request1"], key=key)})
     step = c.Step("起草", "甲", "稿2", task_id="写稿")
     sub = replace(host.submissions["request1"], steps=(step,))
-    task = c.Task(sub.key, ctx.basis, "completed", "甲", "稿2")
+    task = c.Task(sub.key, ctx.basis, TaskStatus.succeeded, "甲", "稿2")
     host = replace(host, submissions={"request1": sub}, tasks={"写稿": task})
 
     def finished(state):

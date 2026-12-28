@@ -8,12 +8,15 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.runtime import Runtime
 
 from app import agent_execution as ae
+from app.core.contracts.task import TaskStatus
 from app.standard_workflows import assemble, carriers as c
 from tests.standard_workflows.test_carriers import POLICY, host_for, material
 
 B = c.Step("已有分场", "首段", "B")
 C = c.Step("补分场", "尾段", "C", task_id="补稿-1")
 D = c.Step("复核", "首段", "D")
+TASK_STATE = {"ready": TaskStatus.succeeded, "failed": TaskStatus.failed,
+              "waiting": TaskStatus.running, "missing": TaskStatus.queued, "empty": TaskStatus.succeeded}
 
 
 @pytest.mark.parametrize("status", ["waiting", "failed"])
@@ -24,7 +27,7 @@ def test_independent_review_before_repair(status):
     assert result.receipts == ("B", "D")
     assert not result.decision.outcome.goal_met
     assert result.decision.outcome.pending == {"尾段"}
-    assert result.tasks[0].status == status
+    assert result.tasks[0].status == TASK_STATE[status]
 
 
 class Draft(TypedDict):
@@ -61,7 +64,7 @@ def run(received, status, *, joint=False, previous=None, mode="whole", skip=""):
                    eligibility=replace(host.eligibility, scope=scope),
                    refresh=lambda step: c.Facts(replace(
                        host.eligibility, scope=frozenset({step.object_ref})), host.basis),
-                   tasks={C.task_id: c.Task(key, ctx.basis, "completed" if status == "ready" else status,
+                   tasks={C.task_id: c.Task(key, ctx.basis, TASK_STATE[status],
                                            C.object_ref, C.result_ref, required=not skip)},
                    actions={step: c.Action("read", receive) for step in steps},
                    authorized=frozenset(steps),
@@ -152,5 +155,5 @@ def test_handoff_distinguishes_blockers(status, kind, reason):
     dep, = result.dependencies
     assert (dep.consumer, dep.status, dep.reason) == (C, kind, reason)
     assert dep.consumer.task_id == "补稿-1"
-    assert result.tasks == (c.Task(result.submission.key, "v1", status, "尾段", "C"),)
+    assert result.tasks == (c.Task(result.submission.key, "v1", TASK_STATE[status], "尾段", "C"),)
     assert not result.blocked
