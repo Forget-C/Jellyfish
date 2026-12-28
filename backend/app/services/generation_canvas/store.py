@@ -499,7 +499,16 @@ class CanvasStore:
     async def require_idle(self, canvas: GenerationCanvas) -> None:
         """画布删除、项目删除及维护清理共用活动任务门禁；调用方已锁定文档。"""
         canvas_id = canvas.id
-        from app.models.generation_canvas import CanvasScopeOccupancy
+        from app.models.generation_canvas import CanvasRunNode, CanvasScopeOccupancy
+        # 配对作品撤下或整套删除会解除制作归属。停止本地跟踪不能证明远端已取消。
+        if (canvas.document.get('fixed_source') or {}).get('shooting_plan_id'):
+            uncertain = await self.db.scalar(select(CanvasRunNode.task_id).where(
+                CanvasRunNode.canvas_id == canvas_id,
+                CanvasRunNode.stage.in_(('submission_unknown', 'tracking_stopped'))).limit(1))
+            if uncertain:
+                raise diagnostic('CANVAS_RECEIPT_UNKNOWN',
+                                 f'任务 {uncertain} 的远端回执待核实，停止跟踪不代表远端已取消。请先核对原任务。',
+                                 {'canvas_id': canvas_id, 'task_id': uncertain}, status=409, blocks=['delete'])
         if await self.db.scalar(select(CanvasScopeOccupancy.node_id).where(CanvasScopeOccupancy.canvas_id == canvas_id).limit(1)):
             raise diagnostic('RUN_SCOPE_BUSY', '画布仍有活动运行，任务结束后可删除',
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])

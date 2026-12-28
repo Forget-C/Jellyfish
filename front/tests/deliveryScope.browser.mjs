@@ -6,7 +6,9 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const retry = process.argv.includes('--retry')
 const lost = process.argv.includes('--lost-receipt')
 const recover = lost || process.argv.includes('--recover')
-const withdraw = process.argv.includes('--withdraw')
+const settled = process.argv.includes('--settled')
+const inflight = settled || process.argv.includes('--inflight')
+const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
 const mixedFirst = process.argv.includes('--mixed-first')
@@ -47,7 +49,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
-  env: { ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
+  env: { ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -842,6 +845,9 @@ journey: try {
       position.selection = { ...position.external_sources[0], modality: 'image' }
       const note = { id: 'note', type: 'model.text', model_id: 'canvas-project-text',
         prompt: { segments: [{ id: 'prompt', kind: 'text', text: '补拍记录' }] } }
+      if (inflight) document.cards.push({ id: 'remote', type: 'model.video', model_id: 'story-video-model',
+        prompt: { segments: [{ kind: 'text', id: 'day', text: '雨夜' }] },
+        config: { seconds: 8, resolution: '720p', ratio: '16:9' } })
       document.cards.push(note)
       document.cards.find(row => row.id === receipt.card_id).productions = [{ model_card_id: note.id, role: 'text' }]
       const extra = crypto.randomUUID()
@@ -934,6 +940,97 @@ journey: try {
         assert.deepEqual(await read(target), { ...deleted, additions: [second] })
         assert.deepEqual(await read(file), usage)
         assert.deepEqual(await canvas(), final)
+        if (inflight) {
+          const late = await send(endpoint + '/precheck' + query, { card_id: note.id })
+          await send(controls, { release: 0 })
+          const delayed = await send(endpoint + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: late.preview_token })
+          const lateNode = async () => (await history()).find(row => row.id === delayed.run_id)?.nodes[0]
+          for (let i = 0; i < 100 && (await read(controls)).calls.length === before.calls.length; i++) await page.waitForTimeout(100)
+          const active = await lateNode()
+          assert.equal(active.status, 'running')
+          const holding = await choose(receipt.card_id)
+          assert.ok(await holding.getByRole('button', { name: '确认撤下' }).isDisabled())
+          await holding.getByRole('button', { name: /取.*消/ }).click()
+          const busy = await read(target + '/discard-preview')
+          assert.match(busy.canvas.blocked, /活动/)
+          assert.equal((await page.request.delete(target + '?token=' + busy.token + '&canvas_id=' + receipt.canvas_id)).status(), 409)
+          await send(controls, { release: 2 })
+          for (let i = 0; i < 100 && (await lateNode()).status !== 'succeeded'; i++) await page.waitForTimeout(100)
+          const completed = await lateNode()
+          assert.equal(completed.task_id, active.task_id)
+          assert.equal(completed.card_id, note.id)
+          assert.ok(completed.result_set_id)
+          assert.deepEqual(await canvas(), final)
+          console.log(delayed.run_id, completed.task_id, completed.result_set_id)
+          if (settled) {
+            runs = await history()
+            const traffic = await read(controls)
+            assert.equal(traffic.calls.length, before.calls.length + 1)
+            assert.deepEqual(traffic.media_calls, before.media_calls)
+            assert.deepEqual(traffic.analysis_calls, before.analysis_calls)
+            before = traffic
+            const current = await read(api + '/api/v1/film/tasks')
+            assert.equal(current.items.length, tasks.items.length + 1)
+            tasks = current
+          } else {
+            const dialog = await choose(receipt.card_id)
+            const pre = await send(endpoint + '/precheck' + query, { card_id: 'remote' })
+            assert.ok(pre.can_run, JSON.stringify(pre.diagnostics))
+            await send(controls, { media_submit_reply: 'lost' })
+            const { run_id } = await send(endpoint + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: pre.preview_token })
+            const wait = async stage => {
+              let node
+              for (let i = 0; i < 120; i++) {
+                node = (await history()).find(row => row.id === run_id)?.nodes[0]
+                if (node?.stage === stage) return node
+                await page.waitForTimeout(100)
+              }
+              assert.fail(JSON.stringify(node))
+            }
+            const unknown = await wait('submission_unknown')
+            const pending = page.waitForResponse(r => r.url().includes('/withdraw-shot?'))
+            await dialog.getByRole('button', { name: '确认撤下' }).click()
+            const stale = await pending
+            assert.equal(stale.status(), 409)
+            const blocked = async () => {
+              const preview = await read(target + '/discard-preview')
+              console.log(unknown.task_id, run_id, preview.canvas.blocked)
+              assert.match(preview.canvas.blocked ?? '', /待核实/)
+              const pair = await page.request.delete(target + '?token=' + preview.token + '&canvas_id=' + receipt.canvas_id)
+              assert.equal(pair.status(), 409)
+              assert.match(await pair.text(), /待核实/)
+              const attempt = await page.request.post(stale.url(), { headers: headers(),
+                data: { ...stale.request().postDataJSON(), run_ids: [run.run_id, delayed.run_id, run_id] } })
+              assert.equal(attempt.status(), 409)
+              assert.match(await attempt.text(), /待核实/)
+              const review = await choose(receipt.card_id)
+              assert.match(await review.innerText(), /待核实/)
+              assert.ok(await review.getByRole('button', { name: '确认撤下' }).isDisabled())
+              await review.getByRole('button', { name: /取.*消/ }).click()
+              assert.deepEqual(await canvas(), final)
+              assert.deepEqual(await read(file), usage)
+              assert.deepEqual(await read(target), { ...deleted, additions: [second] })
+            }
+            await blocked()
+            await send(endpoint + '/runs/' + run_id + '/cancel' + query, undefined, 'POST')
+            const stopped = await wait('tracking_stopped')
+            assert.equal(stopped.task_id, unknown.task_id)
+            await blocked()
+            await send(trialUrl, { request_id: crypto.randomUUID(), expected_revision: original.revision,
+              document: { ...original.document, name: '独立继续' } }, 'PUT')
+            assert.equal((await read(trialUrl)).document.name, '独立继续')
+            const traffic = await read(controls)
+            assert.equal(traffic.media_calls.length, before.media_calls.length + 1)
+            assert.equal(traffic.video_posts.length, before.video_posts.length + 1)
+            assert.equal((await read(api + '/api/v1/film/tasks')).items.length, tasks.items.length + 2)
+            assert.equal(traffic.calls.length, before.calls.length + 1)
+            assert.deepEqual(await lateNode(), completed)
+            assert.deepEqual(traffic.analysis_calls, before.analysis_calls)
+            assert.deepEqual(await wait('tracking_stopped'), stopped)
+            console.log(id, receipt, second, file_id, tasks.items.length, traffic.media_calls)
+            break journey
+          }
+        }
         const decision = page.waitForResponse(r => r.url().includes('/withdraw-shot?') && r.request().method() === 'POST')
         await (await choose(receipt.card_id)).getByRole('button', { name: '确认撤下' }).click()
         const result = await decision
@@ -961,6 +1058,24 @@ journey: try {
         await reopenPlan()
         await page.getByText('已撤下镜卡 ' + receipt.card_id, { exact: false }).waitFor({ timeout: 5000 })
         await verifyIdle()
+        if (settled) {
+          await click('返回画布列表')
+          const row = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+          await row.getByRole('button', { name: /更多/ }).click({ timeout: 5000 })
+          await page.getByRole('menuitem', { name: '删除画布与方案' }).click()
+          const removing = page.waitForResponse(r => r.url().includes('/shooting-plans/' + batch.id + '?') && r.request().method() === 'DELETE')
+          await click('确认整套删除')
+          const removed = await removing
+          assert.ok(removed.ok(), await removed.text())
+          const fresh = await device()
+          for (const resource of [target, canvasPath]) assert.equal((await fresh.request.get(resource)).status(), 404)
+          assert.deepEqual(await read(trialUrl), original)
+          assert.equal((await read(file)).canvas_locations.length, 0)
+          assert.equal((await read(file)).plan_locations.length, 0)
+          const traffic = await read(controls)
+          for (const key of ['calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(traffic[key], before[key])
+          console.log('删除后', new URL(removed.url()).searchParams.get("token"), (await read(api + '/api/v1/film/tasks')).items.map(item => item.task_id))
+        }
       }
       console.log(receipt, second, extra, run.run_id, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
       break journey
