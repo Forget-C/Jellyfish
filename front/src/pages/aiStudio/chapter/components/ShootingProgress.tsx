@@ -87,6 +87,17 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
   const selected = tasks?.find(row => row.task_id === directionTask)
   const receipt = useRef<HTMLElement>(null)
   const focused = useRef<string>()
+  const [temporaryTask, setTemporaryTask] = useState<string>()
+  const order = work.length ? work : plan.shooting_order
+  const script = plan.structured_script
+  const selectedTarget = selected?.metadata?.target
+  const selectedScene = script.scenes.find(scene => scene.id === selectedTarget ||
+    scene.items.some(item => item.id === selectedTarget) || scene.participants?.some(person => person.id === selectedTarget))
+  const outside = selectedScene && !order.includes(selectedScene.id)
+  const temporary = outside && temporaryTask === directionTask
+  useEffect(() => {
+    if (!outside || temporaryTask !== directionTask) setTemporaryTask(undefined)
+  }, [directionTask, outside, temporaryTask])
   useEffect(() => {
     if (selected && focused.current !== selected.task_id) {
       const target = receipt.current ?? source.current
@@ -94,9 +105,8 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
       target?.scrollIntoView({ block: 'center' })
       focused.current = selected.task_id
     }
-  }, [selected])
+  }, [selected, temporary])
   const shotLink = (id: string) => <ShotLink key={id} id={id} plan={plan} locate={locate} />
-  const script = plan.structured_script
   const pending = pendingScriptTargets(script)
   const direction = plan.direction
   const labels: Record<string, string> = {
@@ -106,14 +116,12 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
   const severity = {
     error: t('必须纠正'), conflict: t('明确冲突'), uncertain: t('依据不足'), risk: t('风险'), suggestion: t('建议'),
   }
-  const order = work.length ? work : plan.shooting_order
-  const scope = script.scenes.filter(scene => order.includes(scene.id))
-  const selectedTarget = selected?.metadata?.target
-  const selectedScene = script.scenes.find(scene => scene.id === selectedTarget ||
-    scene.items.some(item => item.id === selectedTarget) || scene.participants?.some(person => person.id === selectedTarget))
+  // 仅展开任务对应场次，不扩大工作范围、交付范围或批量撤回授权。
+  const visible = temporary ? [...order, selectedScene.id] : order
+  const scope = script.scenes.filter(scene => visible.includes(scene.id))
   const overall = tasks?.find(task => task.metadata?.design_targets?.direction === '' && task.status !== 'cancelled')
   const candidates = (tasks ?? []).filter(task => task.metadata?.correction &&
-    order.includes(task.metadata.target) && task.metadata.review_revision === plan.revision &&
+    visible.includes(task.metadata.target) && task.metadata.review_revision === plan.revision &&
     task.metadata.eligible_shots?.length && !plan.adopted_drafts?.[task.task_id])
   const waits = (tasks ?? []).filter(task => task.status === 'queued' && task.metadata?.wait_for_scene &&
     order.includes(task.metadata.target))
@@ -278,8 +286,13 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
       {directionTask && !selected?.metadata?.writing && !selected?.metadata?.prompt_review && <p ref={source} tabIndex={-1}>{selected ? [plan.name, directionTask.slice(0, 8),
         !selectedTarget ? t('整个方案') : selectedScene ? t('第 {{count}} 场', { count: script.scenes.indexOf(selectedScene) + 1 }) : t('原设计位置已变化，请在当前方案中重新选择。'),
         ...Object.keys(selected.metadata?.design_targets ?? {}).map(key => labels[key]), selected.result?.excerpt || selected.error].filter(Boolean).join(' · ')
-        : t('读取任务失败')}
-        {selected?.result?.parts && selectedScene && order.includes(selectedScene.id) &&
+        : t('任务已删除或无权访问，请在当前方案中重新选择。')}
+        {outside && <Button size="small" onClick={() => {
+          if (temporary) source.current?.focus()
+          else focused.current = undefined
+          setTemporaryTask(temporary ? undefined : directionTask)
+        }}>{temporary ? t('收起临时场次') : t('临时查看任务所在场次')}</Button>}
+        {selected?.result?.parts && selectedScene && visible.includes(selectedScene.id) &&
           <Button size="small" disabled={disabled || !review} onClick={() => review?.(selected)}>{t('核对这次协作')}</Button>}
       </p>}
       {(direction?.statement || overall) && <p>{t('导演阐述')} · {direction?.statement ? t('已复用') : overall?.status === 'queued'
@@ -287,14 +300,14 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
         {' · '}{direction?.statement || overall?.result?.text || overall?.error}{' '}
         <Button size="small" disabled={disabled} onClick={() => locate({ part: 'direction', target: '' })}>{t('定位导演阐述')}</Button>
       </p>}
-      {!!candidates.length && <CorrectionChoices shotLink={shotLink} key={plan.revision} plan={plan} tasks={candidates} choose={choose} disabled={disabled} />}
+      {!!candidates.length && <CorrectionChoices selectedTask={selected} receipt={receipt} shotLink={shotLink} key={plan.revision} plan={plan} tasks={candidates} choose={choose} disabled={disabled} />}
       {scenes}
     </>}
   </>
 }
 
 // 配套位置按稳定编号匹配。同一位置的多份答复只选一份，批量操作只作用于本次勾选。
-function CorrectionChoices({ plan, choose, disabled, tasks, shotLink }: Pick<Props, 'plan' | 'choose' | 'disabled'> & { tasks: TaskResultRead[]; shotLink: (id: string) => React.ReactNode }) {
+function CorrectionChoices({ plan, choose, disabled, tasks, shotLink, selectedTask, receipt }: Pick<Props, 'plan' | 'choose' | 'disabled'> & { selectedTask?: TaskResultRead; receipt: React.RefObject<HTMLElement>; tasks: TaskResultRead[]; shotLink: (id: string) => React.ReactNode }) {
   const t = useUiText()
   const [selection, setSelection] = useState<string[]>([])
   const [reason, setReason] = useState('')
@@ -319,7 +332,7 @@ function CorrectionChoices({ plan, choose, disabled, tasks, shotLink }: Pick<Pro
       const complete = parts.every(part => selected.some(task => task.metadata?.inspection === part.focus &&
         task.metadata.inspected_shots[0] === part.shot_id))
       const ready = complete ? selected : rows.length === 1 && parts.length === 1 ? rows : []
-      return <article key={key}>
+      return <article key={key} tabIndex={-1} ref={selectedTask && rows.includes(selectedTask) ? receipt : undefined}>
         <b>{parts.length > 1 ? t('配套修改') : t('独立修改')} · {first.correction}</b>
         {parts.map(part => {
           const index = plan.shots?.findIndex(row => row.id === part.shot_id) ?? -1
