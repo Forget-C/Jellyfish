@@ -16,8 +16,9 @@ const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
 const detachSegments = process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
+const undoDelivery = process.argv.includes('--undo-delivery')
 const jointConfig = process.argv.includes('--joint-config')
-const resolveConfig = jointConfig || resegment || process.argv.includes('--resolve-config')
+const resolveConfig = undoDelivery || jointConfig || resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const jointReview = process.argv.includes('--joint-review')
 const replacePrompt = jointReview || process.argv.includes('--replace-prompt')
@@ -96,6 +97,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
+  ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   env: { ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
@@ -106,7 +108,7 @@ journey: try {
   console.log(output)
   const page = await device()
   const operations = new Map()
-  if (jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  if (undoDelivery || jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -1963,6 +1965,7 @@ journey: try {
     if (updateConfig) {
       console.log(output)
       await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      const canvasPage = page.url()
       await page.goto(list)
       const id = videoOwners[1].model_card_id
       const model = doc => doc.cards.find(card => card.id === id)
@@ -1972,6 +1975,7 @@ journey: try {
         const card = model(document)
         if (snapshot === canvas) {
           card.prompt.segments[0].text = '手持追拍，不改正文'
+          if (undoDelivery) document.cards.find(c => c.id === videoOwners[0].model_card_id).prompt.segments[0].text = '停留在门外'
           card.config.seed = 37
           document.cards.push({ type: 'model.video', id: trial, model_id: 'story-video-model',
             ...(jointConfig && { prompt: { segments: [{ kind: 'text', id: 'action', text: '必须停步。'.repeat(5) }] } }),
@@ -2164,7 +2168,7 @@ journey: try {
         const decide = async action => {
           await page.getByLabel('整卡取舍').selectOption(action)
           const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
-          await click('确认整卡取舍')
+          await page.getByRole('button', { name: undoDelivery && action === 'adopt' && await target.inputValue() === trial ? '确认配置和选中正文' : '确认整卡取舍' }).click({ timeout: 5000 })
           const response = await post
           assert.ok(response.ok(), await response.text())
           const data = (await response.json()).data
@@ -2235,6 +2239,8 @@ journey: try {
           await click('查看设计差异')
           await target.selectOption(trial)
         }
+        const firstId = videoOwners[0].model_card_id
+        if (undoDelivery) await page.getByRole('article').filter({ hasText: firstId }).getByRole('button', { name: '采用候选全文' }).click({ timeout: 5000 })
         const switched = await decide('adopt')
         assert.equal(switched.applied.card_id, trial)
         assert.equal(switched.applied.actual.mode, 'text_to_video')
@@ -2253,9 +2259,22 @@ journey: try {
         const binding = selected.input_bindings[0]
         assert.equal(binding.input_port, 'reference_image')
         assert.equal(final.document.cards.find(c => c.id === binding.source.card_id).file_id, stuntFile.id)
-        for (const card of expected.cards.filter(c => c.id !== trial)) assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
+        if (undoDelivery) {
+          assert.equal(final.document.cards.find(c => c.id === firstId).prompt.segments[0].text, '敲三声后停住')
+          assert.equal(final.revision, changed.revision + 2)
+          await page.goto(canvasPage)
+          const response = page.waitForResponse(r => r.url().includes('/undo-delivery?') && r.request().method() === 'POST')
+          await page.getByRole('button', { name: '撤销本批交付' }).click({ timeout: 8000 })
+          const res = await response
+          assert.ok(res.ok(), await res.text())
+          console.log('撤销', (await res.json()).data)
+          assert.deepEqual((await read(canvasUrl)).document, expected)
+          assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
+          assert.ok((await read(reviewUrl)).changes.length)
+        }
+        for (const card of expected.cards.filter(c => c.id !== trial && (!undoDelivery || c.id !== firstId))) assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
         assert.deepEqual(await read(detail), secondPlan)
-        assert.deepEqual((await read(reviewUrl)).changes, [])
+        if (!undoDelivery) assert.deepEqual((await read(reviewUrl)).changes, [])
         assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
         console.log('方案', secondPlan.id, secondPlan.revision, '使用', (await read(fileUrl)).canvas_locations.length)
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
