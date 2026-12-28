@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|16|17)\w*$/)
-const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17)\w*$/)
+const quick = process.argv.includes('--quick-create')
+const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
   unit: 1, excerpt: '青年林渡', name: '林渡', attributes: { kind: 'person' }, reason: '同一人跨时相见',
   roles: [
-    { name: '青年', scope: '穿越时', reason: '来自过去', unit: 1, excerpt: lines[0] },
+    { name: '青年', traits: quick ? ['短发'] : [], scope: '穿越时', reason: '来自过去', unit: 1, excerpt: lines[0] },
     { name: '老年', scope: '迎接时', reason: '未来的自己', unit: 2, excerpt: lines[1], traits: ['手杖'] },
   ],
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's05b-role-', port: 31202, apiPort: 31302,
+  prefix: 's05b-role-', port: quick ? 31207 : 31202, apiPort: quick ? 31307 : 31302,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 async function run() {
@@ -39,6 +40,11 @@ async function run() {
   const [lin] = saved.understanding.identity_reading.identities
   const path = studio + '/chapters/' + chapter.id
 
+  const people = studio + '/projects/canvas-project/story-identities'
+  if (quick) {
+    const { linkQuickRole } = await import('./quickCreate.mjs')
+    await linkQuickRole({ people, path, send, lin })
+  }
   const script = { objects: [{ id: 'n', name: '护士', origin: 'manual' }], scenes: [
     { id: 's1', location: '诊室', participants: [
       { id: 'p1', name: '护士', object_id: 'n' },
@@ -46,7 +52,7 @@ async function run() {
       { id: 'p3', name: '阿青', identity_id: saved.understanding.identity_reading.identities[1].id },
       { id: 'p4', name: '林渡', identity_id: lin.id },
     ], items: [
-      { id: 'i1', kind: 'action', text: '护士递水', participant_ids: ['p1', 'p2', 'p3'] },
+      { id: 'i1', kind: 'action', text: quick ? '护士递水，青年林渡淋雨，手臂受伤，愤怒地挥手' : '护士递水', participant_ids: ['p1', 'p2', 'p3'] },
       { id: 'i2', kind: 'action', text: '护士离开', participant_ids: ['p1', 'p4'] },
     ] },
     { id: 's2', participants: [{ id: 'p5', name: '护士', object_id: 'n' }],
@@ -70,13 +76,16 @@ async function run() {
   const target = path + '/shooting-plans/' + plan.id
   const read = storyboardRequests(await device()).send
   const baseline = await read(target)
-  const people = studio + '/projects/canvas-project/story-identities'
-  assert.deepEqual((await read(people)).items, [])
+  if (!quick) assert.deepEqual((await read(people)).items, [])
   const original = await read(character + '/' + role)
   const writes = []
   page.on('request', r => {
     if (r.method() !== 'GET' && /generation|tasks|generate/.test(r.url())) writes.push(r.url())
   })
+  if (quick) {
+    const { checkQuickCreate } = await import('./quickCreate.mjs')
+    return checkQuickCreate({ page, button, target, character, read, baseline, people, send, controls, output, writes, path, device })
+  }
   const open = () => button(/选用制作角色.*#1 护士/).first().click({ timeout: 5000 })
   await open()
   const modal = page.getByRole('dialog').filter({ has: page.getByPlaceholder('搜索制作角色') })
