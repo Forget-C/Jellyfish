@@ -21,6 +21,13 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
   const scenes = basis.cross_scenes ?? [{ ...scene, scene_number: basis.scene_number }]
   const names = new Map(scenes.map(row => [row.id, t('第 {{count}} 场', { count: row.scene_number })]))
   const scope = (target: string) => !target ? t('全方案') : names.get(target) || items[target] || t('本镜安排')
+  const { players = [], transfer } = shot.staging ?? {}
+  const participant = (id: string) => {
+    const index = players.findIndex(row => row.participant_id === id)
+    const player = players[index]
+    const use = basis.appearances?.find(row => row.participant_id === id)
+    return [index + 1, use?.name, player?.alias, player?.position || use?.position].filter(Boolean).join(' · ')
+  }
   return <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
     <summary style={{ cursor: 'pointer' }}>{t('交付依据')}</summary>
     <section aria-label={t('交付依据')}>
@@ -44,6 +51,18 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
         {[row.name, row.look_name || t('默认形象'), row.position, row.state, row.variation,
           row.reference_note, row.reference_file_id, cardName(row.card_id)].filter(Boolean).join(' · ')}
       </div>)}
+      {shot.staging && <>
+        <div>{[shot.staging.phase, shot.staging.continuity, shot.staging.ownership, shot.staging.audience].filter(Boolean).join(' · ')}</div>
+        {players.map(player => <div key={player.participant_id}>
+          {[participant(player.participant_id), player.interval, player.gaze, player.action, player.holding, player.belief].filter(Boolean).join(' · ')}
+          {player.spans?.map(span => <div key={span.id}>
+            {span.start_seconds}–{span.end_seconds}{t('秒')} · {[span.action, span.performer].filter(Boolean).join(' · ')}
+          </div>)}
+        </div>)}
+        {transfer && <div>
+          {transfer.moment} · {transfer.prop} · {participant(transfer.giver)} {transfer.from_hand} → {participant(transfer.receiver)} {transfer.to_hand}
+        </div>}
+      </>}
       {designs.map(row => <p key={row.source}>
         {scope(row.target)} · {t(parts[row.part])} · {describe(row.content)}
         <br />{row.changed && t('待核对')}{row.status ? t(statuses[row.status]) : t('待安排')} {row.note}

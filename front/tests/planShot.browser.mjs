@@ -8,7 +8,8 @@ const basisCheck = process.argv.includes('--shot-basis')
 const deliverVideo = process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
-const deliver = deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
+const twins = process.argv.includes('--deliver-twins')
+const deliver = twins || deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
@@ -40,13 +41,14 @@ const uses = process.argv.includes('--uses')
 const video = uses || margin || segments || process.argv.includes('--video')
 const spans = references || process.argv.includes('--spans')
 const images = uses || spans || process.argv.includes('--images')
-const staging = images || process.argv.includes('--staging')
+const staging = twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
@@ -162,8 +164,14 @@ journey: try {
   if (staging) {
     await click('安排林渡 · 桌左')
     await click('安排林渡 · 桌右')
-    for (const [label, values] of Object.entries({ 局部称呼: ['青年', '老年'], 持物: ['右手松开', '左手持表'], 动作: ['松手', '接住'] })) {
+    for (const [label, values] of Object.entries({ 局部称呼: twins ? ['渡哥', '渡哥'] : ['青年', '老年'], 持物: ['右手松开', '左手持表'], 动作: ['松手', '接住'] })) {
       for (const [i, value] of values.entries()) await page.getByLabel(label, { exact: true }).nth(i).fill(value)
+    }
+    if (twins) {
+      for (const [label, values] of Object.entries({ 出入时段: ['第1至2秒', '第2至4秒'], 位置: ['桌左', '桌右'],
+        视线: ['看向对方', '低头看表'], 动作: ['递表松手', '接住随后看表'] })) {
+        for (const [i, value] of values.entries()) await page.getByLabel(label, { exact: true }).nth(i).fill(value)
+      }
     }
     await click('记录交接')
     await page.getByLabel('交接物品').fill('怀表')
@@ -315,7 +323,7 @@ journey: try {
     assert.equal(chapter.canvas_count, 1)
     assert.equal(chapter.undelivered_count, 0)
     assert.equal(canvas.document.fixed_source.chapter_id, id)
-    assert.equal(canvas.document.cards.length, deliverImages ? 7 : 3)
+    assert.equal(canvas.document.cards.length, deliverImages ? 7 : twins ? 4 : 3)
     const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)
     if (deliverImages) {
       assert.deepEqual(card.production_positions, result.still_positions.map(row => row.position))
@@ -364,6 +372,46 @@ journey: try {
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.getByText(fields.声音, { exact: false }).first().waitFor()
     await page.getByText('4.5 秒', { exact: false }).first().waitFor()
+    if (twins) {
+      const basis = canvas.document.fixed_source.shot_basis[card.id]
+      const rows = basis.appearances.filter(a => a.name === '林渡')
+      assert.deepEqual(rows.map(a => a.participant_id), ['player0', 'player1'])
+      assert.equal(new Set(rows.map(a => a.card_id)).size, 1)
+      assert.equal(new Set(rows.map(a => a.object_id)).size, 1)
+      assert.deepEqual(result.structured_script, initial.structured_script)
+      assert.deepEqual(result.production_objects, initial.production_objects)
+      assert.deepEqual(basis.shot.staging, result.shots[0].staging)
+      const { players, transfer } = basis.shot.staging
+      assert.deepEqual(players.map(p => [p.participant_id, p.alias, p.position, p.action]), [
+        ['player0', '渡哥', '桌左', '递表松手'], ['player1', '渡哥', '桌右', '接住随后看表'],
+      ])
+      assert.equal(transfer.giver, 'player0')
+      assert.equal(transfer.receiver, 'player1')
+      console.log(id, plan.id, result.revision, rows[0].card_id, players.map(p => p.participant_id),
+        tasks.items?.length ?? tasks.length, before.analysis_calls.length, before.media_calls.length)
+      await page.reload()
+      const details = await openCanvasCard(page, rows[0].card_id)
+      const links = details.getByRole('button', { name: /关联镜头/ })
+      assert.equal(await links.count(), 1)
+      await links.click()
+      await details.getByText('交付依据', { exact: true }).click({ timeout: 5000 })
+      const region = details.getByRole('region', { name: '交付依据' })
+      for (const p of players) {
+        const row = region.getByText(p.action, { exact: false })
+        const text = await row.innerText({ timeout: 5000 })
+        for (const value of [p.alias, p.position, p.interval, p.gaze, p.holding]) assert.ok(text.includes(value), value)
+      }
+      assert.equal(await region.getByText(/第二秒.*怀表.*渡哥.*桌左.*右手.*渡哥.*桌右.*左手/).count(), 1)
+      const desktop = page.viewportSize()
+      for (const size of [desktop, { width: 375, height: 768 }]) {
+        await page.setViewportSize(size)
+        await region.scrollIntoViewIfNeeded()
+        assert.ok(await region.evaluate(el => el.scrollWidth <= el.clientWidth))
+        await page.screenshot({ path: output + '/twins-' + size.width + '.png' })
+      }
+      await page.setViewportSize(desktop)
+      await closeCanvasDetails(page)
+    }
     if (deliverImages) {
       const runtime = await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)
       assert.deepEqual(runtime.runs, [])
