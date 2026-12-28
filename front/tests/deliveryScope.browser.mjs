@@ -270,10 +270,16 @@ journey: try {
   let usages = await read(file)
   assert.equal(usages.plan_locations.length, partial ? 2 : 1)
   let tasks = await read(api + '/api/v1/film/tasks')
+  // 在途任务会推进状态，核对任务身份及受控端原始记录，单独放行明确的准备请求。
+  const taskIds = rows => rows.items.map(row => row.task_id).sort()
+  const verifyTraffic = (after, allowed = []) => {
+    for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']) {
+      if (!allowed.includes(key)) assert.deepEqual(after[key], before[key], key)
+    }
+  }
   const verifyIdle = async () => {
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
-    const after = await read(controls)
-    for (const key of ['calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
+    verifyTraffic(await read(controls))
   }
   await page.goto(url + '&canvases=' + id)
   if (firstRace) {
@@ -664,7 +670,10 @@ journey: try {
     assert.equal(draft.result.shots[0].picture, '晨光下空厂')
     const active = await result(running)
     assert.equal(active.status, 'running')
-    before = await read(controls)
+    if (mixedFirst) {
+      verifyTraffic(await read(controls))
+      assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
+    } else before = await read(controls)
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     await click('交付并打开新画布')
     const response = await delivered
@@ -723,7 +732,7 @@ journey: try {
     assert.equal(held.status, 'running')
     assert.deepEqual(held.metadata, active.metadata)
     assert.equal(held.usage.plan.requests, active.usage.plan.requests)
-    assert.deepEqual((await read(controls)).direction_calls, before.direction_calls)
+    verifyTraffic(await read(controls))
     const panel = page.getByRole('region', { name: '设计进度' })
     const openTask = async task => {
       await page.goto(url + '&canvases=' + id)
@@ -783,8 +792,7 @@ journey: try {
     assert.ok([7, ...(taskFocus ? [8] : [])].includes(before.direction_calls.length))
     assert.equal(after.direction_calls.length, taskFocus ? 12 : 9)
     assert.equal(late.usage.plan.requests, after.direction_calls.length)
-    for (const key of ['analysis_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
-    const taskIds = rows => rows.items.map(row => row.task_id).sort()
+    verifyTraffic(after, ['direction_calls'])
     assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
     assert.deepEqual(await read(trialUrl), original)
     assert.deepEqual(await read(file), usages)
@@ -1017,9 +1025,11 @@ journey: try {
       assert.ok(runs[0].nodes[0].result_set_id)
       const controlsAfter = await read(controls)
       assert.equal(controlsAfter.calls.length, before.calls.length + 1)
-      assert.deepEqual(controlsAfter.media_calls, before.media_calls)
+      verifyTraffic(controlsAfter, ['calls'])
       before = controlsAfter
-      tasks = await read(api + '/api/v1/film/tasks')
+      const withHistory = await read(api + '/api/v1/film/tasks')
+      assert.deepEqual(taskIds(withHistory), [...taskIds(tasks), runs[0].nodes[0].task_id].sort())
+      tasks = withHistory
       const prepared = await canvas()
       const usage = await read(file)
       const reopenPlan = async () => {
@@ -1094,12 +1104,21 @@ journey: try {
           for (let i = 0; i < 100 && (await read(controls)).calls.length === before.calls.length; i++) await page.waitForTimeout(100)
           const active = await lateNode()
           assert.equal(active.status, 'running')
+          const heldTraffic = await read(controls)
+          assert.equal(heldTraffic.calls.length, before.calls.length + 1)
+          verifyTraffic(heldTraffic, ['calls'])
+          const heldIds = [...taskIds(tasks), active.task_id].sort()
+          assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), heldIds)
           const holding = await choose(receipt.card_id)
           assert.ok(await holding.getByRole('button', { name: '确认撤下' }).isDisabled())
           await holding.getByRole('button', { name: /取.*消/ }).click()
           const busy = await read(target + '/discard-preview')
           assert.match(busy.canvas.blocked, /活动/)
           assert.equal((await page.request.delete(target + '?token=' + busy.token + '&canvas_id=' + receipt.canvas_id)).status(), 409)
+          assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), heldIds)
+          const blockedTraffic = await read(controls)
+          verifyTraffic(blockedTraffic, ['calls'])
+          assert.deepEqual(blockedTraffic.calls, heldTraffic.calls)
           await send(controls, { release: 2 })
           for (let i = 0; i < 100 && (await lateNode()).status !== 'succeeded'; i++) await page.waitForTimeout(100)
           const completed = await lateNode()
@@ -1112,8 +1131,7 @@ journey: try {
             runs = await history()
             const traffic = await read(controls)
             assert.equal(traffic.calls.length, before.calls.length + 1)
-            assert.deepEqual(traffic.media_calls, before.media_calls)
-            assert.deepEqual(traffic.analysis_calls, before.analysis_calls)
+            verifyTraffic(traffic, ['calls'])
             before = traffic
             const current = await read(api + '/api/v1/film/tasks')
             assert.equal(current.items.length, tasks.items.length + 1)
@@ -1134,6 +1152,14 @@ journey: try {
               assert.fail(JSON.stringify(node))
             }
             const unknown = await wait('submission_unknown')
+            const pendingIds = [...heldIds, unknown.task_id].sort()
+            assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), pendingIds)
+            const submitted = await read(controls)
+            verifyTraffic(submitted, ['calls', 'media_calls', 'video_posts'])
+            assert.deepEqual(submitted.calls, heldTraffic.calls)
+            assert.equal(submitted.media_calls.length, before.media_calls.length + 1)
+            assert.equal(submitted.video_posts.length, before.video_posts.length + 1)
+            before = submitted
             const pending = page.waitForResponse(r => r.url().includes('/withdraw-shot?'))
             await dialog.getByRole('button', { name: '确认撤下' }).click()
             const stale = await pending
@@ -1166,12 +1192,9 @@ journey: try {
               document: { ...original.document, name: '独立继续' } }, 'PUT')
             assert.equal((await read(trialUrl)).document.name, '独立继续')
             const traffic = await read(controls)
-            assert.equal(traffic.media_calls.length, before.media_calls.length + 1)
-            assert.equal(traffic.video_posts.length, before.video_posts.length + 1)
-            assert.equal((await read(api + '/api/v1/film/tasks')).items.length, tasks.items.length + 2)
-            assert.equal(traffic.calls.length, before.calls.length + 1)
+            verifyTraffic(traffic)
+            assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), pendingIds)
             assert.deepEqual(await lateNode(), completed)
-            assert.deepEqual(traffic.analysis_calls, before.analysis_calls)
             assert.deepEqual(await wait('tracking_stopped'), stopped)
             console.log(id, receipt, second, file_id, tasks.items.length, traffic.media_calls)
             break journey
@@ -1219,7 +1242,7 @@ journey: try {
           assert.equal((await read(file)).canvas_locations.length, 0)
           assert.equal((await read(file)).plan_locations.length, 0)
           const traffic = await read(controls)
-          for (const key of ['calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(traffic[key], before[key])
+          verifyTraffic(traffic)
           console.log('删除后', new URL(removed.url()).searchParams.get("token"), (await read(api + '/api/v1/film/tasks')).items.map(item => item.task_id))
         }
       }

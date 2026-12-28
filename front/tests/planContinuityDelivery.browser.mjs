@@ -322,5 +322,5 @@ try {
   console.log('分析、方向、媒体请求数', before.analysis_calls.length, before.direction_calls?.length ?? 0, before.media_calls.length)
   assert.deepEqual(await read(tasks), baseline)
   const after = await read(controls)
-  for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'calls']) assert.deepEqual(after[key], before[key])
+  for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'calls', 'check_calls', 'video_posts', 'video_queries', 'video_downloads']) assert.deepEqual(after[key], before[key])
 } finally { await cleanup() }
