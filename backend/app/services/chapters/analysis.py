@@ -6,7 +6,7 @@ from typing import get_args
 from fastapi import HTTPException
 from sqlalchemy import update
 
-from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, ClassificationReading, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, ClassificationReading, PositionedPassage, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.schemas.studio.projects import ChapterRead
@@ -356,7 +356,9 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
         headings = set()
         positions = []
         if inputs.classification_only:
-            batch = ClassificationReading.model_validate_json(response.text)
+            from app.output_tracing import validation
+            with validation('ClassificationReading', fields=('classifications', *PositionedPassage.model_fields)):
+                batch = ClassificationReading.model_validate_json(response.text)
             if any(row.start is not None for row in batch.classifications):
                 positions = [row.start for row in batch.classifications]
             reading = Reading(classifications=[row.model_dump(exclude={'start'}) for row in batch.classifications])
@@ -706,6 +708,8 @@ async def deliver_analysis(db, task, result):
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         _record_goal(task.input_snapshot['agent_input'], result)
+        from app.output_tracing import adoption_blocked
+        adoption_blocked('basis_changed')
         result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
 

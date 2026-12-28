@@ -1041,6 +1041,9 @@ class TaskWorker:
             else:
                 await TaskService(db).finish(task.id, result=result, deliver=deliver)
             await db.commit()
+            if self.tracing and task.target_type == 'chapter_analysis':
+                from app.output_tracing import adoption
+                adoption(result.get('applied'))
 
     async def _storyboard_task(self, task: Task, llm, stopped: Event, *, harness: StoryboardHarness | None = None) -> None:
         """Review the frozen draft, optionally repair once, then publish only the verified candidate."""
