@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService,
-  type PromptFillTarget, type VideoConfigChange, type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
+  type PromptReplacement, type PromptFillTarget, type VideoConfigChange, type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { describe } from '../../shotDesignText'
 import { ShotStagingFields } from './ShotStagingFields'
@@ -182,9 +182,12 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
   const [shot, setShot] = useState('')
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const [replacements, setReplacements] = useState<Record<string, PromptReplacement>>({})
+  const selectedPrompts = Object.values(replacements)
   const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
   const load = async () => {
     setPromptConflict(undefined)
+    setReplacements({})
     setChoices({})
     setSelected({})
     setResult('loading')
@@ -283,6 +286,26 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
   }
   const shownPrompts = data ? data.prompts.filter(item => (!part || part === 'prompt') &&
     groups.some(group => group.id === item.shot_card_id && matches(group))) : []
+  const replacePrompts = async () => {
+    if (!data || disabled || saving || count || !selectedPrompts.length) return
+    setSaving(true)
+    setFeedback('')
+    try {
+      const { data: receipt } = await StudioChaptersService.replacePrompts({
+        chapterId: plan.chapter_id, projectId, planId: plan.id,
+        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+          canvas_revision: data.canvas.revision, choices: selectedPrompts },
+      })
+      if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
+      setFeedback([receipt.applied.length && t('已更新') + ' · ' + receipt.applied.join('、'),
+        receipt.kept.length && t('已保留画布') + ' · ' + receipt.kept.join('、')].filter(Boolean).join(' / '))
+      await load()
+    } catch (error) {
+      setFeedback(apiErrorMessage(error, t('未能确认更新结果，请重新查看设计差异')))
+    } finally {
+      setSaving(false)
+    }
+  }
   const fillPrompt = async (item: PromptFillTarget) => {
     if (!data || item.blocked || disabled || saving || count) return
     setSaving(true)
@@ -349,14 +372,14 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
       : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
-      <StructureReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count} />
+      <StructureReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count || !!selectedPrompts.length} />
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>
       <p>{t('已保存方案')} · {data.plan.revision} · {t('当前画布')} · {data.canvas.revision}</p>
       {(!groups.length || groups.some(group => !('rows' in group))) ? <p>{t('无法核实部分镜头的交付对应')}</p>
         : !data.prompts.length && !configs.length && !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
       <select aria-label={t('筛选专业')} value={part} onChange={event => setPart(event.target.value)}>
         <option value="">{t('全部专业')}</option>
-        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画', config: '生成卡配置', prompt: '补入正文' })
+        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画', config: '生成卡配置', prompt: '生成卡正文' })
           .map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
       </select>
       <select aria-label={t('筛选场次')} value={scene} onChange={event => setScene(event.target.value)}>
@@ -368,20 +391,62 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
         <option value="">{t('全部镜头')}</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select>
-      <p>{t('总计')} {decisions.length + batches.length + configs.length + data.prompts.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending + data.prompts.length + configs.filter(items => !items.some(item => item.kept)).length}</p>
+      <p>{t('总计')} {decisions.length + batches.length + configs.length + data.prompts.length} · {t('筛选结果')} {filtered} · {t('已选')} {count + selectedPrompts.length} · {t('未决')} {pending + data.prompts.filter(item => !item.retained && !replacements[item.card_id]).length + configs.filter(items => !items.some(item => item.kept)).length}</p>
       {promptConflict && <TextComparison compact title={t('补入正文')} beforeLabel={t('当前画布')}
         afterLabel={t('当前方案')} state={promptConflict} />}
-      {shownPrompts.map(item => <article key={item.card_id}>
+      {shownPrompts.map(item => {
+        const group = groups.find(g => g.id === item.shot_card_id)
+        const key = item.card_id
+        const choice = replacements[key]
+        const refs = item.references.map(ref => '[' + ref.file_id + ']').join('')
+        const choosePrompt = (action?: PromptReplacement['action'], text?: string) => {
+          const next = { ...replacements }
+          if (action) next[key] = { card_id: key, position_id: item.position_id, action, text }
+          else delete next[key]
+          setReplacements(next)
+        }
+        if (item.current != null) return <article key={key}>
+          <strong>{group?.name} · {item.position_id} · {key}</strong>
+          <p>{item.retained ? t('已保留画布') : t('双方不同，需要核对')}</p>
+          {group && 'rows' in group && group.rows.filter(row => row.actual || row.next).map(row =>
+            <p key={row.label}>{row.label} · {row.actual}{row.actual !== row.next && ' → ' + row.next}</p>)}
+          <TextComparison compact title={t('生成卡正文')} beforeLabel={t('当前画布')} afterLabel={t('当前方案')}
+            state={{ before: item.current, after: item.text + refs }} />
+          {item.blocked && <p>{t(item.blocked)}</p>}
+          {!disabled && <fieldset disabled={saving || !!count || !!promptConflict}>
+            <Button aria-pressed={choice?.action === 'keep'} onClick={() => choosePrompt('keep')}>{t('保留当前全文')}</Button>
+            {!item.blocked && <>
+              <Button aria-pressed={choice?.action === 'adopt'} onClick={() => choosePrompt('adopt')}>{t('采用候选全文')}</Button>
+              <Button aria-pressed={choice?.action === 'edit'} onClick={() => choosePrompt('edit', choice?.text ?? item.text)}>{t('编辑候选全文')}</Button>
+            </>}
+            {choice && <Button onClick={() => choosePrompt()}>{t('暂缓')}</Button>}
+            {choice?.action === 'edit' && <textarea aria-label={t('编辑候选全文')} value={choice.text ?? ''}
+              onChange={event => choosePrompt('edit', event.target.value)} />}
+          </fieldset>}
+        </article>
+        return <article key={item.card_id}>
         <strong>{groups.find(group => group.id === item.shot_card_id)?.name} · {t('空白生成卡')} · {item.position_id}</strong>
         <p>{item.card_id}</p>
         <p style={{ whiteSpace: 'pre-wrap' }}>{item.text}</p>
         {item.references.map((ref, index) => <p key={index}>{index + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</p>)}
         {item.blocked ? <p>{t(item.blocked)}</p> :
-          <Button disabled={disabled || saving || !!count || !!promptConflict} onClick={() => fillPrompt(item)}>{t('补入正文')}</Button>}
-      </article>)}
+          <Button disabled={disabled || saving || !!selectedPrompts.length || !!count || !!promptConflict} onClick={() => fillPrompt(item)}>{t('补入正文')}</Button>}
+      </article>})}
+      {!!selectedPrompts.length && !disabled && <>
+        <strong>{t('本次确认')} · {selectedPrompts.length}</strong>
+        {selectedPrompts.map(choice => {
+          const item = data.prompts.find(target => target.card_id === choice.card_id)!
+          const refs = item.references.map(ref => '[' + ref.file_id + ']').join('')
+          return <p key={choice.card_id} style={{ whiteSpace: 'pre-wrap' }}>{choice.position_id} · {choice.card_id} · {
+            choice.action === 'keep' ? t('保留当前全文') + ' · ' + item.current : t('采用候选全文') + ' · ' + (choice.text ?? item.text) + refs}</p>
+        })}
+        <Button disabled={saving} onClick={() => setReplacements({})}>{t('取消正文选择')}</Button>
+        <Button loading={saving} disabled={!!count || selectedPrompts.some(c => c.action === 'edit' && !c.text?.trim())}
+          onClick={replacePrompts}>{t('确认选中正文')}</Button>
+      </>}
       {shownConfigs.map(items => <article key={items[0].shot_card_id + '/' + items[0].position_id}>
         <strong>{groups.find(group => group.id === items[0].shot_card_id)?.name} · {t('生成卡配置')} · {items[0].position_id}</strong>
-        <ConfigReview items={items} disabled={disabled || saving || !!count} save={updateConfig} />
+        <ConfigReview items={items} disabled={disabled || saving || !!selectedPrompts.length || !!count} save={updateConfig} />
       </article>)}
       {visible.map(batch => <article key={batch[0].id}>
         <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>
@@ -394,7 +459,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
         {batch.some(item => item.before.shot.duration !== item.after.shot.duration || item.after.timing?.issues?.length ||
           JSON.stringify(item.before.shot.item_ids) !== JSON.stringify(item.after.shot.item_ids))
           ? <p>{t('请先核对配套镜头的剧本范围与时长')}</p>
-          : !disabled && <Checkbox checked={chosen(batch[0].id)} disabled={saving} onChange={event => {
+          : !disabled && <Checkbox checked={chosen(batch[0].id)} disabled={saving || !!selectedPrompts.length} onChange={event => {
           const next = { ...selected }
           for (const { id } of batch) {
             const keys = next[id] ?? []
@@ -419,7 +484,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
               state={{ before: row.base, after: row.next }} />
             <p style={{ whiteSpace: 'pre-wrap' }}>{t('当前画布')} · {row.actual || t('空')}</p>
             {key && !disabled && <>
-              <select aria-label={t('冲突取舍')} disabled={saving} value={choice?.action ?? ''}
+              <select aria-label={t('冲突取舍')} disabled={saving || !!selectedPrompts.length} value={choice?.action ?? ''}
                 onChange={event => {
                   const action = event.target.value as DesignChoice['action'] | ''
                   choose(group.id, key, action ? { action, ...(action === 'custom' ? { text: row.actual } : {}) } : undefined)
@@ -433,7 +498,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
                 value={choice.text ?? ''} onChange={event => choose(group.id, key, { action: 'custom', text: event.target.value })} />}
               <p style={{ whiteSpace: 'pre-wrap' }}>{t('最终预览')} · {preview || t('空')}</p>
             </>}
-            {row.update && !disabled && <Checkbox disabled={saving} checked={selected[group.id]?.includes(row.update) ?? false}
+            {row.update && !disabled && <Checkbox disabled={saving || !!selectedPrompts.length} checked={selected[group.id]?.includes(row.update) ?? false}
               onChange={event => {
                 const key = row.update!
                 const fields = selected[group.id] ?? []

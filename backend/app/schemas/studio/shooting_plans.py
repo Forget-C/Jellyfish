@@ -635,7 +635,37 @@ class PromptFillReceipt(BaseModel):
     position_id: str
 
 
+class PromptReplacement(BaseModel, extra="forbid"):
+    card_id: str = Field(min_length=1, max_length=64)
+    position_id: str = Field(min_length=1)
+    action: Literal["keep", "adopt", "edit"]
+    text: str | None = Field(None, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def check_edit(self):
+        if (self.action == "edit") != (self.text is not None):
+            raise ValueError("仅编辑候选时提交完整正文")
+        return self
+
+
+class PromptReplaceRequest(BaseModel, extra="forbid"):
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    choices: list[PromptReplacement] = Field(min_length=1)
+
+
+class PromptReplaceReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    applied: list[str]
+    kept: list[str]
+
+
 class PromptFillTarget(BaseModel):
+    current: str | None = None
+    retained: bool = False
     shot_card_id: str
     card_id: str
     position_id: str

@@ -13,7 +13,8 @@ const subjects = process.argv.includes('--deliver-subjects')
 const multi = subjects || process.argv.includes('--deliver-multi')
 const resolveConfig = process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
-const fillPrompt = process.argv.includes('--fill-prompt')
+const replacePrompt = process.argv.includes('--replace-prompt')
+const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const deliverText = fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
@@ -65,7 +66,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
-  ...(fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(replacePrompt ? { port: 37539, apiPort: 38539 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -884,13 +885,13 @@ journey: try {
           position_id: row.position.position_id, purpose: row.position.purpose, text, references: refs } })
         if (fillPrompt) {
           console.log(output)
-          fillLater = async token => {
+          fillLater = async (token, revise = false) => {
             edit.edit_token = token
             const player = result.shots[0].staging.players[0]
             const face = { ...player.reference, participant_id: player.participant_id }
             delete face.input_order
-            result = await write(result.still_positions[0], '晨光落在厂房', [face])
-            result = await write(second, '转身翻窗', references)
+            result = await write(result.still_positions[0], revise ? '晨光' : '晨光落在厂房', [face])
+            result = await write(second, revise ? '镜头紧随转身，一跃翻窗' : '转身翻窗', references)
           }
         } else {
           await assert.rejects(write(first, '越界', references), /422.*本位置/)
@@ -1392,7 +1393,8 @@ journey: try {
       const editing = page.waitForResponse(r => r.url().endsWith(plan.id + '/editor') && r.request().postDataJSON().action === 'open')
       await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
         .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
-      await fillLater((await editing).request().postDataJSON().edit_token)
+      const token = (await editing).request().postDataJSON().edit_token
+      await fillLater(token)
       const post = async text => {
         const response = page.waitForResponse(r => r.url().includes('/fill-prompt?') && r.request().method() === 'POST')
         await page.getByRole('article').filter({ hasText: text }).getByRole('button', { name: '补入正文' }).click({ timeout: 5000 })
@@ -1460,6 +1462,45 @@ journey: try {
       await other.goto(list)
       saved = await read(canvasUrl)
       await click('收起设计差异')
+      if (replacePrompt) {
+        await fillLater(token, true)
+        await click('查看设计差异')
+        const row = id => page.getByRole('article').filter({ hasText: id })
+        const stillId = still.model_card_id
+        const videoId = request.postDataJSON().card_id
+        const choose = (id, name) => row(id).getByRole('button', { name, exact: true }).click({ timeout: 5000 })
+        await choose(trial, '保留当前全文')
+        await choose(stillId, '采用候选全文')
+        await click('取消正文选择')
+        assert.deepEqual(await read(canvasUrl), saved)
+        await choose(trial, '保留当前全文')
+        await choose(stillId, '采用候选全文')
+        await choose(videoId, '编辑候选全文')
+        await row(videoId).getByRole('textbox').fill('翻窗后落地')
+        const apply = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+        await click('确认选中正文')
+        const res = await apply
+        assert.ok(res.ok(), await res.text())
+        const batch = (await res.json()).data
+        console.log(result.id, result.revision, batch)
+        assert.deepEqual(batch.applied.sort(), [stillId, videoId].sort())
+        assert.deepEqual(batch.kept, [trial])
+        const next = await read(canvasUrl)
+        assert.equal(next.revision, saved.revision + 1)
+        assert.equal(next.revision, batch.canvas_revision)
+        const expected = structuredClone(saved)
+        for (const [id, text] of [[stillId, '晨光'], [videoId, '翻窗后落地']]) {
+          model(expected, id).prompt.segments[0].text = text
+        }
+        assert.deepEqual(next.document, expected.document)
+        await other.goto(canvasPage)
+        for (const [id, text] of [[trial, '手写晨光'], [stillId, '晨光'], [videoId, '翻窗后落地']]) {
+          const details = await openCanvasCard(other, id)
+          await details.getByText(text, { exact: false }).first().waitFor({ timeout: 5000 })
+          await closeCanvasDetails(other)
+        }
+        assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      } else {
       const document = structuredClone(saved.document)
       const target = model({ document }, request.postDataJSON().card_id)
       target.prompt.segments = []
@@ -1475,6 +1516,7 @@ journey: try {
       const denied = await page.request.post(request.url(), { data: { ...request.postDataJSON(), canvas_revision: cleared.revision } })
       assert.equal(denied.status(), 409)
       assert.deepEqual(await read(canvasUrl), cleared)
+      }
       assert.deepEqual(await read(detail), result)
       assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
       const after = await send(controls)

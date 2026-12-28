@@ -181,6 +181,7 @@ export type { ApiResponse_ProjectSceneLinkRead_ } from './models/ApiResponse_Pro
 export type { ApiResponse_ProjectStyleOptionsRead_ } from './models/ApiResponse_ProjectStyleOptionsRead_';
 export type { ApiResponse_PromptFillReceipt_ } from './models/ApiResponse_PromptFillReceipt_';
 export type { ApiResponse_PromptFillReview_ } from './models/ApiResponse_PromptFillReview_';
+export type { ApiResponse_PromptReplaceReceipt_ } from './models/ApiResponse_PromptReplaceReceipt_';
 export type { ApiResponse_PromptTemplateRead_ } from './models/ApiResponse_PromptTemplateRead_';
 export type { ApiResponse_ProviderCredentialsRead_ } from './models/ApiResponse_ProviderCredentialsRead_';
 export type { ApiResponse_ProviderModelCatalogRead_ } from './models/ApiResponse_ProviderModelCatalogRead_';
@@ -829,6 +830,9 @@ export type { PromptFillTarget } from './models/PromptFillTarget';
 export type { PromptInstruction } from './models/PromptInstruction';
 export type { PromptReference } from './models/PromptReference';
 export type { PromptRendererName } from './models/PromptRendererName';
+export type { PromptReplacement } from './models/PromptReplacement';
+export type { PromptReplaceReceipt } from './models/PromptReplaceReceipt';
+export type { PromptReplaceRequest } from './models/PromptReplaceRequest';
 export type { PromptTemplateCreate } from './models/PromptTemplateCreate';
 export type { PromptTemplateRead } from './models/PromptTemplateRead';
 export type { PromptTemplateSummary } from './models/PromptTemplateSummary';

@@ -1,5 +1,12 @@
 {
   "补入正文": "Fill prompt",
+  "生成卡正文": "Generation card prompt",
+  "保留当前全文": "Keep full text",
+  "采用候选全文": "Adopt full draft",
+  "编辑候选全文": "Edit full draft",
+  "取消正文选择": "Cancel prompt selection",
+  "确认选中正文": "Confirm selected prompts",
+  "正文引用或指令已变化，请核对": "Review changes to prompt references or instructions",
   "已补入正文": "Prompt added",
   "空白生成卡": "Empty generation card",
   "正文已主动清空，请核对": "Prompt cleared manually. Review before continuing.",
