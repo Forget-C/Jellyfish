@@ -175,7 +175,42 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
     }))
 }
 
-export function PlanDesignComparison({ locate, plan, projectId, editToken, deliver, disabled, recordAddition, pausedInputs }: {
+// 核对候选实际使用的卡、素材和镜头设计。其他卡的备注、排布和修订号不参与取舍。
+function promptBasis(snapshot: Snapshot, id: string, t: Translate) {
+  const target = snapshot.prompts.find(item => item.card_id === id)
+  if (!target) return
+  const doc = snapshot.canvas.document
+  const card = doc.cards?.find(item => item.id === id)
+  const owner = doc.cards?.find((item): item is ShotDesignCard => item.id === target.shot_card_id && item.type === 'direction.shot')
+  if (!card || !('input_bindings' in card) || !owner) return
+  const sources = card.input_bindings?.map(input => doc.cards?.find(item => item.id === input.source.card_id))
+  const group = comparisons(snapshot, t).find(item => item.id === owner.id)
+  return JSON.stringify([target, card, sources, owner.design_exceptions, owner.design_requirements,
+    owner.productions?.filter(link => link.model_card_id === id), doc.dynamic_requirements?.[owner.shot_id ?? ''],
+    doc.design_requirements, doc.input_order?.[id], group && 'rows' in group && group.rows,
+    snapshot.plan.position_prompts?.find(item => item.position_id === target.position_id && item.shot_id === owner.shot_id)])
+}
+
+/** 比较单项及完整配套组，不能把旧勾选带到扩大后的组。 */
+function designBasis(snapshot: Snapshot, t: Translate) {
+  const groups = comparisons(snapshot, t)
+  const values = new Map<string, string>()
+  for (const group of groups) {
+    if (!('rows' in group)) continue
+    for (const row of group.rows) {
+      if (row.key && (row.update || row.conflict)) values.set(group.id + '/' + row.key,
+        JSON.stringify([row, group.before.shot.item_ids, group.before.shot.source_ranges, group.after.shot.source_ranges]))
+    }
+  }
+  for (const batch of linkedChanges(groups)) {
+    const basis = JSON.stringify(batch.map(item => [item.id, item.before, item.after, item.links]))
+    for (const item of batch) values.set(item.id + '/continuity', basis)
+  }
+  return values
+}
+
+export function PlanDesignComparison({ owner, locate, plan, projectId, editToken, deliver, disabled: blocked, recordAddition, pausedInputs }: {
+  owner: string | null
   pausedInputs?: MutableRefObject<string[]>
   locate: (focus: DesignFocus) => void
   deliver: Deliver
@@ -197,6 +232,58 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
   const [shot, setShot] = useState('')
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
+  // 只保存主体和方案范围内的原操作号，不存正文或编辑凭据。重开只读核实，绝不自动重送。
+  const storageKey = 'increment:' + owner
+  const pendingId = () => {
+    try { return owner ? localStorage.getItem(storageKey) : '' } catch { return '' }
+  }
+  const [pendingIdValue, setPendingId] = useState(pendingId)
+  const disabled = blocked || (pendingIdValue !== null && !saving)
+  const [verified, setVerified] = useState('')
+  const clearRequest = (id: string) => {
+    if (pendingId() === id) localStorage.removeItem(storageKey)
+    setPendingId(pendingId())
+  }
+  const submitOnce = async <T extends { canvas_id: string },>(send: (id: string) => Promise<{ data?: T | null }>) => {
+    const prior = pendingId()
+    if (prior !== null) {
+      setPendingId(prior)
+      throw new Error(t('请先核实原增量结果'))
+    }
+    const id = crypto.randomUUID()
+    localStorage.setItem(storageKey, id)
+    setPendingId(id)
+    setVerified('')
+    try {
+      const response = await send(id)
+      if (response.data?.canvas_id === plan.first_delivery?.canvas_id) clearRequest(id)
+      return response
+    } catch (error) {
+      if (error instanceof ApiError && [400, 403, 404, 409, 422].includes(error.status) && error.body?.code === error.status) clearRequest(id)
+      throw error
+    }
+  }
+  const verify = async () => {
+    if (!pendingIdValue) return
+    setSaving(true)
+    try {
+      const { data: receipt } = await StudioChaptersService.getIncrementReceipt({
+        chapterId: plan.chapter_id, planId: plan.id, projectId, requestId: pendingIdValue,
+      })
+      if (!receipt || receipt.canvas_id !== plan.first_delivery?.canvas_id) {
+        setVerified(t('尚未查到原增量结果，请稍后再核实'))
+        return
+      }
+      clearRequest(pendingIdValue)
+      setVerified(t('已核实原增量结果') + ' · ' + receipt.canvas_revision + ' · ' + receipt.canvas_id)
+      setFeedback('')
+      setResult(undefined)
+    } catch (error) {
+      setVerified(apiErrorMessage(error))
+    } finally {
+      setSaving(false)
+    }
+  }
   const [replacements, setReplacements] = useState<Record<string, PromptReplacement>>({})
   // 失权后编辑控件会隐藏。保留手写文字供复制，不携带取舍或提交权限。
   useEffect(() => {
@@ -218,19 +305,6 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
         StudioGenerationCanvasesService.canvasGet({ canvasId: plan.first_delivery!.canvas_id, projectId }),
       ])
       if (!latest.data || !canvas.data) throw new Error()
-      // 同一版本的校验错误允许就地修改。换版后仅保留旧正文供对照。
-      if (stale && latest.data.revision === stale.plan.revision && canvas.data.revision === stale.canvas.revision) return
-      const drafts: typeof previous = {}
-      for (const choice of selectedPrompts) {
-        const item = stale?.prompts.find(target => target.card_id === choice.card_id)
-        if (item) drafts[choice.card_id] = { before: item.current ?? '', after: choice.text ?? item.text }
-      }
-      setPrevious(drafts)
-      setPromptConflict(undefined)
-      setReplacements({})
-      setChoices({})
-      setSelected({})
-      if (stale) setResult('loading')
       const review = latest.data.video_positions?.length
         ? (await StudioChaptersService.reviewVideoConfig({ planId: plan.id, chapterId: plan.chapter_id, projectId })).data
         : { revision: latest.data.revision, canvas_id: canvas.data.id, canvas_revision: canvas.data.revision, changes: [] }
@@ -241,7 +315,37 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
         : { ...review, targets: [] }
       if (prompts?.revision !== latest.data.revision || prompts.canvas_id !== canvas.data.id ||
           prompts.canvas_revision !== canvas.data.revision) throw new Error()
-      setResult({ plan: latest.data, canvas: canvas.data, configs: review.changes, prompts: prompts.targets })
+      const next = { plan: latest.data, canvas: canvas.data, configs: review.changes, prompts: prompts.targets }
+      const drafts: typeof previous = {}
+      const valid: typeof replacements = {}
+      const checked: Selected = {}
+      const retained: Choices = {}
+      if (stale) {
+        const before = designBasis(stale, t)
+        const after = designBasis(next, t)
+        const same = (id: string, key: string) => before.has(id + '/' + key) && before.get(id + '/' + key) === after.get(id + '/' + key)
+        for (const [id, keys] of Object.entries(selected)) {
+          const fields = keys.filter(key => same(id, key))
+          if (fields.length) checked[id] = fields
+        }
+        for (const [id, items] of Object.entries(choices)) {
+          const entries = Object.entries(items).filter(([key]) => same(id, key))
+          if (entries.length) retained[id] = Object.fromEntries(entries)
+        }
+        for (const choice of selectedPrompts) {
+          const id = choice.card_id
+          const item = stale.prompts.find(target => target.card_id === id)
+          const basis = promptBasis(stale, id, t)
+          if (basis && basis === promptBasis(next, id, t)) valid[id] = choice
+          else if (item) drafts[id] = { before: item.current ?? '', after: choice.text ?? item.text }
+        }
+      }
+      setPrevious(drafts)
+      setPromptConflict(undefined)
+      setReplacements(valid)
+      setChoices(retained)
+      setSelected(checked)
+      setResult(next)
     } catch {
       setResult('failed')
     }
@@ -308,11 +412,11 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
     setSaving(true)
     setFeedback('')
     try {
-      const { data: receipt } = await StudioChaptersService.applyVideoConfig({
+      const { data: receipt } = await submitOnce(request_id => StudioChaptersService.applyVideoConfig({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+        requestBody: { request_id, edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
           canvas_revision: data.canvas.revision, card_id: cardId, action, decision_revision: item.decision_revision, prompts: selectedPrompts },
-      })
+      }))
       const result = action === 'keep' ? receipt?.kept : receipt?.applied
       if (!receipt || receipt.canvas_id !== data.canvas.id || result?.card_id !== cardId ||
           selectedPrompts.some(choice => choice.action !== 'keep' && !receipt.prompts?.includes(choice.card_id))) throw new Error()
@@ -332,11 +436,11 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
     setSaving(true)
     setFeedback('')
     try {
-      const { data: receipt } = await StudioChaptersService.replacePrompts({
+      const { data: receipt } = await submitOnce(request_id => StudioChaptersService.replacePrompts({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+        requestBody: { request_id, edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
           canvas_revision: data.canvas.revision, choices: selectedPrompts },
-      })
+      }))
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
       setFeedback([receipt.applied.length && t('已更新') + ' · ' + receipt.applied.join('、'),
         receipt.kept.length && t('已保留画布') + ' · ' + receipt.kept.join('、')].filter(Boolean).join(' / '))
@@ -353,11 +457,11 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
     setSaving(true)
     setFeedback('')
     try {
-      const { data: receipt } = await StudioChaptersService.applyPrompt({
+      const { data: receipt } = await submitOnce(request_id => StudioChaptersService.applyPrompt({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+        requestBody: { request_id, edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
           canvas_revision: data.canvas.revision, card_id: item.card_id, position_id: item.position_id },
-      })
+      }))
       if (!receipt || receipt.canvas_id !== data.canvas.id || receipt.card_id !== item.card_id) throw new Error()
       setFeedback(t('已补入正文') + ' · ' + item.position_id)
       await load()
@@ -384,11 +488,11 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
     setSaving(true)
     setFeedback('')
     try {
-      const { data: receipt } = await StudioChaptersService.applyPlanDesign({
+      const { data: receipt } = await submitOnce(request_id => StudioChaptersService.applyPlanDesign({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+        requestBody: { request_id, edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
           canvas_revision: data.canvas.revision, selected: fields, choices },
-      })
+      }))
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
       const labels = groups.flatMap(group => 'rows' in group ? group.rows.flatMap(row => {
         const key = row.update ?? row.conflict
@@ -411,6 +515,9 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
     }
   }
   return <>
+    {pendingIdValue !== null && !saving && <Alert type="warning" message={t('请先核实原增量结果')}
+      action={<Button disabled={!pendingIdValue} onClick={verify}>{t('核实原增量结果')}</Button>} />}
+    {verified && <p role="status">{verified}</p>}
     {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
       : <Button disabled={result === 'loading'} onClick={() => load()}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
@@ -420,11 +527,11 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
           setSaving(true)
           setFeedback('')
           try {
-            const { data: receipt } = await StudioChaptersService.applyDynamic({
+            const { data: receipt } = await submitOnce(request_id => StudioChaptersService.applyDynamic({
               chapterId: plan.chapter_id, projectId, planId: plan.id,
-              requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+              requestBody: { request_id, edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
                 canvas_revision: data.canvas.revision, ...choice },
-            })
+            }))
             if (receipt?.canvas_id !== data.canvas.id) throw new Error()
             setFeedback(t('已更新') + ' · ' + receipt.text)
             await load()
@@ -513,7 +620,7 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
       </>}
       {shownConfigs.map(items => <article key={items[0].shot_card_id + '/' + items[0].position_id}>
         <strong>{groups.find(group => group.id === items[0].shot_card_id)?.name} · {t('生成卡配置')} · {items[0].position_id}</strong>
-        <ConfigReview items={items} withPrompts={!!selectedPrompts.length} disabled={disabled || saving || !!count ||
+        <ConfigReview key={JSON.stringify(items)} items={items} withPrompts={!!selectedPrompts.length} disabled={disabled || saving || !!count ||
           selectedPrompts.some(c => c.action === 'edit' && !c.text?.trim())} save={updateConfig} />
       </article>)}
       {visible.map(batch => <article key={batch[0].id}>

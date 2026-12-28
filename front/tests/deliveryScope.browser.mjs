@@ -371,6 +371,8 @@ journey: try {
         assert.ok(response.ok(), await response.text())
         const receipt = (await response.json()).data
         request = response.request().postDataJSON()
+        assert.ok(request.request_id)
+        assert.deepEqual(await send(response.url(), request), receipt)
         console.log(id, plan.id, first, receipt, file_id, before.analysis_calls.length, before.media_calls.length)
         const latest = await read(canvas)
         assert.equal(latest.revision, receipt.canvas_revision)
@@ -403,7 +405,7 @@ journey: try {
         [{}, 409], [{ canvas_revision: prior.revision, shot_ids: [plan.shots[2].id], scene_ids: ['s7'] }, 409],
         [{ canvas_revision: prior.revision, shot_ids: [] }, 422],
       ]) {
-        const invalid = await page.request.post(endpoint + '/apply-dynamic' + query, { headers: headers(), data: { ...request, ...patch } })
+        const invalid = await page.request.post(endpoint + '/apply-dynamic' + query, { headers: headers(), data: { ...request, request_id: crypto.randomUUID(), ...patch } })
         assert.equal(invalid.status(), status, await invalid.text())
       }
       await area.getByRole('button', { name: '取消预览' }).click()
@@ -2260,9 +2262,11 @@ journey: try {
               assert.deepEqual(receipt.applied, { [third.card_id]: ['camera'] })
               assert.deepEqual(after.document, expected)
               const command = res.request().postDataJSON()
-              const obsolete = await page.request.post(res.url(), { data: command, headers: headers() })
+              assert.ok(command.request_id)
+              assert.deepEqual(await send(res.url(), command), receipt)
+              const obsolete = await page.request.post(res.url(), { data: { ...command, request_id: crypto.randomUUID() }, headers: headers() })
               assert.equal(obsolete.status(), 409)
-              const repeated = await send(res.url(), { ...command, canvas_revision: after.revision })
+              const repeated = await send(res.url(), { ...command, request_id: crypto.randomUUID(), canvas_revision: after.revision })
               assert.deepEqual(repeated, { ...receipt, applied: {} })
               assert.deepEqual(await read(canvasPath), after)
               const latest = await read(singlePath)

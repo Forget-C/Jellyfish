@@ -41,14 +41,15 @@ export function ScriptShooting({ chapter, dirty, disabled, save, canvases }: {
   }, [chapter.id, chapter.basis_version, checking, dirty, plans, canvases, t])
 
   if (!script) return null
+  const label = plans ? dirty ? t('保存并查看画布') : t('查看画布') : dirty ? t('保存并进入拍摄准备') : t('进入拍摄准备')
   const proceed = () => {
     setError('')
     if (dirty) save(() => setChecking(true))
     else setChecking(true)
   }
   return <>
-    {typeof plans === 'boolean' && (plans || confirmed) && <Button disabled={disabled} loading={checking} onClick={proceed}>
-      {plans ? dirty ? t('保存并查看画布') : t('查看画布') : dirty ? t('保存并进入拍摄准备') : t('进入拍摄准备')}
+    {typeof plans === 'boolean' && (plans || confirmed) && <Button aria-label={label} disabled={disabled} loading={checking} onClick={proceed}>
+      {label}
     </Button>}
     {error && <p role="alert">{error}</p>}
     {prepared === chapter.basis_version && !dirty && confirmed && <ShootingPreparation onSaved={() => setPlans(true)}

@@ -235,7 +235,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
       disabled: canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection,
     }} />}
     {canvasPending && <Alert type="warning" message={t('本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。')} />}
-    {plan?.first_delivery && <PlanDesignComparison locate={setFocus} deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
+    {plan?.first_delivery && <PlanDesignComparison owner={key} locate={setFocus} deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
       disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
       pausedInputs={ownership.paused ? pausedInputs : undefined}
       key={[plan.id, plan.revision, plan.additions?.length, ownership.editToken].join('-')} plan={plan} projectId={chapter.project_id} />}

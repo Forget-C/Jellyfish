@@ -1708,7 +1708,7 @@ async function run(layout, index) {
       for (const card of manual.document.cards.filter(c => c.id !== target)) {
         assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
       }
-      assert.equal((await page.request.post(reviewUrl, { data: applied.request().postDataJSON() })).status(), 409)
+      assert.deepEqual(await send(reviewUrl, applied.request().postDataJSON()), (await applied.json()).data)
       assert.deepEqual(await read(canvasUrl), final)
       const runtime = await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)
       assert.deepEqual(runtime.runs, [])
@@ -2034,9 +2034,11 @@ async function run(layout, index) {
             await click('确认选中正文')
             assert.equal((await pending).status(), 409)
             assert.deepEqual(await read(canvasUrl), saved)
+            await row(videoId).getByRole('textbox').waitFor({ state: 'hidden', timeout: 5000 })
             await row(videoId).getByText(candidate, { exact: false }).first().waitFor({ timeout: 5000 })
             assert.match(await row(videoId).innerText(), /另一设备改写的翻窗全文/)
-            assert.equal(await page.getByRole('button', { name: '确认选中正文' }).count(), 0)
+            if (label === '正文') await page.getByRole('button', { name: '确认选中正文' }).waitFor({ timeout: 4000 })
+            assert.equal(await row(videoId).getByRole('textbox').count(), 0)
             console.log(label, saved.revision, model(saved, source).file_id)
             if (label === '换图') {
               assert.match(await row(videoId).innerText(), /正文引用或指令已变化/)
@@ -2059,7 +2061,9 @@ async function run(layout, index) {
               const late = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
               await click('确认选中正文')
               assert.equal((await late).status(), 409)
-              await row(videoId).getByText(/发起时正文/).first().waitFor({ timeout: 5000 })
+              await page.getByText('当前画布 · ' + saved.revision, { exact: false }).first().waitFor({ timeout: 5000 })
+              await page.getByRole('button', { name: '确认选中正文' }).waitFor({ timeout: 5000 })
+              await row(videoId).getByRole('button', { name: '采用候选全文', pressed: true }).waitFor({ timeout: 5000 })
               assert.deepEqual(await read(canvasUrl), saved)
               assert.equal(model(saved, 'manual-note').text, '保留手写备注')
             }
@@ -2108,7 +2112,7 @@ async function run(layout, index) {
         assert.ok(res.ok(), await res.text())
         const batch = (await res.json()).data
         console.log(result.id, result.revision, batch)
-        assert.deepEqual(batch.applied.sort(), [stillId, videoId].sort())
+        assert.deepEqual([...batch.applied].sort(), [stillId, videoId].sort())
         assert.deepEqual(batch.kept, [trial])
         const next = committed ?? await read(canvasUrl)
         assert.equal(next.revision, saved.revision + 1)
@@ -2121,8 +2125,11 @@ async function run(layout, index) {
         assert.deepEqual(await usage(), beforeUsage)
         const retry = data => page.request.post(res.url(), { data })
         const payload = res.request().postDataJSON()
-        assert.equal((await retry(payload)).status(), 409)
-        const invalid = { ...payload, canvas_revision: next.revision }
+        assert.ok(payload.request_id)
+        assert.deepEqual((await (await retry(payload)).json()).data, batch)
+        assert.deepEqual(await read(detail + '/increment-receipts/' + payload.request_id + query), batch)
+        assert.equal((await retry({ ...payload, request_id: crypto.randomUUID() })).status(), 409)
+        const invalid = { ...payload, request_id: crypto.randomUUID(), canvas_revision: next.revision }
         const choice = payload.choices.find(c => c.card_id === videoId)
         assert.equal((await retry({ ...invalid, choices: [{ ...choice, text: ' ' }] })).status(), 422)
         assert.equal((await retry({ ...invalid, choices: [choice, choice] })).status(), 409)
@@ -2377,7 +2384,17 @@ async function run(layout, index) {
       const update = page.getByRole('button', { name: '更新生成卡配置' })
       const apply = async (snapshot, old, seconds) => {
         await click('查看设计差异')
-        const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
+        await update.waitFor({ timeout: 6000 })
+        const lose = !resolveConfig && old === 5
+        let request
+        const post = lose ? new Promise(resolve => {
+          page.route('**/video-config?*', async route => {
+            request = route.request()
+            const response = await route.fetch()
+            await route.abort()
+            resolve(response)
+          }, { times: 1 })
+        }) : page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
         await update.click({ timeout: 5000 })
         const response = await post
         assert.ok(response.ok(), await response.text())
@@ -2394,14 +2411,33 @@ async function run(layout, index) {
         assert.equal(after.revision, saved.canvas_revision)
         assert.deepEqual((await read(reviewUrl)).changes, [])
         assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
-        const body = response.request().postDataJSON()
-        assert.equal((await page.request.post(reviewUrl, { data: body })).status(), 409)
-        await click('收起设计差异')
+        const body = (request ?? response.request()).postDataJSON()
+        assert.ok(body.request_id)
+        assert.deepEqual(await send(reviewUrl, body), saved)
+        assert.equal((await page.request.post(reviewUrl, { data: { ...body, request_id: crypto.randomUUID() } })).status(), 409)
+        if (lose) await page.getByRole('button', { name: '核实原增量结果' }).waitFor({ timeout: 5000 })
+        else await click('收起设计差异')
         return [after, body]
       }
       await propose(8)
       const [first, body] = await apply(before, 5, 8)
       const manual = await adjust(first, 6)
+      if (!resolveConfig) {
+        await click('返回画布列表')
+        await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+          .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+        const check = page.waitForResponse(r => r.url().includes('/increment-receipts/' + body.request_id))
+        await click('核实原增量结果')
+        assert.equal((await (await check).json()).data.canvas_revision, first.revision)
+        await page.getByText('已核实原增量结果 · ' + first.revision, { exact: false }).waitFor({ timeout: 5000 })
+        assert.deepEqual(await read(canvasUrl), manual)
+      }
+      const original = await read(detail + '/increment-receipts/' + body.request_id + query)
+      console.log('核实原配置', body.request_id, original.canvas_revision, manual.revision)
+      assert.equal(original.canvas_revision, first.revision)
+      assert.deepEqual(await send(reviewUrl, body), original)
+      assert.deepEqual(await read(canvasUrl), manual)
+      assert.equal((await page.request.post(reviewUrl, { data: { ...body, card_id: trial } })).status(), 409)
       const latest = await propose(5)
       await click('查看设计差异')
       if (resolveConfig) {
@@ -2417,7 +2453,7 @@ async function run(layout, index) {
           assert.ok(response.ok(), await response.text())
           const data = (await response.json()).data
           console.log(data)
-          assert.equal((await page.request.post(reviewUrl, { data: response.request().postDataJSON() })).status(), 409)
+          assert.deepEqual(await send(reviewUrl, response.request().postDataJSON()), data)
           return data
         }
         const kept = await decide('keep')
@@ -2600,7 +2636,7 @@ async function run(layout, index) {
       await page.getByText('画布相关配置已手动调整，请核对').waitFor({ timeout: 5000 })
       assert.equal(await update.count(), 0)
       const denied = async card_id => page.request.post(reviewUrl, { data: {
-        ...body, card_id, revision: latest.revision, canvas_revision: manual.revision,
+        ...body, request_id: crypto.randomUUID(), card_id, revision: latest.revision, canvas_revision: manual.revision,
       } })
       for (const card of [id, trial]) assert.equal((await denied(card)).status(), 409)
       assert.deepEqual(await read(canvasUrl), manual)
@@ -2620,7 +2656,7 @@ async function run(layout, index) {
       assert.equal(await update.count(), 0)
       for (const card_id of [id, trial]) {
         const denied = await page.request.post(reviewUrl, { data: {
-          ...body, card_id, revision: next.revision, canvas_revision: detached.revision,
+          ...body, request_id: crypto.randomUUID(), card_id, revision: next.revision, canvas_revision: detached.revision,
         } })
         assert.equal(denied.status(), 409)
       }
