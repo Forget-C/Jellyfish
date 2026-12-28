@@ -110,6 +110,7 @@ export type { ApiResponse_FileDetailRead_ } from './models/ApiResponse_FileDetai
 export type { ApiResponse_FilePositions_ } from './models/ApiResponse_FilePositions_';
 export type { ApiResponse_FileProjectResult_ } from './models/ApiResponse_FileProjectResult_';
 export type { ApiResponse_FileRead_ } from './models/ApiResponse_FileRead_';
+export type { ApiResponse_FirstDeliveryReceipt_ } from './models/ApiResponse_FirstDeliveryReceipt_';
 export type { ApiResponse_IdentityImpact_ } from './models/ApiResponse_IdentityImpact_';
 export type { ApiResponse_ImageContentCard_ } from './models/ApiResponse_ImageContentCard_';
 export type { ApiResponse_ImageGenerationOptionsRead_ } from './models/ApiResponse_ImageGenerationOptionsRead_';
@@ -615,6 +616,8 @@ export type { FileTypeEnum } from './models/FileTypeEnum';
 export type { FileUpdate } from './models/FileUpdate';
 export type { FileUsageRead } from './models/FileUsageRead';
 export type { FileUsageWrite } from './models/FileUsageWrite';
+export type { FirstDeliveryReceipt } from './models/FirstDeliveryReceipt';
+export type { FirstDeliveryRequest } from './models/FirstDeliveryRequest';
 export type { FirstFrameCard } from './models/FirstFrameCard';
 export type { FollowStillBridge } from './models/FollowStillBridge';
 export type { GeneratedVideoPrompt } from './models/GeneratedVideoPrompt';
