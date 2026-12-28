@@ -416,7 +416,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
           else delete next[key]
           setReplacements(next)
         }
-        if (item.current != null) return <article key={key}>
+        if (typeof item.current === 'string') return <article key={key}>
           <strong>{group?.name} · {item.position_id} · {key}</strong>
           <p>{item.retained ? t('已保留画布') : t('双方不同，需要核对')}</p>
           {group && 'rows' in group && group.rows.filter(row => row.actual || row.next).map(row =>
@@ -424,7 +424,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
           <TextComparison compact title={t('生成卡正文')} beforeLabel={t('当前画布')} afterLabel={t('当前方案')}
             state={{ before: item.current, after: item.text + refs }} />
           {item.blocked && <p>{t(item.blocked)}</p>}
-          {!disabled && <fieldset disabled={saving || !!count || !!promptConflict}>
+          {!disabled && <fieldset style={{ minWidth: 0 }} disabled={saving || !!count || !!promptConflict}>
             <Button aria-pressed={choice?.action === 'keep'} onClick={() => choosePrompt('keep')}>{t('保留当前全文')}</Button>
             {!item.blocked && <>
               <Button aria-pressed={choice?.action === 'adopt'} onClick={() => choosePrompt('adopt')}>{t('采用候选全文')}</Button>
@@ -436,13 +436,14 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
           </fieldset>}
         </article>
         return <article key={item.card_id}>
-        <strong>{groups.find(group => group.id === item.shot_card_id)?.name} · {t('空白生成卡')} · {item.position_id}</strong>
-        <p>{item.card_id}</p>
-        <p style={{ whiteSpace: 'pre-wrap' }}>{item.text}</p>
-        {item.references.map((ref, index) => <p key={index}>{index + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</p>)}
-        {item.blocked ? <p>{t(item.blocked)}</p> :
-          <Button disabled={disabled || saving || !!selectedPrompts.length || !!count || !!promptConflict} onClick={() => fillPrompt(item)}>{t('补入正文')}</Button>}
-      </article>})}
+          <strong>{group?.name} · {t('空白生成卡')} · {item.position_id}</strong>
+          <p>{item.card_id}</p>
+          <p style={{ whiteSpace: 'pre-wrap' }}>{item.text}</p>
+          {item.references.map((ref, index) => <p key={index}>{index + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</p>)}
+          {item.blocked ? <p>{t(item.blocked)}</p> :
+            <Button disabled={disabled || saving || !!selectedPrompts.length || !!count || !!promptConflict} onClick={() => fillPrompt(item)}>{t('补入正文')}</Button>}
+        </article>
+      })}
       {!!selectedPrompts.length && !disabled && <>
         <strong>{t('本次确认')} · {selectedPrompts.length}</strong>
         {selectedPrompts.map(choice => {

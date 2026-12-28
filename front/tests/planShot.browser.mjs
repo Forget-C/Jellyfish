@@ -286,6 +286,9 @@ journey: try {
   const intent = page.getByLabel('创作意图', { exact: true })
   if (resume) await continueEditing(page.getByRole('button', { name: '保存镜头', exact: true }), intent, '续编镜头')
   else await click('保存镜头')
+  let imageText = '晨光落在厂房'
+  const videoText = '转身翻窗'
+  let ruleText
   let fillLater
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
@@ -888,7 +891,7 @@ journey: try {
         const shot_id = result.shots[0].id
         const save = patch => send(detail, { ...edit, plan_video: undefined, revision: result.revision, ...patch }, 'PUT')
         result = await save({ plan_still: { shot_id, approach_id: shot_id,
-          position: { position_id: 'opening', purpose: 'start_frame', intent: '清晨空厂' } } })
+          position: { position_id: 'opening', purpose: 'start_frame', intent: '清晨空厂', ...(replacePrompt && { start: '门前举手' }) } } })
         const ref = { ...span.reference }
         delete ref.input_order
         const references = [{ ...ref, participant_id: 'player0', span_id: span.id }]
@@ -901,8 +904,9 @@ journey: try {
             const player = result.shots[0].staging.players[0]
             const face = { ...player.reference, participant_id: player.participant_id }
             delete face.input_order
-            result = await write(result.still_positions[0], revise ? '晨光' : '晨光落在厂房', [face])
-            result = await write(second, revise ? '镜头紧随转身，一跃翻窗' : '转身翻窗', references)
+            result = await write(result.still_positions[0], revise ? '晨光' : imageText, [face])
+            if (revise) result = await write(first, '只听见三声敲门')
+            result = await write(second, revise ? '镜头紧随转身，一跃翻窗' : videoText, references)
           }
         } else {
           await assert.rejects(write(first, '越界', references), /422.*本位置/)
@@ -1169,6 +1173,16 @@ journey: try {
     console.log(result.video_positions)
     const other = await device()
     const { send: read } = storyboardRequests(other, controls)
+    if (replacePrompt) {
+      ruleText = await page.getByLabel('视频提示词正文').first().inputValue({ timeout: 5000 })
+      assert.match(ruleText, /跟拍，敲门三声/)
+      const field = page.getByLabel('图片提示词正文').first().locator('xpath=ancestor::fieldset[1]')
+      await field.getByText('智能编写', { exact: true }).click({ timeout: 5000 })
+      await field.getByRole('button', { name: '授权智能编写' }).click({ timeout: 5000 })
+      imageText = await page.getByLabel('智能编写候选').inputValue({ timeout: 20000 })
+      assert.equal(imageText, '桌左青年，柔光')
+      console.log('智能稿与规则稿', imageText, ruleText)
+    }
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
@@ -1408,12 +1422,15 @@ journey: try {
       await fillLater(token)
       const post = async text => {
         const response = page.waitForResponse(r => r.url().includes('/fill-prompt?') && r.request().method() === 'POST')
-        await page.getByRole('article').filter({ hasText: text }).getByRole('button', { name: '补入正文' }).click({ timeout: 5000 })
+        await page.getByRole('article').filter({ hasText: text.split('\n')[0] }).getByRole('button', { name: '补入正文' }).click({ timeout: 5000 })
         return response
       }
       const trial = crypto.randomUUID()
       const initial = structuredClone(canvas.document)
       const still = shot.productions.find(p => p.position_id === 'opening')
+      if (replacePrompt) initial.cards.find(c => c.id === videoOwners[0].model_card_id).prompt.segments.push({
+        kind: 'text', id: crypto.randomUUID(), text: ruleText,
+      })
       initial.cards.push({ type: 'model.image', id: trial })
       initial.cards.find(c => c.id === shot.id).productions.push({ ...still, model_card_id: trial })
       await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document: initial }, 'PUT')
@@ -1431,7 +1448,7 @@ journey: try {
       assert.equal(stale.status(), 409)
       const comparison = page.getByRole('region', { name: '补入正文' })
       await comparison.getByText(/手写晨光/).waitFor({ timeout: 5000 })
-      await comparison.getByText(/晨光落在厂房/).waitFor({ timeout: 5000 })
+      await comparison.getByText(imageText, { exact: false }).waitFor({ timeout: 5000 })
       assert.deepEqual(await read(canvasUrl), manual)
       assert.deepEqual(await read(detail), result)
       await click('收起设计差异')
@@ -1441,7 +1458,7 @@ journey: try {
       let saved = manual
       const model = (snapshot, card) => snapshot.document.cards.find(c => c.id === card)
       let request
-      for (const text of ['晨光落在厂房', '转身翻窗']) {
+      for (const text of [imageText, videoText]) {
         const res = await post(text)
         assert.ok(res.ok(), await res.text())
         request = res.request()
@@ -1454,9 +1471,9 @@ journey: try {
         assert.equal(card.prompt.segments[0].text, text)
         assert.deepEqual(card.prompt.segments.slice(1).map(s => s.binding_id), card.input_bindings.map(b => b.id))
         const file = model(next, card.input_bindings[0].source.card_id).file_id
-        assert.equal(file, text === '转身翻窗' ? stuntFile.id : image)
+        assert.equal(file, text === videoText ? stuntFile.id : image)
         const locations = (await read(studio + '/files/' + file)).canvas_locations
-        const kind = text === '转身翻窗' ? 'ordinary_reference' : 'adopted_input'
+        const kind = text === videoText ? 'ordinary_reference' : 'adopted_input'
         assert.ok(locations.some(use => use.card_id === card.id && use.kind === kind))
         assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
         console.log(file, locations.length)
@@ -1464,9 +1481,9 @@ journey: try {
         saved = next
       }
       await other.goto(canvasPage)
-      for (const [id, text] of [[still.model_card_id, '晨光落在厂房'], [request.postDataJSON().card_id, '转身翻窗']]) {
+      for (const [id, text] of [[still.model_card_id, imageText], [request.postDataJSON().card_id, videoText]]) {
         const details = await openCanvasCard(other, id)
-        await details.getByText(text, { exact: false }).first().waitFor({ timeout: 5000 })
+        await details.getByText(text.split('\n')[0], { exact: false }).first().waitFor({ timeout: 5000 })
         await closeCanvasDetails(other)
       }
       await other.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor({ timeout: 5000 })
@@ -1477,6 +1494,9 @@ journey: try {
         await fillLater(token, true)
         await click('查看设计差异')
         const row = id => page.getByRole('article').filter({ hasText: id })
+        const firstId = videoOwners[0].model_card_id
+        await row(firstId).getByText(/跟拍，敲门三声/).first().waitFor({ timeout: 5000 })
+        await row(firstId).getByText(/只听见三声敲门/).waitFor({ timeout: 5000 })
         const stillId = still.model_card_id
         const videoId = request.postDataJSON().card_id
         const choose = (id, name) => row(id).getByRole('button', { name, exact: true }).click({ timeout: 5000 })
@@ -1489,6 +1509,9 @@ journey: try {
         await choose(videoId, '编辑候选全文')
         await row(videoId).getByRole('textbox').fill('翻窗后落地')
         const apply = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+        const files = [image, stuntFile.id]
+        const usage = async () => Promise.all(files.map(async file => (await read(studio + '/files/' + file)).canvas_locations))
+        const beforeUsage = await usage()
         await click('确认选中正文')
         const res = await apply
         assert.ok(res.ok(), await res.text())
@@ -1504,35 +1527,45 @@ journey: try {
           model(expected, id).prompt.segments[0].text = text
         }
         assert.deepEqual(next.document, expected.document)
+        assert.deepEqual(await usage(), beforeUsage)
+        const retry = data => page.request.post(res.url(), { data })
+        const payload = res.request().postDataJSON()
+        assert.equal((await retry(payload)).status(), 409)
+        const invalid = { ...payload, canvas_revision: next.revision }
+        const choice = payload.choices.find(c => c.card_id === videoId)
+        assert.equal((await retry({ ...invalid, choices: [{ ...choice, text: ' ' }] })).status(), 422)
+        assert.equal((await retry({ ...invalid, choices: [choice, choice] })).status(), 409)
+        assert.deepEqual(await read(canvasUrl), next)
+        await row(trial).getByText('已保留画布', { exact: true }).waitFor({ timeout: 5000 })
         await other.goto(canvasPage)
         for (const [id, text] of [[trial, '手写晨光'], [stillId, '晨光'], [videoId, '翻窗后落地']]) {
           const details = await openCanvasCard(other, id)
-          await details.getByText(text, { exact: false }).first().waitFor({ timeout: 5000 })
+          await details.getByText(text.split('\n')[0], { exact: false }).first().waitFor({ timeout: 5000 })
           await closeCanvasDetails(other)
         }
         assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
       } else {
-      const document = structuredClone(saved.document)
-      const target = model({ document }, request.postDataJSON().card_id)
-      target.prompt.segments = []
-      const unlinked = model({ document }, still.model_card_id)
-      unlinked.prompt.segments = []
-      unlinked.input_bindings = []
-      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document }, 'PUT')
-      const cleared = await read(canvasUrl)
-      await click('查看设计差异')
-      await page.getByText('正文已主动清空，请核对').waitFor({ timeout: 5000 })
-      await page.getByText('已解除输入引用，请核对').waitFor({ timeout: 5000 })
-      assert.equal(await fill.count(), 0)
-      const denied = await page.request.post(request.url(), { data: { ...request.postDataJSON(), canvas_revision: cleared.revision } })
-      assert.equal(denied.status(), 409)
-      assert.deepEqual(await read(canvasUrl), cleared)
+        const document = structuredClone(saved.document)
+        const target = model({ document }, request.postDataJSON().card_id)
+        target.prompt.segments = []
+        const unlinked = model({ document }, still.model_card_id)
+        unlinked.prompt.segments = []
+        unlinked.input_bindings = []
+        await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document }, 'PUT')
+        const cleared = await read(canvasUrl)
+        await click('查看设计差异')
+        await page.getByText('正文已主动清空，请核对').waitFor({ timeout: 5000 })
+        await page.getByText('已解除输入引用，请核对').waitFor({ timeout: 5000 })
+        assert.equal(await fill.count(), 0)
+        const denied = await page.request.post(request.url(), { data: { ...request.postDataJSON(), canvas_revision: cleared.revision } })
+        assert.equal(denied.status(), 409)
+        assert.deepEqual(await read(canvasUrl), cleared)
       }
       assert.deepEqual(await read(detail), result)
       assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
       const after = await send(controls)
       for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
-      console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+      console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length, prepared.direction_calls?.length)
       break journey
     }
     if (updateConfig) {
