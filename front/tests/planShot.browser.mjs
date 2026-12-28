@@ -1,11 +1,13 @@
+import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { replay, verifyReplay } from './planReplay.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
+const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
-const deliver = pairedEntry || basisCheck || process.argv.includes('--first-delivery')
+const deliver = deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
@@ -43,6 +45,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
+  ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
@@ -245,12 +248,42 @@ journey: try {
     await click('返回画布列表')
     await click(plan.name)
   }
+  async function planStills(purposes, file) {
+    for (const purpose of purposes) {
+      await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
+      await page.getByLabel('制作用途').selectOption(purpose)
+      await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
+      await page.getByLabel('范围起点').fill('汽笛前')
+      await page.getByLabel('范围终点').fill('汽笛后转身')
+      if (purpose === 'external') await page.getByLabel('制作来源').fill('外拍组')
+      if (purpose === 'image' && file) {
+        await click('复用项目图片')
+        await page.getByTitle('mill', { exact: true }).click()
+      }
+      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+      await click('保存制作位置')
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      result = (await response.json()).data
+      assert.deepEqual(await send(detail), result)
+      await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
+    }
+  }
+  if (deliverImages) await planStills(['start_frame', 'end_frame', 'key_frame', 'image'])
   if (deliver) {
     const other = await device()
     const { send: read } = storyboardRequests(other, controls)
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
     await button.waitFor({ timeout: 5000 })
+    if (deliverImages) {
+      const position = page.getByLabel('纳入图片位置 1', { exact: true })
+      await position.uncheck()
+      assert.equal(await button.count(), 0)
+      await position.check()
+      console.log('图片位置', result.still_positions.map(row => row.position.position_id),
+        '准备后任务', tasks.items?.length ?? tasks.length, '受控请求', before.direction_calls?.length ?? 0, before.analysis_calls.length, before.media_calls.length)
+    }
     const include = page.getByLabel('纳入第 1 镜', { exact: true })
     await include.uncheck()
     assert.equal(await button.count(), 0)
@@ -280,8 +313,19 @@ journey: try {
     assert.equal(chapter.canvas_count, 1)
     assert.equal(chapter.undelivered_count, 0)
     assert.equal(canvas.document.fixed_source.chapter_id, id)
-    assert.equal(canvas.document.cards.length, 2)
+    assert.equal(canvas.document.cards.length, deliverImages ? 6 : 2)
     const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)
+    if (deliverImages) {
+      assert.deepEqual(card.production_positions, result.still_positions.map(row => row.position))
+      assert.equal(new Set(card.productions.map(row => row.model_card_id)).size, 4)
+      for (const { position } of result.still_positions) {
+        const owner = card.productions.find(item => item.position_id === position.position_id)
+        const image = canvas.document.cards.find(item => item.id === owner.model_card_id)
+        assert.equal(image.type, 'model.image')
+        assert.deepEqual(image.input_bindings, [])
+        assert.deepEqual(image.prompt.segments, [])
+      }
+    }
     assert.equal(card.type, 'direction.shot')
     assert.equal(card.visible_result.text, fields.画面)
     assert.equal(card.sound.text, fields.声音)
@@ -318,9 +362,46 @@ journey: try {
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.getByText(fields.声音, { exact: false }).first().waitFor()
     await page.getByText('4.5 秒', { exact: false }).first().waitFor()
+    if (deliverImages) {
+      const runtime = await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)
+      assert.deepEqual(runtime.runs, [])
+      assert.deepEqual(runtime.current_outputs, {})
+      assert.deepEqual(canvas.document.edges, [])
+      assert.deepEqual(canvas.document.input_order, {})
+      assert.equal(card.shot_id, result.still_positions[0].approach_id)
+      const target = card.productions[0].model_card_id
+      const node = page.locator('article[data-card-id="' + target + '"]')
+      const shot = await openCanvasCard(page, card.id)
+      await shot.getByRole('button', { name: /^定位制作卡 / }).first().click({ timeout: 5000 })
+      await page.locator('article[data-card-id="' + target + '"][data-selected="true"]').waitFor({ timeout: 5000 })
+      await node.getByRole('button', { name: /^移动布局/ }).press('ArrowDown')
+      const model = await openCanvasCard(page, target)
+      for (const text of ['镜头 1', '起始图', '汽笛前', '汽笛后转身', '缺正文', fields.拍法]) {
+        await model.getByText(text, { exact: false }).first().waitFor({ timeout: 5000 })
+      }
+      assert.match(await model.innerText(), /关联 0[\s\S]*已采用 0/)
+      await model.screenshot({ path: output + '/still-owner.png' })
+      await closeCanvasDetails(page)
+      const editor = await openCanvasCard(page, card.id)
+      await editor.getByRole('button', { name: '编辑镜头名称' }).click()
+      const name = editor.getByRole('textbox', { name: '镜头名称', exact: true })
+      await name.fill('晨雾空镜')
+      await name.press('Enter')
+      await closeCanvasDetails(page)
+      await click('保存画布')
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+      const saved = await read(studio + '/generation-canvases/' + deliveryReceipt.canvas_id + query)
+      const renamed = saved.document.cards.find(row => row.id === card.id)
+      assert.equal(renamed.name, '晨雾空镜')
+      assert.deepEqual(renamed.productions, card.productions)
+      assert.deepEqual(renamed.production_positions, card.production_positions)
+      await page.reload()
+      await (await openCanvasCard(page, target)).getByText('晨雾空镜', { exact: false }).first().waitFor()
+      await closeCanvasDetails(page)
+    }
     await click('更多操作')
     await click('专业设计')
-    await click('镜头 1 · 本镜安排')
+    await click(deliverImages ? '晨雾空镜 · 本镜安排' : '镜头 1 · 本镜安排')
     assert.equal(await page.getByLabel('设计要求').inputValue(), basisCheck ? '平视跟拍' : '固定全景\n固定机位留白')
     await page.reload()
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
@@ -347,7 +428,7 @@ journey: try {
     await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const scope = page.getByRole('region', { name: '交付准备预览' })
-    await scope.getByText('可复用原镜头', { exact: true }).waitFor({ timeout: 5000 })
+    await scope.getByText(deliverImages ? '请核对原画布与方案差异' : '可复用原镜头', { exact: true }).waitFor({ timeout: 5000 })
     assert.doesNotMatch(await scope.innerText(), /拟新增 1 镜/)
     assert.equal(await button.count(), 0)
     await click('取消拟交付')
@@ -453,25 +534,7 @@ journey: try {
     const file = (await upload.json()).data.id
     const expected = result.shots
     const purposes = bridge ? ['start_frame', 'end_frame', 'image'] : ['start_frame', 'end_frame', 'key_frame', 'image', 'external']
-    for (const purpose of purposes) {
-      await page.getByRole('button', { name: '图片与外部制作', exact: true }).click({ timeout: 5000 })
-      await page.getByLabel('制作用途').selectOption(purpose)
-      await page.getByLabel('制作要求').fill('清晨空厂 · ' + purpose)
-      await page.getByLabel('范围起点').fill('汽笛前')
-      await page.getByLabel('范围终点').fill('汽笛后转身')
-      if (purpose === 'external') await page.getByLabel('制作来源').fill('外拍组')
-      if (purpose === 'image') {
-        await click('复用项目图片')
-        await page.getByTitle('mill', { exact: true }).click()
-      }
-      const saved = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
-      await click('保存制作位置')
-      const response = await saved
-      assert.ok(response.ok(), await response.text())
-      result = (await response.json()).data
-      assert.deepEqual(await send(detail), result)
-      await page.getByRole('button', { name: '保存制作位置' }).waitFor({ state: 'hidden' })
-    }
+    await planStills(purposes, file)
     assert.deepEqual(result.shots, expected)
     assert.deepEqual(result.video_positions, [])
     assert.deepEqual(result.still_positions.map(row => row.position.purpose), purposes)

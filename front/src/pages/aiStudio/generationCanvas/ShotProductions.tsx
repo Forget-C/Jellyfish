@@ -56,7 +56,15 @@ export function ModelProduction({ document, target, disabled, onSelect }: {
   if (owner && item) {
     const position = positionTitle(t, owner, item.position_id)
     const text = title(owner) + ' · ' + (position || t(productionLabels[item.role]))
-    return disabled ? <span>{text}</span> : <WorkbenchButton variant="quiet" onClick={() => onSelect(owner.id)}>{text}</WorkbenchButton>
+    const link = disabled ? <span>{text}</span> : <WorkbenchButton variant="quiet" onClick={() => onSelect(owner.id)}>{text}</WorkbenchButton>
+    const model = document.cards?.find(card => card.id === target)
+    const still = owner.production_positions?.find(row => row.position_id === item.position_id)
+    if (!still || model?.type !== 'model.image' || !('prompt' in model)) return link
+    return <Flex vertical>
+      {link}
+      <span>{[still.intent, still.start, still.end, still.handoff].filter(Boolean).join(' · ')}</span>
+      {!model.prompt?.segments?.length && <span>{t('缺正文')}</span>}
+    </Flex>
   }
   if (disabled || !shots.length) return null
   return <Select<string> virtual={false} style={{ width: '100%' }} aria-label={t('关联镜头')} placeholder={t('关联镜头')}

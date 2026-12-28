@@ -2851,7 +2851,7 @@ export class StudioChaptersService {
     }
     /**
      * Deliver First Shot
-     * 按正式方案的一场一镜创建独立可编辑的对应画布。
+     * 按正式方案的所选镜头创建可编辑画布，主拍法下尚无来源和正文的图片位置各建一张生成卡。
      * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
      * @throws ApiError
      */
