@@ -1,3 +1,4 @@
+import { useActorNameConflict } from './useActorNameConflict'
 import { useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Input, Select, Space, Tag } from 'antd'
 import { StudioEntitiesService } from '../../../../services/generated'
@@ -42,6 +43,7 @@ export function useActorPhotoConfirmation({ projectId, photos, hasSelection = ph
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [name, setName] = useState('')
+  const nameConflict = useActorNameConflict(name, setName, projectId)
   const [supplement, setSupplement] = useState('')
   const [angles, setAngles] = useState<Record<string, string>>({})
   const [primary, setPrimary] = useState('')
@@ -69,6 +71,7 @@ export function useActorPhotoConfirmation({ projectId, photos, hasSelection = ph
     saving.current = true
     setBusy(true)
     setError('')
+    nameConflict.clear()
     let saved = created
     try {
       if (appending && onAppended && target) {
@@ -107,6 +110,7 @@ export function useActorPhotoConfirmation({ projectId, photos, hasSelection = ph
       else await onCreated(requestId)
       onClose()
     } catch (cause) {
+      if (!saved && !appending && await nameConflict.check(cause)) return
       const message = appending ? t('已补入档案，请重试刷新。') : t('资源已创建，列表刷新失败；重试不会重复创建。')
       setError(!saved && receiptUncertain(cause)
         ? t('未收到采用回执。请核对演员档案，保持内容和目标不变再次确认可找回原结果。')
@@ -137,6 +141,7 @@ export function useActorPhotoConfirmation({ projectId, photos, hasSelection = ph
       </div>}
       <label>{t('演员姓名')}<Input aria-label={t('演员姓名')} maxLength={255} value={name}
         disabled={busy || created} onChange={event => setName(event.target.value)} /></label>
+      {nameConflict.notice}
       <label>{t('外貌补充信息（可选）')}<Input.TextArea aria-label={t('外貌补充信息（可选）')} rows={2}
         maxLength={8000} value={supplement} disabled={busy || created} onChange={event => setSupplement(event.target.value)} /></label>
     </>}
