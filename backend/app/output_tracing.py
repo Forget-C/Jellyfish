@@ -1,10 +1,13 @@
 """开发观测只读取本次执行已有校验和事务结果。"""
 from contextlib import contextmanager
+import json
 from typing import get_args
 
 from pydantic import ValidationError
 from pydantic_core import ErrorType
 from opentelemetry import context, trace
+
+from app.model_inputs import approved_prose
 
 _TRACER = context.create_key(__name__)
 
@@ -19,8 +22,29 @@ def observe(provider):
         context.detach(token)
 
 
+def _reading_errors(span, errors):
+    """只投影本次契约拒绝的事件与固定排版字段，不重跑关系检查。"""
+    def names(items, key):
+        values = [item.get(key) for item in items[:16]]
+        return [value if approved_prose(value) and len(value) <= 64 else None for value in values]
+
+    details = []
+    for error in errors[:12]:
+        match error['loc']:
+            case ('classifications', int() as row, 'events', int() as event) if error['type'] == 'value_error':
+                data = error['input']
+                links = data.get('relations', [])
+                details.append(dict(location=f'classifications.{row}.events.{event}', reason='value_error',
+                                    participants=names(data.get('participants', []), 'name'),
+                                    subjects=names(links, 'subject'), targets=names(links, 'target')))
+            case ('classifications', int() as row, 'references_note') if error['type'] == 'extra_forbidden':
+                details.append(dict(location=f'classifications.{row}.references_note', reason='extra_forbidden'))
+    if details:
+        span.set_attribute('output.value', json.dumps(details, ensure_ascii=False))
+
+
 @contextmanager
-def validation(schema, *, fields=()):
+def validation(schema, *, fields=(), source=None):
     """schema 只传固定契约名。解析和结构检查合并执行时只计一次耗时。"""
     tracer = context.get_value(_TRACER)
     if not tracer:
@@ -30,6 +54,8 @@ def validation(schema, *, fields=()):
         'output.validate', attributes={'openinference.span.kind': 'CHAIN', 'output.schema': schema},
         record_exception=False, set_status_on_exception=False,
     ) as span:
+        if span.is_recording() and approved_prose(source):
+            span.set_attribute('input.value', source)
         try:
             yield
         except ValidationError as error:
@@ -38,7 +64,8 @@ def validation(schema, *, fields=()):
                 span.set_attribute('output.errors', error.error_count())
                 # 自定义错误可能无法安全解包。不得替换业务异常或导出输入和动态键。
                 try:
-                    first = error.errors(include_url=False, include_context=False, include_input=False)[0]
+                    errors = error.errors(include_url=False, include_context=False, include_input=schema == 'Reading')
+                    first = errors[0]
                     if first['type'] in get_args(ErrorType):
                         span.set_attribute('output.reason', first['type'])
                     path = []
@@ -48,6 +75,8 @@ def validation(schema, *, fields=()):
                         path.append(str(part))
                     if path:
                         span.set_attribute('output.location', '.'.join(path))
+                    if schema == 'Reading':
+                        _reading_errors(span, errors)
                 except Exception:  # pylint: disable=broad-exception-caught
                     pass
             raise
@@ -95,3 +124,13 @@ def chapter_review(segments, reused):
                     'chapter.reused_segments': reused},
     ):
         yield
+
+
+def chapter_location(outcome, index=None, cursor=None):
+    """仅在实际定位分支写入本次读取的坐标，不把后续语义拒绝算作定位失败。"""
+    if context.get_value(_TRACER):
+        span = trace.get_current_span()
+        span.set_attribute('chapter.location', outcome)
+        if index is not None:
+            span.set_attribute('chapter.passage', index)
+            span.set_attribute('chapter.cursor', cursor)
