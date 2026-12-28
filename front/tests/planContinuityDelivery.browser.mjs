@@ -239,7 +239,11 @@ try {
       const response = await pending
       assert.ok(response.ok(), await response.text())
       const result = (await response.json()).data
-      console.log('配套核对', result)
+      const operation = response.request().postDataJSON()
+      assert.ok(operation.request_id)
+      assert.deepEqual(await send(response.url(), operation), result)
+      assert.deepEqual(await read(detail + '/increment-receipts/' + operation.request_id + '?project_id=canvas-project'), result)
+      console.log('配套核对', operation.request_id, result)
       assert.deepEqual(result.applied, expected)
       const saved = await read(canvasPath)
       assert.equal(saved.revision, result.canvas_revision)
@@ -247,6 +251,23 @@ try {
       return saved
     }
     await panel.getByRole('checkbox', { name: /创作意图/ }).check()
+    if (!structure && !takeover) {
+      await linked.check()
+      await conflict.selectOption('custom')
+      await panel.getByLabel('自定义内容').fill('临时手持')
+      const notes = structuredClone(ready.document)
+      notes.cards.push({ type: 'content.text', id: 'note', text: '不影响设计' })
+      await read(canvasPath, { request_id: crypto.randomUUID(), expected_revision: ready.revision, document: notes }, 'PUT')
+      const stale = page.waitForResponse(r => r.url().includes('/apply-design') && r.request().method() === 'POST')
+      await click('更新画布')
+      assert.equal((await stale).status(), 409)
+      await panel.getByText('当前画布 · ' + (ready.revision + 1), { exact: false }).first().waitFor({ timeout: 5000 })
+      assert.ok(await linked.isChecked())
+      assert.equal(await panel.getByLabel('自定义内容').inputValue(), '临时手持')
+      assert.ok(await panel.getByRole('checkbox', { name: /创作意图/ }).isChecked())
+      await linked.uncheck()
+      await conflict.selectOption('')
+    }
     const partial = await commit({ [c]: ['intent'] })
     const command = { revision: plan.revision, edit_token: editor.request().postDataJSON().edit_token,
       canvas_revision: partial.revision, basis_version: plan.basis_version, selected: { [a]: ['continuity'] } }
