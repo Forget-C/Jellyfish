@@ -14,7 +14,7 @@ from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 
 from app.core.contracts.storage import StorageBackend
 from app.core.db import Base, engine
-from app.core.tenant_cascade import guard_delete
+from app.core.tenant_cascade import guard_delete, portrait_protection
 from app.core.tenant_models import loader_criterion, tenant_criterion
 from app.core.identity import IdentityProvider, InvalidMembership, MissingIdentity, Principal
 from app.core.permissions import PermissionPolicy, PermissionUnavailable
@@ -48,6 +48,17 @@ class TenantAsyncSession(AsyncSession):
     def access(self) -> TenantAccess:
         """仅共享不可变范围，不能并行共享活动事务。"""
         return self._access
+
+    async def blocked_portrait_files(self, ids: set[str]) -> set[str]:
+        """仅判定本租户原件是否存在无法归属本域的人物图片引用，不返回引用方数据。"""
+        if not ids:
+            return set()
+        keys = tuple(ids)
+        if any(not isinstance(key, str) for key in keys):
+            raise ValueError("文件标识必须是字符串")
+        connection = await super().connection()
+        query = portrait_protection(Base.metadata.tables, self.sync_session.tenant_id, keys, connection.dialect.name)
+        return set(await connection.scalars(query))
 
     async def connection(self, *args, **kwargs):
         """业务会话不得取出可执行未限定 SQL 的连接。"""

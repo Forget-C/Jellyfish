@@ -21,4 +21,8 @@ export type DeriveLook = {
     images: Array<DeriveImage>;
     expected_source?: (LookRemoval | null);
     remake_actor_id?: (string | null);
+    /**
+     * 场次按另选人选重制时核对项目默认，显式 null 表示未选角。省略时按项目默认重制。
+     */
+    expected_default_actor_id?: (string | null);
 };

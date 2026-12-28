@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
+from app.schemas.studio.shooting_plans import PlanActor, PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.story_change_log import fingerprint
@@ -21,6 +21,9 @@ from app.services.chapters.shot_merge import join_designs, join_stages
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
 from app.services.chapters.shot_designs import apply_design, changes_original, shot_designs
+from app.services.chapters import default_adoption
+from app.services.chapters.plan_cast import cast_actor
+from app.services.chapters.scene_character import select_character
 from app.services.chapters.plan_editor import new_editor, require_editor
 from app.services.chapters.production_objects import arranged, check_batch, enumerate_objects, update_designs, validate_designs, validate_looks
 
@@ -567,7 +570,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     shot_actions = (body.write_prompt, body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
-    actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    actions = (*shot_actions, body.actor_photo, body.look_photo, body.local_cast, body.plan_cast, body.object_review, body.direction, body.add_object, body.scene_character, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    if body.project_defaults and (body.revision or any(actions)):
+        raise HTTPException(422, "请在新建方案时单独核对项目默认选角")
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     choice = body.video_selection
@@ -580,8 +585,16 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     reveal_target = None
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    # 新方案以完整首存内容核对重放，窗口凭据不属于业务内容。历史方案沿用原校验。
+    digest = None
+    if not body.revision or body.look_photo:
+        digest = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
     if any(shot_actions) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
+    if (body.actor_photo or body.look_photo) and (not plan or not body.revision):
+        raise HTTPException(422, "请先保存拍摄方案")
+    if (body.scene_character or body.local_cast or body.plan_cast) and (not plan or not body.revision):
+        raise HTTPException(422, "请先保存方案再选用制作角色")
     if body.object_review and not plan:
         raise HTTPException(422, "请先创建方案并补查")
     previous = plan.direction if plan else None
@@ -593,12 +606,14 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         look = body.shared_look.model_dump(mode="json")
         if looks.get(look["id"], look)["object_id"] != look["object_id"]:
             raise HTTPException(422, "不能改变形象所属的制作对象")
-        looks[look["id"]] = look
+        looks[look["id"]] = {**looks.get(look["id"], {}), **look}
     shared = list(looks.values())
     arrangements = None
     if plan:
         if body.revision:
             require_editor(db, plan, body.edit_token)
+        if body.scene_character:
+            arrangements = await select_character(db, chapter.project_id, plan, body.scene_character)
         if body.arrangement:
             arrangements = arranged(AdoptedScript.model_validate(plan.structured_script), plan.arrangements, body.arrangement)
         if body.basis_version != plan.basis_version:
@@ -615,15 +630,19 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             _validate_order(plan, [choice.scene_id])
         same_choice = not choice or (models.get(choice.scene_id) == choice.model_id if choice.scene_id
                                      else all(value == choice.model_id for value in models.values()))
-        if same_choice and not any(actions) and body.revision == 0 and plan.initial_name == body.name:
-            return plan
+        if not body.revision:
+            original = (plan.design_data or {}).get("_initial_request")
+            if original and digest != original:
+                raise HTTPException(409, "首次保存的内容已变化，请重新打开核对")
+            if original or (same_choice and not any(actions) and plan.initial_name == body.name):
+                return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
         same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements
         same_direction = direction is None or direction == plan.direction
         same_content = same_choice and body.name == plan.name and same_order and same_direction and same_requirements
         same_arrangements = arrangements is None or arrangements == plan.arrangements
         same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
-        if any(shot_actions) and not same_content:
+        if any((*shot_actions, body.scene_character, body.actor_photo, body.look_photo, body.local_cast, body.plan_cast)) and not same_content:
             raise HTTPException(409, "请先保存方案变化")
         if body.adopt_draft and (record := (plan.design_data or {}).get("_adopted_drafts", {}).get(body.adopt_draft)):
             if not record.get("batch") and record["revision"] == body.revision == plan.revision - 1:
@@ -631,7 +650,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         # 拆合会撤下原镜。仅紧邻修订、同一决定可核实原操作，不再查找或重建原镜。
         structure = None
-        replay = False
+        # 场次采用先核实编辑权，只查回紧邻修订的现值，不重新登记图片。
+        replay = (body.look_photo is not None and body.revision + 1 == plan.revision
+                  and digest == (plan.design_data or {}).get("_last_look_photo"))
         if body.split_shot or body.merge_shots or body.adopt_structure:
             structure = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
             replay = body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure")
@@ -662,13 +683,29 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
                 return plan
-        unchanged = not any((*shot_actions, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
+        unchanged = not any((*shot_actions, body.actor_photo, body.look_photo, body.local_cast, body.plan_cast, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
         if replay or (unchanged and body.revision + 1 == plan.revision):
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
         before = {(shot["id"], pid, span_id): _image_binding(ref) for shot, pid, span_id, ref in player_images(plan.shots)}
-        if body.apply_design:
+        if body.look_photo:
+            from app.services.chapters.plan_look_photos import choose_look_photo
+            await choose_look_photo(db, chapter, plan, body.look_photo)
+            plan.design_data = dict(plan.design_data or {}, _last_look_photo=digest)
+            require_editor(db, plan, body.edit_token)
+        elif body.local_cast:
+            from app.services.chapters.local_cast import save_local_cast
+            await save_local_cast(db, chapter.project_id, plan, body.local_cast)
+            require_editor(db, plan, body.edit_token)
+        elif body.plan_cast:
+            await cast_actor(db, chapter.project_id, plan, body.plan_cast)
+            require_editor(db, plan, body.edit_token)
+        elif body.actor_photo:
+            from app.services.chapters.plan_actor_photos import choose_photo
+            await choose_photo(db, chapter, plan, body.actor_photo)
+            require_editor(db, plan, body.edit_token)
+        elif body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
                         and body.apply_design.technique != row["technique"]):
@@ -723,6 +760,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         script = current.structured_script
         if not script or not script.identity_basis or script.identity_basis.status != "confirmed":
             raise HTTPException(409, "请先采用正式剧本并确认身份")
+        if body.project_defaults:
+            arrangements = await default_adoption.adopt(db, chapter, body)
         if body.arrangement:
             arrangements = arranged(script, None, body.arrangement)
         plan = ShootingPlan(id=plan_id, editor=new_editor(db, body.edit_token), chapter_id=chapter.id, name=body.name, initial_name=body.name,
@@ -797,6 +836,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     if not body.revision or choice:
         await _select_video(db, plan, choice)
     if not body.revision:
+        plan.design_data = dict(plan.design_data or {}, _initial_request=digest)
         db.add(plan)
     if body.requirements is not None:
         plan.requirements = body.requirements.model_dump()
@@ -820,6 +860,8 @@ def preview_production_objects(chapter, basis_version):
 def detail(plan: ShootingPlan) -> PlanRead:
     """按方案持有的剧本恢复直接列入和手动添加的制作对象。"""
     result = PlanRead.model_validate(plan)
+    result.plan_cast = {key: PlanActor.model_validate(value) for key, value in
+                        (plan.design_data or {}).get("_plan_cast", {}).items()}
     result.adopted_drafts = {key: row["ids"] for key, row in (plan.design_data or {}).get("_adopted_drafts", {}).items()}
     current = {shot["id"] for shot in plan.shots}
     result.position_prompts = [PositionPromptRead.model_validate(row) for row in
@@ -834,6 +876,13 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.sync_reviews = (plan.design_data or {}).get("_sync_reviews", [])
     result.production_objects = enumerate_objects(result.structured_script, plan.manual_objects, plan.arrangements)
     result.design_reviews = design_reviews(plan, result.production_objects)
+    # 选用记录只供方案详情核对，不混入专业设计的外发材料。
+    for obj in result.production_objects:
+        for use in obj.uses:
+            entry = (plan.arrangements or {}).get(use.participant_id, {})
+            use.character_id = entry.get("character_id")
+            use.character_name = entry.get("character_name")
+            use.from_project_default = entry.get("from_project_default", False)
     result.shot_merges = [ShotMergeRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_merges", [])]
     result.shot_splits = [ShotSplitRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_splits", [])]
     retired = {str(row.original.id) for row in result.shot_splits}

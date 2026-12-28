@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
 import type { ObjectDesignRead } from './ObjectDesignRead';
+import type { PlanActor } from './PlanActor';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -11,7 +12,7 @@ import type { PositionPromptRead } from './PositionPromptRead';
 import type { ProductionHistory } from './ProductionHistory';
 import type { ProductionObject } from './ProductionObject';
 import type { ReviewedProposal } from './ReviewedProposal';
-import type { SharedLook } from './SharedLook';
+import type { SharedLookRead } from './SharedLookRead';
 import type { ShotDesign } from './ShotDesign';
 import type { ShotIssue } from './ShotIssue';
 import type { ShotMergeRecord } from './ShotMergeRecord';
@@ -24,6 +25,10 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    /**
+     * 按制作角色编号保存的本方案实际选角
+     */
+    plan_cast?: Record<string, PlanActor>;
     production_history?: (ProductionHistory | null);
     position_prompts?: Array<PositionPromptRead>;
     shot_issues?: Array<ShotIssue>;
@@ -47,7 +52,7 @@ export type PlanRead = {
     chapter_id: string;
     basis_version: string;
     structured_script: AdoptedScript;
-    shared_looks?: (Array<SharedLook> | null);
+    shared_looks?: (Array<SharedLookRead> | null);
     object_designs?: (Array<ObjectDesignRead> | null);
     object_reviews?: Array<ReviewedProposal>;
     production_objects?: Array<ProductionObject>;

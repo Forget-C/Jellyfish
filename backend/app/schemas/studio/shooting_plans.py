@@ -7,8 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
-from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
-                                                  ParticipantArrangement, ProductionObject, SharedLook)
+from app.schemas.studio.production_objects import (ActorPhotoChoice, LookPhotoChoice, ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
+                                                  ParticipantArrangement, ProductionObject, SceneCharacter, SharedLook, SharedLookRead)
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.studio.shot_content import FixedImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
@@ -463,7 +463,33 @@ class PositionPromptRead(PositionPrompt):
     basis: dict
 
 
+class PlanCast(SceneCharacter):
+    """按制作角色选用本方案演员。明确传 null 解除，须核对当前方案和项目默认。"""
+    actor_id: str | None = Field(max_length=64, pattern=r"\S")
+    expected_actor_id: str | None
+    expected_default_actor_id: str | None
+
+
+class PlanActor(BaseModel):
+    """保留选用时的演员和名称，当前不可用时提示重新选择。"""
+    unavailable: bool = Field(False, exclude_if=lambda value: not value)
+    id: str
+    name: str
+
+
+class LocalCast(SceneCharacter):
+    """指定本场参与者或单个剧本条目，撤销整层与保留角色暂不选角分开。"""
+    scope: Literal["scene", "action"]
+    inherit: bool
+    actor_id: str | None = Field(max_length=64, pattern=r"\S")
+
+
 class PlanSave(BaseModel):
+    project_defaults: dict[str, Annotated[str, Field(pattern="^[a-f0-9]{64}$")]] | None = Field(
+        None, min_length=1, description="新建方案按参与者提交项目默认选角预览依据")
+    local_cast: LocalCast | None = None
+    look_photo: LookPhotoChoice | None = None
+    actor_photo: ActorPhotoChoice | None = None
     write_prompt: PositionPrompt | None = None
     corrections: CorrectionChoice | None = None
     plan_still: StillPosition | None = Field(None, description="按位置新增或修改一项图片或外部安排")
@@ -492,6 +518,8 @@ class PlanSave(BaseModel):
     object_decision: ObjectDecision | None = None
     shared_look: SharedLook | None = None
     object_design: ObjectDesign | None = None
+    plan_cast: PlanCast | None = None
+    scene_character: SceneCharacter | None = None
     arrangement: ParticipantArrangement | None = None
     object_review: ObjectReview | None = None
     add_object: ManualObject | None = None
@@ -548,6 +576,8 @@ class ProductionHistory(BaseModel):
 
 
 class PlanRead(PlanIdentity):
+    plan_cast: dict[str, PlanActor] = Field(default_factory=dict, exclude_if=lambda value: not value,
+                                            description="按制作角色编号保存的本方案实际选角")
     production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
@@ -565,7 +595,7 @@ class PlanRead(PlanIdentity):
     chapter_id: str
     basis_version: str
     structured_script: AdoptedScript
-    shared_looks: list[SharedLook] | None = None
+    shared_looks: list[SharedLookRead] | None = None
     object_designs: list[ObjectDesignRead] | None = None
     object_reviews: list[ReviewedProposal] = Field(default_factory=list)
     production_objects: list[ProductionObject] = Field(default_factory=list)
@@ -605,6 +635,7 @@ class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):
     statement: bool
     designs: bool
     objects: bool
+    object_ids: list[str] | None = Field(None, min_length=1, description="勾选制作对象时仅带入这些对象的安排与适用造型，省略则取全部")
     shot_ids: list[UUID] | None = Field(None, description="按原顺序复用指定正式镜头")
     still_shot_ids: list[UUID] | None = Field(None, description="带入这些镜头的图片及外部位置")
     approach_ids: list[UUID] | None = Field(None, description="视频主拍法及所选备选，备选须同时选主拍法")

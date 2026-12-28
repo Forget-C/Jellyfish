@@ -195,3 +195,98 @@ async def test_project_asset_links_and_image_slots_check_the_second_endpoint(eng
             await db.rollback()
             db.add(ProjectActorLink(project_id=first.id, actor_id=actor.id))
             await db.commit()
+
+
+async def test_legacy_actor_image_blocks_deletion_without_disclosing_foreign_rows(engine):
+    """模拟旧库引用。异租户演员照不出现在所属租户，锁内删除仍须拒绝。"""
+    from sqlalchemy import select
+    from app.core.contracts.file_service import FileConflict
+    from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
+
+    async with shared(engine) as (a, b):
+        original, other = media(), media()
+        async with a.session() as db:
+            db.add(original)
+            await db.commit()
+        async with b.session() as db:
+            actor = Actor(id=uuid4().hex, name=uuid4().hex)
+            db.add_all([actor, other])
+            await db.commit()
+        # 只通过隔离测试引擎构造无法再经正式写入建立的关系。
+        async with engine.begin() as conn:
+            await conn.execute(ActorImage.__table__.insert().values(actor_id=actor.id, file_id=original.id))
+        async with a.session() as db:
+            assert await db.scalar(select(ActorImage.id).where(ActorImage.file_id == original.id)) is None
+            with pytest.raises(ValueError, match="文件标识必须是字符串"):
+                await db.blocked_portrait_files({FileItem.id})
+            assert await db.blocked_portrait_files({original.id, other.id}) == {original.id}
+            metadata = SqlAlchemyFileMetadataRepository(db)
+            record = await metadata.get(original.id, for_update=True)
+            with pytest.raises(FileConflict, match="原件来源或依赖未核清"):
+                await metadata.require_unreferenced(record)
+        async with b.session() as db:
+            assert not await db.blocked_portrait_files({original.id, other.id})
+
+
+async def test_foreign_plan_photos_block_only_current_file_fields(engine):
+    from app.models.studio_projects import ShootingPlan
+
+    async with shared(engine) as (a, b):
+        actor, look, design, history = [media() for _ in range(4)]
+        async with a.session() as db:
+            db.add_all([actor, look, design, history])
+            await db.commit()
+        async with b.session() as db:
+            owner = project()
+            db.add(owner)
+            await db.flush()
+            chapter = Chapter(id=uuid4().hex, project_id=owner.id, index=1, title="隔离章")
+            db.add(chapter)
+            await db.flush()
+            db.add(ShootingPlan(
+                chapter_id=chapter.id, id=uuid4().hex, name="旧稿", initial_name="旧稿", revision=1,
+                basis_version="1", structured_script={}, object_designs=[{"reference_file_id": design.id}],
+                design_data={"_actor_photos": [{"file_id": actor.id}], "_look_photos": [{"file_id": look.id}],
+                             "history": [{"file_id": history.id}]},
+            ))
+            await db.commit()
+        async with a.session() as db:
+            assert await db.blocked_portrait_files({actor.id, look.id, design.id, history.id}) == {
+                actor.id, look.id, design.id,
+            }
+
+
+async def test_foreign_borrower_keeps_file_protected(engine):
+    from app.models.character_looks import BorrowedLookImage, CharacterLook, CharacterLookImage
+    from app.models.studio import Character
+
+    async with shared(engine) as (a, b):
+        source, borrower = project(), project()
+        original = media()
+        async with a.session() as db:
+            db.add_all([source, original])
+            await db.flush()
+            role = Character(id=uuid4().hex, name="来源", project_id=source.id)
+            db.add(role)
+            await db.flush()
+            look = CharacterLook(id=uuid4().hex, character_id=role.id, name="工装", request_id=uuid4().hex,
+                                 fingerprint=uuid4().hex)
+            db.add(look)
+            await db.flush()
+            member = CharacterLookImage(id=uuid4().hex, look_id=look.id, file_id=original.id, source="upload",
+                                        view_angle="FRONT", is_primary=True, is_view_default=True)
+            db.add(member)
+            await db.commit()
+            assert not await db.blocked_portrait_files({original.id})
+        async with b.session() as db:
+            db.add(borrower)
+            await db.flush()
+            target = Character(id=uuid4().hex, name="借方", project_id=borrower.id)
+            db.add(target)
+            await db.commit()
+        async with engine.begin() as conn:
+            await conn.execute(BorrowedLookImage.__table__.insert().values(
+                character_id=target.id, image_id=member.id, file_id=original.id, purpose="旧借图",
+            ))
+        async with a.session() as db:
+            assert await db.blocked_portrait_files({original.id}) == {original.id}

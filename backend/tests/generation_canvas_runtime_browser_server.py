@@ -1681,6 +1681,7 @@ async def set_control(body: dict = Body(...)):
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
         control['unavailable_actions'] = body.get('unavailable_actions', [])
+        control['denied_task'] = body.get('denied_task')
         control['denied_chapter'] = body.get('denied_chapter')
         control['denied_execution'] = body.get('denied_execution')
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
@@ -2056,7 +2057,13 @@ async def lifespan(_app):
                 if os.environ.get('RECORD_IMAGE_DIGEST') == '1':
                     from hashlib import sha256
                     call['digest'] = sha256(result.getvalue()).hexdigest()
-                return httpx.Response(200, json={'data': [{'b64_json': b64encode(result.getvalue()).decode()}]})
+                response_body = {'data': [{'b64_json': b64encode(result.getvalue()).decode()}]}
+                if os.getenv('PORTRAIT_TEST_BILLING') == '1':
+                    usage = {'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40}
+                    response_body['usage'] = usage
+                    charge = {'request': ordinal, 'images': payload['n'], 'usage': usage}
+                    control.setdefault('image_charges', []).append(charge)
+                return httpx.Response(200, json=response_body)
             if storyboard_video_fixture and request.url.host == 'video.test' and request.url.path.endswith('/cancel'):
                 remote = request.url.path.split('/')[-2]
                 assert request.method == 'POST' and json.loads(request.content) == {'id': remote}
@@ -2472,6 +2479,8 @@ if __name__ == '__main__':
                 if action in control.get("unavailable_actions", []):
                     control['unavailable_checks'] = control.get('unavailable_checks', 0) + 1
                     raise PermissionUnavailable
+                if action == 'execute' and resource.kind == 'task' and resource.resource_id == control.get('denied_task'):
+                    return False
                 if resource.kind == 'chapter':
                     if resource.resource_id == control.get('denied_chapter'):
                         return False

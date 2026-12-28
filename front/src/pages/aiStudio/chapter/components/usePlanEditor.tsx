@@ -23,13 +23,16 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
   const [denied, setDenied] = useState(false)
   const [claiming, setClaiming] = useState(false)
   const sequence = useRef(0)
+  const acquiring = useRef(new Set<Promise<unknown>>())
   const request = useCallback((requestBody: PlanEditorRequest) =>
     StudioChaptersService.editShootingPlan({ chapterId, planId, requestBody }), [chapterId, planId])
 
   const check = useCallback(async (body: PlanEditorRequest) => {
     const id = ++sequence.current
+    const pending = request(body)
+    if (body.action === 'open' || body.action === 'takeover') acquiring.current.add(pending)
     try {
-      const { data } = await request(body)
+      const { data } = await pending
       if (!data || id !== sequence.current) return
       setState(data)
       setFailed(false)
@@ -40,6 +43,8 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
       if (id !== sequence.current) return
       setFailed(true)
       setDenied(cause instanceof ApiError && [403, 404].includes(cause.status))
+    } finally {
+      acquiring.current.delete(pending)
     }
   }, [request, key])
 
@@ -63,7 +68,9 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
   }
   const release = async () => {
     sequence.current++
-    if (saved && state?.writable) {
+    // 快速返回时领取可能已在服务端生效。等领取结束后再按本窗口凭据释放。
+    if (saved && (!state || state.writable || acquiring.current.size)) {
+      await Promise.allSettled(acquiring.current)
       try { await request({ action: 'release', edit_token: editToken }) } catch { /* 离线时由后端到期释放 */ }
     }
   }

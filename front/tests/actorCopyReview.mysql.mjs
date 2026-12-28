@@ -1,11 +1,13 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
-const { api, studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05a2_t05-', port: 38405, apiPort: 39405, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
+const { device, log, tasks } = recordLookTrace(newDevice, output, true)
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
@@ -58,9 +60,10 @@ try {
     await scope.getByText('白发', { exact: true }).waitFor()
   }
   await check(page, '确认入库')
-  const hiddenName = page.waitForResponse(r => new URL(r.url()).searchParams.get('exact_name') === '江海')
+  assert.equal(await page.getByLabel('副本名称', { exact: true }).inputValue(), '江涛（2）')
+  const hiddenName = page.waitForResponse(r => new URL(r.url()).searchParams.get('name') === '江海')
   await page.getByLabel('副本名称', { exact: true }).fill('江海')
-  assert.deepEqual((await (await hiddenName).json()).data.items, [])
+  assert.equal((await (await hiddenName).json()).data.conflict_id, null)
   assert.equal(await button('查看同名演员').count(), 0)
   assert.equal(await page.getByText('受限发色').count(), 0)
   const confirm = async (path, name) => {
@@ -72,6 +75,11 @@ try {
   }
   const copy = await confirm('/publish-to-library', '确认入库')
   assert.equal(copy.name, '江海')
+  const duplicate = await page.request.post(publish, {
+    data: { request_id: crypto.randomUUID(), name: '再入库', expected_actor_fields: { hair: actor.hair } },
+  })
+  assert.equal(duplicate.status(), 409)
+  assert.equal((await read(actor)).library_copy_id, copy.id)
   assert.equal((await read(actor)).name, actor.name)
   await page.locator('input[value="未存名称"]').waitFor()
   const library = await send(actors, { ...facts, id: crypto.randomUUID(), name: '新演员', tags: actor.tags })
@@ -103,6 +111,9 @@ try {
   await page.getByText('新存发型', { exact: true }).waitFor({ timeout: 5000 })
   assert.equal((await read(imported)).hair, '新存发型')
   assert.deepEqual(await read(library), libraryBefore)
+} catch (error) {
+  log(['exception', error.stack])
+  throw error
 } finally {
-  await cleanup()
+  try { await Promise.all(tasks) } finally { await cleanup() }
 }

@@ -73,6 +73,10 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   await button(/车间 · 编辑章节/).click()
   await button('剧本').click()
   await checkPreparation(page, send, path, [], limited)
+  if (process.argv.includes('--actor-photo')) {
+    const { checkActorPhoto } = await import('./plan-actor-photo.mjs')
+    return checkActorPhoto({ page, send, studio, path, url, controls })
+  }
   if (process.argv.includes('--direction') && !process.argv.includes('--journey')) return verifyDirection(page, send, path, limited, controls, url)
   const { id, structured_script: script } = await read()
   const { links, events, relations, task_id } = script.conversion
@@ -297,7 +301,7 @@ async function verifyTextPlan({ device, page, send, path, controls, list, actual
   const saved = await send(detail)
   const fresh = await device()
   const read = storyboardRequests(fresh, controls).send
-  if (process.argv.includes('--undelivered')) {
+  if (process.argv.includes('--undelivered') || process.argv.includes('--text-casting')) {
     const chapters = new URL(list)
     chapters.searchParams.delete('canvases')
     await fresh.goto(chapters.href)
@@ -327,6 +331,7 @@ async function verifyTextPlan({ device, page, send, path, controls, list, actual
   assert.deepEqual(end.direction_calls, initial.direction_calls)
   assert.deepEqual(end.analysis_calls, initial.analysis_calls)
   assert.deepEqual(end.media_calls, [])
+  if (process.argv.includes('--text-casting')) await verifyTextCasting(fresh, read, detail, controls, saved, limited)
   if (process.argv.includes('--undelivered')) await verifyUndelivered(fresh, read, detail, controls, saved, scene)
   await fresh.close()
 }
@@ -375,4 +380,49 @@ async function verifyUndelivered(page, read, detail, controls, saved, scene) {
   assert.deepEqual(after.video_posts, [])
   assert.deepEqual(after.media_calls, [])
   console.log('重开未交付', result.id, result.revision, prompt)
+}
+
+// 在重开的 S08 稿上直接用文字制作临时人物，不改变已有专业设计。
+async function verifyTextCasting(page, read, detail, controls, saved, limited) {
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  const submit = async name => {
+    const pending = page.waitForResponse(r => r.url().endsWith(new URL(detail).pathname) && r.request().method() === 'PUT')
+    await click(name)
+    const response = await pending
+    assert.ok(response.ok(), await response.text())
+    const result = (await response.json()).data
+    assert.deepEqual(await read(detail), result)
+    return result
+  }
+  const before = await read(controls)
+  const resources = () => Promise.all(['actor', 'character'].map(kind =>
+    read(new URL('/api/v1/studio/entities/' + kind + '?project_id=canvas-project', detail).href)))
+  const initial = await resources()
+  await page.getByLabel('制作对象名称').fill('巡夜路人')
+  await submit('添加制作对象')
+  await click('巡夜路人 · 新建形象')
+  await page.getByLabel('形象名称').fill('夜班')
+  await page.getByLabel('共同描述').fill('旧蓝工装')
+  await submit('保存形象')
+  await click('第 1 场 · 巡夜路人用途')
+  await page.getByLabel('本场默认形象').selectOption({ label: '夜班' })
+  await page.getByLabel('本场差异').fill('袖口沾油')
+  const result = await submit('保存用途')
+  assert.deepEqual(result.direction, saved.direction)
+  assert.deepEqual(result.structured_script, saved.structured_script)
+  assert.deepEqual(result.production_objects.filter(o => o.name !== '巡夜路人'), saved.production_objects)
+  await click('返回画布列表')
+  await page.reload()
+  await click(saved.name)
+  await page.getByLabel('按对象或剧本称呼筛选').fill('巡夜路人')
+  const objects = page.getByRole('region', { name: '制作对象', exact: true })
+  assert.match(await objects.innerText(), /夜班.*旧蓝工装.*袖口沾油/)
+  await page.getByLabel('本次工作第 1 场').check()
+  assert.match(await page.getByRole('region', { name: '本次范围' }).innerText(),
+    limited ? /缺少事件判断 · 阿旧没有听见/ : /可准备 · 阿旧没有听见/)
+  assert.deepEqual(await read(detail), result)
+  const after = await read(controls)
+  for (const key of ['direction_calls', 'analysis_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+  assert.deepEqual(await resources(), initial)
+  console.log('文字准备', limited, result.id, result.revision)
 }

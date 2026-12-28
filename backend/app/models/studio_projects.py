@@ -56,6 +56,7 @@ class Project(Base, TimestampMixin):
         default=None,
         comment="项目保存的默认视频比例（可为空）",
     )
+    role_casting: Mapped[dict | None] = mapped_column(JSON)
     stats: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict, comment="聚合统计（JSON）")
 
     chapters: Mapped[list["Chapter"]] = relationship(

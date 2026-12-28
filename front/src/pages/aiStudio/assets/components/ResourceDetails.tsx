@@ -1,3 +1,4 @@
+import { useDialogTrigger } from '../../hooks/useDialogTrigger'
 import { useEffect, useState } from 'react'
 import { Button, Image, Modal, Space } from 'antd'
 import { ApiError } from '../../../../services/generated'
@@ -24,6 +25,7 @@ export function ResourceDetails({ kind, id, label, historicalName, performer }: 
   const [details, setDetails] = useState<Details>()
   const [error, setError] = useState('')
   const [open, setOpen] = useState(false)
+  const trigger = useDialogTrigger(open)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     let active = true
@@ -61,7 +63,7 @@ export function ResourceDetails({ kind, id, label, historicalName, performer }: 
     setOpen(false)
   }
   return <>
-    <Button type="link" className="h-auto max-w-full whitespace-normal break-all p-0"
+    <Button ref={trigger} type="link" className="h-auto max-w-full whitespace-normal break-all p-0"
       aria-label={t('查看资料 · {{name}}', { name: details.name })}
       loading={open && !details.pictures} onClick={() => setOpen(true)}>
       {details.thumbnail && <img width={28} height={28} className="rounded-full object-cover"

@@ -30,6 +30,8 @@ async def losses(db, chapter, plan_id=None, *, lock=False):
             design.get("_position_prompts"))]
 
     uses = {plan.id: [row['reference_file_id'] for row in plan.object_designs or [] if row.get('reference_file_id')]
+            + [row["file_id"] for row in (plan.design_data or {}).get("_actor_photos", [])]
+            + [row["file_id"] for row in (plan.design_data or {}).get("_look_photos", [])]
             + [ref['file_id'] for _, _, _, ref in player_images(plan.shots)] + production_ids(plan) for plan in plans}
     ids = {file_id for rows in uses.values() for file_id in rows}
     references, hidden = await visible_plan_references(db, ids, {chapter.project_id}) if ids else ([], set())

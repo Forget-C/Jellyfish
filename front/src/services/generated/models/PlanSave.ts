@@ -2,26 +2,38 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActorPhotoChoice } from './ActorPhotoChoice';
 import type { AlternativeChoice } from './AlternativeChoice';
 import type { ApplyDesign } from './ApplyDesign';
 import type { CorrectionChoice } from './CorrectionChoice';
+import type { LocalCast } from './LocalCast';
+import type { LookPhotoChoice } from './LookPhotoChoice';
 import type { ManualObject } from './ManualObject';
 import type { MergeShots } from './MergeShots';
 import type { ObjectDecision } from './ObjectDecision';
 import type { ObjectDesign } from './ObjectDesign';
 import type { ObjectReview } from './ObjectReview';
 import type { ParticipantArrangement } from './ParticipantArrangement';
+import type { PlanCast } from './PlanCast';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
 import type { PlanVideoSelection } from './PlanVideoSelection';
 import type { PositionPrompt } from './PositionPrompt';
+import type { SceneCharacter } from './SceneCharacter';
 import type { SharedLook } from './SharedLook';
 import type { SplitShot } from './SplitShot';
 import type { StillPosition } from './StillPosition';
 import type { VideoAlternative } from './VideoAlternative';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    /**
+     * 新建方案按参与者提交项目默认选角预览依据
+     */
+    project_defaults?: (Record<string, string> | null);
+    local_cast?: (LocalCast | null);
+    look_photo?: (LookPhotoChoice | null);
+    actor_photo?: (ActorPhotoChoice | null);
     write_prompt?: (PositionPrompt | null);
     corrections?: (CorrectionChoice | null);
     /**
@@ -81,6 +93,8 @@ export type PlanSave = {
     object_decision?: (ObjectDecision | null);
     shared_look?: (SharedLook | null);
     object_design?: (ObjectDesign | null);
+    plan_cast?: (PlanCast | null);
+    scene_character?: (SceneCharacter | null);
     arrangement?: (ParticipantArrangement | null);
     object_review?: (ObjectReview | null);
     add_object?: (ManualObject | null);

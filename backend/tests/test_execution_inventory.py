@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import null, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.models import Chapter, FileItem, FileUsage, Project, Task, TaskInput, TaskOutput
@@ -87,9 +87,17 @@ async def populate(db, endpoint):
     ])
 
 
-async def snapshot(sessions):
+async def snapshot(sessions, *, before_role_casting=False):
+    # c08023000001 尚无项目选角列。旧快照补迁移后的 NULL，升级后仍核对真实列值。
+    def columns(model):
+        for column in model.__table__.columns:
+            if before_role_casting and model is Project and column.name == "role_casting":
+                yield null().label(column.name)
+            else:
+                yield column
+
     async with sessions() as db:
-        return {model.__tablename__: (await db.execute(select(model.__table__))).all()
+        return {model.__tablename__: (await db.execute(select(*columns(model)))).all()
                 for model in (Task, StoryboardDraft, ApprovalRequest, CanvasGenerationApproval, TaskEvent,
                               ApprovalDecision, CanvasAssistantSession, CanvasAssistantQueuedMessage,
                               ExperimentSession, TaskInput, FileItem, FileUsage, TaskOutput, DivisionVersion, Chapter, Project, GenerationCanvas)}

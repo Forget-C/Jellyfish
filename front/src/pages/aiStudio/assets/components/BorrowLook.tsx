@@ -42,8 +42,8 @@ export function ProjectRolePicker({ projectId, characterId, placeholder, onSelec
 }
 
 /** 从项目角色的实际套别选择具体图片，不选择库演员或档案照。 */
-export function BorrowPicker({ characterId, projectId, draft, onChange, disabled }: {
-  characterId: string; projectId: string; draft: BorrowDraft; onChange: (draft: BorrowDraft) => void; disabled: boolean
+export function BorrowPicker({ characterId, projectId, draft, onChange, disabled, scene = false }: {
+  scene?: boolean; characterId: string; projectId: string; draft: BorrowDraft; onChange: (draft: BorrowDraft) => void; disabled: boolean
 }) {
   const t = useUiText()
   const [source, setSource] = useState<Role>()
@@ -59,7 +59,7 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
     }
   }, [source])
   const editingPurpose = draft.choice && draft.choice.image_id === draft.replacing?.image_id
-  const purpose = <label>{t('借用用途')}<Input disabled={disabled} maxLength={255} value={draft.purpose}
+  const purpose = <label>{t('借用用途')}<Input disabled={disabled} maxLength={scene ? 128 : 255} value={draft.purpose}
     onChange={e => onChange({ ...draft, purpose: e.target.value })} /></label>
   return <Space direction="vertical" className="w-full">
     {error && <Alert type="error" message={error} />}
@@ -89,7 +89,7 @@ export function BorrowPicker({ characterId, projectId, draft, onChange, disabled
               source_character_id: source.id, look_id: look.id, image_id: image.id, file_id: image.file_id,
             } })}>{look.name} · {t(angleLabels[image.view_angle] ?? image.view_angle)}</Button>
         </div>))}
-      {draft.choice && <div className="break-all"><span>{t('保存为长期参考')}</span> · {draft.choice.file_id}</div>}
+      {draft.choice && <div className="break-all"><span>{scene ? '#' + draft.choice.image_id : t('保存为长期参考')}</span> · {draft.choice.file_id}</div>}
       {purpose}
     </>}
   </Space>

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.contracts.asset_prompts import LookActorRead
 
 ProductionMode = Literal["present", "voice", "hidden", "media", "memory", "imagined", "reflection"]
 
@@ -38,7 +39,113 @@ class ParticipantArrangement(BaseModel):
     separate_medium: bool = False
 
 
+class SceneCharacter(BaseModel, extra="forbid"):
+    """从一次有效出镜定位本场参与者，沿用到该参与者的所有动作。"""
+    scene_id: str = Field(min_length=1)
+    participant_id: str = Field(min_length=1)
+    item_id: str | None = None
+    character_id: str = Field(pattern=r"\S", max_length=64)
+
+
+class FixedActorPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
+    borrowed: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="仅借用库演员的档案照，不引入演员")
+    actor_id: str = Field(min_length=1, max_length=64)
+    image_id: int = Field(gt=0, strict=True, le=2147483647)
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: str = Field(min_length=1, max_length=128)
+
+
+class ActionPosition(BaseModel, extra="forbid"):
+    """图片选择须定位到具体动作，不能只指定场内参与者。"""
+    scene_id: str
+    participant_id: str
+    item_id: str
+
+
+class ActorPhotoChoice(ActionPosition):
+    photo: FixedActorPhoto | None = Field(description="仅解除本次出镜时明确传 null")
+
+
+class FixedLookPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
+    """一处明确选用一张套内图片，顺序独立于套内展示顺序。"""
+    borrowed: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="仅借用同项目另一角色的成员，不带入套别")
+    character_id: str = Field(min_length=1, max_length=64)
+    look_id: str = Field(min_length=1, max_length=36)
+    look_image_id: str = Field(min_length=1, max_length=36)
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: str = Field(min_length=1, max_length=128)
+    order: int = Field(strict=True, ge=1, le=2147483647)
+
+
+class LookRetention(BaseModel, extra="forbid"):
+    """仅确认本次选图与此处有效选角之间的已知差异。"""
+    actual_actor_id: str = Field(min_length=1, max_length=64)
+    cast_actor_id: str = Field(min_length=1, max_length=64)
+
+
+class LookImportSource(BaseModel):
+    """仅记录带入时的出处，实际用图仍逐处核验。"""
+    name: str
+    character_id: str
+    look_id: str
+    look_image_id: str
+
+
+class SharedLookRead(SharedLook):
+    imported_from: LookImportSource | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class BringLook(SharedLook):
+    """与选图一并提交核对结果，创建和复用不可互换。"""
+    create: bool = Field(strict=True)
+    source_name: str
+    source_description: str | None
+
+
+class PhotoUpdatePosition(ActionPosition, str_strip_whitespace=True):
+    purpose: str = Field(min_length=1, max_length=128)
+    order: int = Field(strict=True, ge=1, le=2147483647)
+    retain: LookRetention | None = None
+
+
+class PhotoUpdate(BaseModel, extra="forbid"):
+    """同一制作对象逐处采用同一张图。仅替换固定参考，不改变形象或选角。"""
+    object_id: str
+    source_name: str
+    additional: list[PhotoUpdatePosition]
+
+
+class LookPhotoChoice(ActionPosition):
+    update: PhotoUpdate | None = None
+    bring: BringLook | None = None
+    photo: FixedLookPhoto | None
+    no_look_photo: bool = Field(False, strict=True, description="仅与空图片一起提交，明确本次不用定妆照")
+    retain: LookRetention | None = None
+
+
+class LocalCastRead(BaseModel):
+    """本层决定存在且演员为空表示明确暂不选角，失效或待核对时不得沿用上级。"""
+    character_id: str
+    character_name: str
+    actor_id: str | None
+    actor_name: str | None
+    status: Literal["valid", "unavailable", "review"]
+
+
 class ProductionUse(BaseModel):
+    scene_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
+    action_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
+    look_photo: FixedLookPhoto | None = Field(None, exclude_if=lambda v: v is None)
+    look_actor: LookActorRead | None = Field(None, exclude_if=lambda v: v is None)
+    look_retained: bool = Field(False, exclude_if=lambda v: not v)
+    look_photo_name: str | None = Field(None, exclude_if=lambda v: v is None)
+    no_look_photo: bool = Field(False, exclude_if=lambda v: not v, description="本次明确不用定妆照，独立于档案照")
+    look_photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
+    actor_photo: FixedActorPhoto | None = Field(None, exclude_if=lambda v: v is None)
+    photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
+    character_id: str | None = None
+    character_name: str | None = Field(None, description="选用时的项目制作角色名称")
+    from_project_default: bool = Field(False, exclude_if=lambda v: not v)
     review_reason: Literal["appearance", "independent"] | None = None
     position: str = ""
     state: str = ""

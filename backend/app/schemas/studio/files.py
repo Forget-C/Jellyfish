@@ -140,6 +140,14 @@ class FilePlanLocation(BaseModel):
     chapter_title: str
     plan_id: str
     plan_name: str
+    borrowed: bool = Field(False, exclude_if=lambda v: not v)
+    character_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    look_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    look_image_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    order: int | None = Field(None, exclude_if=lambda v: v is None)
+    actor_id: str | None = Field(None, exclude_if=lambda v: v is None)
+    image_id: int | None = Field(None, exclude_if=lambda v: v is None)
+    item_id: str | None = Field(None, exclude_if=lambda v: v is None)
     shot_id: str | None = Field(None, exclude_if=lambda v: v is None)
     participant_id: str | None = Field(None, exclude_if=lambda v: v is None)
     span_id: str | None = Field(None, exclude_if=lambda v: v is None)

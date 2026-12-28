@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Alert, Button, Checkbox, Image, Radio } from 'antd'
 import { ApiError, StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -76,15 +76,17 @@ export function useActorCopyReview(initial: Profile | undefined, pictures: Resou
 }
 
 export function ExistingImports({ copies, onRepeat, reuse, onReuse, disabled }: {
-  reuse?: string; onReuse?: (id: string) => void; disabled?: boolean
+  reuse?: string; onReuse: (id: string) => void; disabled?: boolean
   copies: (Profile & { id: string; thumbnail?: string | null })[]; onRepeat: () => void }) {
   const t = useUiText()
   const [visible, setVisible] = useState<string>()
   return <div className="break-all">
     <p>{t('本项目已有以下直接导入的演员')}</p>
-    {copies.map(copy => <div key={copy.id}>
-      {onReuse ? <Radio checked={reuse === copy.id} disabled={disabled} onChange={() => onReuse(copy.id)}
-        aria-label={t('复用{{name}}', { name: copy.name })}>{copy.name}</Radio> : <strong>{copy.name}</strong>}
+    {copies.map(copy => <div key={copy.id} className="flex flex-wrap items-center gap-1 py-1">
+      <Radio checked={reuse === copy.id} disabled={disabled} onChange={() => onReuse(copy.id)}
+        aria-label={t('复用{{name}}', { name: copy.name })}>
+        {copy.name} · <span>{copy.id}</span>
+      </Radio>
       <Button type="link" onClick={() => setVisible(visible === copy.id ? undefined : copy.id)}>
         {t(visible === copy.id ? '收起' : '查看已有演员')}
       </Button>
@@ -105,27 +107,10 @@ function ActorSummary({ actor }: { actor: Profile }) {
   </>
 }
 
-export function ActorCopyReview({ review, name, projectId, disabled }: {
-  review: ReturnType<typeof useActorCopyReview>; name: string; projectId?: string; disabled: boolean
+export function ActorCopyReview({ review, disabled }: {
+  review: ReturnType<typeof useActorCopyReview>; disabled: boolean
 }) {
   const t = useUiText()
-  const [existing, setExisting] = useState<Profile>()
-  const [show, setShow] = useState(false)
-  const exactName = name.trim()
-  useEffect(() => {
-    let active = true
-    setExisting(undefined)
-    setShow(false)
-    if (!exactName) return
-    const timer = setTimeout(() => {
-      void StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-        entityType: 'actor', projectId, exactName, pageSize: 1,
-      }).then(response => {
-        if (active) setExisting(response.data?.items[0] as Profile | undefined)
-      }).catch(() => { /* 提交时服务端仍会检查重名，查询失败不展示任何已有资料。 */ })
-    }, 250)
-    return () => { active = false; clearTimeout(timer) }
-  }, [exactName, projectId])
   return <>
     {review.items.map(({ key, label, value }) => <div key={key}>
       <Checkbox aria-label={t(label)} disabled={disabled} checked={!review.omitted.includes(key)}
@@ -134,11 +119,6 @@ export function ActorCopyReview({ review, name, projectId, disabled }: {
       </Checkbox>
     </div>)}
     {!review.valid && !review.blockedPhotos && <Alert type="warning" message={t('请补充有效的外貌说明或档案照。')} />}
-    {existing && <Alert type="warning" message={t('目标已有同名演员，请修改副本名称。')}
-      action={<Button onClick={() => setShow(!show)}>{t(show ? '收起' : '查看同名演员')}</Button>}
-      description={show && <div className="break-all"><strong>{existing.name}</strong>
-        <ActorSummary actor={existing} />
-      </div>} />}
   </>
 }
 

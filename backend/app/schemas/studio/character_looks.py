@@ -93,6 +93,8 @@ class PrepareLook(BaseModel):
 class ProfileLook(PrepareLook):
     """直接采用明确核对过的项目演员档案成员和原文件。"""
 
+    explicit_actor: bool = Field(False, strict=True, exclude_if=lambda value: not value,
+                                 description="已单独选择项目演员，未指定时要求仍为角色默认演员")
     actor_id: str = Field(min_length=1, max_length=64)
     profile_image_id: int = Field(gt=0, strict=True)
     file_id: str = Field(min_length=1, max_length=64)
@@ -218,6 +220,9 @@ class DeriveLook(LookNotes, PrepareLook):
     expected_source: LookRemoval | None = None
     remake_actor_id: str | None = Field(None, min_length=1, max_length=64)
 
+    expected_default_actor_id: str | None = Field(
+        None, min_length=1, max_length=64, description="场次按另选人选重制时核对项目默认，显式 null 表示未选角。省略时按项目默认重制。")
+
     @model_validator(mode="after")
     def check_remake(self):
         """重制只沿用设计，不把旧人成员复制到新套。"""
@@ -226,6 +231,8 @@ class DeriveLook(LookNotes, PrepareLook):
                 raise ValueError("重制须核对原套，不能复制图片或更换角色")
             if any(ref.role not in {"costume", "prop"} for ref in self.references):
                 raise ValueError("重制只可沿用服装和道具参考")
+        elif "expected_default_actor_id" in self.model_fields_set:
+            raise ValueError("仅换角重制可指定默认演员快照")
         elif not self.images:
             raise ValueError("请选择衍生图片")
         return self

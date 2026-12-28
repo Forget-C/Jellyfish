@@ -37,12 +37,12 @@ async def test_retire_reviewed_scope(loopback):
                                 status='failed', stage='failed', **fields))
                 await db.flush()
                 db.add(TaskEvent(task_id='event', cursor=1, type='failed', payload={'source': 'prior'}))
-            before = await snapshot(sessions)
+            before = await snapshot(sessions, before_role_casting=True)
             await engine.dispose()
             subprocess.run([sys.executable, '-m', 'app.scripts.migrate_database'], env=env, check=True)
             sql('SET GLOBAL read_only=ON')
             report = json.loads(inspect_inventory(url).stdout)
-            assert report['revision'] == 'c02e06000004'
+            assert report['revision'] == 'c05b12000002'
             assert set(report['tasks']) == {'done', 'discard', 'receipt', 'unknown', 'event', 'mixed'}
             assert report['tasks']['receipt']['keep'] == ['submission']
             assert report['tasks']['event']['keep'] == ['event:1']

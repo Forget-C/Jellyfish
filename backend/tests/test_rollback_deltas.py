@@ -68,7 +68,7 @@ async def test_stop_rollback(tmp_path, videos, dropped):
         upgrade(url)
         baseline = dump(SOURCE)
         before = inventory(url)
-        assert before['revision'] == 'c02e06000004'
+        assert before['revision'] == 'c05b12000002'
         unknown, media = SOURCE + '_unknown', SOURCE + '_media'
         for name in (unknown, media):
             sql('CREATE DATABASE ' + name)

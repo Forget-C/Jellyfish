@@ -13,7 +13,7 @@ from app.services.studio.resource_references import saved_reference_matches
 async def look_file_locations(db, ids, projects):
     """借图必须与来源成员、原件和所属项目同时吻合。无法核实的引用只阻止闲置判断。"""
     result = defaultdict(list)
-    blocked = set()
+    blocked = await db.blocked_portrait_files(ids)
     owners = select(Character.id, Character.name, Project.id, Project.name).select_from(Character).join(
         Project, Project.id == Character.project_id,
     )

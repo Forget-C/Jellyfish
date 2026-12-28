@@ -48,6 +48,19 @@ async def plan_references(db, ids: set[str], project_id: str | None = None) -> l
                     plan_id=plan, plan_name=name, scene_id=row["scene_id"], object_id=row["object_id"],
                     purpose=row.get("reference_note", ""),
                 ))
+    for key in ("_actor_photos", "_look_photos"):
+        photos = ShootingPlan.design_data[key]
+        choices = select(Chapter.project_id, Chapter.id, Chapter.title, ShootingPlan.id,
+                         ShootingPlan.name, photos).select_from(ShootingPlan).join(
+            Chapter, Chapter.id == ShootingPlan.chapter_id,
+        ).where(photos.as_string().is_not(None))
+        if project_id is not None:
+            choices = choices.where(Chapter.project_id == project_id)
+        for project, chapter, title, plan, name, rows in await db.execute(choices):
+            for row in rows or []:
+                if row["file_id"] in ids:
+                    result.append(FilePlanLocation(project_id=project, chapter_id=chapter, chapter_title=title,
+                                                   plan_id=plan, plan_name=name, **row))
     # 只认当前镜头。拆合的历史快照及未采用的提案均不登记。
     shots = select(Chapter.project_id, Chapter.id, Chapter.title, ShootingPlan.id, ShootingPlan.name,
                    ShootingPlan.structured_script, ShootingPlan.design_data["_shots"],

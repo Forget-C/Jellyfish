@@ -156,7 +156,7 @@ async def create_profile_look(db: TenantAsyncSession, character_id: str, body: P
                 return saved
         raise HTTPException(409, "原套已不可用，请重新核对")
 
-    if role.default_actor_id != body.actor_id:
+    if not body.explicit_actor and role.default_actor_id != body.actor_id:
         raise HTTPException(409, "默认演员已变化，请重新核对")
     actor = await look_actor_snapshot(db, role, body.actor_id)
     photo = await db.get(ActorImage, body.profile_image_id, with_for_update=True, populate_existing=True)

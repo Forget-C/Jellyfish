@@ -12,7 +12,7 @@ from app.schemas.studio.character_looks import LookProfile, CharacterLookRead, D
 from app.services.studio.entity_crud import create_entity
 from app.services.studio.entity_images import create_entity_image
 from app.services.studio.person_receipts import claim_person_request
-from app.services.studio.character_looks import list_looks, read_look, require_character, require_look_file, validate_look_references
+from app.services.studio.character_looks import list_looks, look_actor_snapshot, read_look, require_character, require_look_file, validate_look_references
 
 
 async def _selected_images(db, role, source, choices):
@@ -81,6 +81,8 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
         exclude.add("expected_source")
     if not body.remake_actor_id:
         exclude.add("remake_actor_id")
+    if "expected_default_actor_id" not in body.model_fields_set:
+        exclude.add("expected_default_actor_id")
     payload = body.model_dump_json(exclude=exclude)
     fingerprint = sha256(f"derive:{look_id}:{payload}".encode()).hexdigest()
     request_id = str(body.request_id)
@@ -106,9 +108,14 @@ async def derive_look(db: TenantAsyncSession, character_id: str, look_id: str, b
     source = next((item for item in await list_looks(db, role.id) if item.id == look_id), None)
     if not source:
         raise HTTPException(404, "定妆照不存在")
-    if body.remake_actor_id and (role.default_actor_id != body.remake_actor_id or not any(
-            image.actual_actor and image.actual_actor.id != body.remake_actor_id for image in source.images)):
-        raise HTTPException(409, "选角差异已变化，请重新核对")
+    if body.remake_actor_id:
+        # 项目端沿用默认演员。场次另选人选时独立核对项目默认快照和本项目新人。
+        expected = (body.expected_default_actor_id if "expected_default_actor_id" in body.model_fields_set
+                    else body.remake_actor_id)
+        if role.default_actor_id != expected or not any(
+                image.actual_actor and image.actual_actor.id != body.remake_actor_id for image in source.images):
+            raise HTTPException(409, "选角差异已变化，请重新核对")
+        await look_actor_snapshot(db, role, body.remake_actor_id)
     images = await _selected_images(db, role, source, body.images)
     notes = await _selected_notes(db, role, source, body)
     members = {str(uuid4()): image.id for image in images}

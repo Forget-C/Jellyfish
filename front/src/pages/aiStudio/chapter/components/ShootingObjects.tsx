@@ -1,3 +1,11 @@
+import { groupMemberImpact } from './groupMemberImpact'
+import { useLocation } from 'react-router-dom'
+import { photoLocation } from './photoLocation'
+import { LookPhotoPicker } from './LookPhotoPicker'
+import { PlanCastPicker, useProjectActors } from './PlanCastPicker'
+import { DirectActorPhotoPicker } from './DirectActorPhotoPicker'
+import { visualParticipation } from './visualParticipation'
+import { SceneCharacterPicker } from './SceneCharacterPicker'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
 import { buildFileDownloadUrl } from '../../assets/utils'
@@ -5,7 +13,7 @@ import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type LocalCast, type PlanCast, type LookPhotoChoice, type ActorPhotoChoice, type SceneCharacter, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles, scriptKinds } from './scriptItems'
@@ -14,16 +22,26 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
+export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planChanged, projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, saveLookPhoto, savePhoto, arrange }: {
   projectId: string; draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
   decide: (value: ObjectDecision) => Promise<boolean>
   saveLook: (look: SharedLook) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
+  saveLookPhoto: (choice: LookPhotoChoice, revision?: number) => Promise<boolean>
+  saveLocalCast: (value: LocalCast) => Promise<boolean>
+  saveCast: (value: PlanCast) => Promise<boolean>
+  savePhoto: (choice: ActorPhotoChoice) => Promise<boolean>
+  planChanged: boolean; saveCharacter: (value: SceneCharacter) => Promise<boolean>
   arrange: (value: ParticipantArrangement) => Promise<boolean>
   writable: boolean; busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
   const t = useUiText()
+  const { hash } = useLocation()
+  const location = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    location.current?.scrollIntoView({ block: 'center' })
+  }, [hash, plan?.id])
   const { restored, persist, failed } = usePlanDraft<{ look?: SharedLook; design?: ObjectDesign; addition?: ManualObject; edit?: ParticipantArrangement }>(
     draftKey, input => !!input && !!(input.addition || input.edit || input.design || input.look) &&
       (!input.look || [input.look.id, input.look.object_id, input.look.name, input.look.description].every(v => typeof v === 'string')) &&
@@ -69,20 +87,52 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
     if (await add({ id, name: name.trim(), scene_id: sceneId, mode })) {
       if (submitted === edits.current) setName('')
       setId(crypto.randomUUID())
+      setSceneFilter('')
+      setQuery('')
     }
   }
   const [review, setReview] = useState<{ scene: string; id?: string }>()
   useEffect(() => { if (!writable) setReview(undefined) }, [writable])
   const objects = plan?.production_objects ?? preview
+  const defaults = useProjectActors(plan?.production_objects?.flatMap(obj =>
+    obj.uses.flatMap(use => use.character_id ? [use.character_id] : [])) ?? [])
+  const [sceneFilter, setSceneFilter] = useState('')
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLowerCase()
+  const filtering = !!sceneFilter || !!term
+  const locked = busy || dirty || !!edit || !!review
+  // 筛选仅影响所见位置。编辑用途、引用关系和保存仍使用完整对象。
+  const visual = visualParticipation(script)
+  const visible = objects?.map(obj => ({
+    obj,
+    uses: obj.uses.filter(use => {
+      if (sceneFilter && use.scene_id !== sceneFilter) return false
+      if (!term || obj.name.toLowerCase().includes(term)) return true
+      const scene = script.scenes.find(row => row.id === use.scene_id)
+      return scene?.participants?.some(p => p.id === use.participant_id && p.name.toLowerCase().includes(term))
+    }),
+  })).filter(row => row.uses.length)
   const sceneLabel = (index: number) => t('第 {{count}} 场', { count: index + 1 })
   return <section aria-label={t('制作对象')}>
     <h4>{t('制作对象')}</h4>
+    <p>{t('可只用文字准备形象和本场差异，无需演员或图片。')}</p>
+    <Space wrap>
+      <select aria-label={t('按剧本场次筛选')} disabled={locked} value={sceneFilter}
+        onChange={event => setSceneFilter(event.target.value)}>
+        <option value="">{t('全部场次')}</option>
+        {script.scenes.map((scene, n) => <option key={scene.id} value={scene.id}>{sceneLabel(n)}</option>)}
+      </select>
+      <Input allowClear aria-label={t('按对象或剧本称呼筛选')} placeholder={t('按对象或剧本称呼筛选')}
+        disabled={locked} value={query} onChange={event => setQuery(event.target.value)} />
+    </Space>
+    {filtering && !visible?.length && objects && <p role="status">{t('没有匹配的制作对象')}</p>}
     {dirty && <small role="status">{!plan || failed ? t('制作对象输入无法恢复，请及时保存或复制')
       : t('制作对象输入已暂存到本机，尚未保存')}</small>}
     {!plan && error && <Alert type="error" message={error} />}
     {!objects && !error && t('加载中…')}
     {script.scenes.map((scene, index) => {
-      const pending = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id && use.review_reason)
+      if (!review && (term || (sceneFilter && sceneFilter !== scene.id))) return null
+      const pending = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id && visual(use) && use.review_reason)
         && !plan?.object_designs?.some(row => row.scene_id === scene.id && row.object_id === obj.id))
       const selected = review?.scene === scene.id && review.id
       const local = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id)) ?? []
@@ -90,19 +140,20 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
       return <div key={scene.id}>
         {!!pending?.length && <Button disabled={busy || !!review || dirty} onClick={() => setReview({ scene: scene.id })}>
           {sceneLabel(index)} · {t('核对制作取舍')}</Button>}
-        {review?.scene === scene.id && <ObjectReview key={review.id ?? ''} single={!!review.id}
+        {review?.scene === scene.id && <ObjectReview plan={plan} key={review.id ?? ''} single={!!review.id}
           openOne={id => setReview({ scene: scene.id, id })} scene={scene} label={sceneLabel(index)} objects={local}
           rows={selected ? local.filter(obj => obj.id === selected) : pending ?? []}
           designs={plan?.object_designs?.filter(row => row.scene_id === scene.id) ?? []}
           busy={busy} save={decide} close={() => setReview(undefined)} />}
       </div>
     })}
-    {objects?.map(obj => {
+    {objects && visible?.map(({ obj, uses }) => {
+      const visualUses = uses.filter(visual)
       const looks = plan?.shared_looks?.filter(row => row.object_id === obj.id) ?? []
       return <div key={obj.id}>
       <strong>{obj.name}</strong> · {obj.source === 'manual' && obj.uses[0]?.item_id
         ? t('模型补充 · 人工选用') : <>{obj.source !== 'manual' && t('系统列入') + ' · '}{t(sources[obj.source])}</>}
-      {obj.uses.map((use, index) => {
+      {uses.map((use, index) => {
         const n = script.scenes.findIndex(scene => scene.id === use.scene_id)
         const scene = script.scenes[n]
         const i = scene.items.findIndex(item => item.id === use.item_id)
@@ -116,27 +167,64 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
         const activeModes: Array<keyof typeof modes> = use.modes ?? detail?.modes ?? []
         const selected = edit?.modes ?? activeModes.filter(isProductionMode)
         const designHere = plan?.object_designs?.find(row => row.scene_id === scene.id && row.object_id === obj.id)
-        const actual = looks.find(row => row.id === (use.look_id ?? designHere?.look_id))
+        const actual = visual(use) ? looks.find(row => row.id === (use.look_id ?? designHere?.look_id)) : undefined
         const place = [sceneLabel(n), i >= 0 && i + 1,
           member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`].filter(Boolean).join(' · ')
-        return <div key={index} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
+        const located = member && item && hash.startsWith('#photo=') && [use.look_photo, use.actor_photo].some(photo =>
+          photo && hash === photoLocation(scene.id, member.id, item.id, photo.file_id,
+            'look_image_id' in photo ? photo.look_image_id : photo.image_id))
+        return <div key={index} ref={located ? location : undefined} aria-current={located ? 'location' : undefined}
+          className={located ? 'outline outline-2 outline-current' : undefined} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
           {[place, stage, use.position || member?.position, use.state, use.separate && t('单独制作'),
           ...detail?.roles?.map(role => t(roles[role])) ?? [], ...activeModes.map(m => t(modes[m])),
           use.medium_id && script.objects?.find(object => object.id === use.medium_id)?.name,
           detail?.roles?.includes('speaker') && item.attributes?.delivery,
           detail?.roles?.includes('speaker') && item.attributes?.performance,
           use.manual_mode && t(modes[use.manual_mode]), item?.text,
-          actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, designHere?.variation].filter(Boolean).join(' · ')}
+          actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, visual(use) && designHere?.variation].filter(Boolean).join(' · ')}
+          {actual?.imported_from && <small> · {t('带入来源')} · {actual.imported_from.name} · {actual.imported_from.look_image_id}</small>}
+          {plan && member && use.item_id && !visual(use) && !use.look_photo_unavailable && <small> · {t('本次无需图片')}</small>}
+          {plan && member && use.item_id && ((use.character_id && visual(use)) || use.look_photo?.borrowed || use.look_photo_unavailable) &&
+            <LookPhotoPicker plan={plan} key={JSON.stringify([draftKey, plan.id, obj.id, scene.id, member.id, use.item_id, use.character_id])}
+              draftKey={draftKey && draftKey + ':photo:' + JSON.stringify([obj.id, scene.id, member.id, use.item_id, use.character_id])}
+              revision={plan.revision} writable={writable} saveLook={saveLook}
+              context={{ objectId: obj.id, candidates: looks, positions: id => obj.uses.filter(other => other !== use && visual(other) &&
+                (other.look_id ?? plan.object_designs?.find(d => d.object_id === obj.id && d.scene_id === other.scene_id)?.look_id) === id)
+                .map(other => {
+                  const n = script.scenes.findIndex(s => s.id === other.scene_id)
+                  const scene = script.scenes[n]
+                  return [sceneLabel(n), scene.items.findIndex(item => item.id === other.item_id) + 1,
+                    scene.participants?.find(p => p.id === other.participant_id)?.name].filter(Boolean).join(' · ')
+                }) }}
+              projectId={projectId} actor={use.character_id ? plan.plan_cast?.[use.character_id] : undefined}
+              place={place} use={use} visual={visual(use)} disabled={locked || planChanged} save={saveLookPhoto} />}
+          {plan && member && use.item_id && visual(use) && <DirectActorPhotoPicker
+            key={JSON.stringify([plan.id, plan.revision, scene.id, member.id, use.item_id])}
+            projectId={projectId} place={place} use={use} disabled={locked || planChanged} save={savePhoto} />}
+          {plan && member && use.item_id && !visual(use) && use.photo_unavailable &&
+            <Button size="small" type="link" disabled={locked || planChanged}
+              onClick={() => void savePhoto({ scene_id: scene.id, participant_id: member.id, item_id: item.id, photo: null })}>
+              {t('解除原档案照引用')}</Button>}
           {member && <Button size="small" type="link" aria-label={t('安排{{place}}', { place })}
             disabled={busy || !!edit} onClick={() => { setEditing(false); setEdit({
               scene_id: scene.id, item_id: use.item_id, participant_id: member.id,
               look_id: use.look_id, modes: use.modes, separate_medium: !!use.separate_medium,
               position: use.position ?? '', state: use.state ?? '', separate: !!use.separate,
             }) }}>{t('安排')}</Button>}
+          {use.from_project_default && <span>{t('沿用项目默认')} · {use.character_name}</span>}
+          {plan && member && <SceneCharacterPicker projectId={projectId} place={place} plan={plan}
+            use={use} participant={member.id} item={item} save={saveCharacter}
+            disabled={busy || planChanged || !!edit || !!review}
+            method={designHere?.choice?.method} />}
+          {plan && member && use.character_id && <PlanCastPicker defaults={defaults} projectId={projectId} plan={plan}
+            use={use} characterId={use.character_id} participant={member.id} save={saveCast}
+            saveLocal={saveLocalCast} place={place} text={item?.text}
+            disabled={busy || planChanged || !!edit || !!review || !!use.review_reason ||
+              !plan.shooting_order.includes(scene.id) || ['exclude', 'defer'].includes(designHere?.choice?.method ?? '')} />}
           {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
             <Space direction="vertical" style={{ display: 'flex' }}>
-              <LookChoice local looks={looks} busy={busy} value={edit.look_id}
-                change={look_id => change({ ...edit, look_id })} />
+              {!selected.includes('voice') && <LookChoice local looks={looks} busy={busy} value={edit.look_id}
+                change={look_id => change({ ...edit, look_id })} />}
               <label>{t('本次位置')}<Input value={edit.position} maxLength={128}
                 placeholder={member.position} onChange={e => change({ ...edit, position: e.target.value })} /></label>
               <label>{t('本次状态')}<Input.TextArea value={edit.state} maxLength={500}
@@ -167,7 +255,7 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
             </Space>}
         </div>
       })}
-      {Array.from(new Set(obj.uses.map(u => u.scene_id))).map(scene =>
+      {Array.from(new Set(visualUses.map(u => u.scene_id))).map(scene =>
         <div key={scene}>
           <Button size="small" type="link" disabled={busy || !!review || dirty} onClick={() => setReview({ scene, id: obj.id })}
             aria-label={sceneLabel(script.scenes.findIndex(s => s.id === scene)) + ' · ' + obj.name + t('制作取舍')}>
@@ -176,22 +264,22 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
             items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects}
             designs={plan?.object_designs ?? []} busy={busy || !!review} save={saveDesign} />
         </div>)}
-      <Space wrap>
+      {!!visualUses.length && <Space wrap>
         <Button size="small" disabled={busy || !!look} aria-label={obj.name + ' · ' + t('新建形象')}
           onClick={() => setLook({ object_id: obj.id, id: crypto.randomUUID(), name: '', description: '' })}>{t('新建形象')}</Button>
         {looks.map(row => <Button key={row.id} size="small" disabled={busy || !!look}
-          aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook(row)}>{row.name}</Button>)}
-      </Space>
+          aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook({ id: row.id, object_id: row.object_id, name: row.name, description: row.description })}>{row.name}</Button>)}
+      </Space>}
       {look?.object_id === obj.id && <Space direction="vertical" style={{ display: 'flex' }}>
-        <label>{t('形象名称')}<Input value={look.name} disabled={busy} maxLength={128}
+        <label>{t('形象名称')}<Input value={look.name} disabled={!writable} maxLength={128}
           onChange={e => setLook({ ...look, name: e.target.value })} /></label>
-        <label>{t('共同描述')}<Input.TextArea value={look.description} disabled={busy} maxLength={2000}
+        <label>{t('共同描述')}<Input.TextArea value={look.description} disabled={!writable} maxLength={2000}
           onChange={e => setLook({ ...look, description: e.target.value })} /></label>
         <small>{t('修改会应用到采用这一形象的所有位置')}</small>
         <Space wrap>
           <Button disabled={busy} onClick={() => setLook(undefined)}>{t('取消')}</Button>
           <Button disabled={busy || !look.name.trim() || !look.description.trim()} onClick={async () => {
-            if (await saveLook({ ...look, name: look.name.trim(), description: look.description.trim() })) setLook(undefined)
+            if (await saveLook({ ...look, name: look.name.trim(), description: look.description.trim() })) setLook(latest => latest === look ? undefined : latest)
           }}>{t('保存形象')}</Button>
         </Space>
       </Space>}
@@ -352,7 +440,8 @@ const methods = {
   exclude: '本方案不出镜', other: '其他方式', defer: '暂缓',
 }
 
-function ObjectReview({ single, openOne, scene, label, objects, rows, designs, busy, save, close }: {
+function ObjectReview({ plan, single, openOne, scene, label, objects, rows, designs, busy, save, close }: {
+  plan?: PlanRead
   single: boolean; openOne: (id: string) => void
   scene: AdoptedScript['scenes'][number]; label: string; objects: ProductionObject[]; rows: ProductionObject[]
   designs: ObjectDesignRead[]; busy: boolean; save: (decision: ObjectDecision) => Promise<boolean>; close: () => void
@@ -400,6 +489,9 @@ function ObjectReview({ single, openOne, scene, label, objects, rows, designs, b
           })
           const group = designs.find(row => row.members.includes(obj.id))
           if (group) note.push(t('所属群体') + ' · ' + objects.find(entry => entry.id === group.object_id)?.name)
+          if (group && plan) {
+            note.push(t('群体总人数') + ' · ' + group.total, ...groupMemberImpact(plan, scene, uses, design))
+          }
           if (design?.total) note.push(t('群体总人数') + ' · ' + design.total)
           if (design?.relations.length) note.push(t('已有道具关系'))
           if (design?.purposes.length) note.push([t('已有用途'), ...design.purposes.map(key => t(purposes[key]))].join(' · '))

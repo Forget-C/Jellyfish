@@ -85,7 +85,7 @@ async def test_write_stop_and_restore(tmp_path, loopback):
         assert before['tasks']['foreign']['tenant'] == 'two'
         assert before['tasks']['child']['tenant'] == 'one'
         assert before['labs']['lab']['block'] == ['verify_turn']
-        assert before['revision'] == 'c02e06000004'
+        assert before['revision'] == 'c05b12000002'
         assert before['counts'] == dict(tasks=10, drafts=1, approvals=1, canvases=1, labs=1, files=1)
         assert preflight(sql, worker) == 'writes enabled'
         sql('SET GLOBAL super_read_only=ON')

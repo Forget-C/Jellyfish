@@ -165,6 +165,8 @@ class SqlAlchemyFileMetadataRepository:
         from app.services.studio.plan_references import plan_references
         from app.services.studio.resource_references import require_no_saved_references
 
+        if await self._db.blocked_portrait_files({record.id}):
+            raise FileConflict("原件来源或依赖未核清，请保留文件")
         if await plan_references(self._db, {record.id}, project_id):
             raise FileConflict("素材仍被业务使用")
 

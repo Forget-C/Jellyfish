@@ -58,7 +58,7 @@ async def test_reenter_upgrade(tmp_path, loopback):
                         target_type='storyboard_draft', target_id='draft', kind='directing_storyboard',
                         status='failed', stage='failed', storyboard_interaction={'resume': {'step': 3}}))
         sql('SET GLOBAL read_only=ON')
-        protected = await snapshot(sessions)
+        protected = await snapshot(sessions, before_role_casting=True)
         saved = tmp_path / 'backup'
         saved.write_bytes(photo.read_bytes())
         backup = dump(SOURCE)
@@ -73,11 +73,11 @@ async def test_reenter_upgrade(tmp_path, loopback):
 
         # 每个命令独立退出，源库重入时从迁移版本、引用和队列读取剩余范围。
         assert sql('SELECT version_num FROM alembic_version', SOURCE) == b'c08023000001\n'
-        assert protected == await snapshot(sessions)
+        assert protected == await snapshot(sessions, before_role_casting=True)
         assert saved.read_bytes() == photo.read_bytes()
         upgrade(url)
         first = inventory(url)
-        assert first['revision'] == 'c02e06000004'
+        assert first['revision'] == 'c05b12000002'
         assert 'version:version' in first['tasks']['done']['keep']
         assert first['files']['file']['uses'] == ['p:asset_image:asset']
         upgrade(url)

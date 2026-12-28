@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 
 from app.core.tenant_models import PARENTS, parent_key, tenant_criterion
 
@@ -57,3 +57,34 @@ def guard_delete(session, model, condition):
     if rows:
         _check_children(session, table, locked)
     return locked
+
+
+def portrait_protection(tables, tenant, ids, dialect):
+    """固定查询只返回本租户原件。ORM 通常隐藏的旧链仅用于拒绝闲置判断与删除。"""
+    files = tables["files"]
+    hidden = []
+    for name in ("actor_images", "character_look_images", "borrowed_look_images"):
+        member = tables[name]
+        hidden.append(select(member.c.file_id).where(
+            member.c.file_id == files.c.id, ~tenant_criterion(member, tenant),
+        ).exists())
+
+    # 仅比对正式选图字段，不能把历史出处、提案或正文中相似的编号算作使用。
+    plans = tables["shooting_plans"]
+    def matches(column, key):
+        if dialect == "sqlite":
+            entries = func.json_each(column).table_valued("value")
+            return select(entries.c.value).where(
+                func.json_extract(entries.c.value, "$." + key) == files.c.id,
+            ).correlate(plans, files).exists()
+        return func.json_contains(column, func.json_object(key, files.c.id))
+
+    hidden.append(select(plans.c.id).where(
+        ~tenant_criterion(plans, tenant),
+        or_(matches(plans.c.object_designs, "reference_file_id"),
+            matches(plans.c.direction["_actor_photos"], "file_id"),
+            matches(plans.c.direction["_look_photos"], "file_id")),
+    ).exists())
+    return select(files.c.id).where(
+        tenant_criterion(files, tenant), files.c.id.in_(ids), or_(*hidden),
+    )

@@ -12,6 +12,14 @@ export type FilePlanLocation = {
     chapter_title: string;
     plan_id: string;
     plan_name: string;
+    borrowed?: boolean;
+    character_id?: (string | null);
+    look_id?: (string | null);
+    look_image_id?: (string | null);
+    order?: (number | null);
+    actor_id?: (string | null);
+    image_id?: (number | null);
+    item_id?: (string | null);
     shot_id?: (string | null);
     participant_id?: (string | null);
     span_id?: (string | null);

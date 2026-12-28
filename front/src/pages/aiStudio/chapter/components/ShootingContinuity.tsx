@@ -1,3 +1,4 @@
+import { lookContinuity } from './lookContinuity'
 import { boardReady } from './planBoards'
 import { Button, Input, Modal } from 'antd'
 import { useState } from 'react'
@@ -62,6 +63,7 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
   const targets = new Set([...related].flatMap(id => [items.get(id)?.scene.id ?? '', id]))
   const decisions = [...targets].filter(Boolean).map(id => ({ id, text: decision(id) }))
   const location = (id: string) => positions.get(id) ?? t('第 {{count}} 场', { count: script.scenes.findIndex(s => s.id === id) + 1 })
+  const compare = plan && lookContinuity(plan)
   const checks = rows.map(({ edge, note, save }) => {
     const { source, target } = edge
     const scene = items.get(source)?.scene.id
@@ -74,18 +76,19 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
     }) ?? []
     const selected = looks.find(look => look.id === note?.look_id)
     const current: ContinuityNote = note ?? { edge, need: 'script' }
+    const continuity = compare?.(edge, selected?.object_id) ?? []
     const basis = JSON.stringify([current.need, selected?.id, selected?.description, !!missing,
-      ...[source, target].flatMap(id => [decision(items.get(id)?.scene.id ?? ''), decision(id)])])
+      ...[source, target].flatMap(id => [decision(items.get(id)?.scene.id ?? ''), decision(id)]), ...continuity])
     const stale = current.action && basis !== current.basis
     const held = current.action && !['carry', 'exception'].includes(current.action)
     const paused = stale || held || missing || current.need === 'footage' || (current.need === 'look' && !selected)
-    return { edge, save, scene, looks, selected, current, basis, stale, held, missing, paused }
+    return { edge, save, scene, looks, selected, current, basis, continuity, stale, held, missing, paused }
   })
   const content = <section aria-label={handoff ? t('交接限制') : t('剧本承接')}>
       <strong>{t('剧本承接')} · {count}</strong>
       {!handoff && <p>{t('按剧本引用查阅，不需要等待实拍。')}</p>}
       {!!edges.length && <p>{t('只暂停所列承接，独立工作可继续。')}</p>}
-      {checks.map(({ edge, save, scene, looks, selected, current, basis, stale, held, missing }, index) => {
+      {checks.map(({ edge, save, scene, looks, selected, current, basis, continuity, stale, held, missing }, index) => {
         const { kind, subject, source, target } = edge
         // 这里仅判断续办条件。未接入下游分镜和选片时，不能用实证备注代替选用结果。
         const guidance = () => {
@@ -122,6 +125,15 @@ export function ShootingContinuity({ script, proof, order, waits, positions, pla
         return <div key={index} style={{ marginBlock: 12 }}>
           <strong>{t(kind)} · {subject}</strong>
           <br />{describe(source)} → {describe(target)}
+          {continuity.map(row => <section key={row.object} aria-label={t('造型核对')}>
+            <strong>{t('造型核对')}</strong>
+            {[source, target].map(id => <div key={id}>
+              {positions.get(id)} · {(id === source ? row.source : row.target).map(use =>
+                ['#' + (use.index + 1), use.name, plan?.shared_looks?.find(look => look.id === use.look)?.name, use.description,
+                  use.variation, use.state, use.unavailable ? t('定妆照待核对') : use.photo && t('已选定妆照')].filter(Boolean).join(' · ')).join(' / ')}
+            </div>)}
+            <small>{t('请核对动作起止。可在参与安排中分别使用形象，或记录仅此处例外。')}</small>
+          </section>)}
           <br />{t('实际表现')} · {current.observation || t('未知')}
           {current.shot && <p>{t('指定前镜')} · {current.shot}</p>}
           {!plan && missing && <p>{guidance()}</p>}
