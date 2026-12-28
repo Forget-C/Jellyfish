@@ -961,7 +961,7 @@ async def deliver_first_shot(
     chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
     db: TenantAsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
 ) -> ApiResponse[FirstDeliveryReceipt]:
-    """按正式方案的所选镜头创建可编辑画布，主拍法下尚无来源和正文的图片位置各建一张生成卡。"""
+    """按正式方案的所选镜头创建可编辑画布，主拍法下尚无来源和正文的图片与文生视频位置各建一张生成卡。"""
     chapter = await require_chapter(db, chapter_id, "update")
     await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")

@@ -5,6 +5,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
+const deliverVideo = process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
 const deliver = deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
@@ -30,7 +31,7 @@ const exiting = process.argv.includes('--exit-plan')
 const follow = exiting || process.argv.includes('--follow')
 const bridge = follow || process.argv.includes('--bridge')
 const videoPrompt = dynamic || references || process.argv.includes('--video-prompt')
-const margin = bridge || videoPrompt || handoff || process.argv.includes('--margin')
+const margin = deliverVideo || bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const copying = process.argv.includes('--copy-shot')
 const alternative = copying || process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
@@ -45,6 +46,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
+  ...(deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
@@ -98,7 +100,7 @@ journey: try {
   if (video) {
     const settings = api + '/api/v1/llm/model-settings'
     const { default_text_model_id } = await send(settings)
-    if (mixed) await send(api + '/api/v1/llm/models', {
+    if (mixed || deliverVideo) await send(api + '/api/v1/llm/models', {
       id: 'other-video', name: '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
     })
@@ -592,6 +594,15 @@ journey: try {
       if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
       await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
       await page.getByLabel('声音起止').last().fill('不重放第三声')
+      if (deliverVideo) {
+        await page.getByLabel('本镜起始状态').fill('门前举手')
+        await page.getByLabel('本镜结束状态').fill('背对门')
+        await page.getByLabel('动作与运镜').first().fill('跟拍，敲门三声')
+        await page.getByLabel('动作与运镜').last().fill('保持跟拍，转身')
+        await page.getByRole('button', { name: '更换本段模型' }).last().click()
+        await click('第二模型')
+        await page.getByText(/混用模型/).first().waitFor()
+      }
       if (follow) {
         await page.getByLabel('本镜结束状态').fill('背对门')
         await page.getByLabel('动作与运镜').last().fill('转身，带出走廊')
@@ -859,6 +870,77 @@ journey: try {
       }
     }
     assert.deepEqual(result, await send(detail))
+  }
+  if (deliverVideo) {
+    console.log(result.video_positions)
+    const other = await device()
+    const { send: read } = storyboardRequests(other, controls)
+    const prepared = await send(controls)
+    const baseline = await read(api + '/api/v1/film/tasks')
+    await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+    const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
+    await button.waitFor({ timeout: 5000 })
+    const included = page.getByLabel(/纳入视频位置 2/)
+    await included.uncheck()
+    assert.equal(await button.count(), 0)
+    await included.check()
+    const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await button.click()
+    const response = await delivered
+    assert.ok(response.ok(), await response.text())
+    const receipt = (await response.json()).data
+    console.log(receipt)
+    assert.deepEqual(await read(detail), { ...result, first_delivery: receipt })
+    const canvasUrl = studio + '/generation-canvases/' + receipt.canvas_id + query
+    const canvas = await read(canvasUrl)
+    assert.equal(canvas.revision, receipt.canvas_revision)
+    assert.deepEqual(canvas.document.fixed_source.shot_basis[receipt.card_id].video_positions, result.video_positions)
+    assert.equal(canvas.document.cards.filter(c => c.type === 'direction.shot').length, 1)
+    assert.equal(canvas.document.cards.filter(c => c.type === 'model.video').length, 2)
+    const shot = canvas.document.cards.find(c => c.id === receipt.card_id)
+    assert.equal(shot.shot_id, result.shots[0].id)
+    assert.match(shot.design_requirements.cinematography, /连续跟拍/)
+    assert.deepEqual(shot.production_positions.map(p => p.use_seconds), [7, 5])
+    assert.equal(new Set(shot.productions.map(p => p.model_card_id)).size, 2)
+    for (const [i, row] of result.video_positions.entries()) {
+      const owner = shot.productions[i]
+      assert.equal(owner.role, 'segment')
+      assert.equal(owner.position_id, row.position.position_id)
+      const position = shot.production_positions[i]
+      assert.equal(position.position_id, owner.position_id)
+      assert.equal(position.start, row.position.start)
+      assert.equal(position.end, row.position.end)
+      assert.equal(position.handoff, row.position.handoff)
+      const model = canvas.document.cards.find(c => c.id === owner.model_card_id)
+      assert.equal(model.type, 'model.video')
+      assert.equal(model.model_id, ['story-video-model', 'other-video'][i])
+      assert.equal(model.config.seconds, [8, 5][i])
+      assert.equal(model.config.ratio, row.ratio)
+      assert.equal(model.config.resolution, row.resolution)
+      assert.deepEqual(model.input_bindings, [])
+      assert.deepEqual(model.prompt.segments, [])
+    }
+    await page.waitForURL('**/canvases/' + receipt.canvas_id)
+    for (const pass of ['first', 'reopen']) {
+      if (pass === 'reopen') await page.reload()
+      await page.getByText(fields.画面, { exact: false }).first().dblclick()
+      await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 5000 })
+      const basis = page.getByRole('region', { name: '交付依据' })
+      const text = await basis.innerText()
+      for (const phrase of ['计划使用 12 秒', '计划生成 13 秒', '制作余量 1 秒', '素材实际时长未知',
+        '第三声已落，尚未转身', '保持姿态，不多敲或提前转身', '不重放第三声', '保持跟拍，转身']) {
+        assert.ok(text.includes(phrase), text)
+      }
+      assert.match(text, /story-video-model.*承担次数 3.*other-video.*承担次数 0/s)
+      await basis.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: output + '/video-' + pass + '.png' })
+    }
+    assert.deepEqual((await read(canvasUrl)).document, canvas.document)
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+    const after = await send(controls)
+    for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+    console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+    break journey
   }
   if (segments) {
     const original = result.video_positions[0].position.position_id

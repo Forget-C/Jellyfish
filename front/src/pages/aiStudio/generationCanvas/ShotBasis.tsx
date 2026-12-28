@@ -1,3 +1,4 @@
+import { DurationReview, VideoPositionReview } from '../VideoPositionReview'
 import type { DeliveredShotBasis, PlanRequirements } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { describe, parts, statuses } from '../shotDesignText'
@@ -39,6 +40,8 @@ export function ShotBasis({ basis }: { basis: DeliveredShotBasis }) {
       {basis.carry.map((row, i) => <div key={i}>{t('连续性')} · {row.subject} · {row.explanation}</div>)}
       <strong>{t('本镜安排')}</strong>
       <div>{[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + t('秒')].filter(Boolean).join('\n')}</div>
+      <DurationReview rows={basis.video_positions ?? []} expected={shot.duration} />
+      {basis.video_positions?.map(row => <p key={row.position.position_id}><VideoPositionReview row={row} /></p>)}
     </section>
   </details>
 }
