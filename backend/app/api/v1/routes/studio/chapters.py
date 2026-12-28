@@ -992,7 +992,11 @@ async def copy_shooting_plan(
     """按选定类别另建独立方案，预览只核对不保存。"""
     chapter = await require_chapter(db, chapter_id, "update", lock=True)
     await require_chapter(db, chapter_id, "read")
-    return success_response(shooting_plans.detail(await plan_copy.create(db, chapter, str(plan_id), body, preview=preview)))
+    plan = await plan_copy.create(db, chapter, str(plan_id), body, preview=preview)
+    view = shooting_plans.detail(plan)
+    await show_cast(db, chapter, plan, view)
+    await show_photos(db, chapter, plan, view)
+    return success_response(view)
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/direction-tasks", operation_id="generate_plan_direction")
