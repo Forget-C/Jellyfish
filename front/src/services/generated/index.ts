@@ -533,6 +533,7 @@ export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';
 export type { DeliveredScene } from './models/DeliveredScene';
 export type { DeliveredSceneRange } from './models/DeliveredSceneRange';
+export type { DeliveredSharedDesign } from './models/DeliveredSharedDesign';
 export type { DeliveredShot } from './models/DeliveredShot';
 export type { DeliveredShotBasis } from './models/DeliveredShotBasis';
 export type { DeliveryImageChoice } from './models/DeliveryImageChoice';

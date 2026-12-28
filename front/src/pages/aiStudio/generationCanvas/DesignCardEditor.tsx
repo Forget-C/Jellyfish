@@ -79,7 +79,7 @@ export function DesignCardEditor({ card: raw, projectId, documentPending, savedR
           {uiText('继续完善拍摄方案')}
         </WorkbenchButton>}
       </div>
-      <ShotBasis basis={basis} cards={document.cards} />
+      <ShotBasis basis={basis} shared={fixed.shared_designs} cards={document.cards} />
     </>}
     {excerpts.length > 0 && <DesignMetadataLine items={[{ label: uiText('来源'), text: excerpts.join(' … ') }]} />}
     <section className="design-preset-advanced">

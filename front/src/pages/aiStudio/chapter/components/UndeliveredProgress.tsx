@@ -111,6 +111,12 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   const delivered = new Map((first ? [first, ...(plan.additions ?? [])] : []).flatMap(batch =>
     (batch.added?.length ? batch.added : [batch]).map(item => [item.shot_id, { ...batch, ...item }] as const)))
   const additions = included.filter(({ shot }) => !delivered.has(shot.id))
+  const targets = new Set(additions.flatMap(({ shot }) => shot.item_ids.flatMap(id => [id, byItem.get(id)?.id])))
+  const targetName = (id: string) => {
+    const index = plan.structured_script.scenes.findIndex(scene => scene.id === id)
+    return index >= 0 ? t('第 {{count}} 场', { count: index + 1 }) :
+      [labels.get(id), byItem.get(id)?.items.find(item => item.id === id)?.text].join(' · ')
+  }
   const selection = included.flatMap(({ shot, takes }) => {
     const [scene, ...others] = plan.structured_script.scenes.filter(row => row.items.some(item => shot.item_ids.includes(item.id)))
     const main = takes[0]
@@ -124,6 +130,18 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
       position_ids: [...stills, ...videos].map(row => row.position.position_id) }]
   })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
+    {delivery && [...plan.direction?.shared ?? [], ...plan.direction?.spaces ?? []].map((group, index) => {
+      const scope = group.targets.filter(id => !('text' in group && plan.direction?.decisions?.[id]))
+      const chosen = scope.filter(id => targets.has(id))
+      if (!chosen.length) return null
+      const omitted = scope.filter(id => !targets.has(id))
+      return <div key={index}>
+        {'text' in group ? [t('共同设计'), group.text].join(' · ') :
+          [t('共享拍摄空间'), group.conflict && t('待核对'), group.layout, group.passage, group.visibility, group.audibility].filter(Boolean).join(' · ')}
+        {' · '}{chosen.map(targetName).join('、')}
+        {!!omitted.length && <> · {t('本批未纳入')} · {omitted.map(targetName).join('、')}</>}
+      </div>
+    })}
     {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
     {delivery && plan.structured_script.scenes.map((scene, index) => {
       if (!delivery.includes(scene.id) || !scene.items.length ||

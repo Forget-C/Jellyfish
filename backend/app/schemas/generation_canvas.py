@@ -929,6 +929,13 @@ class InitialContinuity(BaseModel):
     timing: ShotTiming | None
 
 
+class DeliveredSharedDesign(BaseModel, extra="forbid"):
+    """原方案明确共用的范围和内容。生效位置由各镜引用指定。"""
+    part: Literal["decisions", "spaces"]
+    targets: list[str]
+    content: dict
+
+
 class DeliveredShotBasis(BaseModel, extra="forbid"):
     """按画布卡号固定交付时采用的分场、条目与本镜决定。"""
     scene: ScriptHeader
@@ -940,6 +947,10 @@ class DeliveredShotBasis(BaseModel, extra="forbid"):
     timing: ShotTiming | None = Field(None, exclude_if=lambda value: value is None)
     appearances: list[DeliveredAppearance] = Field(default_factory=list, exclude_if=lambda value: not value)
     requirements: PlanRequirements | None = None
+    delivery_batch: int | None = Field(None, ge=1, exclude_if=lambda value: value is None,
+                                       description="本镜首次加入画布时的交付批次，首交为 1")
+    shared_refs: dict[str, int] = Field(default_factory=dict, exclude_if=lambda rows: not rows,
+                                        description="来源键对应固定共同设计下标，引用时逐镜 content 留空")
     designs: list[ShotDesign]
     continuity: list[ContinuityNote]
     carry: list[PlanCarry]
@@ -959,6 +970,7 @@ class CanvasFixedSource(BaseModel):
     source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     direct_understanding: dict[str, list[dict]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    shared_designs: list[DeliveredSharedDesign] = Field(default_factory=list, exclude_if=lambda rows: not rows)
     shot_basis: dict[str, DeliveredShotBasis] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shooting_plan_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)

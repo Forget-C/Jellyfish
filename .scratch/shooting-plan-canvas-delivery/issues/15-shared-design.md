@@ -14,3 +14,10 @@
 - [ ] 新增场次保留本场补充、动作落点及适用范围，已交镜头的人工例外和原采用依据可对照。
 - [ ] 同一共同设计仅在实际适用位置生效，未纳入或无法独立使用的范围先列明影响，不静默扩大。
 - [ ] 从整体、场次和镜头分别查看再重开，能区分共用部分、局部决定与首次交付记录，不反写原方案。
+
+## Comments
+
+- 基点 cb30e8e61，c7cc68246 实施，1b8b7bda3 合入 4cea6e610。首次准备被正式规则拦住，补齐每镜人工落实后复现预览只报「拟新增 2 镜」，未列第 7 场。现在预览列出共享范围，首交和补镜按同一方案明确的范围和内容复用固定记录。整体、按场、按镜可对照原批次、局部说明及画布例外。旧依据仍按原格式读，不按同名场地推断共用。
+- 合并后运行 `bash /private/tmp/s09b15.sh front/tests/deliveryScope.browser.mjs --shared`（39715、39815）通过。Chrome、实际 Worker、本地受控端、每轮独立 MySQL 8.0.39 内存库和新文件目录。合成章 47115e05，方案 2debb5ef 修订 15，依据 43fa159e，第 5、6 场首交画布 8f70f484 修订 1，卡 1ed9c3f5、8382714d。首镜设「固定远景」，补第 7、8 场后修订 3，卡 ad6e80a5、33e55456。独立会话重读共同摄影决定「摄影沿墙跟拍」只存一份，共享走廊和原镜依据不变，第 7 场保留本场美术、敲门和停步说明，第 8 场未套用。首镜再改「低机位」后修订 4，重开核对两批、例外与范围，方案除回执外不变。已查三配色及 390px 截图，窄屏无横向溢出。独立重读文件 507940b2 使用、运行历史和任务无变化。
+- 同脚本 `front/tests/planCrossScene.browser.mjs --delivery` 回归通过，章 72920765，方案 52896486 修订 6，画布 5a2a46be 修订 1，跨场卡 f3b3f89f 只建一次。两轮样本各一次受控分析，交付前后分析、方向与媒体请求无增量，主例同时核对实际请求和视频提交无增量。未使用真实模型或制作媒体，未观测用量未知。未专项联验共用范围重划或动态正文更新。
+- 隔离 FastAPI 导出并执行 `pnpm --dir front run openapi:gen`，路径不变，核对三个相关类型。typecheck、四处 TSX 的 ESLint、git diff --check 通过。后端 `uv run --frozen pytest -q tests/test_tenant_access.py tests/test_tenant_requests.py tests/test_tenant_writes.py` 15 通过、2 跳过，`uv run pylint app` 10.00。完整 test:workbench-ui 在 chapter-semantic 使用默认 Python 缺 uvicorn 中止，独立 Chrome 运行 workbenchUi.browser.mjs 通过。保留既有 CSS 嵌套、动态导入和 Node 弃用提示。

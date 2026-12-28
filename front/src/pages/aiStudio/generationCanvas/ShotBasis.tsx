@@ -2,7 +2,7 @@ import { positionLabels } from './ShotPositions'
 import { imagePurpose } from '../chapter/components/stillPurpose'
 import { ShotTimingReview } from '../chapter/components/ShotBeats'
 import { DurationReview, VideoPositionReview } from '../VideoPositionReview'
-import type { CanvasDocument, DeliveredShotBasis, PlanRequirements, ShotPlayer } from '../../../services/generated'
+import type { CanvasDocument, DeliveredSharedDesign, DeliveredShotBasis, PlanRequirements, ShotPlayer } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { ReferenceImage } from '../chapter/components/ShootingObjects'
 import { describe, parts, statuses } from '../shotDesignText'
@@ -15,7 +15,7 @@ const labels: Record<Exclude<keyof PlanRequirements, 'timings'>, string> = {
 }
 
 /** 只对照交付时固定的内容，不回读正在修改的方案或项目默认值。 */
-export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: CanvasDocument['cards'] }) {
+export function ShotBasis({ basis, cards, shared }: { shared?: DeliveredSharedDesign[]; basis: DeliveredShotBasis; cards: CanvasDocument['cards'] }) {
   const t = useUiText()
   const { scene, items, shot, designs, requirements } = basis
   const cardName = (id: string) => {
@@ -44,6 +44,7 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
   return <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
     <summary style={{ cursor: 'pointer' }}>{t('交付依据')}</summary>
     <section aria-label={t('交付依据')}>
+      {basis.delivery_batch && <strong>{t('第 {{number}} 批', { number: basis.delivery_batch })}</strong>}
       {scenes.map(row => <div key={row.id}>
         <strong>{[names.get(row.id), row.source_number, row.heading, row.title, row.location, row.interior_exterior,
           row.time_of_day, row.story_time, row.narrative_form].filter(Boolean).join(' · ')}</strong>
@@ -86,7 +87,7 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
             t('场首') + ' + ' + row.content.start + t('秒'), t('持续秒数') + ' ' + row.content.duration,
             row.content.replay && t('重现'), row.content.after && t('等到结束再反应') + ' ' + scope(row.content.after)]
             .filter(Boolean).join(' · ')
-          : describe(row.content)}
+          : describe(shared?.[basis.shared_refs?.[row.source] ?? -1]?.content ?? row.content)}
         <br />{row.changed && t('待核对')}{row.status ? t(statuses[row.status]) : t('待安排')} {row.note}
         {typeof row.cue_start === 'number' && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}
       </p>)}
