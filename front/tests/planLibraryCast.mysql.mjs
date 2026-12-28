@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t14\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|55)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -16,7 +16,7 @@ const { api, studio, origin, device, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31214), apiPort: Number(process.env.CAST_PORT || 31214) + 100,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
-try {
+async function run() {
   const page = await device({ viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(30000)
   const controls = api + '/test/runtime-controls'
@@ -214,6 +214,13 @@ try {
   assert.equal(ids.size, 4)
   assert.equal((await read(actors + '/' + library.id)).source_id, local.id)
   assert.equal(files.size, 4)
+  if (process.argv.includes('--source-remake')) {
+    const { checkSourceRemake } = await import('./plan-source-remake.mjs')
+    const looks = roles + '/' + role + '/looks'
+    const photo = { file: (await image(one)).file_id }
+    console.log({ twin: twin.id, selected: one.id })
+    return checkSourceRemake({ page, api, studio, read, send, device, output, button, first, role, usual, candidate: one, looks, controls, photo, url, actors: [local, library, one, two, twin] })
+  }
   const copies = () => read(actors + '?project_id=' + project_id + '&imported_actor_id=' + library.id)
   const unchanged = await copies()
   assert.equal(unchanged.pagination.total, 2)
@@ -236,4 +243,5 @@ try {
   assert.deepEqual(after.calls, [])
   assert.equal(after.analysis_calls.length, count)
   console.log(JSON.stringify({ project_id, role, twin: twin.id, default: usual.id, analysis: count, media: 0, calls: 0 }))
-} finally { await cleanup() }
+}
+try { await run() } catch (error) { console.error(error); throw error } finally { await cleanup() }

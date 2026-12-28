@@ -22,14 +22,19 @@ export async function checkRemake({ page, api, studio, read, send, device, outpu
   first.plan = (await (await saving).json()).data
   await cast(first, candidate)
   await open()
+  await remakeSelected({ page, api, studio, read, send, output, button, first, role, usual, candidate, looks, controls, photo, url, foreign, old, open })
+}
+
+export async function remakeSelected({ page, api, studio, read, send, output, button, first, role, usual, candidate, looks, controls, photo, url, foreign, old, open, defaultActor = usual }) {
+  const initialCalls = (await send(controls)).media_calls.length
   page.setDefaultTimeout(8000)
   await button('前往重制').click()
-  assert.equal(await page.getByLabel('新套名称').inputValue(), '工装 · 江涛')
-  await checkDerive(send, looks, old, usual, candidate, foreign)
+  assert.equal(await page.getByLabel('新套名称').inputValue(), '工装 · ' + candidate.name)
+  if (foreign) await checkDerive(send, looks, old, usual, candidate, foreign)
   const list = () => read(looks + '?include_pending=true')
   const preview = async (target, action, refs) => {
     const before = await list()
-    await button('移除参考：江涛').waitFor()
+    await button('移除参考：' + candidate.name).waitFor()
     const render = page.waitForResponse(r => r.url().endsWith('/generation-prompts/assets/draft/render'))
     await button('预览提示词').click()
     const rendered = (await (await render).json()).data
@@ -45,9 +50,17 @@ export async function checkRemake({ page, api, studio, read, send, device, outpu
     const input = response.request().postDataJSON()
     const { task_id } = (await response.json()).data
     await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+    // 原套已有补图成功提示，按新任务编号等到此次发布完成。
+    const resultUrl = api + '/api/v1/film/tasks/' + task_id + '/result'
+    const deadline = Date.now() + 30000
+    let result = await read(resultUrl)
+    while (['queued', 'running'].includes(result.status) && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 250))
+      result = await read(resultUrl)
+    }
+    assert.equal(result.status, 'succeeded', JSON.stringify(result))
     const fresh = await list()
     const look = fresh.find(row => row.id === target.id)
-    const result = await read(api + '/api/v1/film/tasks/' + task_id + '/result')
     console.log(JSON.stringify({ before, fresh, result, input, rendered, plan: first.plan }))
     const basis = result.look_basis
     assert.equal(input.expected_render_id, rendered.render_id)
@@ -69,7 +82,7 @@ export async function checkRemake({ page, api, studio, read, send, device, outpu
     for (const row of before.filter(item => item.id !== target.id)) assert.deepEqual(fresh.find(item => item.id === row.id), row)
     assert.deepEqual(await read(first.target), first.plan)
     const { media_calls } = await send(controls)
-    assert.equal(media_calls.length, action === 'remake' ? 2 : 3)
+    assert.equal(media_calls.length, initialCalls + (action === 'remake' ? 1 : 2))
     const { body } = media_calls.at(-1)
     assert.equal(body.prompt, prompt)
     assert.equal(body.images.length, refs.length)
@@ -92,7 +105,7 @@ export async function checkRemake({ page, api, studio, read, send, device, outpu
   for (const value of [/巡夜工装/, /夹克/, /眼镜/]) await page.getByRole('checkbox', { name: value }).check()
   await page.screenshot({ animations: 'disabled', path: output + '/derive.png' })
   await button('保存并配置生成').click()
-  await button('移除参考：江涛').waitFor()
+  await button('移除参考：' + candidate.name).waitFor()
   const target = (await list()).find(row => row.name === '新版')
   assert.equal(target.derived_from.look_id, old.id)
   assert.equal(target.derived_from.remake_actor_id, candidate.id)
@@ -103,15 +116,16 @@ export async function checkRemake({ page, api, studio, read, send, device, outpu
   await page.setViewportSize({ width: 390, height: 844 })
   await button('前往重制').click()
   await page.getByLabel('新套名称').waitFor()
-  await page.screenshot({ animations: 'disabled', path: output + '/narrow.png' })
+  await page.screenshot({ animations: 'disabled', path: output + '/remake-narrow.png' })
   await button('在原套试做').click()
-  await button('移除参考：江涛').waitFor()
-  await page.getByRole('checkbox', { name: /张晨.*仅作造型参考/ }).first().check()
+  await button('移除参考：' + candidate.name).waitFor()
+  await page.getByRole('checkbox', { name: new RegExp(usual.name + '.*仅作造型参考') }).first().check()
   await preview(old, 'trial', [identity, [old.images[0].file_id, 'design']])
-  await page.getByText('多人', { exact: true }).scrollIntoViewIfNeeded()
+  const mixed = page.locator('section.mb-3').filter({ has: page.locator('strong').and(page.getByText('工装', { exact: true })) })
+  await mixed.getByText('多人', { exact: true }).scrollIntoViewIfNeeded()
   await page.screenshot({ animations: 'disabled', path: output + '/mixed.png' })
-  assert.equal((await read(studio + '/entities/character/' + role)).default_actor_id, usual.id)
-  assert.deepEqual((await read(studio + '/entities/actor/' + candidate.id + '/images')).items.map(row => row.file_id), [photo.file])
+  assert.equal((await read(studio + '/entities/character/' + role)).default_actor_id, defaultActor.id)
+  assert.deepEqual((await read(studio + '/entities/actor/' + candidate.id + '/images')).items.filter(row => row.file_id).map(row => row.file_id), [photo.file])
 }
 
 async function checkDerive(send, looks, old, usual, candidate, foreign) {
