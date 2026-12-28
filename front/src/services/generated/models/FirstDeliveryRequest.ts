@@ -23,6 +23,10 @@ export type FirstDeliveryRequest = {
     edit_token: string;
     basis_version: string;
     /**
+     * 拆合整组确认时所见的原画布修订。保留原卡，只新增镜头设计。
+     */
+    reviewed_canvas_revision?: (number | null);
+    /**
      * 首镜之外明确纳入的文字镜头
      */
     additional?: Array<DeliverySelection>;

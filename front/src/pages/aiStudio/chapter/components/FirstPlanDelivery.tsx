@@ -1,3 +1,4 @@
+import { structureGroups } from './structureGroups'
 import { DeliveryRecovery } from './DeliveryRecovery'
 import { imagePurpose } from './stillPurpose'
 import { useState } from 'react'
@@ -18,7 +19,10 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
   const paired = plan.first_delivery
   const existing = (paired ? [paired, ...(plan.additions ?? [])] : []).flatMap(batch =>
     batch.added?.length ? batch.added : [batch])
+  const changed = new Set(structureGroups(plan).flatMap(group => group.current.map(shot => shot.id)))
+  const paused = selection.filter(row => changed.has(row.shot_id))
   const pending = selection.flatMap(row => {
+    if (changed.has(row.shot_id)) return []
     const previous = existing.filter(item => item.shot_id === row.shot_id)
     if (!previous.length) return [row]
     const known = new Set(previous.flatMap(item => 'position_ids' in item ? item.position_ids ?? [] : []))
@@ -60,6 +64,8 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
       <p>{t('未指定来源的图片位置各新增一张生成卡。带入已采用正文，缺正文时留空。交付不会生成图片。')}</p>}
     {[...plan.video_positions ?? [], ...plan.alternatives?.flatMap(alt => alt.positions) ?? []].some(row => pending.some(item => item.shot_id === row.shot_id && item.position_ids?.includes(row.position.position_id))) &&
       <p>{t('每个视频位置将按原模型和时长新增一张生成卡。带入已采用正文，缺正文时留空。交付不会生成视频。')}</p>}
+    {!!paused.length && <Alert type="warning" message={t('拆合镜头暂停补交，请查看设计差异。仅加入其余所选镜头。')}
+      description={paused.map(row => t('第 {{count}} 镜', { count: (plan.shots ?? []).findIndex(s => s.id === row.shot_id) + 1 })).join('、')} />}
     {error && <Alert type="error" message={error} />}
     {first && <Button type="primary" disabled={disabled} loading={sending} onClick={submit}>{t(paired ? '加入原画布' : '交付并打开新画布')}</Button>}
   </>

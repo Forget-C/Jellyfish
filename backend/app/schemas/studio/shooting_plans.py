@@ -531,6 +531,7 @@ class FirstDeliveryRequest(DeliverySelection):
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
+    reviewed_canvas_revision: int | None = Field(None, gt=0, description="拆合整组确认时所见的原画布修订。保留原卡，只新增镜头设计。")
     additional: list[DeliverySelection] = Field(default_factory=list, description="首镜之外明确纳入的文字镜头")
 
 

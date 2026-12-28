@@ -1,4 +1,9 @@
 {
+  "保留原卡，整组加入新镜设计": "Keep original cards and add all new shot designs",
+  "拆合核对": "Review splits and merges",
+  "候选连线": "Candidate connection",
+  "拆合镜头暂停补交，请查看设计差异。仅加入其余所选镜头。": "Split and merged shots are on hold. Review design changes. Only other selected shots will be added.",
+  "保留原卡和已有制作。新镜可沿用方案中的声画安排，原卡的人工内容、选片和下游引用须另行核对，暂停直接补交。": "Original cards and productions are preserved. New shots can use the plan’s audiovisual arrangements. Direct delivery is paused pending review of manual edits, selections and downstream references.",
   "分镜对话": "Storyboard conversation",
   "收起对话": "Collapse conversation",
   "分镜意见": "Storyboard feedback",

@@ -465,6 +465,61 @@ def _supplements(document, plan, selected, history, body):
     return additions
 
 
+def _check_structure(plan, canvas, document, history, body):
+    """按正式拆合链和剧本条目复验整组。只允许保留原卡、另加设计，不复制制作或选片。"""
+    parents = {child: {row.original.id} for row in plan.shot_splits for child in row.children}
+    parents.update({row.child: {s.id for s in row.originals} for row in plan.shot_merges})
+
+    def sources(key):
+        pending = {key}
+        seen = set()
+        roots = set()
+        while pending:
+            current = pending.pop()
+            seen.add(current)
+            if current in history or current not in parents:
+                roots.add(current)
+            else:
+                pending.update(parents[current] - seen)
+        return roots
+
+    roots = {s.id: sources(s.id) for s in plan.shots if s.id in parents and s.id not in history}
+    changed = {key for key, ids in roots.items() if ids.intersection(history)}
+    requested = [body, *body.additional]
+    selected = {item.shot_id for item in requested}
+    if not selected.intersection(changed):
+        return
+    if (body.reviewed_canvas_revision != canvas.revision or not selected.issubset(changed)
+            or any(item.position_ids or item.image_choices for item in requested)):
+        raise HTTPException(409, "拆合后的镜头不能直接补交，请在设计差异中核对原卡和制作关系")
+    shots = [s for s in plan.shots if s.id in selected]
+    previous = set().union(*(roots[s.id] for s in shots))
+    items = {item for s in shots for item in s.item_ids}
+    if any(s.id in changed - selected and (
+            roots[s.id].intersection(previous) or items.intersection(s.item_ids)) for s in plan.shots):
+        raise HTTPException(409, "拆合镜头需整组加入")
+    cards = {card.id: card.shot_id for card in document.cards if isinstance(card, ShotDesignCard)}
+    old = []
+    for key in previous:
+        card_id = history[key][1].card_id if key in history else None
+        basis = document.fixed_source.shot_basis.get(card_id)
+        if not basis or basis.shot.id != key or cards.get(card_id) != str(key):
+            raise HTTPException(409, "拆合原镜对应不明，请先核对原卡")
+        old.append(basis)
+
+    def cues(rows):
+        return sorted(d.source for designs in rows for d in designs if d.part == "cues" and d.status == "here")
+
+    def transfers(rows):
+        return sorted((s.staging.transfer.prop, s.staging.transfer.giver, s.staging.transfer.receiver)
+                      for s in rows if s.staging and s.staging.transfer)
+
+    if (cues(b.designs for b in old) != cues(plan.shot_designs.get(str(s.id), []) for s in shots)
+            or transfers(b.shot for b in old) != transfers(shots)
+            or any(t.issues for s in shots if (t := plan.shot_timing.get(str(s.id))))):
+        raise HTTPException(409, "拆合前后的声画、时长或交接需要核对")
+
+
 async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
     """以首交为唯一目标。章、方案和画布依次加锁，重试命中已有的批次时不产生修订。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=True)
@@ -478,6 +533,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         raise HTTPException(409, "请核对原画布与方案差异")
     history = {item.shot_id: (batch, item) for batch in [first, *plan.additions]
                for item in batch.added or [batch]}
+    _check_structure(plan, canvas, document, history, body)
     plan = _scope(plan, body, paired=True)
     selected = list(_selected(plan, body))
     new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]

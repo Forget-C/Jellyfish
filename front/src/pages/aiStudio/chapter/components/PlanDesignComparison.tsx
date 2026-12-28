@@ -1,3 +1,5 @@
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { StructureReview } from './StructureReview'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
@@ -119,7 +121,8 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
     }))
 }
 
-export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
+export function PlanDesignComparison({ plan, projectId, editToken, disabled, recordAddition }: {
+  recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => void
   plan: PlanRead; projectId: string; editToken: string; disabled: boolean
 }) {
   const t = useUiText()
@@ -179,6 +182,29 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
   const configs = data ? data.configs : []
   const shownConfigs = configs.filter(item => (!part || part === 'config') &&
     groups.some(group => group.id === item.shot_card_id && matches(group)))
+  const addGroup = async (shots: PlanShot[]) => {
+    if (!data || disabled || saving || count) return
+    const [first, ...additional] = shots.map(shot => {
+      const [scene_id, ...other_scene_ids] = data.plan.structured_script.scenes.filter(scene =>
+        scene.items.some(item => shot.item_ids.includes(item.id))).map(scene => scene.id)
+      return { shot_id: shot.id, scene_id, other_scene_ids, position_ids: [] }
+    })
+    setSaving(true)
+    setFeedback('')
+    try {
+      const { data: receipt } = await StudioChaptersService.addPlanShots({
+        chapterId: plan.chapter_id, projectId, planId: plan.id,
+        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+          reviewed_canvas_revision: data.canvas.revision, ...first, additional },
+      })
+      if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error(t('请重新打开方案核对交付结果'))
+      recordAddition(receipt)
+    } catch (cause) {
+      setFeedback(apiErrorMessage(cause))
+    } finally {
+      setSaving(false)
+    }
+  }
   const updateConfig = async (cardId: string) => {
     if (!data || disabled || saving || count) return
     setSaving(true)
@@ -234,6 +260,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
       : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
+      <StructureReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count} />
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>
       <p>{t('已保存方案')} · {data.plan.revision} · {t('当前画布')} · {data.canvas.revision}</p>
       {(!groups.length || groups.some(group => !('rows' in group))) ? <p>{t('无法核实部分镜头的交付对应')}</p>

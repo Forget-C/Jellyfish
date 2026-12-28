@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const batch = process.argv.includes('--batch')
+const structure = process.argv.includes('--structure')
+const batch = structure || process.argv.includes('--batch')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09b-continuity-', port: 37114, apiPort: 38114,
   ...(batch && { prefix: 's09b35-', port: 37135, apiPort: 38135 }),
+  ...(structure && { prefix: 's09b45-', port: 37445, apiPort: 38445 }),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -134,6 +136,13 @@ try {
     const document = structuredClone(canvas.document)
     const [a, b, c] = receipt.added.map(row => row.card_id)
     document.cards.find(card => card.id === c).design_requirements.cinematography = '手持'
+    if (structure) {
+      document.cards.push({ id: 'source', type: 'content.text', text: '手工备注' }, { id: 'draft', type: 'model.text' })
+      document.edges = [{ id: 'manual', source_card: 'source', source_port: 'text', target_card: 'draft', target_port: 'text' }]
+      document.input_order = { draft: { text: ['manual'] } }
+      document.cards.find(card => card.id === c).name = '镜头 1'
+      document.cards.find(card => card.id === a).name = '镜头 3'
+    }
     await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document }, 'PUT')
     const ready = await read(canvasPath)
     const opening = page.waitForResponse(r => r.url().endsWith('/editor') && r.request().postDataJSON()?.action === 'open')
@@ -210,6 +219,66 @@ try {
     assert.equal(applied.document.cards.find(card => card.id === c).narrative_role.text, '留白')
     assert.deepEqual((await read(detail)).first_delivery, receipt)
     assert.equal(await linked.count(), 0)
+    if (structure) {
+      assert.deepEqual(applied.document.edges, ready.document.edges)
+      assert.deepEqual(applied.document.cards.map(c => [c.id, c.name]), ready.document.cards.map(c => [c.id, c.name]))
+      const token = command.edit_token
+      const [left, right, end] = plan.shots
+      await save({ edit_token: token, merge_shots: { first: right.id, second: end.id, id: crypto.randomUUID(), technique: '跟拍' } })
+      const parts = [0, 1].map(i => ({ ...left, id: crypto.randomUUID(), duration: 1,
+        picture: i ? '第二声' : '第一声', beats: [{ ...left.beats[0], first: i ? 2 : 1, last: i ? 3 : 1, seconds: 1 }] }))
+      await save({ edit_token: token, split_shot: { shot_id: left.id, kind: 'dialogue', note: '两声分镜', parts,
+        second_designs: plan.shot_designs[left.id].filter(d => d.cue_start === 1).map(d => d.source) } })
+      assert.deepEqual(await read(detail), plan)
+      const cues = plan.shots.flatMap(s => plan.shot_designs[s.id].filter(d => d.status === 'here').map(d => [d.target, d.content.ordinal, d.cue_start]))
+      console.log('结构', plan.revision, cues, plan.shot_issues)
+      assert.deepEqual(cues.filter(([target]) => target === 'knock').map(d => d[1]), [1, 2, 3])
+      assert.deepEqual(cues.filter(([target]) => target === 'turn'), [['turn', 1, 0.6]])
+      assert.equal(plan.shots.filter(s => s.staging?.transfer).length, 1)
+      const add = async (shot, reviewed_canvas_revision) => page.request.post(detail + '/add-shots?project_id=canvas-project', {
+        headers: headers(), data: { reviewed_canvas_revision, basis_version: plan.basis_version, edit_token: token, revision: plan.revision, scene_id: 'mill', shot_id: shot.id, position_ids: [] } })
+      for (const shot of [parts[0], plan.shots[2]]) {
+        const response = await add(shot)
+        assert.equal(response.status(), 409, await response.text())
+        assert.match(await response.text(), /拆合/)
+      }
+      const stale = await page.request.post(detail + '/add-shots?project_id=canvas-project', {
+        headers: headers(), data: { basis_version: plan.basis_version, edit_token: token, revision: plan.revision,
+          reviewed_canvas_revision: applied.revision - 1, scene_id: 'mill', shot_id: parts[0].id, position_ids: [],
+          additional: plan.shots.slice(1).map(s => ({ scene_id: 'mill', shot_id: s.id, position_ids: [] })) } })
+      assert.equal(stale.status(), 409, await stale.text())
+      const incomplete = await add(parts[0], applied.revision)
+      assert.equal(incomplete.status(), 409, await incomplete.text())
+      await click('收起设计差异')
+      await click('查看设计差异')
+      const review = panel.getByRole('region', { name: '拆合核对' })
+      await review.waitFor({ timeout: 5000 })
+      assert.match(await review.innerText(), /拆镜.*第一声.*第二声/s)
+      assert.match(await review.innerText(), /合镜.*眼镜.*手持/s)
+      for (const [i, source] of [a, a, b + ' + ' + c].entries())
+        assert.ok((await review.innerText()).includes(source + ' → ' + plan.shots[i].id))
+      await click('收起设计差异')
+      assert.deepEqual(await read(canvasPath), applied)
+      assert.deepEqual(await read(detail), plan)
+      await click('查看设计差异')
+      await review.waitFor({ timeout: 5000 })
+      const saving = page.waitForResponse(r => r.url().includes('/add-shots?') && r.request().method() === 'POST')
+      await click('保留原卡，整组加入新镜设计')
+      const added = await saving
+      assert.ok(added.ok(), await added.text())
+      const result = (await added.json()).data
+      console.log('整组新增', result)
+      const updated = await read(canvasPath)
+      assert.equal(updated.revision, applied.revision + 1)
+      assert.equal(result.canvas_revision, updated.revision)
+      assert.deepEqual((await read(detail)).additions.at(-1), result)
+      assert.deepEqual(result.added.map(item => item.shot_id), plan.shots.map(s => s.id))
+      const fresh = result.added.map(row => updated.document.fixed_source.shot_basis[row.card_id])
+      assert.deepEqual(fresh.map(b => b.shot), plan.shots)
+      assert.deepEqual(fresh.flatMap(b => b.designs.filter(d => d.status === 'here').map(d => [d.target, d.content.ordinal, d.cue_start])), cues)
+      assert.deepEqual(updated.document.edges, applied.document.edges)
+      for (const old of applied.document.cards) assert.deepEqual(updated.document.cards.find(c => c.id === old.id), old)
+    }
   }
   console.log('准备任务数', initialTasks.items.length, baseline.items.length)
   console.log('分析、方向、媒体请求数', before.analysis_calls.length, before.direction_calls?.length ?? 0, before.media_calls.length)
