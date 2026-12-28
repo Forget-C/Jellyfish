@@ -68,6 +68,12 @@ class DeletionPreview(BaseModel):
     token: str
     items: list[DeletionImpact]
     plans: list[PlanLoss] = Field(default_factory=list)
+    canvases: list[PairedCanvasLoss] = Field(default_factory=list)
+    canvas_plans: dict[str, str] = Field(default_factory=dict)
+    shared_files: list[str] = Field(default_factory=list)
+    chapter_tasks: list[PlanTaskLoss] = Field(default_factory=list)
+    history_count: int = 0
+    script_scenes: int = 0
 
 
 class OutlineMatch(BaseModel):

@@ -5,8 +5,8 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models.generation_canvas import CanvasResultSet, CanvasRun, CanvasSaveReceipt
-from app.models.studio import FileUsage
-from app.services.chapters.canvases import DELIVERY_RECEIPT, delivered_store
+from app.models.studio import Chapter, FileUsage
+from app.services.chapters.canvases import DELIVERY_RECEIPT, delivered_store, delivered_chapter_canvases
 from app.services.generation_canvas.errors import CanvasDomainError
 from app.services.studio.project_access import require_project
 from app.models.studio_projects import ShootingPlan
@@ -72,18 +72,17 @@ def require_idle(plans):
         raise HTTPException(409, '请先结束方案编辑和在途任务，再重新预览')
 
 
-async def _canvas_loss(db, chapter, row, lock):
+async def _canvas_loss(db, chapter, row, lock, canvas_id):
     """交付回执、实际项目和固定来源必须双向一致。活动任务仍可预览，不能确认。"""
     await require_project(db, chapter.project_id, 'read')
     await require_project(db, chapter.project_id, 'delete')
-    canvas_id = row.first_delivery['canvas_id']
     store = await delivered_store(db, chapter.project_id, chapter.id, canvas_id)
     canvas = await store.get(canvas_id, lock=lock)
     doc = canvas.document
     source = doc.get('fixed_source') or {}
     receipt = await db.get(CanvasSaveReceipt, (canvas_id, DELIVERY_RECEIPT))
-    if (source.get('shooting_plan_id') != row.id or source.get('chapter_id') != chapter.id
-            or not receipt or receipt.response != row.first_delivery):
+    if (source.get('shooting_plan_id') != (row.id if row else None) or source.get('chapter_id') != chapter.id
+            or not receipt or (row and receipt.response != row.first_delivery)):
         raise HTTPException(409, '无法核实方案与画布的对应关系')
     blocked = None
     try:
@@ -114,6 +113,34 @@ async def _canvas_loss(db, chapter, row, lock):
     return store, canvas, loss, [runs, results, [item.id for item in uses]]
 
 
+async def chapter_canvases(db, chapter, preview, lock):
+    """整章预览与实际删除采用同一范围。拒绝孤立配对，其他位置只披露共享文件。"""
+    rows = await db.scalars(select(ShootingPlan).where(ShootingPlan.chapter_id == chapter.id))
+    paired = {row.first_delivery['canvas_id']: row for row in rows if row.first_delivery}
+    statement = delivered_chapter_canvases().where(Chapter.id == chapter.id)
+    history = []
+    for key in sorted(row.id for row in await db.execute(statement)):
+        plan = paired.pop(key, None)
+        _, _, loss, records = await _canvas_loss(db, chapter, plan, lock, key)
+        if plan:
+            preview.canvas_plans[key] = plan.id
+        preview.canvases.append(loss)
+        history.append(records)
+    if paired:
+        raise HTTPException(409, '无法核实方案与画布的对应关系')
+    files = {file for canvas in preview.canvases for file in canvas.files}
+    files.update(ref.file_id for plan in preview.plans for ref in plan.references)
+    if files:
+        own = {key for _, _, uses in history for key in uses}
+        query = select(FileUsage.id, FileUsage.file_id).where(
+            FileUsage.project_id == chapter.project_id, FileUsage.file_id.in_(files),
+            FileUsage.id.not_in(own)).order_by(FileUsage.id)
+        others = (await db.execute(query)).all()
+        preview.shared_files = sorted({row.file_id for row in others})
+        history.append([row.id for row in others])
+    return history
+
+
 async def discard(db, chapter, plan_id, token=None, canvas_id=None):
     """在同一事务中重新核对双方，释放已结束的引用并保留项目原件。"""
     lock = token is not None
@@ -122,7 +149,7 @@ async def discard(db, chapter, plan_id, token=None, canvas_id=None):
     row = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=lock)
     store, canvas, loss, history = None, None, None, []
     if row.first_delivery:
-        store, canvas, loss, history = await _canvas_loss(db, chapter, row, lock)
+        store, canvas, loss, history = await _canvas_loss(db, chapter, row, lock, row.first_delivery['canvas_id'])
     current = digest([chapter.id, chapter.draft_instance_id, plan.model_dump(mode='json'),
                       loss.model_dump(mode='json') if loss else None, history])
     if lock:

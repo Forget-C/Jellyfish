@@ -2,13 +2,15 @@
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.story_relations import relations
 from app.models.story_evidence import StoryChapterSource, StoryEvidence
 from app.models.story_relations import StoryRelationDecision
 from app.models.studio_projects import ChapterHistory
-from app.schemas.studio.chapter_sources import DeletionImpact, DeletionPreview
+from app.models.task import Task
+from app.services.studio.task_retirement import chapter_task_condition
+from app.schemas.studio.chapter_sources import DeletionImpact, DeletionPreview, PlanTaskLoss
 from app.schemas.studio.story_evidence import DecisionRef, EvidenceGroup, SourceWrite
 from app.schemas.studio.story_identities import StoryDetails
 from app.services.chapters import plan_deletion
@@ -105,10 +107,22 @@ async def _plan(db, chapter, *, lock=False, draft=None):
             value = relations()[fact.value].forward if fact.field == 'semantic' else fact.value or ''
             items.append(DeletionImpact(id=fact.id, subject=name, field=fact.field, value=value,
                                         scope=fact.scope, effect=effect))
-    plans = await plan_deletion.losses(db, chapter, lock=lock) if draft is None else []
-    if plans:
-        basis.append([plan.model_dump(mode='json') for plan in plans])
-    return DeletionPreview(token=digest(basis), items=items, plans=plans), affected, sources
+    result = DeletionPreview(token='', items=items)
+    if draft is None:
+        result.plans = await plan_deletion.losses(db, chapter, lock=lock)
+        result.history_count = await db.scalar(select(func.count(ChapterHistory.id)).where(
+            ChapterHistory.chapter_id == chapter.id))
+        result.script_scenes = len((chapter.structured_script or {}).get('scenes', []))
+        known = {job.id for plan in result.plans for job in plan.tasks}
+        jobs = select(Task.id, Task.title, Task.status).where(
+            chapter_task_condition(chapter), Task.target_removed.is_(False)).order_by(Task.id)
+        result.chapter_tasks = [PlanTaskLoss(id=row.id, title=row.title, status=row.status)
+                                for row in await db.execute(jobs.with_for_update() if lock else jobs)
+                                if row.id not in known]
+        history = await plan_deletion.chapter_canvases(db, chapter, result, lock)
+        basis.extend([result.model_dump(mode='json'), history])
+    result.token = digest(basis)
+    return result, affected, sources
 
 
 async def preview(db, chapter):
@@ -121,7 +135,9 @@ async def withdraw(db, chapter, choice):
     """与章稿删除共用事务。先登记选定的独立组，再逐项撤回原组中的本章出处。"""
     plan, affected, sources = await _plan(db, chapter, lock=True)
     plan_deletion.require_idle(plan.plans)
-    if not choice and (affected or plan.plans):
+    if choice and any(job.status in ('queued', 'running') for job in plan.chapter_tasks):
+        raise HTTPException(409, '请先结束在途任务，再重新预览')
+    if not choice and (affected or plan.plans or plan.canvases):
         raise HTTPException(409, '请先预览删章影响')
     await _settings(db, chapter, plan, affected, choice)
     graph = ProjectStoryGraph(db, chapter.project_id)

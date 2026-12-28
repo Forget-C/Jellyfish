@@ -4,7 +4,7 @@ import { StudioChaptersService, type DeletionPreview } from '../../../../service
 import { useUiText } from '../../../../uiText'
 import { fields } from '../../project/ProjectWorkbench/tabs/StoryEvidence'
 import { StoryReviewItems } from '../../project/ProjectWorkbench/tabs/StoryReviewItems'
-import { PlanLossDetails, planBusy } from './PlanLossDetails'
+import { CanvasLossDetails, PlanLossDetails, TaskLossDetails, planBusy } from './PlanLossDetails'
 import catalog from '../../storyFields.json'
 
 /** 读取一次正式章源的影响。取消不留选择，提交失配后须重新预览。 */
@@ -50,17 +50,33 @@ export function ChapterDeletion({ chapterId, title, disabled, canWrite, done }: 
     setSettings([])
     setFailed(false)
   }
+  const active = plan?.chapter_tasks?.some(job => ['queued', 'running'].includes(job.status))
+  const blocked = active || plan?.plans?.some(planBusy) || plan?.canvases?.some(canvas => !!canvas.blocked)
   const warning = failed && <Alert type="warning" message={t('无法确认删除结果，请检查章节与权限后重新预览。')} />
   return <>
     <Button danger type="text" disabled={disabled || busy} onClick={() => void preview()}>{t('预览删章')}</Button>
     {!plan && warning}
-    <Modal open={!!plan} destroyOnHidden title={t('删除章节')} onCancel={cancel}
+    <Modal styles={{ body: { maxHeight: '55dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }} open={!!plan} destroyOnHidden title={t('删除章节')} onCancel={cancel}
       footer={<><Button disabled={busy} onClick={cancel}>{t('取消')}</Button>
         {failed ? <Button loading={busy} onClick={() => void preview()}>{t('重新预览')}</Button>
-          : <Button danger type="primary" disabled={disabled || plan?.plans?.some(planBusy)} loading={busy} onClick={() => void submit()}>{t('确认删除章节')}</Button>}</>}>
+          : <Button danger type="primary" disabled={disabled || blocked} loading={busy} onClick={() => void submit()}>{t('确认删除章节')}</Button>}</>}>
       <p>「{title}」{t('的原文、章史和本章画布将一并删除，无法撤销。')}</p>
-      {!!plan?.plans?.length && <p>{t('将一并删除本章未交付的拍摄方案。')}</p>}
-      {plan?.plans?.map(item => <PlanLossDetails key={item.id} plan={item} />)}
+      <p>{t('章节保存记录')} {plan?.history_count} · {t('剧本')} {t('共 {{count}} 场', { count: plan?.script_scenes ?? 0 })}</p>
+      <TaskLossDetails tasks={plan?.chapter_tasks ?? []} />
+      {active && <Alert type="warning" message={t('请先结束方案编辑和在途任务，再重新预览')} />}
+      {plan?.plans?.map(item => {
+        const canvas = plan.canvases?.find(row => plan.canvas_plans?.[row.id] === item.id)
+        return <section key={item.id}>
+          <PlanLossDetails plan={item} paired={!!canvas} wholeChapter />
+          {canvas && <CanvasLossDetails canvas={canvas} />}
+        </section>
+      })}
+      {plan?.canvases?.filter(row => !plan.canvas_plans?.[row.id]).map(canvas => <section key={canvas.id}>
+        <strong>{t('独立画布')}</strong>
+        <CanvasLossDetails canvas={canvas} />
+      </section>)}
+      {!!plan?.shared_files?.length && <p>{t('共享引用')} · {plan.shared_files.join('、')}</p>}
+      {!!plan?.canvases?.length && <p>{t('解除引用会保留项目文件。')}</p>}
       {warning}
       {changed && <Alert type="warning" message={t('依据已变，请重新核对此项')} />}
       {plan && <SourceChoices plan={plan} settings={settings} setSettings={setSettings} busy={busy || failed} />}

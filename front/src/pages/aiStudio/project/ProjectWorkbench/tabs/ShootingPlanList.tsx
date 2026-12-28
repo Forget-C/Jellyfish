@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { StudioChaptersService, type ChapterRead, type PlanDiscardPreview, type PlanRead, type PlanSummary } from '../../../../../services/generated'
 import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
-import { PlanLossDetails, planBusy } from '../../../chapter/components/PlanLossDetails'
+import { CanvasLossDetails, PlanLossDetails, planBusy } from '../../../chapter/components/PlanLossDetails'
 import { ChapterCanvasRow } from './ChapterCanvasRow'
 
 export function useShootingPlans(chapterId: string, refresh: number) {
@@ -234,11 +234,7 @@ export function DiscardPlan({ chapterId, planId, canvasId, close, onDeleted }: {
       <p>{exit}</p>
       <PlanLossDetails plan={preview.plan} paired={!!canvas} />
       {canvas && <>
-        <strong>{t('画布')} · {canvas.name} · {canvas.id.slice(0, 8)} · {t('修订')} {canvas.revision}</strong>
-        <p>{t('画布当前内容（含人工修改）')} · {canvas.cards.join('、')}</p>
-        <p>{t('独立补拍')} {canvas.extra_shots.length} · {canvas.extra_shots.join('、')}</p>
-        <p>{t('运行历史')} {canvas.runs} · {t('成果')} {canvas.results} · {t('解除引用')} {canvas.files.length} {canvas.files.join('、')}</p>
-        {canvas.blocked && <Alert type="warning" message={canvas.blocked} />}
+        <CanvasLossDetails canvas={canvas} />
         <p>{t('已交付镜头')} · {detail.shots?.filter(shot => added.has(shot.id)).map(shot => shot.intent).join('、')}</p>
       </>}
       <p>{t('待核对')} · {(detail.sync_reviews?.length ?? 0) + Object.keys(detail.design_reviews ?? {}).length + (detail.shot_issues?.length ?? 0)}</p>

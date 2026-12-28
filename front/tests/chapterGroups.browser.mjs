@@ -12,11 +12,12 @@ const deleting = process.argv.includes('--delete')
 const repeat = process.argv.includes('--repeat')
 const revision = racing || append || deleting || repeat || reorganize || correct || process.argv.includes('--revision')
 const offset = racing ? 53 : append ? 24 : restore ? 34 : undo ? 39 : deleting ? 33 : repeat ? 62 : reorganize ? 38 : correct ? 37 : revision ? 31 : 23
-const { api, studio, origin, browser, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, device, cleanup, output } = await chapterDeliveryRuntime({
   env: { STORY_ACCESS_TEST: '1' },
   prefix: 'chapter-groups-', port: 35800 + offset, apiPort: 38800 + offset,
 })
 try {
+  if (deleting) console.log(output)
   const context = deleting ? await browser.newContext() : undefined
   await context?.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   const page = context ? await context.newPage() : await device()
@@ -240,7 +241,9 @@ try {
     const outline = await send(chapters + '?project_id=' + project_id)
     assert.ok(!outline.items.some(row => row.index === 1))
     assert.ok(!(await send(inbox)).some(item => item.chapter_index === 1))
-    const after = await send(evidence)
+    const { send: reread } = storyboardRequests(await device(), controls)
+    const after = await reread(evidence)
+    console.log('删章出处', first, preview.token, after.items.map(item => [item.value, item.pending]))
     assert.ok(!JSON.stringify(after).includes('早班工友'))
     assert.deepEqual(Object.values(after.citations).map(c => c.chapter_index), [2, 2])
     const converted = after.items.find(row => row.id === keep.id)
@@ -264,7 +267,7 @@ try {
     const second = rows[1].path
     const plan = await send(second + '/deletion-preview')
     await send(second + '/deletion', { token: plan.token, settings: [] })
-    const final = await send(evidence)
+    const final = await reread(evidence)
     assert.deepEqual(final.citations, {})
     assert.equal(final.items.find(item => item.value === '老林').pending, true)
     assert.equal(final.items.find(item => item.id === keep.id).pending, false)
