@@ -153,7 +153,7 @@ def outline_inputs(payload):
             span.set_attribute(f'outline.{key}_count', len(rows))
             if rows and len(rows) <= 32:
                 starts = [row.get('start') for row in rows]
-                if all(type(start) is int for start in starts):
+                if all(isinstance(start, int) and not isinstance(start, bool) for start in starts):
                     span.set_attribute(f'outline.{key}', starts)
 
 

@@ -86,7 +86,7 @@ def _identifiers(task, request_id=None):
         attributes["chapter.target"] = task.target_type
     if attributes.get("chapter.target") in ("chapter_analysis", "chapter_draft_analysis"):
         scope = (task.input_snapshot.get("agent_request") or {}).get("scope")
-        if scope in ("classification", "identity_reading", "references"):
+        if scope in ("classification", "identity_reading", "references", "story_facts", "outline"):
             attributes["chapter.scope"] = scope
     if getattr(task, "target_type", None) in PERSON_TARGETS:
         attributes["person.target"] = task.target_type

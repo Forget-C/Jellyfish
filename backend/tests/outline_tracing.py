@@ -41,3 +41,34 @@ def test_independent_item(exports):
     selected, = [data for data in saves if 'outline.adopt' in data]
     assert [v.int_value for v in selected['outline.adopt'].values] == [2]
     assert selected['outline.summary_formal']
+
+
+def test_formal_summary(exports):
+    outline.test_outline(None)
+    spans = received(exports)
+    pending = [attributes([s], s.name) for s in spans if s.name == 'task.execute'
+               and attributes([s], s.name).get('outline.delivery') == 'pending']
+    assert len(pending) == 2
+    for data in pending:
+        assert data['chapter.scope'] == 'outline'
+        assert [v.int_value for v in data['outline.questions'].values] == [0]
+    saves = [attributes([s], s.name) for s in spans if s.name.startswith('PATCH ')]
+    assert any(s['outline.summary_formal'] and 'outline.adopt' not in s for s in saves)
+    assert any(not s['outline.summary_formal'] for s in saves)
+    selected, = [data for data in saves if 'outline.adopt' in data]
+    assert [v.int_value for v in selected['outline.adopt'].values] == [0]
+    assert selected['http.response.status_code'] == 200 and selected['outline.summary_formal']
+
+
+def test_unresolved_relation(exports):
+    from tests.agent_validation.test_review_delivery import test_review_delivery
+
+    test_review_delivery('missing')
+    jobs = [attributes([s], s.name) for s in received(exports) if s.name == 'task.execute']
+    facts, = [job for job in jobs if job.get('chapter.scope') == 'story_facts']
+    assert facts['facts.goal'] == 'incomplete' and facts['output.adoption'] == 'applied'
+    review, = [job for job in jobs if job.get('chapter.scope') == 'outline']
+    assert review['outline.relations_count'] == 0
+    assert [v.int_value for v in review['outline.events'].values] == [0]
+    assert [v.int_value for v in review['outline.questions'].values] == [3]
+    assert 'outline.delivery' not in review
