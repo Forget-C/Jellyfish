@@ -38,9 +38,14 @@ class BundledSkill:
         with path.open(encoding='utf-8') as source:
             return cls.identify(path, source)
 
-    def instructions(self) -> str:
+    def instructions(self, *, origin="direct") -> str:
         """重核目录信息与实际读取的方法版本。"""
-        with self.path.open(encoding='utf-8') as source:
+        from app.tool_tracing import observe_skill
+
+        with observe_skill(self, origin) as completed, self.path.open(encoding='utf-8') as source:
             if self.identify(self.path, source) != self:
                 raise ValueError('方法版本已变化')
-            return source.read().strip()
+            body = source.read().strip()
+            if body:
+                completed()
+            return body

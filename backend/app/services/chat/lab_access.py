@@ -64,7 +64,7 @@ async def shortcut_guidance(kind, progress, *, accepting=False):
     try:
         path = Path(__file__).resolve().parents[2] / 'assistant_skills' / f'{kind}-generation' / 'SKILL.md'
         skill = ProductSkill.inspect(path)
-        instructions = await load_skill(skill, record if accepting else None)
+        instructions = await load_skill(skill, record if accepting else None, origin="preload")
     except (OSError, ValueError) as error:
         raise HTTPException(422, '生成指导不可用，请稍后重试') from error
     basis = {'id': skill.id, 'version': skill.version}

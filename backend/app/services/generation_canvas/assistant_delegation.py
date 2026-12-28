@@ -8,7 +8,7 @@ from deepagents import create_deep_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import ToolException, tool
 
-from app.tool_tracing import specialist_answer, specialist_batch, specialist_call, specialist_results
+from app.tool_tracing import specialist_answer, specialist_batch, specialist_call, specialist_results, specialist_scope
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask, CanvasDelegationBatch
 from app.services.generation_canvas.assistant_auto_review import review_without_tools
 from app.services.generation_canvas.assistant_execution import IncompleteCanvasReply, specialist_id, specialist_plan
@@ -164,7 +164,8 @@ class CanvasDelegation:
             if issue := self._media_issue(task):
                 result.status, result.result = 'failed', issue
             else:
-                await self._consult(result, prerequisites, [self._media[key] for key in task.attachment_file_ids])
+                with specialist_scope(task.id):
+                    await self._consult(result, prerequisites, [self._media[key] for key in task.attachment_file_ids])
         record = {'digest': digest, 'depends_on': task.depends_on, 'result': result.model_dump(mode='json')}
         if self._checkpoint:
             await self._checkpoint.save_delegation(task.id, record)
@@ -178,7 +179,8 @@ class CanvasDelegation:
         restrictions += '若缺少完成任务必需的证据，以“证据不足：”开头并列明未观察范围。'
         instructions = []
         for skill in skills:
-            body = await load_skill(skill, self._checkpoint.report_skill_load if self._checkpoint else None)
+            body = await load_skill(skill, self._checkpoint.report_skill_load if self._checkpoint else None,
+                                    origin=result.role)
             if body:
                 instructions.append(body)
                 result.skills.append(skill.receipt())

@@ -135,6 +135,7 @@ class RequestBatch(BatchSpanProcessor):
                 "tool.output.characters", "tool.feedback.characters",
                 "specialist.index", "specialist.outcomes",
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
+                "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
             ) if key in attributes}
             self._enqueue(span, span.name, safe)
             return

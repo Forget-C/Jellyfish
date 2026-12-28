@@ -1,6 +1,8 @@
 """Observe chat tool requests outside policy and projection middleware."""
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from pathlib import Path
+from time import monotonic
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
@@ -12,6 +14,7 @@ from app.model_inputs import KNOWN_TOOLS, approved_call_id, approved_prose
 _handler = ContextVar("chat_tool_handler", default=None)
 register_configure_hook(_handler, inheritable=False)
 _tracer = None
+_specialist_index = ContextVar("specialist_index", default=None)
 
 
 def install(provider):
@@ -114,6 +117,17 @@ def tool_decision(outcome):
 
 
 @contextmanager
+def specialist_scope(task_id):
+    """Associate concurrent preparation and invocation without timing skipped work."""
+    current = _handler.get()
+    token = _specialist_index.set(current.specialists.get(task_id) if current else None)
+    try:
+        yield
+    finally:
+        _specialist_index.reset(token)
+
+
+@contextmanager
 def specialist_call(result, prerequisites, selected):
     """Only the actual specialist invocation owns time, never preparation or replay."""
     if _tracer is None:
@@ -126,9 +140,8 @@ def specialist_call(result, prerequisites, selected):
             "specialist.cards": len(result.card_ids), "specialist.attachments": len(selected),
             "specialist.prerequisites": len(prerequisites),
         })
-        current = _handler.get()
-        if current and result.id in current.specialists:
-            span.set_attribute("specialist.index", current.specialists[result.id])
+        if _specialist_index.get() is not None:
+            span.set_attribute("specialist.index", _specialist_index.get())
         token = context.attach(trace.set_span_in_context(span))
     try:
         yield span
@@ -170,3 +183,48 @@ def specialist_results(results):
             current.span.set_attribute("specialist.outcomes", [
                 "reused" if item.id in current.reused else item.status for item in results
             ])
+
+
+@contextmanager
+def observe_skill(skill, origin):
+    """Only project metadata of product packages. Never pass the body to the tracer."""
+    current = _handler.get() if origin == "tool" else None
+    span = current.span if current else None
+    with suppress(Exception):
+        if span is None and _tracer is not None:
+            span = _tracer.start_span("skill.load", attributes={"openinference.span.kind": "CHAIN"})
+    if span is None:
+        yield lambda: None
+        return
+    outcome = "failed" if skill else "rejected"
+    start = monotonic()
+
+    def completed():
+        nonlocal outcome
+        outcome = "completed"
+
+    try:
+        with suppress(Exception):
+            if origin in ("storyboard-design", "footage-continuity-review"):
+                span.set_attribute("skill.source", "delegated")
+                span.set_attribute("skill.role", origin)
+                if _specialist_index.get() is not None:
+                    span.set_attribute("specialist.index", _specialist_index.get())
+            else:
+                span.set_attribute("skill.source", origin if origin in ("preload", "tool") else "direct")
+            root = Path(__file__).parent
+            if skill and skill.path.parent.parent in (root / "assistant_skills", root / "services/chapters/skills"):
+                span.set_attribute("skill.id", skill.id)
+                span.set_attribute("skill.name", skill.name)
+                span.set_attribute("skill.version", skill.version)
+        yield completed
+    finally:
+        with suppress(Exception):
+            span.set_attribute("skill.outcome", outcome)
+            if current:
+                span.set_attribute("skill.duration_ms", (monotonic() - start) * 1000)
+            if outcome != "completed":
+                span.set_status(trace.StatusCode.ERROR)
+        if not current:
+            with suppress(Exception):
+                span.end()

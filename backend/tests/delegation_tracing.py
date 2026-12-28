@@ -79,6 +79,8 @@ async def test_parallel_and_reuse(canvas_client, setup):
     tools = {s.attributes['tool.call.id']: s for s in spans if s.attributes.get('tool.name') == 'delegate_canvas_tasks'}
     assert tools['call_2'].attributes['specialist.outcomes'] == ('completed', 'completed', 'failed', 'blocked')
     assert tools['call_3'].attributes['specialist.outcomes'] == ('reused',)
+    loads = [s for s in spans if s.attributes.get('skill.source') == 'delegated']
+    assert {s.attributes['specialist.index'] for s in loads} == {0, 1}
     agents = [s for s in spans if s.name == 'canvas.specialist']
     assert all(s.parent.span_id == tools['call_2'].context.span_id for s in agents)
     assert sorted((s.attributes['specialist.index'], s.attributes['output.value']) for s in agents) == [
