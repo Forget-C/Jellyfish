@@ -11,7 +11,7 @@ from app.standard_workflows import Definition, assemble_catalog, carriers
 from tests.standard_workflows.test_carriers import POLICY, host_for, material
 
 
-def review(received):
+def review(received, *, child=False):
     ctx = material("甲", "op1")
     host = host_for(ctx)
     original = host.submissions["request1"]
@@ -42,7 +42,11 @@ def review(received):
     definition = Definition("script.check", ctx.goal, build, lambda _: {},
                             lambda state: ae.ExecutionFeedback(
                                 ctx.scope if state["proof"] == "甲-证明" else frozenset()))
-    flow = assemble_catalog([definition])["script.check"]
+    definitions = [definition]
+    if child:
+        definitions = [replace(definition, calls={"script.child": ctx.goal}),
+                       replace(definition, name="script.child")]
+    flow = assemble_catalog(definitions)["script.check"]
     host = replace(host, submissions={"request1": submission}, authorized=frozenset({check}),
                    actions={check: carriers.Action("read", receive),
                             adopt: carriers.Action("write", receive)},

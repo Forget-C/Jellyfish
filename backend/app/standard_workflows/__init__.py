@@ -20,6 +20,8 @@ class Origin:
     operation_id: str
     authorized_scope: frozenset[str]
 
+    calls: frozenset[tuple[str, str]] = frozenset()
+
     def permits(self, context: ae.ExecutionContext) -> bool:
         """调用方向改变不授予新目标或更大的授权范围。"""
         return (self.operation_id == context.operation_id
@@ -46,12 +48,16 @@ class Workflow:
     _invoke: Callable[..., Any]
     feedback: Callable[[Any], ae.ExecutionFeedback]
 
+    calls: frozenset[tuple[str, str]] = frozenset()
+
     def run(self, context: ae.ExecutionContext, policy: ae.ExecutionPolicy) -> ae.ExecutionDecision:
         """由宿主提供本次授权，业务从图结果汇总核验依据。"""
         if (parent := current_origin()) and self.name in parent.path:
             return ae.ExecutionDecision(context, policy, "reject", "recursive_workflow", frozenset())
         if parent and not parent.permits(context):
             return ae.ExecutionDecision(context, policy, "reject", "origin_mismatch", frozenset())
+        if parent and (self.name, self.goal) not in parent.calls:
+            return ae.ExecutionDecision(context, policy, "reject", "undeclared_workflow", frozenset())
         accepted = ae.admit(context, policy)
         if accepted.action != "request":
             return accepted
@@ -66,7 +72,7 @@ def _evaluate(flow: Workflow, context: ae.ExecutionContext, submission=None, *,
     parent = current_origin() or source
     origin = (replace(parent, path=(*parent.path, flow.name)) if parent else
               Origin((flow.name,), key, context.operation_id, context.authorized_scope))
-    token = _active.set(origin)
+    token = _active.set(replace(origin, calls=flow.calls))
     try:
         return _invoke_graph(flow, context, submission)
     finally:
@@ -99,10 +105,12 @@ def assemble(
         compiled = graph.compile()
     except ValueError as exc:
         raise ValueError(f"{name} 图定义无效: {exc}") from exc
-    # 只检查无条件直连边。条件修正和等待多方汇合由业务图决定。
+    # 固定汇合依赖每个来源。条件修正边不构成固定依赖。
     fixed = TopologicalSorter()
     for source, target in graph.edges:
         fixed.add(target, source)
+    for sources, target in graph.waiting_edges:
+        fixed.add(target, *sources)
     _fixed_order(fixed, name)
     return Workflow(name, goal, prepare, compiled.invoke, feedback)
 
@@ -147,5 +155,6 @@ def assemble_catalog(definitions: Iterable[Definition]) -> dict[str, Workflow]:
     for name in _fixed_order(dependencies, "跨流程"):
         item = entries[name]
         graph = item.build({target: catalog[target] for target in item.calls})
-        catalog[name] = assemble(name, item.goal, graph, prepare=item.prepare, feedback=item.feedback)
+        flow = assemble(name, item.goal, graph, prepare=item.prepare, feedback=item.feedback)
+        catalog[name] = replace(flow, calls=frozenset(item.calls.items()))
     return catalog

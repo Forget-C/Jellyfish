@@ -64,9 +64,7 @@ def run(received, *, order=(B, C), status="ready", joint=False, answer=None, ove
 
         ref = ae.CallRef("补分场", "turn1", "model", frozenset({"尾段"}))
         action = c.Metered(ae.WorkRequest(ref), ae.ExecutionFeedback(frozenset()), submit)
-        independent = frozenset({"首段", "首段覆盖"})
-        host = replace(host, retained_feedback=ae.ExecutionFeedback(independent, deliverable=independent),
-                       actions={**host.actions, C: action},
+        host = replace(host, actions={**host.actions, C: action},
                        basis=replace(host.basis, model=ae.ModelCheck("m", "m", True)))
     if status == "waiting":
         gap = c.Gap("场界未定", "尾段-1", "尾段", "作者", ("拆", "合"), release="正式确认")
@@ -150,6 +148,7 @@ def run(received, *, order=(B, C), status="ready", joint=False, answer=None, ove
         replay = c.Replay(revise.submission, point, saved)
         new = replace(submission, execution_id="second", basis="v2", steps=(B, D))
         host = replace(host, submissions={"request1": submission, "new": new},
+                       retained_feedback=revise.decision.outcome.feedback,
                        operations={"op1": revise.operation}, replays={"request1": replay},
                        basis=replace(host.basis, changed=frozenset({"首段"}), revision="v2"))
         return c.execute(flow, replace(ctx, basis="v2", carrier_id="turn2"), POLICY, host,
@@ -219,6 +218,7 @@ def test_revised_first_paragraph():
     assert {a.receipt_id for a in changed.adoptions} == {"B", "C", "D"}
     assert changed.decision.reason == "basis_changed"
     assert changed.decision.scope == {"首段", "首段覆盖"}
+    assert changed.deliverable == {"尾段"}
     assert changed.continuation.completed == {"尾段"}
     assert changed.continuation.original.accepted == original.decision
     assert original.decision.outcome.goal_met and original.deliverable == ALL

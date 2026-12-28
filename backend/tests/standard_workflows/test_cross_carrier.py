@@ -15,7 +15,7 @@ STEP = c.Step("重送", "乙", "稿")
 FULL = ae.ExecutionFeedback(A | B, deliverable=A | B, agent_ended=True)
 
 
-def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, feedback=FULL):
+def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, feedback=FULL, latest=None):
     def check(state, runtime: Runtime):
         events.append("核对甲")
         if resend:
@@ -32,8 +32,19 @@ def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, fe
     host = c.Host({"id": submission}, {"op": op}, {}, eligibility, basis, "worker",
                   retained_feedback=feedback, actions={STEP: c.Action("write", lambda _: events.append("重送") or "saved")},
                   authorized=frozenset({STEP}),
-                  refresh=lambda _: c.Facts(replace(eligibility, scope=B, edit=True), basis))
+                  refresh=lambda _: c.Facts(replace(eligibility, scope=B, edit=True), basis, operation=latest))
     return c.execute(flow, NEXT, point.accepted.policy, host, request_id="id")
+
+
+def test_refresh_blocks_write_before_receiver_and_preserves_unknown():
+    point, latest = start("unknown")
+    initial = ae.Operation(latest.key, "op", ae.BudgetLayer({"requests": 3}))
+    events = []
+    result = run(point, initial, events, resend=True, latest=latest)
+    assert events == ["核对甲"]
+    assert result.decision.reason == "ledger_conflict"
+    assert result.pending_calls == (point.ledger.calls["model1"],)
+    assert result.operation == latest and result.deliverable == A
 
 
 def test_other_task_unknown_blocks_completion_and_preserves_independent_result():

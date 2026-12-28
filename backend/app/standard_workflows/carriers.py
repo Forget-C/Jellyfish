@@ -1,134 +1,27 @@
 """按宿主核实的提交、累计与任务事实关联确定性流程。"""
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import astuple, dataclass, field, replace
 from itertools import groupby
+from json import dumps
 from operator import itemgetter
+from threading import Lock
 from typing import Literal
 
 from app import agent_execution as ae
 from . import Origin, Workflow, _evaluate, current_origin
 from .metering import Meter, Metered
-from .consultation import Advice, Consultation, Request
-
-
-@dataclass(frozen=True)
-class Source:
-    """由业务固定的来源。位置精确标识获准片段，全文也须单独声明。"""
-
-    object_ref: str
-    owner: str
-    revision: str
-    basis: str
-    location: str
-
-
-@dataclass(frozen=True)
-class Material:
-    """宿主按实际来源查回元数据，延迟加载该固定位置的正文。"""
-
-    source: Source
-    load: Callable[[], str]
-    kind: str = "source"
-    origin: ae.ExecutionContext | None = None
-    adoption: ae.AdoptionReceipt | None = None
-
-    def rejection(self, purpose: str) -> str | None:
-        """业务按固定来源查回原载体及回执。复用不构成本操作的新采用。"""
-        if self.kind == purpose and purpose in {"source", "check", "progress", "execution_receipt", "todo"}:
-            return None
-        if self.kind == "candidate" and purpose == "collaboration":
-            return None
-        if self.kind not in {"candidate", "formal"} or purpose != "formal":
-            return "purpose_mismatch"
-        origin, receipt = self.origin, self.adoption
-        if not origin or not isinstance(receipt, ae.AdoptionReceipt):
-            return "adoption_required"
-        if (receipt.scope != self.source.object_ref or receipt.scope not in origin.scope
-                or self.source.basis != origin.basis or not receipt.matches(origin, self.source.revision)):
-            return "adoption_required"
-        return None
-
-
-@dataclass(frozen=True)
-class MaterialUse:
-    """本次实际读取的原始资料及获准用途。"""
-
-    source: Source
-    kind: str
-    purpose: str
-    adoption: ae.AdoptionReceipt | None
-
-
-@dataclass(frozen=True)
-class Step:
-    """业务核实的步骤与对象成果引用。"""
-
-    name: str
-    object_ref: str
-    result_ref: str
-    task_id: str | None = None
-    source: Source | None = None
-    purpose: str = "source"
-
-
-@dataclass(frozen=True)
-class SpecialistBrief:
-    """专业步骤只接收本次材料，交回指定种类的意见即退出。"""
-
-    goal: str
-    materials: tuple[str, ...]
-    tools: frozenset[str]
-    actions: frozenset[str]
-    output: Literal["candidate", "suggestion", "evidence", "gaps"]
-
-
-@dataclass(frozen=True)
-class Specialist:
-    """宿主预声明实际专业关系。首位专业执行者直接使用原受理，无额外主助手。"""
-
-    name: str
-    goal: str
-    materials: tuple[str, ...]
-    tools: frozenset[str]
-    actions: frozenset[str]
-    output: Literal["candidate", "suggestion", "evidence", "gaps"]
-    receive: Callable[[SpecialistBrief], Advice]
-    parent: Step | None = None
-    limits: dict[str, int] = field(default_factory=dict)
-
-    @property
-    def kind(self) -> str:
-        """有写权限的专业步骤必须先核对编辑资格。"""
-        return "write" if "write" in self.actions else "read"
-
-    def deliver(self, accepted, assignments):
-        """核实本次输出后才允许下游专业步骤使用该关系。"""
-        assignment = self._assign(accepted, assignments)
-        brief = SpecialistBrief(self.goal, self.materials, assignment.tools, assignment.actions, self.output)
-        answer = self.receive(brief)
-        if not isinstance(answer, Advice) or {k for k, v in vars(answer).items() if v} != {self.output}:
-            raise ValueError("invalid_advice")
-        return answer, assignment
-
-    def _assign(self, accepted, assignments):
-        """仅由已执行的上游专业步骤沿声明关系交付。"""
-        if (not self.actions or not self.actions <= {"read", "write"}
-                or self.output not in vars(Advice())
-                or (self.parent is None and self.limits)):
-            raise ValueError("invalid_specialist")
-        if self.parent is None:
-            return ae.Assignment.main(accepted, self.name, self.tools, actions=self.actions)
-        parent = assignments.get(self.parent)
-        if parent is None:
-            raise ValueError("missing_specialist")
-        return parent.delegate(self.name, scope=accepted.scope, tools=self.tools,
-                               actions=self.actions, limits=self.limits, workflow=True)
+from .consultation import Advice, Consultation, Request, Specialist
+from .materials import Material, MaterialUse, Source, Step
 
 
 @dataclass(frozen=True)
 class Requirement:
-    """业务声明消费者需要的前提，候选项附带优先级，较小者优先。"""
+    """业务声明消费者需要的前提，候选项附带优先级，较小者优先。
+
+    同时指定 decision 和 options 时，答复按唯一 result_ref 选择来源。
+    自动生成的选项按固定步骤及来源区分，答复须原样引用公开待办中的值。
+    """
 
     name: str
     options: tuple[tuple[Step, int], ...] = ()
@@ -152,6 +45,11 @@ class Dependency:
     rejected: tuple[tuple[Step, str], ...] = ()
     decision_key: str = ""
 
+    @property
+    def blocks(self) -> bool:
+        """动作准入和最终交付都须排除尚未满足的必要前提。"""
+        return self.status in {"missing", "waiting", "stopped"}
+
 
 @dataclass(frozen=True)
 class Task:
@@ -162,6 +60,7 @@ class Task:
     status: str
     object_ref: str
     result_ref: str
+    required: bool = True
 
 
 @dataclass(frozen=True)
@@ -311,7 +210,13 @@ class Host:
 
 @dataclass(frozen=True)
 class Result:
-    """公开执行结论及其可核对的来源。"""
+    """公开执行结论及其可核对的来源。
+
+    调用方按 deliverable 交付。它在业务核验后排除未满足的依赖、未决调用、
+    待核回执及受阻范围。decision.outcome 仅描述共享规则对其输入的裁决，
+    可能仍包含上述范围。拒绝、查回或等待核实时可能没有 outcome，
+    此时仍可保留独立核实的成果，不能据此认定整体达成。
+    """
 
     decision: ae.ExecutionDecision
     submission: Submission | None = None
@@ -378,8 +283,11 @@ class Actions:
         self._accepted = accepted
         self._submission = submission
         self._host = host
+        self.questions = dict(host.gaps)
         self.gaps: dict[str, Gap] = {}
         self.replay: Replay | None = None
+        self._effects: dict[Step, str | None] = {}
+        self._lock = Lock()
         self.remaining: set[Step] = set()
         self.dependencies: list[Dependency] = []
         self.uses: list[MaterialUse] = []
@@ -403,7 +311,7 @@ class Actions:
     def assess(self, consumer: Step) -> tuple[Dependency, ...]:
         """按需核对业务声明的前提，保留每次核对的出处。"""
         results = tuple(
-            self._decision(consumer, req.decision) if req.decision else self._classify(consumer, req)
+            self._classify(consumer, req) if req.options or not req.decision else self._decision(consumer, req.decision)
             for req in self._host.requirements.get(consumer, ())
         )
         self.dependencies.extend(results)
@@ -415,16 +323,18 @@ class Actions:
         rejected = []
         priority = itemgetter(1)
         for _, group in groupby(sorted(req.options, key=priority), key=priority):
+            candidates = tuple(dict.fromkeys(step for step, _ in group))
             choices = set()
-            for step, _ in group:
+            for step in candidates:
                 material, decision = self._material(step)
                 if material:
                     choices.add(step)
                 else:
                     rejected.append((step, decision.reason))
-            if len(choices) > 1:
-                return Dependency(consumer, req.name, "waiting", "creator_choice", choices=frozenset(choices),
-                                  rejected=tuple(rejected))
+            if choices and (len(candidates) > 1 or req.decision):
+                selected = self._choose(consumer, req, candidates, choices, tuple(rejected))
+                if selected:
+                    return selected
             if choices:
                 return Dependency(consumer, req.name, "satisfied", "source_verified", choices.pop(),
                                   rejected=tuple(rejected))
@@ -435,6 +345,34 @@ class Actions:
         return Dependency(consumer, req.name, "missing", req.provider or "source_missing",
                           rejected=tuple(rejected))
 
+    def _choose(self, consumer, req, candidates, choices, rejected):
+        """声明的问题用成果引用匹配答复。自动问题以固定来源区分同名成果。"""
+        key = req.decision
+        if key:
+            options = {step.result_ref: step for step in choices}
+        else:
+            options = {dumps(astuple(step), ensure_ascii=False): step for step in candidates}
+            key = dumps([consumer.object_ref, req.name, sorted(options)], ensure_ascii=False)
+            labels = tuple(sorted(options))
+            question = Gap(req.name, key, consumer.object_ref, "creator", labels, release="确认来源")
+            answer = self._host.answers.get(key)
+            if answer and answer.matches(key, self._submission.basis, question):
+                if options[answer.choice] not in choices:
+                    return Dependency(consumer, req.name, "missing", "source_missing", rejected=rejected)
+            elif len(choices) == 1:
+                return None
+            options = {label: step for label, step in options.items() if step in choices}
+            self.questions[key] = replace(question, options=tuple(sorted(options)))
+        decision = self._decision(consumer, key)
+        if decision.status == "satisfied":
+            selected = options.get(self._host.answers[key].choice)
+            if selected and len(options) == len(choices):
+                return Dependency(consumer, req.name, "satisfied", "source_verified", selected,
+                                  rejected=rejected)
+            return Dependency(consumer, req.name, "missing", "source_missing", rejected=rejected)
+        return replace(decision, name=req.name, choices=frozenset(choices), rejected=rejected,
+                       reason="creator_choice" if decision.status == "waiting" else decision.reason)
+
     def _decision(self, consumer: Step, key: str) -> Dependency:
         """只沿未解决的前置问题检查可达性，不启动上游或轮询。"""
         seen = set()
@@ -443,7 +381,7 @@ class Actions:
             if current in seen:
                 return Dependency(consumer, key, "stopped", "wait_cycle")
             seen.add(current)
-            gap = self._host.gaps.get(current)
+            gap = self.questions.get(current)
             if not gap or gap.object_ref not in self._accepted.scope:
                 return Dependency(consumer, key, "stopped", "unreachable")
             if gap.stopped:
@@ -523,15 +461,30 @@ class Actions:
             return None
         if any(gap.object_ref == step.object_ref for gap in self.gaps.values()) or self._pending(step):
             return None
+        if step.task_id and (self.replay or not isinstance(action, Action) or action.kind != "read"):
+            return step.task_id
         if self.replay:
             if receipt := self.replay.adoption(step):
                 return receipt.receipt_id
-            if step.task_id:
-                return step.task_id
-            if step not in self.remaining:
-                return None
-            self.remaining.remove(step)
-        return self._deliver(step, action, request)
+        return self._submit(step, action, request)
+
+    def _submit(self, step, action, request):
+        effect = isinstance(action, Action) and action.kind in {"write", "start_task"}
+        with self._lock:
+            if step in self._effects:
+                return self._effects[step]
+            if self.replay:
+                if step not in self.remaining:
+                    return None
+                self.remaining.remove(step)
+            if effect:
+                # 并行重入时尚无回执，不能再次提交，也不等待另一节点。
+                self._effects[step] = None
+        answer = self._deliver(step, action, request)
+        if effect:
+            with self._lock:
+                self._effects[step] = answer
+        return answer
 
     def _deliver(self, step, action, request):
         if isinstance(action, Metered):
@@ -562,7 +515,7 @@ class Actions:
         return answer
 
     def _pending(self, step: Step) -> bool:
-        return any(d.status in {"missing", "waiting", "stopped"} for d in self.assess(step))
+        return any(d.blocks for d in self.assess(step))
 
     def _perform_metered(self, step: Step, action: Metered) -> str | None:
         facts = self._host.refresh(step) if self._host.refresh else None
@@ -580,6 +533,8 @@ class Actions:
         if self._host.refresh is None:
             return replace(self._accepted, action="verify", reason="facts_unavailable")
         current = facts or self._host.refresh(step)
+        if conflict := self.meter.refresh(current):
+            return replace(conflict, scope=frozenset({step.object_ref}))
         eligibility = current.eligibility
         if eligibility.scope != frozenset({step.object_ref}):
             return replace(self._accepted, action="stop", reason="unauthorized_scope")
@@ -590,7 +545,7 @@ class Actions:
             kind = "read"
         decision = ae.check_basis(self._accepted, kind, eligibility, current.basis).decision
         if decision.action == "continue" and current.paused:
-            return replace(decision, action="wait", reason="paused")
+            decision = replace(decision, action="wait", reason="paused")
         if decision.action == "continue":
             for record in _unsettled(self.meter.rules().ledger):
                 if not record.ref.scope or step.object_ref in record.ref.scope:
@@ -615,7 +570,7 @@ def _origin_error(flow, context, source, submission, lookup):
             or not parent.permits(context)
             or not submission or parent.key != submission.key):
         return "origin_mismatch"
-    return None
+    return "undeclared_workflow" if not lookup and (flow.name, flow.goal) not in parent.calls else None
 
 
 def execute(
@@ -649,10 +604,22 @@ def execute(
         kind, source = links[0]
         intent = host.authorized_intents.get(request_id) if kind == "reanalyze" else None
         return _continue_as_new(flow, accepted, submission, host, kind, source, intent)
-    return _open(flow, accepted, submission, operation, host, replay, original, resume)
+    return _open(_Execution(flow, accepted, submission, operation, host), replay, original, resume)
 
 
-def _open(flow, accepted, submission, operation, host, replay, original, resume):
+@dataclass(frozen=True)
+class _Execution:
+    """已匹配原提交与目标的执行信息，查回和恢复意图另传。"""
+
+    flow: Workflow
+    accepted: ae.ExecutionDecision
+    submission: Submission
+    operation: ae.Operation
+    host: Host
+
+
+def _open(run, replay, original, resume):
+    accepted, operation, host = run.accepted, run.operation, run.host
     current = (ae.check_eligibility(accepted, "read", host.eligibility) if resume and replay else
                ae.check_basis(accepted, "read", host.eligibility, host.basis).decision)
     if current.action == "continue" and current.scope != accepted.context.scope:
@@ -663,10 +630,10 @@ def _open(flow, accepted, submission, operation, host, replay, original, resume)
             calls = _unsettled(ledger)
             kept = (_delivery(accepted, host.retained_feedback, calls + _unreviewed(ledger))
                     if host.retained_feedback else frozenset())
-            return Result(current, submission, operation, host.next_actor, pending_calls=calls,
+            return Result(current, run.submission, operation, host.next_actor, pending_calls=calls,
                           deliverable=kept - current.scope)
         return Result(current, next_actor=host.next_actor)
-    return _route(flow, accepted, submission, operation, host, replay, original, resume)
+    return _route(run, replay, original, resume)
 
 
 def _confirmed_basis(host, prior):
@@ -686,7 +653,7 @@ def _continue_as_new(flow, accepted, submission, host, kind, request_id, intent)
         return Result(replace(accepted, action="reject", reason="original_mismatch"))
     if kind == "reanalyze" and accepted.context.operation_id in host.operations:
         return Result(replace(accepted, action="reject", reason="invalid_target"))
-    prior = _lookup(flow, accepted, replay.submission, operation, host, replay.original, replay)
+    prior = _lookup(_Execution(flow, accepted, replay.submission, operation, host), replay.original, replay)
     if prior.decision.action != "lookup":
         return prior
     host = _confirmed_basis(host, prior)
@@ -701,40 +668,48 @@ def _continue_as_new(flow, accepted, submission, host, kind, request_id, intent)
 
 def _run_linked(flow, submission, host, prior, link):
     if link.accepted is None:
-        return _stopped(prior, link)
+        return _stopped(prior, link, host)
     accepted = link.accepted
     if not submission.matches(flow, accepted.context, link.operation):
         return Result(replace(accepted, action="reject", reason="submission_mismatch"))
     if any(step.object_ref not in link.decision.scope for step in submission.steps):
         return Result(replace(link.decision, action="stop", reason="unauthorized_scope"))
     host = replace(host, operations={**host.operations, submission.operation_id: link.operation})
-    result = _run(flow, link.accepted, submission, link.operation, host, continuation=link)
+    result = _run(_Execution(flow, accepted, submission, link.operation, host), continuation=link)
     return replace(result, continuation=link, adoptions=prior.adoptions,
                    operation=result.operation or link.operation)
 
 
-def _stopped(prior, link):
-    calls = _unsettled(link.operation.ledger(link.original.accepted))
+def _stopped(prior, link, host):
+    accepted = link.original.accepted
+    ledger = link.operation.ledger(accepted)
+    calls = _unsettled(ledger)
+    kept = frozenset()
+    if host.retained_feedback and link.decision.reason in {"basis_changed", "human_edit", "target_deleted"}:
+        kept = _delivery(accepted, host.retained_feedback, calls + _unreviewed(ledger))
+        kept = (kept & link.completed) - link.decision.scope
     return replace(prior, decision=link.decision, operation=link.operation,
-                   continuation=link, pending_calls=calls, exploration=link.exploration)
+                   continuation=link, pending_calls=calls, exploration=link.exploration, deliverable=kept)
 
 
-def _route(flow, accepted, submission, operation, host, replay, original, resume):
+def _route(run, replay, original, resume):
+    accepted, submission = run.accepted, run.submission
     if replay and (submission != replay.submission or original != replay.original):
         return Result(replace(accepted, action="reject", reason="original_mismatch"))
     if resume and replay:
-        return _resume(flow, accepted, submission, operation, host, replay)
+        return _resume(run, replay)
     if resume:
         return Result(replace(accepted, action="reject", reason="original_missing"))
     if original is not None:
-        return _lookup(flow, accepted, submission, operation, host, original, replay)
-    return _run(flow, accepted, submission, operation, host)
+        return _lookup(run, original, replay)
+    return _run(run)
 
 
-def _resume(flow, accepted, submission, operation, host, replay):
+def _resume(run, replay):
+    accepted, submission, operation, host = run.accepted, run.submission, run.operation, run.host
     original = replay.original
     context = accepted.context
-    prior = _lookup(flow, accepted, submission, operation, host, original, replay)
+    prior = _lookup(run, original, replay)
     if prior.decision.action != "lookup":
         return prior
     if original.accepted.context != context:
@@ -742,15 +717,16 @@ def _resume(flow, accepted, submission, operation, host, replay):
     host = _confirmed_basis(host, prior)
     link = ae.continue_work("resume", original, operation, host.eligibility, host.basis)
     if link.decision.action != "continue":
-        return _stopped(prior, link)
+        return _stopped(prior, link, host)
     host = replace(host, operations={**host.operations, submission.operation_id: link.operation})
     work = replace(original.accepted, scope=link.decision.scope, progress=link.decision.progress)
-    result = _run(flow, work, submission, link.operation, host, replay, link)
+    result = _run(replace(run, accepted=work, operation=link.operation, host=host), replay, link)
     return replace(result, adoptions=prior.adoptions, tasks=prior.tasks, continuation=link,
                    operation=result.operation or link.operation, submission=submission)
 
 
-def _lookup(flow, accepted, submission, operation, host, original, replay):
+def _lookup(run, original, replay):
+    flow, accepted, submission, operation, host = run.flow, run.accepted, run.submission, run.operation, run.host
     if not submission.matches(flow, original.accepted.context, operation):
         return Result(replace(accepted, action="reject", reason="original_mismatch"))
     prior = ae.continue_work("lookup", original, operation, host.eligibility, host.basis)
@@ -762,9 +738,9 @@ def _lookup(flow, accepted, submission, operation, host, original, replay):
     return Result(prior.decision, submission, operation, tasks=tasks, adoptions=adoptions)
 
 
-def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
-         operation: ae.Operation, host: Host, replay: Replay | None = None,
+def _run(run: _Execution, replay: Replay | None = None,
          continuation: ae.Continuation | None = None) -> Result:
+    flow, accepted, submission, operation, host = run.flow, run.accepted, run.submission, run.operation, run.host
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
@@ -782,13 +758,13 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     for dep in dependencies:
         if dep.decision_key:
             waiting.setdefault(dep.decision_key, set()).add(dep.consumer)
-    todos = tuple(Todo(key, host.gaps[key], frozenset(steps)) for key, steps in waiting.items())
-    pending = frozenset(d.consumer.object_ref for d in dependencies if d.status in {"missing", "waiting", "stopped"})
+    todos = tuple(Todo(key, actions.questions[key], frozenset(steps)) for key, steps in waiting.items())
+    pending = frozenset(d.consumer.object_ref for d in dependencies if d.blocks)
     gaps = tuple(actions.gaps.values()) if actions else ()
     pending |= frozenset(gap.object_ref for gap in gaps)
     if replay:
         pending |= frozenset(step.object_ref for step in actions.remaining)
-        pending |= frozenset(task.object_ref for task in tasks if task.status != "completed")
+    pending |= frozenset(task.object_ref for task in tasks if task.required and task.status != "completed")
     if pending:
         feedback = replace(feedback, dependencies=feedback.dependencies | pending)
     if actions:
@@ -807,10 +783,9 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
         for step, denied in actions.blocked:
             if replay or step in host.authorized or (step.source and step in submission.steps):
                 updated = operation if calls or operation is not host.operations[submission.operation_id] else None
-                # 无在途调用时只保留业务重核的独立成果，排除所有受阻范围。
-                kept = delivery if calls else frozenset()
-                if not calls and host.retained_feedback:
-                    kept = delivery & _delivery(accepted, host.retained_feedback, calls)
+                kept = delivery - feedback.retained
+                if host.retained_feedback:
+                    kept |= _delivery(accepted, host.retained_feedback, risks) - feedback.dependencies
                 for _, blocked in actions.blocked:
                     kept -= blocked.scope
                 return Result(denied, operation=updated,

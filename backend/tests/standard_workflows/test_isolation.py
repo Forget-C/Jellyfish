@@ -74,7 +74,8 @@ def sample(name, writes):
         ctx = replace(ctx, carrier="task", carrier_id="t1", claim_id="claim1")
     host = host_for(ctx, intent=name)
     steps = prepare(ctx)["steps"]
-    origin = c.Origin(("parent",), host.operations[name].key, name, ctx.scope) if name == "long" else None
+    origin = c.Origin(("parent",), host.operations[name].key, name, ctx.scope,
+                      frozenset({("script.check", ctx.goal)})) if name == "long" else None
     submission = replace(host.submissions["request1"], steps=steps, execution_id=name, origin=origin)
 
     # 只存在于宿主接收方的合成凭据和连接替身。

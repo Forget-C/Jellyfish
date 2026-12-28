@@ -176,3 +176,18 @@ def test_declared_target_after_finite_local_correction():
     assert received == [
         ("发现引用缺失", SELECTION), ("修正引用", SELECTION), ("request", SELECTION),
     ]
+
+
+def test_unconditional_join_cycle_is_rejected_before_start():
+    def build(targets):
+        graph = StateGraph(Review)
+        for name in ("left", "right", "join"):
+            graph.add_node(name, lambda _: {})
+        for name in ("left", "right"):
+            graph.add_edge(START, name)
+            graph.add_edge("join", name)
+        graph.add_edge(["left", "right"], "join")
+        return graph
+
+    with pytest.raises(ValueError, match="循环.*join"):
+        assemble_catalog([replace(review([]), build=build)])

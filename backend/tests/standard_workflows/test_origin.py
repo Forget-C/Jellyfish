@@ -30,7 +30,7 @@ def test_direct_return_rejected_before_receiver():
 
 def test_handoff_preserves_parent_and_rejects_unverified_sources():
     received = []
-    flow, ctx, host = review(received)
+    flow, ctx, host = review(received, child=True)
     origins = []
 
     def capture(step):
@@ -88,7 +88,7 @@ def test_return_to_root_after_handoff(variant):
 
 def test_live_child_may_repeat_but_cannot_change_authorization():
     received = []
-    flow, ctx, host = review(received)
+    flow, ctx, host = review(received, child=True)
     child = replace(flow, name="script.child")
     submission = replace(host.submissions["request1"], workflow=child.name)
     bound = replace(host, submissions={"request1": submission})
@@ -111,7 +111,7 @@ def test_live_child_may_repeat_but_cannot_change_authorization():
 @pytest.mark.parametrize("kind", ["write", "start_task"])
 def test_live_indirect_return_before_effect(kind):
     effects = []
-    flow, ctx, host = review(effects)
+    flow, ctx, host = review(effects, child=True)
     step, = host.authorized
     target = replace(host, actions={step: replace(host.actions[step], kind=kind)})
     child = replace(flow, name="script.child")
@@ -134,5 +134,25 @@ def test_live_indirect_return_before_effect(kind):
     assert carriers.execute(flow, ctx, POLICY, parent, request_id="request1").receipts == ("甲-证明",)
     denied, = nested
     assert denied.decision.reason == "recursive_workflow"
+    assert denied.submission is denied.operation is None
+    assert not effects
+
+
+def test_undeclared_live_child_is_rejected_before_acceptance():
+    effects, attempts = [], []
+    flow, ctx, host = review(effects)
+    child = replace(flow, name="script.child")
+    submission = replace(host.submissions["request1"], workflow=child.name)
+    bound = replace(host, submissions={"request1": submission})
+
+    def invoke(step):
+        attempts.append(carriers.execute(child, ctx, POLICY, bound, request_id="request1"))
+        return step.result_ref
+
+    step, = host.authorized
+    parent = replace(host, actions={step: carriers.Action("read", invoke)})
+    carriers.execute(flow, ctx, POLICY, parent, request_id="request1")
+    denied, = attempts
+    assert denied.decision.reason == "undeclared_workflow"
     assert denied.submission is denied.operation is None
     assert not effects

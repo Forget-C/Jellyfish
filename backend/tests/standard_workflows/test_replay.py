@@ -17,7 +17,7 @@ C = c.Step("下游", "甲", "核验", "task-c")
 SAVED = ae.AdoptionReceipt("op1", "turn", "turn1", "甲", "v1", "v2", "saved-b")
 
 
-def replay(events, *, lookup=False, skip=False, changes=None, approved=True, adopted=True, steps=(B, C), **facts):
+def replay(events, *, initial=False, repeat=1, lookup=False, skip=False, changes=None, approved=True, adopted=True, steps=(B, C), **facts):
     host = host_for(CTX)
     scope = frozenset(step.object_ref for step in steps)
     ctx = replace(CTX, scope=scope, authorized_scope=scope)
@@ -36,7 +36,7 @@ def replay(events, *, lookup=False, skip=False, changes=None, approved=True, ado
 
     def advance(state, runtime: Runtime):
         events.append(state["position"])
-        for step in (() if skip else steps):
+        for step in (() if skip else steps * repeat):
             events.append(runtime.context.perform(step))
         return state
 
@@ -52,9 +52,16 @@ def replay(events, *, lookup=False, skip=False, changes=None, approved=True, ado
                    authorized=frozenset(steps), refresh=lambda step: c.Facts(
                        replace(host.eligibility, edit=True, approved=approved, scope=frozenset({step.object_ref})),
                        host.basis),
-                   replays={"request1": history})
+                   replays={} if initial else {"request1": history})
     return c.execute(flow, replace(ctx, **(changes or {})), POLICY, host, request_id="request1",
-                     resume=not lookup)
+                     resume=not initial and not lookup)
+
+
+def test_initial_repeat_reuses_write_and_existing_task():
+    events = []
+    result = replay(events, initial=True, repeat=2, adopted=False)
+    assert events == ["done", B, "new", "task-c", "new", "task-c"]
+    assert result.receipts == ("new",)
 
 
 def test_redelivery_only_returns_original_receipts():
@@ -110,3 +117,10 @@ def test_finished_graph_cannot_skip_missing_effect():
     result = replay(events, steps=(B,), adopted=False, skip=True)
     assert events == ["done"]
     assert result.decision.reason == "verify_effect" and not result.decision.outcome
+
+
+@pytest.mark.parametrize("initial", [True, False])
+def test_accepted_task_blocks_goal_even_with_full_feedback(initial):
+    result = replay([], initial=initial, steps=(C,))
+    assert result.tasks[0].status == "accepted"
+    assert not result.decision.outcome or not result.decision.outcome.goal_met

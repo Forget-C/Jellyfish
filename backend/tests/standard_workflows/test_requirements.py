@@ -16,7 +16,7 @@ PIN = c.Source("甲", "稿件", "r1", "v1", "首段")
 SOURCE = c.Step("取材", "甲", "原文", source=PIN)
 
 
-def run(requirements, available=(SOURCE,), *, denied=(), inspect_only=False, read=False):
+def run(requirements, available=(SOURCE,), *, denied=(), inspect_only=False, read=False, shared=False, **facts):
     ctx = material("甲", "op1")
     host = host_for(ctx)
     received = []
@@ -44,7 +44,10 @@ def run(requirements, available=(SOURCE,), *, denied=(), inspect_only=False, rea
                     feedback=lambda _: ae.ExecutionFeedback(ctx.scope))
     submission = replace(host.submissions["request1"], steps=steps)
     catalog = {s.source: c.Material(s.source, lambda: pytest.fail("不得读取正文")) for s in available}
-    host = replace(host, submissions={"request1": submission}, requirements={SOURCE if read else FIRST: requirements},
+    needs = {SOURCE if read else FIRST: requirements}
+    if shared:
+        needs[LAST] = requirements
+    host = replace(host, submissions={"request1": submission}, requirements=needs, **facts,
                    authorized=frozenset(steps).difference(denied), resolve=catalog.get,
                    actions={s: c.Action("read", receive) for s in (FIRST, LAST)},
                    refresh=lambda _: c.Facts(host.eligibility, host.basis))
@@ -52,6 +55,24 @@ def run(requirements, available=(SOURCE,), *, denied=(), inspect_only=False, rea
     assert result.operation.total.settled == {"requests": 1}
     assert result.receipts == tuple(s.result_ref for s in received)
     return result, received
+
+
+def test_shared_choice_requires_effective_answer_and_valid_source():
+    other = replace(SOURCE, result_ref="手稿", source=replace(PIN, owner="手稿"))
+    req = c.Requirement("原文", ((SOURCE, 1), (other, 1)), decision="版本")
+    gap = c.Gap("选版本", "两版", "甲", "作者", ("原文", "手稿"), release="确认")
+    answer = c.Answer("decision", "版本", "v1", "两版", "手稿", True)
+    for response in (None, replace(answer, basis="旧版"), answer):
+        result, received = run((req,), (SOURCE, other), shared=True, gaps={"版本": gap},
+                               answers={"版本": response} if response else {})
+        if response == answer:
+            assert received == [FIRST, LAST] and not result.todos
+            assert [d.selected for d in result.dependencies] == [other, other]
+        else:
+            assert not received and result.todos[0].consumers == {FIRST, LAST}
+            assert all(d.choices == {SOURCE, other} for d in result.dependencies)
+    result, received = run((req,), shared=True, gaps={"版本": gap}, answers={"版本": answer})
+    assert not received and all(d.status == "missing" for d in result.dependencies)
 
 
 def test_dispositions():
@@ -87,6 +108,7 @@ def test_business_priority_or_creator_choice(reverse, priority):
         assert received == [LAST]
         assert dep.status == "waiting" and dep.selected is None
         assert set(dep.choices) == {SOURCE, other}
+        assert result.todos[0].consumers == {FIRST}
     else:
         assert received == [FIRST, LAST]
         assert dep.selected == SOURCE
@@ -114,3 +136,19 @@ def test_required_approval_blocks_body_load():
     result, received = run((c.Requirement("访问", waiting_for="作者确认"),), read=True)
     assert not received and not result.uses
     assert result.dependencies[0].status == "waiting"
+
+
+def test_generated_choice_uses_pinned_sources_even_after_reordering():
+    other = replace(SOURCE, source=replace(PIN, owner="手稿"))
+    options = ((SOURCE, 1), (other, 1))
+    result, _ = run((c.Requirement("原文", options),), (SOURCE, other), shared=True)
+    todo, = result.todos
+    assert todo.consumers == {FIRST, LAST}
+    choice, = (label for label in todo.gap.options if "手稿" in label)
+    answer = c.Answer("decision", todo.key, "v1", todo.gap.evidence, choice, True)
+    result, received = run((c.Requirement("原文", options[::-1]),), (SOURCE, other),
+                           shared=True, answers={todo.key: answer})
+    assert received == [FIRST, LAST] and not result.todos
+    assert [d.selected for d in result.dependencies] == [other, other]
+    result, received = run((c.Requirement("原文", options),), shared=True, answers={todo.key: answer})
+    assert not received and all(d.status == "missing" for d in result.dependencies)

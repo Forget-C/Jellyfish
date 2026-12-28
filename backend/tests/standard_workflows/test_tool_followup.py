@@ -83,6 +83,8 @@ def test_actual_inference_rechecks_after_successful_tool(change):
     action = model.host.actions[step]
     tokens = ae.TokenRequest(1, 1, 0, 0, 1, 0, 0, 2)
     work = replace(action.work, ref=replace(action.work.ref, call_id="followup"), tokens=tokens)
+    problem = ae.Problem("核对材料", "甲", "正文", "证据", "v1")
+    action = replace(action, review=lambda _: ae.Query(problem))
     host = replace(model.host, operations={"op1": result.operation},
                    actions={step: replace(action, work=work)})
     model = replace(model, host=host, policy=item.policy)
@@ -111,6 +113,7 @@ def test_actual_inference_rechecks_after_successful_tool(change):
         assert not final.receipts and final.operation is None and not final.decision.outcome
         assert len(received) == 1
     else:
+        assert final.decision.reason == "goal_met"
         assert received[1:] == [work.ref]
         assert final.operation.total.reserved == {"input": 3, "output": 2, "requests": 0, "tools": 0}
 

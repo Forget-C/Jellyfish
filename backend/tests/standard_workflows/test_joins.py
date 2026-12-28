@@ -61,7 +61,8 @@ def run(received, status, *, joint=False, previous=None, mode="whole", skip=""):
                    eligibility=replace(host.eligibility, scope=scope),
                    refresh=lambda step: c.Facts(replace(
                        host.eligibility, scope=frozenset({step.object_ref})), host.basis),
-                   tasks={C.task_id: c.Task(key, ctx.basis, status, C.object_ref, C.result_ref)},
+                   tasks={C.task_id: c.Task(key, ctx.basis, "completed" if status == "ready" else status,
+                                           C.object_ref, C.result_ref, required=not skip)},
                    actions={step: c.Action("read", receive) for step in steps},
                    authorized=frozenset(steps),
                    requirements={} if status == "ready" or C not in steps else {C: (requirement,)})

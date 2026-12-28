@@ -127,7 +127,8 @@ def test_task_recheck_under_parent_keeps_original_limits(case, reason):
     op = host.operations["op1"]
     if case == "budget":
         op = replace(op, total=replace(op.total, settled={"corrections": 1, "requests": 1}))
-    parent = c.Origin(("script.parent",), op.key, "op1", task.authorized_scope)
+    parent = c.Origin(("script.parent",), op.key, "op1", task.authorized_scope,
+                      frozenset({(item.flow.name, item.flow.goal)}))
     submission = replace(host.submissions["request1"], origin=parent)
     bound = replace(host, operations={"op1": op}, histories={"op1": history},
                     submissions={"request1": submission}, handoff=parent, refresh=lambda _: facts,

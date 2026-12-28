@@ -63,7 +63,7 @@ class Meter:
                 return blocked
             result = self.rules().decide(
                 facts.eligibility, facts.basis, action.feedback, work=action.work,
-                reviewed=facts.reviewed | self.reviewed,
+                reviewed=frozenset(self.reviewed),
                 problem=action.retry.problem if action.retry else None,
                 evidence=action.retry.evidence if action.retry else None,
             )
@@ -141,16 +141,6 @@ class Meter:
             return replace(self.accepted, action="stop", reason="retry_owner_mismatch")
         if action.retry and not action.retry.permits(facts.retry_actor, action.work):
             return replace(self.accepted, action="stop", reason="retry_owner_mismatch")
-        latest = facts.operation
-        if latest and (latest.key != self.operation.key or latest.operation_id != self.operation.operation_id):
-            return replace(self.accepted, action="stop", reason="operation_mismatch")
-        if latest and latest not in (self._initial, self.operation):
-            # 本地已推进时也不能用另一条分支覆盖未结调用。
-            if self.operation is self._initial:
-                self.operation = latest
-            self.diverged = True
-        if self.diverged:
-            return replace(self.accepted, action="verify", reason="ledger_conflict")
         if action.work.ref.kind == "tool" and action.work.tool_value != facts.tool_value:
             return replace(self.accepted, action="stop", reason="unknown_tool_value")
         return self._replan(action, facts) if facts.plan is not None else None
@@ -160,7 +150,7 @@ class Meter:
         rules = self.rules()
         if rules.ledger.calls:
             prior = rules.decide(
-                facts.eligibility, facts.basis, action.feedback, reviewed=facts.reviewed | self.reviewed,
+                facts.eligibility, facts.basis, action.feedback, reviewed=frozenset(self.reviewed),
             ).decision
             if prior.action == "verify" and prior.reason != "review_goal":
                 return prior
@@ -172,4 +162,25 @@ class Meter:
         self.operation = self.operation.apply(self.accepted, ledger)
         if action.work.step is not None and action.work.step not in facts.plan:
             return replace(self.accepted, action="stop", reason="step_not_planned")
+        return None
+
+    def refresh(self, facts):
+        """普通动作和计量动作均先对照宿主累计，分叉时停止推进。"""
+        with self._lock:
+            return self._align(facts)
+
+    def _align(self, facts):
+        latest = facts.operation
+        if latest and (latest.key != self.operation.key or latest.operation_id != self.operation.operation_id):
+            return replace(self.accepted, action="stop", reason="operation_mismatch")
+        if latest and latest not in (self._initial, self.operation):
+            # 本地已推进时也不能用另一条分支覆盖未结调用。
+            if self.operation is self._initial:
+                self.operation = latest
+            self.diverged = True
+        if self.diverged:
+            return replace(self.accepted, action="verify", reason="ledger_conflict")
+        if facts.reviewed:
+            self.reviewed.update(record.ref for record in self.rules().ledger.calls.values()
+                                 if record.ref in facts.reviewed and record.needs_review(frozenset()))
         return None
