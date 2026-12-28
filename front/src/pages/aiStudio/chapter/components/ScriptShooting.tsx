@@ -32,9 +32,8 @@ export function ScriptShooting({ chapter, dirty, disabled, save, canvases }: {
       }
       setPlans(data.has_shooting_plan)
       if (!checking) return
-      if (data.has_shooting_plan !== plans) setError(t('拍摄方案已变化，请重新选择去向。'))
-      else if (plans) canvases()
-      else if (data.structured_script?.identity_basis?.status === 'confirmed') setPrepared(data.basis_version)
+      if (data.has_shooting_plan) canvases()
+      else if (data.has_shooting_plan === false && data.structured_script?.identity_basis?.status === 'confirmed') setPrepared(data.basis_version)
     }).catch(cause => {
       if (!request.isCancelled) setError(apiErrorMessage(cause))
     }).finally(() => { if (!request.isCancelled) setChecking(false) })
