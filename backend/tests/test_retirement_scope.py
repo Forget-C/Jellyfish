@@ -37,7 +37,7 @@ async def test_retire_reviewed_scope(loopback):
                                 status='failed', stage='failed', **fields))
                 await db.flush()
                 db.add(TaskEvent(task_id='event', cursor=1, type='failed', payload={'source': 'prior'}))
-            before = await snapshot(sessions)
+            before = await snapshot(sessions, before_role_casting=True)
             await engine.dispose()
             subprocess.run([sys.executable, '-m', 'app.scripts.migrate_database'], env=env, check=True)
             sql('SET GLOBAL read_only=ON')
