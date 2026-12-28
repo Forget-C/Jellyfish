@@ -3,7 +3,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35|37|38)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35|37|38|55)\w*$/)
 const late = process.argv.includes('--late-look')
 if (late) assert.ok(['switch', 'cast', 'select'].includes(process.env.LATE_CASE))
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
@@ -220,6 +220,10 @@ async function run() {
     return
   }
   await cast(first, candidate)
+  if (process.argv.includes('--source-remake')) {
+    const { checkSourceRemake } = await import('./plan-source-remake.mjs')
+    return checkSourceRemake({ page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url, actors: [candidate, twin] })
+  }
   if (process.argv.includes('--generate-look')) {
     const { checkGeneration } = await import('./plan-generate-look.mjs')
     try {

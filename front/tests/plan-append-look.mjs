@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { assignActor } from './lookConfirmations.mjs'
+import { assignActor, editLook } from './lookConfirmations.mjs'
 import { actorPhotos } from './lookActorPhotos.mjs'
 
-export async function checkAppend({ late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url }) {
+export async function checkAppend({ switchCast, late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url }) {
   const character = studio + '/entities/character/' + role
   await assignActor(send, character, candidate.id)
   const { picture, photo: portrait } = actorPhotos(await device(), studio, send)
@@ -15,6 +15,10 @@ export async function checkAppend({ late, page, api, studio, read, send, device,
   }
   const save = (name, images) => send(looks + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
   const old = await save('工装', [await stage('green', candidate), await stage('orange', candidate, 'LEFT')])
+  if (switchCast) {
+    await editLook(send, looks + '/' + old.id, { description: '巡夜工装', costume: '夹克', props: '眼镜', hair_makeup: '短发' })
+    if (!(await read(looks)).some(row => row.name === '试妆')) await save('试妆', [await stage('gold', {})])
+  }
   const mixed = await save('多人', [await stage('blue', candidate), await stage('red', usual)])
   assert.equal((await read(character)).default_actor_id, candidate.id)
   const open = () => button(/选用定妆照.*林渡/).first().click()
@@ -27,6 +31,7 @@ export async function checkAppend({ late, page, api, studio, read, send, device,
   await assignActor(send, character, usual.id)
   assert.equal((await read(character)).default_actor_id, usual.id)
   assert.deepEqual(await read(first.target), plan)
+  if (switchCast) plan = await switchCast(plan)
   console.log(JSON.stringify({ plan }))
   await open()
   page.setDefaultTimeout(7000)
@@ -43,6 +48,7 @@ export async function checkAppend({ late, page, api, studio, read, send, device,
   await angles.getByText('正面', { exact: true }).click()
   await page.screenshot({ path: output + '/old.png' })
   const list = () => read(looks + '?include_pending=true')
+  const initialCalls = (await send(controls)).media_calls.length
   const submit = async (target, ref, basisRole, actor, angle) => {
     const before = await list()
     const count = (await send(controls)).media_calls.length
@@ -157,5 +163,5 @@ export async function checkAppend({ late, page, api, studio, read, send, device,
   await button('本次留空').click()
   await submit(unknown, unknown.images[0].file_id, 'design', undefined, 'FRONT')
   assert.equal((await read(character)).default_actor_id, usual.id)
-  assert.equal((await send(controls)).media_calls.length, 4)
+  assert.equal((await send(controls)).media_calls.length, initialCalls + 3)
 }
