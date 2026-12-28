@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
-from app.schemas.studio.shooting_plans import DesignUpdateReceipt
+from app.schemas.studio.shooting_plans import DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
@@ -22,7 +22,8 @@ from app.services.chapters.plan_video import check_video, check_video_images
 from app.services.generation_canvas.model_options import get_video_planning_option
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.plan_still import IMAGE_PURPOSES, NOTE_PURPOSES
-from app.services.chapters.shooting_plans import detail
+from app.services.chapters.shooting_plans import detail, read
+from app.services.chapters import plan_video_config
 from app.services.directing.storyboard_save import StoryboardSaveEvidence
 from app.services.generation_canvas.document_save import fixed_source_state
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
@@ -415,10 +416,13 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
     originals = {}
+    records = {}
     for scene, shot, card in selected:
         document.cards.append(card)
         document.cards.extend(_images(plan, shot, card, originals, document))
-        document.cards.extend(_videos(document, plan, shot, card, scene))
+        videos = list(_videos(document, plan, shot, card, scene))
+        plan_video_config.record_cards(records, card, videos)
+        document.cards.extend(videos)
     document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
@@ -429,7 +433,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     )
     saved = receipt.model_dump(mode="json")
     await store.record_save_receipt(canvas.id, DELIVERY_RECEIPT, store.command_digest(saved), saved)
-    row.delivery_snapshot = {"receipt": saved, "plan": original.model_dump(mode="json"),
+    row.delivery_snapshot = {"video_cards": records, "receipt": saved, "plan": original.model_dump(mode="json"),
                              "cards": [card.model_dump(mode="json") for _, _, card in selected]}
     await db.flush()
     return receipt
@@ -486,10 +490,13 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         document.cards.append(card)
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
         additions.append((plan, scene, shot, card))
+    records = dict(row.delivery_snapshot.get("video_cards", {}))
     for scope, scene, shot, card in additions:
         await _check_video_sources(db, [(scene, shot, card)], scope)
         document.cards.extend(_images(scope, shot, card, originals, document))
-        document.cards.extend(_videos(document, scope, shot, card, scene))
+        videos = list(_videos(document, scope, shot, card, scene))
+        plan_video_config.record_cards(records, card, videos)
+        document.cards.extend(videos)
         added.append(_added(scope, scene, shot, card, body))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
     await _check_images(db, chapter, fixed, [(scene, shot, card) for _, scene, shot, card in additions])
@@ -501,7 +508,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     receipt = FirstDeliveryReceipt(
         chapter_id=chapter.id, plan_id=plan_id, revision=plan.revision, basis_version=plan.basis_version,
         canvas_id=canvas.id, canvas_revision=result.revision, **added[0].model_dump(), added=added)
-    row.delivery_snapshot = {**row.delivery_snapshot, "additions": [
+    row.delivery_snapshot = {**row.delivery_snapshot, "video_cards": records, "additions": [
         batch.model_dump(mode="json") for batch in [*plan.additions, receipt]]}
     await db.flush()
     return receipt
@@ -658,3 +665,45 @@ async def apply_design(db, chapter, plan_id, body):
         row.delivery_snapshot = dict(row.delivery_snapshot, applied_designs=baselines, kept_designs=retained)
         await db.flush()
     return DesignUpdateReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, applied=changes, kept=confirmations)
+
+
+def _paired_document(canvas, chapter, plan_id):
+    document = CanvasDocument.model_validate(canvas.document)
+    fixed = document.fixed_source
+    if not fixed or fixed.shooting_plan_id != plan_id or fixed.chapter_id != chapter.id:
+        raise HTTPException(409, "请重新核对画布交付依据")
+    return document
+
+
+async def review_video_config(db, chapter, plan_id):
+    """预览按已保存的双方版本生成，不能替代写入时的复核。"""
+    row = await read(db, chapter.id, plan_id)
+    plan = detail(row)
+    if not plan.first_delivery:
+        raise HTTPException(409, "请先交付画布")
+    canvas = await CanvasStore(db, chapter.project_id).get(plan.first_delivery.canvas_id)
+    document = _paired_document(canvas, chapter, plan_id)
+    records = row.delivery_snapshot.get("video_cards", {})
+    return VideoConfigReview(revision=row.revision, canvas_id=canvas.id, canvas_revision=canvas.revision,
+                             changes=[item for item, _, _ in plan_video_config.changes(document, plan, records)])
+
+
+async def apply_video_config(db, chapter, plan_id, body):
+    """生成卡与逐项依据同事务落盘，原交付快照不动。"""
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
+    if canvas.revision != body.canvas_revision:
+        raise HTTPException(409, "画布已变化，请重新核对")
+    document = _paired_document(canvas, chapter, plan_id)
+    records = dict(row.delivery_snapshot.get("video_cards", {}))
+    applied = await plan_video_config.apply_change(db, document, plan, records, body.card_id)
+    command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
+                         document=document.model_dump(mode="json"))
+    result = await store.save_scene_application(
+        canvas, command, store.command_digest(command.document), chapter_version=document.fixed_source.chapter_version,
+        evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+    row.delivery_snapshot = dict(row.delivery_snapshot, video_cards=records)
+    await db.flush()
+    return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=result.revision, applied=applied)

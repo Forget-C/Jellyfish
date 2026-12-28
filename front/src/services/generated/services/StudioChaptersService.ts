@@ -48,6 +48,8 @@ import type { ApiResponse_Union_ChapterRead__NoneType__ } from '../models/ApiRes
 import type { ApiResponse_Union_DivisionAnalysis__NoneType__ } from '../models/ApiResponse_Union_DivisionAnalysis__NoneType__';
 import type { ApiResponse_Union_str__NoneType__ } from '../models/ApiResponse_Union_str__NoneType__';
 import type { ApiResponse_UpdateReceipt_ } from '../models/ApiResponse_UpdateReceipt_';
+import type { ApiResponse_VideoConfigReceipt_ } from '../models/ApiResponse_VideoConfigReceipt_';
+import type { ApiResponse_VideoConfigReview_ } from '../models/ApiResponse_VideoConfigReview_';
 import type { BatchControl } from '../models/BatchControl';
 import type { BatchRequest } from '../models/BatchRequest';
 import type { BatchRetry } from '../models/BatchRetry';
@@ -90,6 +92,7 @@ import type { SyncRequest } from '../models/SyncRequest';
 import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
 import type { UndoOrganization } from '../models/UndoOrganization';
+import type { VideoConfigRequest } from '../models/VideoConfigRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -2871,6 +2874,70 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/first-delivery',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Review Video Config
+     * 对照已交付视频卡的相关配置与上次实际应用值。
+     * @returns ApiResponse_VideoConfigReview_ Successful Response
+     * @throws ApiError
+     */
+    public static reviewVideoConfig({
+        chapterId,
+        planId,
+        projectId,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_VideoConfigReview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/video-config',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Apply Video Config
+     * 锁定双方修订，原位更新指定生成卡的无冲突配置，保留正文和其他参数。
+     * @returns ApiResponse_VideoConfigReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static applyVideoConfig({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: VideoConfigRequest,
+    }): CancelablePromise<ApiResponse_VideoConfigReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/video-config',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,

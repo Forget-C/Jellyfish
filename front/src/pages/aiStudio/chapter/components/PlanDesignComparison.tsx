@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService,
-  type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
+  type VideoConfigChange, type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { describe } from '../../shotDesignText'
 import { ShotStagingFields } from './ShotStagingFields'
@@ -13,7 +13,8 @@ type Translate = ReturnType<typeof useUiText>
 type Selected = DesignUpdateRequest['selected']
 type Key = Selected[string][number]
 type Choices = NonNullable<DesignUpdateRequest["choices"]>
-type Snapshot = { plan: PlanRead; canvas: CanvasRead }
+type Snapshot = { plan: PlanRead; canvas: CanvasRead; configs: VideoConfigChange[] }
+const configLabels: Record<string, string> = { model_id: '模型', seconds: '生成时长（秒）', resolution: '分辨率', ratio: '画幅', audio: '声音开关' }
 
 function fieldValue(field: ReferenceDesignField | undefined, t: Translate) {
   const value = field?.document?.segments?.map(segment => {
@@ -145,7 +146,13 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
         StudioChaptersService.getShootingPlan({ planId: plan.id, chapterId: plan.chapter_id }),
         StudioGenerationCanvasesService.canvasGet({ canvasId: plan.first_delivery!.canvas_id, projectId }),
       ])
-      setResult(latest.data && canvas.data ? { plan: latest.data, canvas: canvas.data } : 'failed')
+      if (!latest.data || !canvas.data) throw new Error()
+      const review = latest.data.video_positions?.length
+        ? (await StudioChaptersService.reviewVideoConfig({ planId: plan.id, chapterId: plan.chapter_id, projectId })).data
+        : { revision: latest.data.revision, canvas_id: canvas.data.id, canvas_revision: canvas.data.revision, changes: [] }
+      if (review?.revision !== latest.data.revision || review.canvas_id !== canvas.data.id ||
+          review.canvas_revision !== canvas.data.revision) throw new Error()
+      setResult({ plan: latest.data, canvas: canvas.data, configs: review.changes })
     } catch {
       setResult('failed')
     }
@@ -169,7 +176,29 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
     batches.filter(batch => chosen(batch[0].id)).length
   const pending = decisions.filter(({ group, row }) => !row.retained && row.key && !fields[group.id]?.includes(row.key)).length +
     batches.filter(batch => !chosen(batch[0].id)).length
-  const filtered = visible.length + decisions.filter(({ group, row }) => matches(group) && (!part || row.key === part)).length
+  const configs = data ? data.configs : []
+  const shownConfigs = configs.filter(item => (!part || part === 'config') &&
+    groups.some(group => group.id === item.shot_card_id && matches(group)))
+  const updateConfig = async (cardId: string) => {
+    if (!data || disabled || saving || count) return
+    setSaving(true)
+    setFeedback('')
+    try {
+      const { data: receipt } = await StudioChaptersService.applyVideoConfig({
+        chapterId: plan.chapter_id, projectId, planId: plan.id,
+        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+          canvas_revision: data.canvas.revision, card_id: cardId },
+      })
+      if (!receipt || receipt.canvas_id !== data.canvas.id || receipt.applied.card_id !== cardId) throw new Error()
+      setFeedback(t('已更新生成卡配置') + ' · ' + receipt.applied.position_id)
+      await load()
+    } catch {
+      setFeedback(t('未能确认更新结果，请重新查看设计差异'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const filtered = shownConfigs.length + visible.length + decisions.filter(({ group, row }) => matches(group) && (!part || row.key === part)).length
   const submit = async () => {
     if (!data || !count || invalid || saving || disabled) return
     setSaving(true)
@@ -208,10 +237,10 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>
       <p>{t('已保存方案')} · {data.plan.revision} · {t('当前画布')} · {data.canvas.revision}</p>
       {(!groups.length || groups.some(group => !('rows' in group))) ? <p>{t('无法核实部分镜头的交付对应')}</p>
-        : !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
+        : !configs.length && !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
       <select aria-label={t('筛选专业')} value={part} onChange={event => setPart(event.target.value)}>
         <option value="">{t('全部专业')}</option>
-        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画' })
+        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画', config: '生成卡配置' })
           .map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
       </select>
       <select aria-label={t('筛选场次')} value={scene} onChange={event => setScene(event.target.value)}>
@@ -223,7 +252,15 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
         <option value="">{t('全部镜头')}</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select>
-      <p>{t('总计')} {decisions.length + batches.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending}</p>
+      <p>{t('总计')} {decisions.length + batches.length + configs.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending + configs.length}</p>
+      {shownConfigs.map(item => <article key={item.shot_card_id + '/' + item.position_id}>
+        <strong>{groups.find(group => group.id === item.shot_card_id)?.name} · {t('生成卡配置')} · {item.position_id}</strong>
+        {Object.entries(item.proposed).map(([key, value]) => <p key={key}>
+          {t(configLabels[key] ?? key)} · {t('上次实际应用')} {item.previous[key]} · {t('当前画布')} {item.actual[key] ?? '—'} · {t('当前方案')} {value}
+        </p>)}
+        {item.reason ? <p>{t(item.reason)}</p> : <Button disabled={disabled || saving || !!count}
+          onClick={() => item.card_id && updateConfig(item.card_id)}>{t('更新生成卡配置')}</Button>}
+      </article>)}
       {visible.map(batch => <article key={batch[0].id}>
         <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>
         <p>{t('同一剧本条目或交接物的对白、说话人和动作状态必须一起采用，以免断句或重复交接。')}</p>
