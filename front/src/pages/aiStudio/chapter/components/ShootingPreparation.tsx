@@ -246,7 +246,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
         <UndeliveredProgress key={plan.id} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
-          confirm={<FirstPlanDelivery plan={plan} delivery={delivery} projectId={chapter.project_id} editToken={ownership.editToken}
+          confirm={selection => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id} editToken={ownership.editToken}
             disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
             open={id => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id)))} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>

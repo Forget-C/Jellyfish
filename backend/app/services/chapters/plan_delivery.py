@@ -6,35 +6,73 @@ from fastapi import HTTPException
 
 from app.models.studio_projects import ShootingPlan
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, ShotDesignCard
-from app.schemas.studio.shooting_plans import FirstDeliveryReceipt, FirstDeliveryRequest
+from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.shooting_plans import detail
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 
 
-def _shot_card(plan, body):
-    """只承接已核对的单镜纯文字范围，不能把未接通的制作位置静默丢弃。"""
+def _board_ready(plan, source):
+    scene = next((s for s in plan.structured_script.scenes if any(i.id == source for i in s.items)), None)
+    if not scene or scene.id not in plan.shooting_order:
+        return False
+    keys = {item.id for item in scene.items}
+    shots = [shot for shot in plan.shots if keys.intersection(shot.item_ids)]
+    return bool(shots) and all(keys.issuperset(shot.item_ids) for shot in shots) and not any(
+        issue.target in keys | {scene.id} for issue in plan.shot_issues)
+
+
+def _blocked(plan, shot):
+    """只阻挡所选镜头自身的冲突、待核对和未完成承接。"""
+    if any(issue.reason != "缺少承担镜头" and (not issue.target or shot.id in issue.shot_ids)
+           for issue in plan.shot_issues):
+        return "镜头存在冲突"
     script = plan.structured_script
-    proof = script.conversion
-    pending = (proof and (proof.pending_participants or proof.fact_waits)) or any(
-        edit.pending for edit in script.recipient_edits)
-    confirmed = script.identity_basis and script.identity_basis.status == "confirmed"
-    one_scene = (len(script.scenes) == 1 and script.scenes[0].id == body.scene_id
-                 and plan.shooting_order == [body.scene_id])
-    one_shot = len(plan.shots) == 1 and plan.shots[0].id == body.shot_id and not plan.shots[0].staging
-    planned = plan.video_positions or plan.still_positions or plan.alternatives
-    if not all((confirmed, one_scene, one_shot)) or pending or plan.shot_issues or planned:
+    pending = {key for edit in script.recipient_edits for key in edit.pending}
+    if script.conversion:
+        pending.update(row.target for row in script.conversion.pending_participants)
+        pending.update(key for row in script.conversion.fact_waits for key in row.targets)
+    if pending.intersection(shot.item_ids):
+        return "待核对"
+    if plan.direction:
+        links = [row for row in plan.direction.carry if row.need == "board"]
+        links.extend(row.edge for row in plan.direction.continuity if row.need == "board")
+        if any(link.target in shot.item_ids and not _board_ready(plan, link.source)
+               for link in links):
+            return "等待前场分镜"
+    return None
+
+
+def _selected(plan, body):
+    """首交只支持场内独立文字镜头。未选资料和未选镜头的制作规划留在方案。"""
+    script = plan.structured_script
+    requested = [body, *body.additional]
+    scenes = {s.id: s for s in script.scenes if s.id in plan.shooting_order}
+    shots = {s.id: (i, s) for i, s in enumerate(plan.shots, 1)}
+    planned = {row.shot_id for row in [*plan.video_positions, *plan.still_positions]}
+    planned.update(row.shot_id for alt in plan.alternatives for row in alt.positions)
+    if not script.identity_basis or script.identity_basis.status != "confirmed" or len({
+            row.shot_id for row in requested}) != len(requested):
         raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
-    shot = plan.shots[0]
-    camera = plan.direction and plan.direction.camera.get(body.scene_id)
+    for row in requested:
+        scene = scenes.get(row.scene_id)
+        index, shot = shots.get(row.shot_id, (None, None))
+        if (not scene or not shot or shot.staging or shot.id in planned or _blocked(plan, shot)
+                or not set(shot.item_ids).issubset({item.id for item in scene.items})):
+            raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
+        yield scene, shot, _shot_card(plan, shot, scene, index)
+
+
+def _shot_card(plan, shot, scene, index):
+    camera = plan.direction and plan.direction.camera.get(scene.id)
     technique = f"{camera.text}\n{shot.technique}" if camera else shot.technique
 
     def field(text):
         return {"text": text, "authorship": "user"} if text else {}
 
     return ShotDesignCard(
-        id=uuid4().hex, name="镜头 1", shot_id=str(shot.id), source_locator=plan.name,
+        id=uuid4().hex, name=f"镜头 {index}", shot_id=str(shot.id), source_locator=plan.name,
         narrative_role=field(shot.intent), visible_result=field(shot.picture),
         sound=field(shot.sound), estimated_duration=field(f"{shot.duration:g} 秒"),
         design_requirements={"cinematography": technique},
@@ -50,7 +88,12 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     if row.first_delivery or row.revision != body.revision or row.basis_version != body.basis_version:
         raise HTTPException(409, "方案或交付状态已变化，请重新核对")
     plan = detail(row)
-    card = _shot_card(plan, body)
+    selected = list(_selected(plan, body))
+    added = [AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id)
+             for scene, shot, card in selected]
+    chosen = {row.shot_id for row in added}
+    omitted = [OmittedShot(shot_id=shot.id, reason=_blocked(plan, shot) or "本批未选")
+               for shot in plan.shots if shot.id not in chosen]
     text = plan.structured_script.source_text
     basis = CreativeBasisCard(id=uuid4().hex, text=text, selection_start=0, selection_end=len(text),
                               source_locator=plan.name)
@@ -60,16 +103,17 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     canvas = await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
-    document.cards.append(card)
+    document.cards.extend(card for _, _, card in selected)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
     receipt = FirstDeliveryReceipt(
         chapter_id=chapter.id, plan_id=plan_id, revision=plan.revision, basis_version=plan.basis_version,
         scene_id=body.scene_id, shot_id=body.shot_id, canvas_id=canvas.id, canvas_revision=result["revision"],
-        card_id=card.id,
+        card_id=added[0].card_id, added=added, omitted=omitted,
     )
     saved = receipt.model_dump(mode="json")
     await store.record_save_receipt(canvas.id, DELIVERY_RECEIPT, store.command_digest(saved), saved)
-    row.delivery_snapshot = {"receipt": saved, "plan": plan.model_dump(mode="json"), "card": card.model_dump(mode="json")}
+    row.delivery_snapshot = {"receipt": saved, "plan": plan.model_dump(mode="json"),
+                             "cards": [card.model_dump(mode="json") for _, _, card in selected]}
     await db.flush()
     return receipt
