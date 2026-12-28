@@ -276,6 +276,10 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
     order = [key for key in plan.shooting_order if mapping.keep(key, "拍摄范围", "", key in mapping.scenes)]
     objects = _objects(plan, before, after, mapping)
     data = _direction(plan, mapping, {look["id"] for look in objects["shared_looks"]})
+    if photos := (plan.design_data or {}).get("_actor_photos"):
+        data["_actor_photos"] = [row for row in photos if mapping.keep(
+            row["item_id"], "本次档案照", row["purpose"],
+            row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
     retired = list((plan.design_data or {}).get("_retired_shots", []))
     if models := (plan.design_data or {}).get("_video_models"):
         data["_video_models"] = {key: value for key, value in models.items()

@@ -567,7 +567,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     shot_actions = (body.write_prompt, body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
-    actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    actions = (*shot_actions, body.actor_photo, body.object_review, body.direction, body.add_object, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     choice = body.video_selection
@@ -582,6 +582,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if any(shot_actions) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
+    if body.actor_photo and (not plan or not body.revision):
+        raise HTTPException(422, "请先保存拍摄方案")
     if body.object_review and not plan:
         raise HTTPException(422, "请先创建方案并补查")
     previous = plan.direction if plan else None
@@ -662,13 +664,19 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
                 return plan
-        unchanged = not any((*shot_actions, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
+        unchanged = not any((*shot_actions, body.actor_photo, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
         if replay or (unchanged and body.revision + 1 == plan.revision):
             return plan
         if plan.revision != body.revision:
             raise HTTPException(409, "方案已更新，请重新打开核对")
         before = {(shot["id"], pid, span_id): _image_binding(ref) for shot, pid, span_id, ref in player_images(plan.shots)}
-        if body.apply_design:
+        if body.actor_photo:
+            if not same_content:
+                raise HTTPException(409, "请先保存方案变化")
+            from app.services.chapters.plan_actor_photos import choose_photo
+            await choose_photo(db, chapter, plan, body.actor_photo)
+            require_editor(db, plan, body.edit_token)
+        elif body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique
                         and body.apply_design.technique != row["technique"]):

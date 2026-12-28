@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
-from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
+from app.schemas.studio.production_objects import (ActorPhotoChoice, ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.studio.shot_content import FixedImage, ShotContent
@@ -464,6 +464,7 @@ class PositionPromptRead(PositionPrompt):
 
 
 class PlanSave(BaseModel):
+    actor_photo: ActorPhotoChoice | None = None
     write_prompt: PositionPrompt | None = None
     corrections: CorrectionChoice | None = None
     plan_still: StillPosition | None = Field(None, description="按位置新增或修改一项图片或外部安排")

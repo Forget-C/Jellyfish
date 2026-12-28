@@ -113,7 +113,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const t = useUiText()
   const writingAdmission = useToolAdmission()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, savePhoto, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const { state } = useLocation()
@@ -293,7 +293,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       busy={busy || reviewing || changed || !ownership.writable} />}
     {ready && script && <ShootingObjects projectId={chapter.project_id} draftKey={key && key + 'objects'} reportRisk={setObjectRisk}
       chapterId={chapter.id} basisVersion={chapter.basis_version}
-      script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} arrange={arrange} decide={decide} saveLook={saveLook} saveDesign={saveDesign} />}
+      script={script} plan={plan} writable={ownership.writable} busy={busy || reviewing || !ownership.writable} add={addObject} savePhoto={savePhoto} arrange={arrange} decide={decide} saveLook={saveLook} saveDesign={saveDesign} />}
     </fieldset>
     </DesignLocation.Provider>
     {script && <>

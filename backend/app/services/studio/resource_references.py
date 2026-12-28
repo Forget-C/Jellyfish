@@ -123,6 +123,15 @@ async def require_no_saved_references(db, match, *, label, within_project=None):
     from app.models.character_looks import CharacterLook
     from app.models.studio import Character, Project
 
+    if match.get("source_kind") == "actor":
+        from app.models.studio_projects import ShootingPlan
+        source = {"actor_id": match["source_id"]}
+        if "source_image_id" in match:
+            source["image_id"] = match["source_image_id"]
+        # 与选图共用演员锁，按具体成员或整档保护。无权查看方案也不能移除。
+        used = saved_reference_matches(db, ShootingPlan, source, column=ShootingPlan.design_data["_actor_photos"])
+        if await db.scalar(select(ShootingPlan.id).where(used).limit(1)):
+            raise HTTPException(409, "档案照仍被拍摄方案使用，请先解除引用")
     owners = {}
     for kind, title in (("actor", "演员"), ("character", "角色"), ("scene", "场所"), ("prop", "道具"), ("costume", "服装"),
                         ("look", "定妆照")):

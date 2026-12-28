@@ -8,8 +8,9 @@ import { readResourceImages, type ResourcePicture } from '../resourceImages'
 export type AppendTarget = { id: string; name: string; photos: ResourcePicture[] }
 
 /** 只读选取实际演员及当前默认项，不能把姓名或现任选角作为提交目标。 */
-export function CandidateActorPicker({ projectId, disabled, value, onChange }: {
+export function CandidateActorPicker({ projectId, disabled, value, onChange, selectOnly }: {
   projectId?: string
+  selectOnly?: boolean
   disabled: boolean
   value?: AppendTarget
   onChange: (target?: AppendTarget) => void
@@ -70,6 +71,6 @@ export function CandidateActorPicker({ projectId, disabled, value, onChange }: {
       </Radio.Group> : !error && <p>{t('没有可选演员')}</p>}
     {total > 5 && <Pagination size="small" current={page} pageSize={5} total={total} showSizeChanger={false}
       disabled={locked || loading} onChange={next => { onChange(); setPage(next) }} />}
-    {value && <p className="break-all">{value.id} · {t('补入演员「{{name}}」，仅补空缺，保留已有主图和视角默认图。', { name: value.name })}</p>}
+    {value && !selectOnly && <p className="break-all">{value.id} · {t('补入演员「{{name}}」，仅补空缺，保留已有主图和视角默认图。', { name: value.name })}</p>}
   </Space>
 }

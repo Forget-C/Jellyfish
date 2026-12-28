@@ -1,3 +1,4 @@
+import { DirectActorPhotoPicker } from './DirectActorPhotoPicker'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
 import { buildFileDownloadUrl } from '../../assets/utils'
@@ -5,7 +6,7 @@ import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type ActorPhotoChoice, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles, scriptKinds } from './scriptItems'
@@ -14,12 +15,13 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
+export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, savePhoto, arrange }: {
   projectId: string; draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
   decide: (value: ObjectDecision) => Promise<boolean>
   saveLook: (look: SharedLook) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
+  savePhoto: (choice: ActorPhotoChoice) => Promise<boolean>
   arrange: (value: ParticipantArrangement) => Promise<boolean>
   writable: boolean; busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
@@ -127,6 +129,9 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
           detail?.roles?.includes('speaker') && item.attributes?.performance,
           use.manual_mode && t(modes[use.manual_mode]), item?.text,
           actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, designHere?.variation].filter(Boolean).join(' · ')}
+          {plan && member && use.item_id && <DirectActorPhotoPicker
+            key={JSON.stringify([plan.id, plan.revision, scene.id, member.id, use.item_id])}
+            projectId={projectId} place={place} use={use} disabled={busy || dirty} save={savePhoto} />}
           {member && <Button size="small" type="link" aria-label={t('安排{{place}}', { place })}
             disabled={busy || !!edit} onClick={() => { setEditing(false); setEdit({
               scene_id: scene.id, item_id: use.item_id, participant_id: member.id,
