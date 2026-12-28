@@ -47,11 +47,13 @@ export async function checkMixedActors({ page, send, read, studio, controls, tar
     }
   }
   const radio = actor => dialog.getByRole('radio', { name: new RegExp('工装.*#' + (images.findIndex(i => i.actual_actor?.id === actor?.id) + 1)) })
+  let last
   const save = async name => {
     const saving = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().endsWith('/' + detail.id))
     await button(name).click()
     const result = await saving
     assert.ok(result.ok(), await result.text())
+    last = result.request()
     const receipt = (await result.json()).data
     const fresh = await read(target)
     writeFileSync(output + '/' + receipt.revision + '.json', JSON.stringify({ receipt, fresh }))
@@ -82,9 +84,28 @@ export async function checkMixedActors({ page, send, read, studio, controls, tar
   assert.equal(await dialog.getByText('选角差异', { exact: true }).count(), 0)
   await radio(old).check()
   await dialog.getByRole('button', { name: '前往重制' }).waitFor()
+  await dialog.getByLabel('带入方案形象').check()
+  await dialog.getByLabel('共同描述').fill('蓝色工装')
   await page.screenshot({ path: output + '/review.png' })
   const retained = await save('保留此图用于当前选角')
   assert.equal(retained.look_retained, true)
+  assert.ok(retained.look_id)
+  const snapshot = await read(target)
+  assert.equal(snapshot.shared_looks.find(row => row.id === retained.look_id).description, '蓝色工装')
+  const body = last.postDataJSON()
+  const headers = { 'X-Storyboard-Window': last.headers()['x-storyboard-window'] }
+  const { retain, photo, ...location } = body.look_photo
+  delete location.bring
+  for (const [choice, status] of [
+    [{ photo, retain: { ...retain, actual_actor_id: third.id } }, 409],
+    [{ photo, retain: { ...retain, cast_actor_id: third.id } }, 409],
+    [{ photo: null, retain }, 422],
+  ]) {
+    const result = await page.request.put(target, { headers, data: { ...body, revision: snapshot.revision,
+      look_photo: { ...location, ...choice } } })
+    assert.equal(result.status(), status, await result.text())
+    assert.deepEqual(await read(target), snapshot)
+  }
   assert.deepEqual(retained.look_photo, original.look_photo)
   await reopen()
   await dialog.getByText('已保留此图').waitFor()
@@ -95,15 +116,35 @@ export async function checkMixedActors({ page, send, read, studio, controls, tar
   await page.setViewportSize({ width: 390, height: 844 })
   await reopen()
   await dialog.getByText('选角差异', { exact: true }).waitFor()
+  await page.waitForTimeout(650) // 等待弹窗入场动画完成后核对实际布局。
   await page.screenshot({ path: output + '/narrow.png' })
+  assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight))
   await close()
   assert.deepEqual((await cast(null)).look_photo, original.look_photo)
   await reopen()
   assert.equal(await dialog.getByText('选角差异', { exact: true }).count(), 0)
   assert.ok(await radio(old).isChecked())
+  await close()
+  await button('本场与动作选角').first().click()
+  const local = page.getByRole('dialog', { name: '本场与动作选角' })
+  await local.getByRole('radio', { name: '本次动作选角' }).check()
+  await local.getByRole('radio', { name: /阿武/ }).check()
+  assert.equal((await save('确认局部选角')).action_cast.actor_id, third.id)
+  await reopen()
+  await dialog.getByText('选角差异', { exact: true }).waitFor()
+  await radio(next).check()
+  assert.equal((await save('保留此图用于当前选角')).look_actor.id, next.id)
+  await reopen()
+  await radio(old).check()
+  await dialog.getByText('选角差异', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: '前往重制' }).click()
+  await page.getByText('在原套试做', { exact: true }).waitFor()
+  await page.locator('.asset-generation-fields').getByText('本次出镜演员 · 阿武 · ' + third.id, { exact: true }).waitFor()
+  await page.waitForTimeout(600)
+  await page.screenshot({ path: output + '/remake.png' })
   assert.deepEqual(await read(url), looks)
   const after = await send(controls)
   writeFileSync(output + '/after.json', JSON.stringify(after))
-  for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+  for (const key of ['analysis_calls', 'calls', 'check_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   assert.deepEqual(writes, [])
 }

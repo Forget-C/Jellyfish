@@ -77,7 +77,7 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
     {use.look_photo_unavailable && <span>{t('定妆照无法核实，请重新选择')}</span>}
     <Button type="link" size="small" disabled={disabled} aria-label={title} onClick={browse}>{t('选用定妆照')}</Button>
     <Modal open={open} destroyOnHidden centered title={title} onCancel={() => setOpen(false)}
-      styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
+      styles={{ body: { maxHeight: retain ? 'min(50dvh, max(8rem, 100dvh - 26rem))' : '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
       footer={<>
         {retain && source && cast && <Alert type="warning" className="mb-2 text-left"
           message={t('选角差异')} description={<div className="break-all">
