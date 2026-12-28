@@ -25,6 +25,7 @@ export type ProductionUse = {
      * 选用时的项目制作角色名称
      */
     character_name?: (string | null);
+    from_project_default?: boolean;
     review_reason?: ('appearance' | 'independent' | null);
     position?: string;
     state?: string;

@@ -147,6 +147,7 @@ class ProductionUse(BaseModel):
     photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
     character_id: str | None = None
     character_name: str | None = Field(None, description="选用时的项目制作角色名称")
+    from_project_default: bool = Field(False, exclude_if=lambda v: not v)
     review_reason: Literal["appearance", "independent"] | None = None
     position: str = ""
     state: str = ""

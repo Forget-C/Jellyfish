@@ -21,6 +21,7 @@ from app.services.chapters.shot_merge import join_designs, join_stages
 from app.services.chapters.shot_constraints import shot_issues
 from app.services.chapters.shot_timing import check_beats, check_split, shot_timing
 from app.services.chapters.shot_designs import apply_design, changes_original, shot_designs
+from app.services.chapters import default_adoption
 from app.services.chapters.plan_cast import cast_actor
 from app.services.chapters.scene_character import select_character
 from app.services.chapters.plan_editor import new_editor, require_editor
@@ -570,6 +571,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
     actions = (*shot_actions, body.actor_photo, body.look_photo, body.local_cast, body.plan_cast, body.object_review, body.direction, body.add_object, body.scene_character, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    if body.project_defaults and (body.revision or any(actions)):
+        raise HTTPException(422, "请在新建方案时单独核对项目默认选角")
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     choice = body.video_selection
@@ -746,6 +749,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         script = current.structured_script
         if not script or not script.identity_basis or script.identity_basis.status != "confirmed":
             raise HTTPException(409, "请先采用正式剧本并确认身份")
+        if body.project_defaults:
+            arrangements = await default_adoption.adopt(db, chapter, body)
         if body.arrangement:
             arrangements = arranged(script, None, body.arrangement)
         plan = ShootingPlan(id=plan_id, editor=new_editor(db, body.edit_token), chapter_id=chapter.id, name=body.name, initial_name=body.name,
@@ -865,6 +870,7 @@ def detail(plan: ShootingPlan) -> PlanRead:
             entry = (plan.arrangements or {}).get(use.participant_id, {})
             use.character_id = entry.get("character_id")
             use.character_name = entry.get("character_name")
+            use.from_project_default = entry.get("from_project_default", False)
     result.shot_merges = [ShotMergeRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_merges", [])]
     result.shot_splits = [ShotSplitRecord.model_validate(row) for row in (plan.design_data or {}).get("_shot_splits", [])]
     retired = {str(row.original.id) for row in result.shot_splits}

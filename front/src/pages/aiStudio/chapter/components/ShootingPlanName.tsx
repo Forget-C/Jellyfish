@@ -1,3 +1,4 @@
+import { PlanDefaultCasting, type DefaultRows } from './PlanDefaultCasting'
 import { PlanVideo } from './PlanVideo'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanEditor } from './usePlanEditor'
@@ -73,6 +74,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
   const [reviewing, setReviewing] = useState(!!resume)
   const [latestTask, setLatestTask] = useState<string>()
   const [initialVideo, setInitialVideo] = useState<PlanVideoSelection>()
+  const [castingRows, setCastingRows] = useState<DefaultRows>()
   const [plan, setPlan] = useState(initial)
   const ownership = usePlanEditor(chapterId, planId, key, !!plan)
   const { writable, editToken } = ownership
@@ -118,7 +120,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     setError('')
     const scope = { chapterId, planId }
     const videoSelection = plan ? video : initialVideo
-    const requestBody = { local_cast: localCast, plan_cast: planCast, scene_character: sceneCharacter, video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision, basis_version: version, shooting_order: shootingOrder,
+    const selected = plan ? [] : Object.entries(castingRows ?? {}).filter(([, row]) => row.basis && !row.skipped && shootingOrder.includes(row.scene_id))
+    const projectDefaults = selected.length ? Object.fromEntries(selected.map(([id, row]) => [id, row.basis!])) : undefined
+    const requestBody = { project_defaults: projectDefaults, local_cast: localCast, plan_cast: planCast, scene_character: sceneCharacter, video_selection: videoSelection, edit_token: editToken, name: name.trim(), revision, basis_version: version, shooting_order: shootingOrder,
       // 旧方案可能没有要求。单独选模、核对对象或保存镜头不能顺带采用项目预填值。
       requirements: actorPhoto || localCast || planCast || lookPhoto || sceneCharacter || application || shot || video || check ? plan?.requirements : review?.value ?? requirements, expected_project_requirements: review?.latest, ...shot, apply_design: application, shared_look: look, object_review: check, object_decision: decision, object_design: design, add_object: addition, direction, direction_task_id: taskId, exclude_story_change: excludeStoryChange, look_photo: lookPhoto, actor_photo: actorPhoto, arrangement }
     try {
@@ -132,6 +136,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       })
       if (!data || (actorPhoto || localCast || planCast || lookPhoto || sceneCharacter || application || shot || video || check ? decisionText(data.requirements) !== decisionText(plan?.requirements)
         : !data.requirements || !matches(data.requirements, review?.value ?? requirements))) throw new Error(t('保存失败'))
+      if (selected.some(([id, row]) => !data.production_objects?.some(obj => obj.uses.some(use =>
+        use.participant_id === id && use.from_project_default && use.character_id === row.default_id)))) throw new Error(t('保存失败'))
       if (application) {
         const row = data.shot_designs?.[application.shot_id]?.find(item => item.source === application.source)
         if (!row || row.changed || row.status !== application.status || row.note !== application.note ||
@@ -359,6 +365,8 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           : changed && reviewing ? t('本机暂存，核对后保存')
           : changed && plan ? t('已暂存到本机，尚未保存') : changed ? t('未保存') : plan ? t('方案已保存') : t('尚未创建拍摄方案。')}</span>
       </Space>
+      {!plan && <PlanDefaultCasting projectId={projectId} chapterId={chapterId} order={shootingOrder}
+        disabled={busy || !writable} rows={castingRows} change={setCastingRows} />}
       <PlanVideo plan={plan} initial={initialVideo} disabled={!writable || busy || reviewing || (changed && !!plan)}
         choose={video => { if (plan) void save({ video }); else setInitialVideo(video) }} />
       {outdated && <details>

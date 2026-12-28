@@ -91,6 +91,7 @@ export type { ApiResponse_CurrentUser_ } from './models/ApiResponse_CurrentUser_
 export type { ApiResponse_DeletionPreview_ } from './models/ApiResponse_DeletionPreview_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
+export type { ApiResponse_dict_str__PlanCastingSuggestion__ } from './models/ApiResponse_dict_str__PlanCastingSuggestion__';
 export type { ApiResponse_dict_str__str__ } from './models/ApiResponse_dict_str__str__';
 export type { ApiResponse_DirectRelations_ } from './models/ApiResponse_DirectRelations_';
 export type { ApiResponse_DivisionAnalysisDetail_ } from './models/ApiResponse_DivisionAnalysisDetail_';
@@ -766,6 +767,7 @@ export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
 export type { PlanActor } from './models/PlanActor';
 export type { PlanCarry } from './models/PlanCarry';
 export type { PlanCast } from './models/PlanCast';
+export type { PlanCastingSuggestion } from './models/PlanCastingSuggestion';
 export type { PlanCopy } from './models/PlanCopy';
 export type { PlanDecision } from './models/PlanDecision';
 export type { PlanDirection } from './models/PlanDirection';
