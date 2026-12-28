@@ -585,6 +585,10 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     reveal_target = None
     direction = body.direction.model_dump() if body.direction else None
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
+    # 新方案以完整首存内容核对重放，窗口凭据不属于业务内容。历史方案沿用原校验。
+    digest = None
+    if not body.revision or body.look_photo:
+        digest = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
     if any(shot_actions) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
     if (body.actor_photo or body.look_photo) and (not plan or not body.revision):
@@ -626,8 +630,12 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             _validate_order(plan, [choice.scene_id])
         same_choice = not choice or (models.get(choice.scene_id) == choice.model_id if choice.scene_id
                                      else all(value == choice.model_id for value in models.values()))
-        if same_choice and not any(actions) and body.revision == 0 and plan.initial_name == body.name:
-            return plan
+        if not body.revision:
+            original = (plan.design_data or {}).get("_initial_request")
+            if original and digest != original:
+                raise HTTPException(409, "首次保存的内容已变化，请重新打开核对")
+            if original or (same_choice and not any(actions) and plan.initial_name == body.name):
+                return plan
         same_order = body.shooting_order is None or body.shooting_order == plan.shooting_order
         same_requirements = body.requirements is None or body.requirements.model_dump() == plan.requirements
         same_direction = direction is None or direction == plan.direction
@@ -642,7 +650,9 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             raise HTTPException(409, "这份草案已采用，请核对正式镜头")
         # 拆合会撤下原镜。仅紧邻修订、同一决定可核实原操作，不再查找或重建原镜。
         structure = None
-        replay = False
+        # 场次采用先核实编辑权，只查回紧邻修订的现值，不重新登记图片。
+        replay = (body.look_photo is not None and body.revision + 1 == plan.revision
+                  and digest == (plan.design_data or {}).get("_last_look_photo"))
         if body.split_shot or body.merge_shots or body.adopt_structure:
             structure = fingerprint(body.model_dump(mode="json", exclude={"edit_token"}))
             replay = body.revision + 1 == plan.revision and structure == (plan.design_data or {}).get("_last_structure")
@@ -682,6 +692,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         if body.look_photo:
             from app.services.chapters.plan_look_photos import choose_look_photo
             await choose_look_photo(db, chapter, plan, body.look_photo)
+            plan.design_data = dict(plan.design_data or {}, _last_look_photo=digest)
             require_editor(db, plan, body.edit_token)
         elif body.local_cast:
             from app.services.chapters.local_cast import save_local_cast
@@ -825,6 +836,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     if not body.revision or choice:
         await _select_video(db, plan, choice)
     if not body.revision:
+        plan.design_data = dict(plan.design_data or {}, _initial_request=digest)
         db.add(plan)
     if body.requirements is not None:
         plan.requirements = body.requirements.model_dump()
