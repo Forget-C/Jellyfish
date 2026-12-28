@@ -250,6 +250,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
                   checked={positions.has(key)} onChange={event => toggle([key], event.target.checked)} />}
                 {superseded ? t('主拍法，已由备选替代') : label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
                   row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
+                {delivery && <> · {row.model_id} · {t('生成')} {row.seconds} {t('秒')}</>}
                 {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
                 {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}
                 {delivery && row.image_inputs?.map((input, index) => <div key={index}>
