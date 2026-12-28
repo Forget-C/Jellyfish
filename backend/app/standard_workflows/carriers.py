@@ -131,11 +131,21 @@ class Submission:
 
 
 @dataclass(frozen=True)
+class Supplement:
+    """宿主在补充前核实方向、必要性与业务资源。"""
+
+    direction: Literal["forward", "upstream"]
+    necessary: bool
+    available: bool
+
+
+@dataclass(frozen=True)
 class Action:
     """宿主绑定到固定步骤的确定性操作，不承担工具或模型调用。"""
 
     kind: Literal["read", "write", "start_task"]
     receive: Callable[[Step], str]
+    supplement: Callable[[], Supplement] | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +156,19 @@ class Facts:
     basis: ae.BasisCheck
     paused: bool = False
     operation: ae.Operation | None = None
+    # 当前载体仍需启动的完整计划。None 沿用原计划，空表释放全部计划预留。
+    plan: dict[str, ae.NecessaryStep] | None = None
+
+
+@dataclass(frozen=True)
+class Gap:
+    """业务按稳定问题标识绑定交回内容，专项不能自行指定责任方。"""
+
+    reason: str
+    evidence: str
+    object_ref: str
+    owner: str
+    options: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -183,6 +206,7 @@ class Host:
     resolve: Callable[[Source], Material | None] | None = None
     handoff: Origin | None = None
     requirements: Mapping[Step, tuple[Requirement, ...]] = field(default_factory=dict)
+    gaps: Mapping[str, Gap] = field(default_factory=dict)
     replays: Mapping[str, Replay] = field(default_factory=dict)
 
 
@@ -202,6 +226,7 @@ class Result:
     uses: tuple[MaterialUse, ...] = ()
     dependencies: tuple[Dependency, ...] = ()
     conflicts: tuple[ae.CallRef, ...] = ()
+    gaps: tuple[Gap, ...] = ()
     adoptions: tuple[ae.AdoptionReceipt, ...] = ()
 
 
@@ -213,6 +238,7 @@ class Actions:
         self._accepted = accepted
         self._submission = submission
         self._host = host
+        self.gaps: dict[str, Gap] = {}
         self.replay: Replay | None = None
         self.remaining: set[Step] = set()
         self.dependencies: list[Dependency] = []
@@ -225,6 +251,13 @@ class Actions:
     def reused(self) -> tuple[Source, ...]:
         """保留按读取顺序返回的来源。"""
         return tuple(use.source for use in self.uses)
+
+    def report(self, key: str) -> None:
+        """同一问题在本次执行中只交回一次，等待所属业务推进。"""
+        gap = self._host.gaps.get(key)
+        if gap is None or gap.object_ref not in self._accepted.scope:
+            raise ValueError("invalid_gap")
+        self.gaps.setdefault(key, gap)
 
     def assess(self, consumer: Step) -> tuple[Dependency, ...]:
         """按需核对业务声明的前提，保留每次核对的出处。"""
@@ -322,7 +355,7 @@ class Actions:
         if reason:
             self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
             return None
-        if self._pending(step):
+        if any(gap.object_ref == step.object_ref for gap in self.gaps.values()) or self._pending(step):
             return None
         if self.replay:
             if receipt := self.replay.adoption(step):
@@ -339,6 +372,10 @@ class Actions:
             return self._perform_metered(step, action)
         kind = "read" if isinstance(action, Consultation) else action.kind
         decision = self._review(step, kind)
+        if isinstance(action, Action) and action.supplement and decision.action == "continue":
+            check = action.supplement()
+            if check.direction != "forward" or not check.necessary or not check.available:
+                decision = replace(decision, action="stop", reason="invalid_supplement")
         if decision.action != "continue":
             self.blocked.append((step, decision))
             return None
@@ -482,13 +519,15 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
     actions = Actions(accepted, submission, host) if (
-        replay or host.actions or host.requirements or any(step.source for step in submission.steps)
+        replay or host.gaps or host.actions or host.requirements or any(step.source for step in submission.steps)
     ) else None
     if actions and replay:
         actions.recover(replay)
     feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
     dependencies = tuple(actions.dependencies) if actions else ()
     pending = frozenset(d.consumer.object_ref for d in dependencies if d.status in {"missing", "waiting"})
+    gaps = tuple(actions.gaps.values()) if actions else ()
+    pending |= frozenset(gap.object_ref for gap in gaps)
     if replay:
         pending |= frozenset(step.object_ref for step in actions.remaining)
         pending |= frozenset(task.object_ref for task in tasks if task.status != "completed")
@@ -507,12 +546,14 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
                               receipts=tuple(actions.receipts), conflicts=tuple(actions.meter.conflicts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
-                              dependencies=dependencies)
+                              dependencies=dependencies, gaps=gaps)
     done = decision.outcome and decision.outcome.goal_met
-    return Result(decision, submission, operation, None if done else host.next_actor, tasks,
+    owners = {gap.owner for gap in gaps}
+    actor = owners.pop() if len(owners) == 1 else host.next_actor
+    return Result(decision, submission, operation, None if done else actor, tasks,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
                   actions.reused if actions else (), tuple(actions.advice) if actions else (),
-                  tuple(actions.uses) if actions else (), dependencies)
+                  tuple(actions.uses) if actions else (), dependencies, gaps=gaps)
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
