@@ -129,8 +129,11 @@ class OpenAIResponses(OpenAIConnection):
             finally:
                 await response.aclose()
 
-    async def invoke(self, messages, *, options=None):
-        async with self._request(self._payload(messages, options, stream=False)) as (raw, receipt):
+    async def _invoke(self, messages, options, observe):
+        body = self._payload(messages, options, stream=False)
+        if observe:
+            observe(body=body)
+        async with self._request(body) as (raw, receipt):
             await raw.aread()
         try:
             response = raw.json()
@@ -150,6 +153,8 @@ class OpenAIResponses(OpenAIConnection):
                 await receipt("failed")
             raise
         result = ProviderChatResult([choice], usage)
+        if observe:
+            observe(response=response, result=result)
         if receipt:
             await receipt(result)
         if choice.finish_reason in ("failed", "cancelled"):

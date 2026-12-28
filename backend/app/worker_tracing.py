@@ -1,6 +1,11 @@
-"""Trace synchronous text work and its LangChain calls, without serializing messages."""
+"""Observe text adapter calls and existing synchronous callbacks without serializing messages."""
 
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
+from functools import partial
+import json
+import math
+import re
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
@@ -9,6 +14,56 @@ from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 
 _handler = ContextVar("worker_model_handler", default=None)
+_active = ContextVar("provider_model_active", default=False)
+
+
+def _model(span, key, value):
+    # Opaque deployment aliases can contain credentials. Keep only known public model forms.
+    if isinstance(value, str) and re.fullmatch(
+        r"(?:gpt-[345](?:[.]\d{1,2}|o)?|o[134])(?:-mini|-nano|-turbo|-pro)?(?:-\d{4}-\d{2}-\d{2})?", value,
+    ):
+        span.set_attribute(key, value)
+
+
+def _observe(span, *, body=None, response=None, result=None):
+    if body is not None:
+        _model(span, "llm.model_name", body.get("model"))
+        params = {"stream": body["stream"] is True}
+        for key in ("temperature", "top_p", "max_tokens", "max_completion_tokens", "max_output_tokens", "n"):
+            value = body.get(key)
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)) and abs(value) < 2**63 and math.isfinite(value):
+                params[key] = value
+        span.set_attribute("llm.invocation_parameters", json.dumps(params))
+    if result is not None:
+        _model(span, "gen_ai.response.model", response.get("model"))
+        reasons = [choice.finish_reason for choice in result.choices[:16]]
+        if reasons and all(reason in ("stop", "length", "tool_calls", "content_filter", "refusal",
+                                      "failed", "cancelled", "incomplete") for reason in reasons):
+            span.set_attribute("gen_ai.response.finish_reasons", reasons)
+
+
+@contextmanager
+def observe_call(tracer, endpoint):
+    """Reuse the synchronous callback only when its span is current in this context."""
+    current = trace.get_current_span()
+    handler = _handler.get()
+    reuse = handler and any(span is current for span, _ in tuple(handler.calls.values()))
+    scope = nullcontext(current) if reuse else tracer.start_as_current_span(
+        "model.invoke", attributes={"openinference.span.kind": "LLM"},
+        record_exception=False, set_status_on_exception=False,
+    )
+    with scope as span:
+        token = _active.set(True)
+        try:
+            span.set_attribute("model.protocol", endpoint)
+            yield partial(_observe, span) if span.is_recording() else None
+        except BaseException:
+            span.set_status(trace.StatusCode.ERROR)
+            raise
+        finally:
+            _active.reset(token)
 
 
 class ModelCalls(BaseCallbackHandler):
@@ -67,6 +122,9 @@ def execute_thread(provider, function, *args):
 
 
 def install_hooks(provider):
+    from app.core.integrations.openai.chat import OpenAIConnection
+
+    OpenAIConnection.observe_call = staticmethod(partial(observe_call, provider.get_tracer(__name__)))
     register_configure_hook(_handler, inheritable=True)
     ThreadingInstrumentor().instrument()
     HTTPXClientInstrumentor().instrument(tracer_provider=provider)
@@ -74,4 +132,4 @@ def install_hooks(provider):
 
 def in_model_call():
     handler = _handler.get()
-    return handler is not None and bool(handler.calls)
+    return _active.get() or (handler is not None and bool(handler.calls))
