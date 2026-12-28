@@ -9,15 +9,29 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   await send(character + '/default-actor', {
     expected_actor_id: usual.id, actor_id: twin.id, request_id: crypto.randomUUID(),
   }, 'PUT')
-  // 只丢弃后端已成功写入的首次导入回执。
   const endpoint = new URL(actors).pathname + '/image-source'
+  const apply = button('导入并选用')
+  const copyName = drawer.getByRole('textbox', { name: '副本名称', exact: true })
+  assert.equal(await copyName.inputValue(), '江涛（2）')
+  await send(actors + '/' + usual.id, { name: '江涛（2）', expected_settings: { name: usual.name } }, 'PATCH')
+  const conflict = page.waitForResponse(r => r.url().endsWith(endpoint))
+  await apply.click()
+  assert.equal((await conflict).status(), 409)
+  await button('使用建议名称').waitFor()
+  assert.equal(await copyName.inputValue(), '江涛（2）')
+  await drawer.getByText('将复制 1 张档案照').waitFor()
+  assert.deepEqual(await copies(), [])
+  assert.deepEqual(await read(first.target), first.plan)
+  await page.screenshot({ path: output + '/conflict.png' })
+  await copyName.fill('江涛替身')
+
+  // 只丢弃后端已成功写入的首次导入回执。
   await page.route('**' + endpoint, async route => {
     const result = await route.fetch()
     log(['lost', result.url(), result.status(), (await result.body()).toString('base64')])
     assert.ok(result.ok())
     await route.abort('connectionreset')
   }, { times: 1 })
-  const apply = button('导入并选用')
   const lost = page.waitForEvent('requestfailed', r => r.url().endsWith(endpoint))
   await apply.click()
   const request = (await lost).postDataJSON()
@@ -28,8 +42,9 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   const response = await saved
   assert.deepEqual(response.request().postDataJSON(), request)
   assert.ok(response.ok(), await response.text())
-  const copy = (await response.json()).data
-  assert.equal(copy.id, request.id)
+  const imported = (await response.json()).data
+  assert.equal(imported.id, request.id)
+  assert.equal(imported.name, '江涛替身')
   if (process.argv.includes('--replay')) {
     const changed = await page.request.post(response.url(), { data: { ...request, name: '改名重放' } })
     assert.equal(changed.status(), 409, await changed.text())
@@ -38,11 +53,14 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   assert.deepEqual(await read(first.target), first.plan)
   assert.equal((await read(character)).default_actor_id, twin.id)
   await page.screenshot({ path: output + '/partial.png' })
-  await drawer.getByText(new RegExp(copy.id)).waitFor({ timeout: 3500 })
+  await drawer.getByText(new RegExp(imported.id)).waitFor({ timeout: 3500 })
   await drawer.getByText(/指定尚未确认/).waitFor()
   await drawer.getByText('返回方案核对', { exact: true }).click({ timeout: 5000 })
   await drawer.waitFor({ state: 'hidden' })
   assert.deepEqual(await read(first.target), first.plan)
+  await send(actors + '/' + imported.id, { name: '江涛青年版', expected_settings: { name: imported.name } }, 'PATCH')
+  const copy = await read(actors + '/' + imported.id)
+  assert.equal(copy.name, '江涛青年版')
   await button('返回画布列表').click()
   await page.goto(url)
   await button(first.plan.name).click()
@@ -123,9 +141,10 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   const total = async path => (await read(path + '?project_id=' + project_id)).pagination.total
   assert.equal(await total(roles), 1)
   assert.equal(await total(actors), 4)
+  await send(actors + '/' + actor.id, { name: '吴凡改名', expected_settings: { name: actor.name } }, 'PATCH')
   await draft()
   await button('默认演员 · 未选角').click()
-  await page.getByRole('radio', { name: actor.name, exact: true }).check()
+  await page.getByRole('radio', { name: '吴凡改名', exact: true }).check()
   await button('随建档保存').click()
   assert.deepEqual(await assignments(), [])
   const submitted = page.waitForResponse(r => r.url().endsWith('/entities/character') && r.request().method() === 'POST')
