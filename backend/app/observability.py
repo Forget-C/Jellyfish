@@ -25,7 +25,7 @@ DELIVERY_ROUTES = tuple(
 )
 IDEA_ROUTE = "/text/idea/tasks"
 CHAPTER_TARGETS = (
-    "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis",
+    "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis", "shooting_direction",
 )
 ROUTE = "/text/simplification/tasks"
 ANALYSIS_ROUTE = "/studio/chapters/drafts/analysis/tasks"
@@ -49,8 +49,8 @@ def _person_ids(**ids):
     return {f"person.{key}": value for key, value in ids.items() if _safe_id(value)}
 
 
-def _script_save(task_id):
-    """仅关联已核实归属的候选。采用结果另看请求状态和正式章。"""
+def _candidate_save(task_id):
+    """仅关联已核实归属的候选。采用结果另看请求状态和正式记录。"""
     trace.get_current_span().set_attribute("task.id", task_id)
 
 
@@ -224,6 +224,10 @@ def _identifiers(task, request_id=None):
         view = task.input_snapshot.get("candidate_view") or {}
         if isinstance(view, dict):
             attributes.update(_person_ids(batch_id=view.get("batch_id"), creation_id=view.get("creation_id")))
+    if attributes.get("chapter.target") == "shooting_direction":
+        source = (task.input_snapshot.get("agent_request") or {}).get("coordinate_from")
+        if isinstance(source, str) and re.fullmatch(r"[a-f0-9]{32}", source):
+            attributes["design.coordinated_from"] = source
     operation = task.input_snapshot.get("operation_root")
     if isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
         attributes["operation.id"] = operation
@@ -335,6 +339,12 @@ class RequestBatch(BatchSpanProcessor):
                 'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
                 'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                'design.coordinated_from', 'design.review_method', 'design.director', 'design.staging',
+                'design.recommendation', 'design.problem', 'design.text', 'design.review_dependencies',
+                'design.profession', 'design.status', 'design.suggestion', 'design.scene_requirement',
+                'design.statement', 'design.creative_direction', 'design.directing_requirements',
+                'design.art_requirements', 'design.performance_requirements', 'design.editing_requirements',
+                'design.sound_requirements', 'design.cinematography_requirements', 'design.script_requirements',
                 'script.existing_rules', 'script.model_rules', 'script.direct',
                 'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
@@ -397,15 +407,16 @@ class RequestBatch(BatchSpanProcessor):
         route = attributes.get("http.route", "")
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
-        allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
+        allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, PLAN_ROUTE + "direction-tasks", *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
         script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
         project = method == "POST" and "project.decision" in attributes
         outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes
+        design = method == "PUT" and route.endswith(PLAN_ROUTE.rstrip("/")) and "task.id" in attributes
         canvas = method == "POST" and route.endswith(("/generation-canvases/{canvas_id}/runs",
                                                        "/generation-canvases/{canvas_id}/run-selection"))
-        if not any((receipt, person, chapter, project, outline, script, canvas, "canvas.action" in attributes)):
+        if not any((receipt, person, chapter, project, outline, script, design, canvas, "canvas.action" in attributes)):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -524,7 +535,7 @@ def start_worker(worker, endpoint):
 def start_api(app, endpoint):
     """Install once after the reload supervisor has forked."""
     from app.services import task_service
-    from app.services.chapters import history, plan_delivery
+    from app.services.chapters import history, plan_delivery, plan_direction
 
     if getattr(app.state, "tracing", None):
         return
@@ -543,7 +554,8 @@ def start_api(app, endpoint):
     app.state.trace_person = _person_choice
     history.trace_outline_save = _outline_save
     app.state.trace_scene_look = _scene_look
-    history.trace_script_save = _script_save
+    history.trace_script_save = _candidate_save
+    plan_direction.trace_direction_save = _candidate_save
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision
