@@ -17,7 +17,8 @@ from app.worker_tracing import execute_thread
 
 
 @pytest.mark.asyncio
-async def test_thread_isolation(request):
+@pytest.mark.parametrize("sampled", [1, 2])
+async def test_thread_isolation(request, sampled):
     sink = InMemorySpanExporter()
     provider = instrument_worker(sink)
     request.addfinalizer(HTTPXClientInstrumentor().uninstrument)
@@ -37,7 +38,13 @@ async def test_thread_isolation(request):
             work = pool.submit(execute_thread, provider, invoke, task_id == 1)
             await asyncio.wrap_future(work)
 
-        task = SimpleNamespace(id=number, kind="script_simplify", input_snapshot={})
+        snapshot = {"operation_root": f"{number:032x}"}
+        if number <= 2:
+            flag = "01" if number == sampled else "00"
+            snapshot["_traceparent"] = f"00-{number + 10:032x}-{'b'*16}-{flag}"
+        elif number == 3:
+            snapshot["_traceparent"] = f"00-{'0'*32}-{'b'*16}-01"
+        task = SimpleNamespace(id=number, kind="script_simplify", input_snapshot=snapshot)
         with task_execution(provider, task):
             await execute(task.id)
 
@@ -50,9 +57,22 @@ async def test_thread_isolation(request):
     provider.shutdown()
     spans = sink.get_finished_spans()
     assert all("private-marker" not in span.to_json() for span in spans)
-    for number in range(1, 5):
-        job, = [s for s in spans if s.attributes.get("task.id") == number]
-        assert job.parent is None
-        thread, = [s for s in spans if s.parent and s.parent.span_id == job.context.span_id]
-        call, = [s for s in spans if s.parent and s.parent.span_id == thread.context.span_id]
-        assert call.attributes["openinference.span.kind"] == "LLM"
+    jobs = {s.attributes["task.id"]: s for s in spans if s.name == "task.execute"}
+    assert set(jobs) == {sampled, 3, 4}
+    assert jobs[sampled].context.trace_id == sampled + 10
+    assert jobs[sampled].parent.span_id == int("b"*16, 16)
+    assert jobs[3].parent is jobs[4].parent is None
+    assert jobs[3].context.trace_id != jobs[4].context.trace_id
+    assert max(jobs[i].start_time for i in (3, 4)) < min(jobs[i].end_time for i in (3, 4))
+    assert {s.context.trace_id for s in spans} == {job.context.trace_id for job in jobs.values()}
+    for number, job in jobs.items():
+        assert job.attributes["operation.id"] == f"{number:032x}"
+        assert not job.links
+        branch = {s.context.span_id: s for s in spans if s.context.trace_id == job.context.trace_id}
+        call, = [s for s in branch.values() if s.attributes.get("openinference.span.kind") == "LLM"]
+        assert job.start_time <= call.start_time < call.end_time <= job.end_time
+        ancestors = []
+        while call is not job:
+            call = branch.pop(call.parent.span_id)
+            ancestors.append(call.name)
+        assert "thread.execute" in ancestors

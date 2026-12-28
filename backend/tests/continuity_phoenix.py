@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from contextlib import closing
+from hashlib import sha256
 import unittest
 from threading import Barrier, Event
 from uuid import uuid4
@@ -182,9 +183,23 @@ class Continuity(unittest.TestCase):
                              and s.get("span_kind") == "LLM" for s in spans))
 
     def test_interleaved(self):
-        barrier = Barrier(2, timeout=10)
         traces = [uuid4().hex for _ in range(3)]
         bodies = [dict(request_id=str(uuid4()), script_text=text) for text in (TEXT, "故障样本。", "下一项。")]
+
+        baseline, _ = self.run_interleaved(bodies, traces, None)
+        actual, (first, second, last) = self.run_interleaved(bodies, traces, ENDPOINT)
+        self.assertEqual(actual, baseline)
+        spans = received()
+        jobs = [self.check_execution(spans, trace, task, body["request_id"])
+                for trace, task, body in zip(traces, (first, second), bodies)]
+        self.assertLess(max(job["start_time"] for job in jobs), min(job["end_time"] for job in jobs))
+        api, = [s for s in spans if s["attributes"].get("task.id") == last and "http.route" in s["attributes"]]
+        self.assertIsNone(api.get("parent_id"))
+        self.assertNotIn(api["context"]["trace_id"], traces)
+        self.check_execution(spans, api["context"]["trace_id"], last, bodies[2]["request_id"])
+
+    def run_interleaved(self, bodies, traces, endpoint):
+        barrier = Barrier(2, timeout=10)
 
         def respond(payload):
             content = json.dumps(payload, ensure_ascii=False)
@@ -194,7 +209,7 @@ class Continuity(unittest.TestCase):
                 barrier.wait()
             return "failure" if "故障样本" in content else "success"
 
-        with workload(respond, ENDPOINT, ENDPOINT) as (client, _, requests, launch):
+        with workload(respond, endpoint, endpoint) as (client, _, requests, launch):
             first, second = [submit(client, ROUTE, body, trace)["task_id"]
                              for body, trace in zip(bodies[:2], traces)]
             self.assertEqual(submit(client, ROUTE, bodies[0], traces[2])["task_id"], first)
@@ -205,14 +220,9 @@ class Continuity(unittest.TestCase):
             self.assertEqual(result(client, worker, last)["result"], RESULT)
             self.assertEqual(len(requests), 3)
             self.assertFalse(barrier.broken)
-        spans = received()
-        jobs = [self.check_execution(spans, trace, task, body["request_id"])
-                for trace, task, body in zip(traces, (first, second), bodies)]
-        self.assertLess(max(job["start_time"] for job in jobs), min(job["end_time"] for job in jobs))
-        api, = [s for s in spans if s["attributes"].get("task.id") == last and "http.route" in s["attributes"]]
-        self.assertIsNone(api.get("parent_id"))
-        self.assertNotIn(api["context"]["trace_id"], traces)
-        self.check_execution(spans, api["context"]["trace_id"], last, bodies[2]["request_id"])
+            self.assertEqual(len({first, second, last}), 3)
+            digests = sorted(sha256(json.dumps(req, sort_keys=True).encode()).digest() for req in requests)
+            return digests, (first, second, last)
 
     def test_interrupted(self):
         entered, release = Event(), Event()
