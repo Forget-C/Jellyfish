@@ -78,7 +78,18 @@ function CastDialog({ projectId, plan, use, characterId, participant, save, disa
       else setError(t('保存失败，请重新打开核对选角。'))
     } finally { setSaving(false) }
   }
-  return <Modal open centered title={t('选择本项目演员')} onCancel={() => { if (!saving && !profile) close() }}
+  const dismiss = () => {
+    if (profile) setProfile(undefined)
+    else if (!saving) close()
+  }
+  return <Modal open centered title={t('选择本项目演员')} onCancel={dismiss}
+    modalRender={node => <div onKeyDown={event => {
+      // 档案刚打开时焦点仍可能在选择器。图片预览有自己的键盘处理。
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing ||
+        !(event.target instanceof Element && event.target.closest('.ant-modal-wrap'))) return
+      event.stopPropagation()
+      dismiss()
+    }}>{node}</div>}
     styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
     onOk={submit} confirmLoading={saving} okButtonProps={{ disabled: locked }}
     okText={t(selected === null ? '确认解除选角' : '确认方案选角')}>

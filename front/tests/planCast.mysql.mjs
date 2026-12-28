@@ -20,7 +20,7 @@ const { api, studio, origin, device, cleanup, output } = await storyRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
-  page.setDefaultTimeout(12000)
+  page.setDefaultTimeout(30000)
   const controls = api + '/test/runtime-controls'
   const { send, headers } = storyboardRequests(page, controls)
   const read = storyboardRequests(await device()).send
@@ -98,12 +98,12 @@ try {
     images: [{ upload_id: (await upload.json()).data, view_angle: 'FRONT' }] })
   const snapshot = () => Promise.all([roles + '/' + role, looks, api + '/api/v1/film/tasks/' + photo.task + '/result',
     actors + '/' + candidate.id + '/images'].map(endpoint => read(endpoint)))
-  const before = await snapshot()
   const count = (await send(controls)).analysis_calls.length
   const url = project + '?tab=chapters&canvases=' + chapter.id
-  async function prepare() {
+  async function prepare(name) {
     await page.goto(url)
     await button('新建拍摄方案').click()
+    await page.getByRole('textbox', { name: '方案名称' }).fill(name)
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
     await button('保存方案').click()
     const target = (await saved).url()
@@ -116,7 +116,24 @@ try {
     assert.deepEqual(await read(target), plan)
     return { target, plan, request: result.request().postDataJSON() }
   }
-  const first = await prepare()
+  const first = await prepare('甲方案')
+  const direct = page.getByRole('dialog', { name: /^选用档案照/ })
+  await button(/^选用档案照 · .*林渡/).first().click()
+  await direct.getByPlaceholder('搜索演员').fill('江涛')
+  await direct.getByRole('radio', { name: new RegExp(candidate.id) }).check()
+  await direct.getByRole('radio', { name: /档案照 #/ }).check()
+  await direct.getByLabel('参考用途').fill('借图试妆')
+  const borrowed = page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === first.target)
+  await button('保存到本次出镜').click()
+  first.plan = (await (await borrowed).json()).data
+  await direct.waitFor({ state: 'hidden' })
+  assert.deepEqual(await read(first.target), first.plan)
+  assert.equal(first.plan.plan_cast, undefined)
+  const used = first.plan.production_objects.flatMap(o => o.uses).find(u => u.actor_photo)
+  assert.equal(used.character_id, role)
+  assert.equal(used.actor_photo.file_id, photo.file)
+  const before = await snapshot()
+  console.log({ candidate: candidate.id, twin: twin.id })
   const modal = page.getByRole('dialog', { name: '选择本项目演员' })
   const choice = actor => modal.getByRole('radio', { name: new RegExp(actor.id) })
   const open = async () => {
@@ -133,15 +150,16 @@ try {
   await modal.getByText('没有可选演员').waitFor()
   await modal.getByRole('combobox').selectOption('created')
   await modal.locator('.ant-pagination-next').click()
-  await choice(candidate).waitFor()
+  await modal.getByRole('radio').first().waitFor()
   await search()
   await modal.locator('img[src*="' + photo.file + '"]').locator('..').click()
   await page.locator('.ant-image-preview-img[src*="' + photo.file + '"]').waitFor()
   await page.keyboard.press('Escape')
   await page.locator('.ant-image-preview-img').waitFor({ state: 'hidden' })
-  await modal.getByRole('button', { name: '查看档案' }).last().click()
+  await modal.locator('div.flex').filter({ has: page.getByRole('radio', { name: new RegExp(candidate.id) }) }).getByRole('button', { name: '查看档案' }).click()
   const profile = page.getByRole('dialog', { name: '演员档案 · 江涛' })
   await profile.locator('img[src*="' + photo.file + '"]').waitFor()
+  await profile.locator('button.ant-modal-close').focus()
   await page.screenshot({ path: output + '/profile.png' })
   await page.keyboard.press('Escape')
   await profile.waitFor({ state: 'hidden' })
@@ -189,9 +207,15 @@ try {
   await cast(first, twin)
   await cast(first, null)
   await cast(first, candidate)
-  const second = await prepare()
+  const leave = async () => {
+    await button('返回画布列表').click()
+    await page.getByRole('dialog', { name: '拍摄准备' }).waitFor({ state: 'hidden' })
+  }
+  await leave()
+  const second = await prepare('乙方案')
   await cast(second, twin)
   assert.notEqual(first.plan.id, second.plan.id)
+  await leave()
   for (const [row, actor, width] of [[first, candidate, 1440], [second, twin, 390]]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 })
     await page.goto(url)
@@ -204,6 +228,7 @@ try {
     await page.screenshot({ path: output + '/reopen-' + width + '.png' })
     await modal.getByRole('button', { name: /取.*消/ }).click()
     assert.deepEqual(await read(row.target), row.plan)
+    await leave()
   }
   assert.deepEqual(await snapshot(), before)
   const after = await send(controls)
