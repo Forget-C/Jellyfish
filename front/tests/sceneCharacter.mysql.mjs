@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t02\w*$/)
+const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
+const raw = lines.join('\n')
+const identities = [{
+  unit: 1, excerpt: '青年林渡', name: '林渡', attributes: { kind: 'person' }, reason: '同一人跨时相见',
+  roles: [
+    { name: '青年', scope: '穿越时', reason: '来自过去', unit: 1, excerpt: lines[0] },
+    { name: '老年', scope: '迎接时', reason: '未来的自己', unit: 2, excerpt: lines[1], traits: ['手杖'] },
+  ],
+  role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
+}, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
+const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
+  prefix: 's05b-role-', port: 31202, apiPort: 31302,
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+})
+try {
+  const page = await device()
+  const controls = api + '/test/runtime-controls'
+  const { send, headers } = storyboardRequests(page, controls)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await page.goto(origin + '/projects/canvas-project?tab=chapters')
+  await button(/新建章节/).click()
+  await page.getByRole('radio', { name: '已有章节内容' }).check()
+  await page.getByRole('textbox', { name: '章节名称', exact: true }).fill('初判短章')
+  await page.getByRole('textbox', { name: '章节原文', exact: true }).fill(raw)
+  await button('分析设置').click()
+  await button('仅全文身份').click({ timeout: 5000 })
+  await button('自动身份 2').waitFor({ timeout: 12000 })
+  const created = page.waitForResponse(r => r.url().endsWith('/chapters') && r.request().method() === 'POST')
+  await button('创建并继续').click()
+  const response = await (await created).json()
+  assert.ok(response.data, JSON.stringify(response))
+  const chapter = response.data
+  const saved = await send(studio + '/chapters/' + chapter.id)
+  assert.equal(saved.understanding.identity_reading.identities[0].source, 'automatic')
+  const [lin] = saved.understanding.identity_reading.identities
+  const path = studio + '/chapters/' + chapter.id
+
+  const script = { objects: [{ id: 'n', name: '护士', origin: 'manual' }], scenes: [
+    { id: 's1', location: '诊室', participants: [
+      { id: 'p1', name: '护士', object_id: 'n' },
+      { id: 'p2', name: '青年林渡', identity_id: lin.id, role_id: lin.roles[0].id },
+      { id: 'p3', name: '阿青', identity_id: saved.understanding.identity_reading.identities[1].id },
+      { id: 'p4', name: '林渡', identity_id: lin.id },
+    ], items: [
+      { id: 'i1', kind: 'action', text: '护士递水', participant_ids: ['p1', 'p2', 'p3'] },
+      { id: 'i2', kind: 'action', text: '护士离开', participant_ids: ['p1', 'p4'] },
+    ] },
+    { id: 's2', participants: [{ id: 'p5', name: '护士', object_id: 'n' }],
+      items: [{ id: 'i3', kind: 'action', text: '护士回头', participant_ids: ['p5'] }] },
+  ] }
+  const adopted = await send(path, { structured_script: script }, 'PATCH')
+  const confirmed = await send(path, { confirm_script_identities: adopted.structured_script.identity_basis.assignments.map(row => row.key) }, 'PATCH')
+  assert.equal(confirmed.structured_script.identity_basis.status, 'confirmed')
+  const calls = async () => (await send(api + '/test/runtime-controls')).analysis_calls.length
+  const count = await calls()
+  const url = origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id
+  await page.goto(url)
+  await button('新建拍摄方案').click()
+  const createdPlan = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
+  await button('保存方案').click()
+  assert.ok((await createdPlan).ok())
+  const role = crypto.randomUUID()
+  const character = studio + '/entities/character'
+  await send(character, { id: role, project_id: 'canvas-project', name: '护士', description: '急诊服' })
+  const [plan] = await send(path + '/shooting-plans')
+  const target = path + '/shooting-plans/' + plan.id
+  const read = storyboardRequests(await device()).send
+  const baseline = await read(target)
+  const people = studio + '/projects/canvas-project/story-identities'
+  assert.deepEqual((await read(people)).items, [])
+  const original = await read(character + '/' + role)
+  const writes = []
+  page.on('request', r => {
+    if (r.method() !== 'GET' && /generation|tasks|generate/.test(r.url())) writes.push(r.url())
+  })
+  const open = () => button(/选用制作角色.*#1 护士/).first().click({ timeout: 5000 })
+  await open()
+  const modal = page.getByRole('dialog').filter({ has: page.getByPlaceholder('搜索制作角色') })
+  assert.match(await modal.innerText(), /手动剧本.*护士递水/)
+  const searched = page.waitForResponse(r => new URL(r.url()).searchParams.get('q') === '护')
+  await page.getByPlaceholder('搜索制作角色').fill('护')
+  assert.ok((await searched).ok())
+  await page.getByText('急诊服', { exact: true }).click()
+  await modal.getByRole('radio').check()
+  assert.ok(await button('本场选用').isEnabled())
+  await page.screenshot({ path: output + '/search.png' })
+  await modal.getByRole('button', { name: /取.*消/ }).click()
+  assert.deepEqual(await read(target), baseline)
+  await open()
+  await page.getByText('急诊服', { exact: true }).click()
+  const request = page.waitForResponse(r => r.url().endsWith('/shooting-plans/' + plan.id) && r.request().method() === 'PUT')
+  await button('本场选用').click()
+  const result = await request
+  const detail = (await result.json()).data
+  assert.deepEqual(await read(target), detail)
+  const selected = row => row.production_objects.flatMap(o => o.uses).filter(u => u.character_id === role).map(u => u.participant_id)
+  assert.deepEqual(selected(detail), ['p1', 'p1'])
+  // 首次选用只允许本场这位参与者新增角色键和当时的名称，不得夹带演员或图片。
+  const expected = structuredClone(baseline)
+  expected.revision++
+  for (const obj of expected.production_objects) for (const use of obj.uses) {
+    if (use.scene_id === 's1' && use.participant_id === 'p1') {
+      Object.assign(use, { character_id: role, character_name: '护士' })
+    }
+  }
+  assert.deepEqual(detail, expected)
+  assert.deepEqual((await read(people)).items, [])
+  const identity = await send(people, {
+    request_id: crypto.randomUUID(), expected_revision: 0,
+    attributes: { display_name: '阿青', identification: '同名无关人员', kind: 'person' },
+  })
+  const relation = studio + '/projects/canvas-project/story-relations/' + identity.id
+  const snapshot = () => Promise.all([people, relation, path, character + '/' + role].map(readUrl => read(readUrl)))
+  const before = await snapshot()
+  const requestBody = result.request().postDataJSON()
+  const { scene_character, ...base } = requestBody
+  let current = detail
+  const reject = async patch => {
+    const response = await page.request.put(target, { headers: headers(), data: {
+      ...base, revision: current.revision, scene_character: { ...scene_character, ...patch },
+    } })
+    assert.equal(response.status(), 422, await response.text())
+    assert.deepEqual(await read(target), current)
+  }
+  const other = crypto.randomUUID()
+  const foreign = crypto.randomUUID()
+  await send(studio + '/projects', { id: other, name: '另一项目', style: '真人都市' })
+  await send(character, { id: foreign, project_id: other, name: '护士' })
+  await reject({ character_id: foreign })
+  await reject({ participant_id: 'p4', item_id: 'i2' })
+  await reject({ item_id: 'removed' })
+  await reject({ scene_id: 's2' })
+  for (const participant_id of ['p2', 'p3']) {
+    current = await send(target, { ...base, revision: current.revision,
+      scene_character: { ...scene_character, participant_id } }, 'PUT')
+    assert.deepEqual(await read(target), current)
+  }
+  assert.deepEqual(selected(current).sort(), ['p1', 'p1', 'p2', 'p3'])
+  current = await send(target, { ...base, revision: current.revision,
+    arrangement: { scene_id: 's1', participant_id: 'p1', item_id: 'i1', position: '门前', state: '', separate: false },
+  }, 'PUT')
+  assert.deepEqual(selected(current).sort(), ['p1', 'p1', 'p2', 'p3'])
+  current = await send(target, { ...base, revision: current.revision, object_decision: {
+    scene_id: 's2', object_ids: ['script:n'], choice: { method: 'exclude' },
+  } }, 'PUT')
+  await reject({ scene_id: 's2', participant_id: 'p5', item_id: 'i3' })
+  assert.deepEqual(await snapshot(), before)
+  assert.deepEqual(await read(character + '/' + role), original)
+  assert.deepEqual(current.structured_script, confirmed.structured_script)
+  const next = await device({ viewport: { width: 390, height: 844 } })
+  await next.goto(url)
+  await next.getByRole('button', { name: plan.name, exact: true }).click()
+  const chosen = next.getByText('本场制作角色 · 护士', { exact: true })
+  await chosen.first().waitFor()
+  assert.equal(await chosen.count(), 4)
+  await chosen.first().scrollIntoViewIfNeeded()
+  await next.screenshot({ path: output + '/reopened.png' })
+  assert.deepEqual(await read(target), current)
+  assert.deepEqual(writes, [])
+  assert.equal(await calls(), count)
+  console.log({ chapter: chapter.id, role, revision: current.revision, selected: selected(current) })
+  console.log(plan.id, detail.revision, output)
+} finally { await cleanup() }

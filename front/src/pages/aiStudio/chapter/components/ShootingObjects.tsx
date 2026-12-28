@@ -1,4 +1,5 @@
 import { visualParticipation } from './visualParticipation'
+import { SceneCharacterPicker } from './SceneCharacterPicker'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
 import { buildFileDownloadUrl } from '../../assets/utils'
@@ -6,7 +7,7 @@ import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type SceneCharacter, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles, scriptKinds } from './scriptItems'
@@ -15,12 +16,13 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
+export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, arrange }: {
   projectId: string; draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
   decide: (value: ObjectDecision) => Promise<boolean>
   saveLook: (look: SharedLook) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
+  planChanged: boolean; saveCharacter: (value: SceneCharacter) => Promise<boolean>
   arrange: (value: ParticipantArrangement) => Promise<boolean>
   writable: boolean; busy: boolean; add: (value: ManualObject) => Promise<boolean>
 }) {
@@ -165,6 +167,10 @@ export function ShootingObjects({ projectId, draftKey, reportRisk, chapterId, ba
               look_id: use.look_id, modes: use.modes, separate_medium: !!use.separate_medium,
               position: use.position ?? '', state: use.state ?? '', separate: !!use.separate,
             }) }}>{t('安排')}</Button>}
+          {plan && member && <SceneCharacterPicker projectId={projectId} place={place} plan={plan}
+            use={use} participant={member.id} item={item} save={saveCharacter}
+            disabled={busy || planChanged || !!edit || !!review}
+            method={designHere?.choice?.method} />}
           {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
             <Space direction="vertical" style={{ display: 'flex' }}>
               {!selected.includes('voice') && <LookChoice local looks={looks} busy={busy} value={edit.look_id}
