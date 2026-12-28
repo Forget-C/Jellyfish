@@ -115,7 +115,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const t = useUiText()
   const writingAdmission = useToolAdmission()
   const script = initial?.structured_script ?? chapter.structured_script
-  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const { recordAddition, latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
   const navigate = useNavigate()
@@ -248,7 +248,9 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
         <UndeliveredProgress key={plan.id} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
           confirm={selection => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id} editToken={ownership.editToken}
             disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
-            open={id => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id)))} />} />
+            recordAddition={recordAddition}
+            open={(id, card) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
+              (card ? '?' + new URLSearchParams({ card }) : '')))} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
       </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>

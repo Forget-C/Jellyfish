@@ -2,9 +2,10 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const partial = process.argv.includes('--partial')
+const increment = process.argv.includes('--increment')
+const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: partial ? 's09b06-' : 's09b03-', port: partial ? 39706 : 39703, apiPort: partial ? 39806 : 39803,
+  prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -205,6 +206,104 @@ try {
     assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
     assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, 3)
     console.log('单镜首交', single.id, one.canvas_id, one.card_id)
+    if (increment) {
+      const canvasPath = studio + '/generation-canvases/' + one.canvas_id + query
+      const oldCanvas = await read(canvasPath)
+      const reopen = async () => {
+        await page.goto(url + '&canvases=' + id)
+        await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: single.name, exact: true }) })
+          .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      }
+      const openingSingle = page.waitForResponse(r => r.url().endsWith(single.id + '/editor') && r.request().postDataJSON()?.action === 'open')
+      await reopen()
+      const select = n => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+      await select(1)
+      const add = delivery.getByRole('button', { name: '加入原画布' })
+      await add.waitFor({ timeout: 3000 })
+      await click('取消拟交付')
+      assert.deepEqual(await read(canvasPath), oldCanvas)
+      await select(1)
+      const editorPath = singlePath + '/editor'
+      const expected = (await (await openingSingle).json()).data.version
+      const otherToken = crypto.randomUUID()
+      assert.ok((await read(editorPath, { edit_token: otherToken, action: 'takeover', expected })).writable)
+      const rejected = page.waitForResponse(r => r.url().includes('/add-shots?'))
+      const location = page.url()
+      await add.click({ timeout: 3000 })
+      assert.equal((await rejected).status(), 409)
+      await delivery.getByText(/方案编辑权已变化/).waitFor({ timeout: 4000 })
+      assert.equal(page.url(), location)
+      assert.deepEqual(await read(canvasPath), oldCanvas)
+      assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
+      await read(editorPath, { edit_token: otherToken, action: 'release' })
+      await reopen()
+      await select(1)
+      let replay
+      const submit = async () => {
+        const location = page.url()
+        const saving = page.waitForResponse(r => r.url().includes('/add-shots?'))
+        await add.click()
+        const res = await saving
+        assert.ok(res.ok(), await res.text())
+        replay = res.request().postDataJSON()
+        const result = (await res.json()).data
+        assert.equal(result.canvas_id, one.canvas_id)
+        await delivery.getByText(/打开对应镜头/).first().waitFor({ timeout: 4000 })
+        assert.equal(page.url(), location)
+        return result
+      }
+      const second = await submit()
+      assert.equal(second.added[0].shot_id, single.shots[0].id)
+      const full = await read(canvasPath)
+      assert.deepEqual(full.document.cards.slice(0, oldCanvas.document.cards.length), oldCanvas.document.cards)
+      assert.equal(full.document.cards.length, 8)
+      assert.equal(await add.count(), 0)
+      assert.deepEqual(await send(singlePath + '/add-shots' + query, replay), second)
+      assert.deepEqual(await read(canvasPath), full)
+      assert.deepEqual((await read(singlePath)).additions, [second])
+      await click('返回画布列表')
+      await page.getByRole('dialog', { name: '拍摄准备' }).waitFor({ state: 'hidden' })
+      await reopen()
+      const savePlan = async name => {
+        const saving = page.waitForResponse(r => r.url().endsWith(single.id) && r.request().method() === 'PUT')
+        await click(name)
+        const res = await saving
+        assert.ok(res.ok(), await res.text())
+        const plan = (await res.json()).data
+        assert.deepEqual(await read(singlePath), plan)
+        return plan
+      }
+      await click('编辑摄影方向')
+      await page.getByLabel('摄影场次').selectOption('later')
+      await page.getByLabel('本场摄影方向').fill('侧面跟拍')
+      await savePlan('采用摄影方向')
+      await click('手写一镜')
+      await page.getByLabel('镜头剧本位置').selectOption('end')
+      for (const [label, value] of Object.entries({ 创作意图: '补镜交代去向', 画面: '车门打开', 声音: '开门声', 拍法: '平视', 预计秒数: '4' }))
+        await page.getByLabel(label, { exact: true }).fill(value)
+      const designed = await savePlan('保存镜头')
+      assert.deepEqual(await read(canvasPath), full)
+      await select(2)
+      const third = await submit()
+      const final = await read(canvasPath)
+      assert.equal(final.document.cards.length, 9)
+      assert.deepEqual(final.document.cards.slice(0, full.document.cards.length), full.document.cards)
+      assert.deepEqual((await read(singlePath)), { ...designed, additions: [second, third] })
+      for (const item of [one, second, third]) {
+        const basis = final.document.fixed_source.shot_basis[item.card_id]
+        assert.equal(basis.shot.id, item.shot_id)
+        assert.equal(basis.scene.id, item.scene_id)
+      }
+      for (const item of [one, second]) assert.deepEqual(final.document.fixed_source.shot_basis[item.card_id],
+        full.document.fixed_source.shot_basis[item.card_id])
+      assert.match(final.document.cards.find(card => card.id === third.card_id).design_requirements.cinematography, /侧面跟拍/)
+      assert.equal(third.revision, designed.revision)
+      assert.ok(third.revision > second.revision)
+      assert.equal((await read(path)).canvas_count, 3)
+      console.log('补镜', second, third)
+      await delivery.getByText(/打开对应镜头/).click()
+      await page.waitForURL('**/canvases/' + one.canvas_id + '?card=' + third.card_id, { timeout: 5000 })
+    }
     scenes[4].items[0].text = '新稿开门'
     const updated = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
     assert.notEqual(updated.basis_version, batch.basis_version)
