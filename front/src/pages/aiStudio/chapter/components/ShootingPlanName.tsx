@@ -141,7 +141,19 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
           || decisionText(data.shots) !== decisionText(plan?.shots)) throw new Error(t('保存失败'))
       } else if (shot?.plan_video) {
         const saved = data.video_positions?.filter(row => row.shot_id === shot.plan_video?.[0].shot_id)
-        if (decisionText(saved) !== decisionText(shot.plan_video)) throw new Error(t('保存失败'))
+        // 已交付位置改变范围后，服务端为新段分配独立编号并留下拆分来源。
+        const expected = shot.plan_video.map((row, i) => {
+          const key = row.position.position_id
+          const next = saved?.[i]?.position.position_id
+          if (!plan?.first_delivery || !next || key === next || !plan.video_positions?.some(v =>
+            v.shot_id === row.shot_id && v.position.position_id === key)) return row
+          const segment = row.segment
+          return { ...row, position: { ...row.position, position_id: next }, segment: segment && {
+            ...segment, sources: [...new Set([...(segment.sources ?? []), key])],
+            bridge: segment.bridge?.kind === 'last_frame' ? { ...segment.bridge, position_id: next } : segment.bridge,
+          } }
+        })
+        if (decisionText(saved) !== decisionText(expected)) throw new Error(t('保存失败'))
       } else if (shot?.adopt_structure) {
         if (!plan || data.revision !== plan.revision + 1) throw new Error(t('保存失败'))
       } else if (shot?.merge_shots) {

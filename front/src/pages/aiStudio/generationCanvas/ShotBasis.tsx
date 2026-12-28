@@ -102,8 +102,8 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
           file_id ? t('复用原件') : source || !imagePurpose(position.purpose) ? t('仅说明') : null,
           file_id, source || (position.purpose === 'external' && t('来源待补'))].filter(Boolean).join(' · ')}
       </p>)}
-      <DurationReview rows={basis.video_positions ?? []} expected={shot.duration} />
-      {basis.video_positions?.map(row => <p key={row.position.position_id}><VideoPositionReview row={row} /></p>)}
+      <DurationReview rows={basis.video_positions?.filter(row => row.approach_id === shot.id) ?? []} expected={shot.duration} />
+      {basis.video_positions?.map(row => <p key={row.position.position_id}>{row.approach_id !== shot.id && t('备选拍法') + ' · '}<VideoPositionReview row={row} /></p>)}
     </section>
   </details>
 }

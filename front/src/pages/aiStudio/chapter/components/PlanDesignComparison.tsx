@@ -1,4 +1,5 @@
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { SegmentReview, type SegmentDecision } from './SegmentReview'
 import { StructureReview } from './StructureReview'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
@@ -109,8 +110,13 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
   const fixed = doc.fixed_source
   if (!first || first.canvas_id !== canvas.id || fixed?.shooting_plan_id !== plan.id) return []
   const items = new Map(plan.structured_script.scenes.flatMap(scene => scene.items.map(item => [item.id, item.text] as const)))
+  const seen = new Set<string>()
   return [first, ...(plan.additions ?? [])].flatMap(batch =>
-    (batch.added?.length ? batch.added : [batch]).map(item => {
+    (batch.added?.length ? batch.added : [batch]).filter(item => {
+      if (seen.has(item.card_id)) return false
+      seen.add(item.card_id)
+      return true
+    }).map(item => {
       const basis = fixed.shot_basis?.[item.card_id]
       const shot = plan.shots?.find(row => row.id === item.shot_id)
       const card = doc.cards?.find((row): row is ShotDesignCard => row.type === 'direction.shot' && row.id === item.card_id)
@@ -204,6 +210,9 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
   }
   const data = typeof result === 'object' && result
   const groups = data ? comparisons(data, t) : []
+  const changedSegments = data && Object.values(data.canvas.document.fixed_source?.shot_basis ?? {}).some(basis =>
+    basis.video_positions?.some(row => row.approach_id === basis.shot.id &&
+      !data.plan.video_positions?.some(v => v.shot_id === row.shot_id && v.position.position_id === row.position.position_id)))
   const batches = linkedChanges(groups)
   const matches = (group: typeof groups[number]) => (!shot || group.id === shot) &&
     (!scene || ('scene' in group && String(group.scene) === scene))
@@ -229,12 +238,13 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
   const configs = [...positions.values()]
   const shownConfigs = configs.filter(([item]) => (!part || part === 'config') &&
     groups.some(group => group.id === item.shot_card_id && matches(group)))
-  const addGroup = async (shots: PlanShot[]) => {
+  const addGroup = async (shots: PlanShot[], resegment?: SegmentDecision) => {
     if (!data || disabled || saving || count) return
     const [first, ...additional] = shots.map(shot => {
       const [scene_id, ...other_scene_ids] = data.plan.structured_script.scenes.filter(scene =>
         scene.items.some(item => shot.item_ids.includes(item.id))).map(scene => scene.id)
-      return { shot_id: shot.id, scene_id, other_scene_ids, position_ids: [] }
+      const position_ids = resegment ? data.plan.video_positions?.filter(row => row.shot_id === shot.id).map(row => row.position.position_id) : []
+      return { shot_id: shot.id, scene_id, other_scene_ids, position_ids }
     })
     setSaving(true)
     setFeedback('')
@@ -242,7 +252,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
       const { data: receipt } = await StudioChaptersService.addPlanShots({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
         requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
-          reviewed_canvas_revision: data.canvas.revision, ...first, additional },
+          reviewed_canvas_revision: data.canvas.revision, resegment, ...first, additional },
       })
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error(t('请重新打开方案核对交付结果'))
       recordAddition(receipt)
@@ -310,11 +320,12 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
       : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
+      <SegmentReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count} />
       <StructureReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count} />
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>
       <p>{t('已保存方案')} · {data.plan.revision} · {t('当前画布')} · {data.canvas.revision}</p>
       {(!groups.length || groups.some(group => !('rows' in group))) ? <p>{t('无法核实部分镜头的交付对应')}</p>
-        : !configs.length && !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
+        : !changedSegments && !configs.length && !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
       <select aria-label={t('筛选专业')} value={part} onChange={event => setPart(event.target.value)}>
         <option value="">{t('全部专业')}</option>
         {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画', config: '生成卡配置' })
