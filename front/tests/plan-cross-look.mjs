@@ -32,11 +32,15 @@ export async function checkCrossLook({
   await page.getByText('急诊服', { exact: true }).click()
   await save(() => button('本场选用').click())
   await open(2)
-  await radio(/工装.*右侧.*#3/).check()
+  const original = process.argv.includes('--shared-original')
+  await radio(original ? /工装.*右侧.*#2/ : /工装.*右侧.*#3/).check()
   await purpose.fill('回头侧面')
   await bring()
   assert.equal(await dialog.getByLabel('复用形象').inputValue(), shared.id)
   const both = await apply()
+  if (original) return (await import('./plan-shared-original.mjs')).checkOriginal({
+    page, dialog, read, send, target, capture, controls, before, second, third, role, studio, buffers, writes, both, open, save,
+  })
   const verify = async (plan, image, label) => {
     assert.deepEqual(plan.shared_looks, [shared])
     const obj = plan.production_objects.find(row => row.id === shared.object_id)
