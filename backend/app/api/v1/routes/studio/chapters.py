@@ -21,6 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt
 from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
 from app.services.chapters import plan_delivery
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
@@ -966,6 +967,28 @@ async def deliver_first_shot(
     await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/video-config", operation_id="review_video_config")
+async def review_video_config(
+    chapter_id: str, plan_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[VideoConfigReview]:
+    """对照已交付视频卡的相关配置与上次实际应用值。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.review_video_config(db, chapter, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/video-config", operation_id="apply_video_config")
+async def apply_video_config(
+    chapter_id: str, plan_id: UUID, body: VideoConfigRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[VideoConfigReceipt]:
+    """锁定双方修订，原位更新指定生成卡的无冲突配置，保留正文和其他参数。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_video_config(db, chapter, str(plan_id), body))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/apply-design", operation_id="apply_plan_design")
