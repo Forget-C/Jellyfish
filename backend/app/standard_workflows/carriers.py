@@ -6,6 +6,7 @@ from typing import Literal
 
 from app import agent_execution as ae
 from . import Workflow, _evaluate
+from .consultation import Advice, Consultation, Request
 
 
 @dataclass(frozen=True)
@@ -77,7 +78,7 @@ class Host:
     eligibility: ae.Eligibility
     basis: ae.BasisCheck
     next_actor: str
-    actions: Mapping[Step, Action] = field(default_factory=dict)
+    actions: Mapping[Step, Action | Consultation] = field(default_factory=dict)
     authorized: frozenset[Step] = frozenset()
     refresh: Callable[[Step], Facts] | None = None
 
@@ -93,6 +94,7 @@ class Result:
     tasks: tuple[Task, ...] = ()
     receipts: tuple[str, ...] = ()
     blocked: tuple[tuple[Step, ae.ExecutionDecision], ...] = ()
+    advice: tuple[tuple[Step, Advice], ...] = ()
 
 
 class Actions:
@@ -103,34 +105,48 @@ class Actions:
         self._submission = submission
         self._host = host
         self.receipts: list[str] = []
+        self.advice: list[tuple[Step, Advice]] = []
         self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
 
-    def perform(self, step: Step) -> str | None:
+    def perform(self, step: Step, *, request: Request | None = None) -> str | Advice | None:
         """仅提交中已获授权的步骤可交给对应接收方。"""
         action = self._host.actions.get(step)
         if not action or step not in self._submission.steps or step not in self._host.authorized:
             self.blocked.append((step, replace(self._accepted, action="stop", reason="unauthorized_step")))
             return None
-        decision = self._review(step, action)
+        if ((isinstance(action, Consultation) and not isinstance(request, Request))
+                or (isinstance(action, Action) and request is not None)):
+            self.blocked.append((step, replace(self._accepted, action="stop", reason="invalid_consultation")))
+            return None
+        kind = "read" if isinstance(action, Consultation) else action.kind
+        decision = self._review(step, kind)
         if decision.action != "continue":
             self.blocked.append((step, decision))
             return None
+        if isinstance(action, Consultation):
+            try:
+                answer = action.consult(replace(self._accepted, scope=decision.scope), request)
+            except ValueError as exc:
+                self.blocked.append((step, replace(decision, action="stop", reason=str(exc))))
+                return None
+            self.advice.append((step, answer))
+            return answer
         receipt = action.receive(step)
         self.receipts.append(receipt)
         return receipt
 
-    def _review(self, step: Step, action: Action) -> ae.ExecutionDecision:
+    def _review(self, step: Step, kind: str) -> ae.ExecutionDecision:
         if self._host.refresh is None:
             return replace(self._accepted, action="verify", reason="facts_unavailable")
         current = self._host.refresh(step)
         eligibility = current.eligibility
         if eligibility.scope != frozenset({step.object_ref}):
             return replace(self._accepted, action="stop", reason="unauthorized_scope")
-        if action.kind == "start_task":
+        if kind == "start_task":
             check = ae.check_eligibility(self._accepted, "start_task", eligibility)
             if check.action != "continue":
                 return check
-        kind = "read" if action.kind == "start_task" else action.kind
+            kind = "read"
         decision = ae.check_basis(self._accepted, kind, eligibility, current.basis).decision
         if decision.action == "continue" and current.paused:
             return replace(decision, action="wait", reason="paused")
@@ -167,10 +183,12 @@ def execute(
         for step, denied in actions.blocked:
             if step in host.authorized:
                 return Result(denied, next_actor=host.next_actor, receipts=tuple(actions.receipts),
+                              advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked))
     done = decision.outcome and decision.outcome.goal_met
     return Result(decision, submission, operation, None if done else host.next_actor, tasks,
-                  tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else ())
+                  tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
+                  tuple(actions.advice) if actions else ())
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
