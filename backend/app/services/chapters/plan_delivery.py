@@ -1,5 +1,6 @@
 """在同一章锁和事务内建立首交画布、整稿依据与正式对应。"""
 from hashlib import sha256
+import re
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -11,6 +12,8 @@ from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceip
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
+from app.schemas.generation_canvas import PromptReference, PromptText
+from app.services.studio.plan_references import player_images
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
@@ -145,7 +148,7 @@ def _selected(plan, body):
         yield scene, shot, _shot_card(plan, shot, scene, index)
 
 
-def _images(plan, shot, card, originals):
+def _images(plan, shot, card, originals, document):
     """主拍法沿用镜头身份。归属通过位置记录，不建立素材输入或生成任务。"""
     for row in plan.still_positions:
         if row.shot_id != shot.id:
@@ -153,8 +156,7 @@ def _images(plan, shot, card, originals):
         position = row.position
         if (row.approach_id != shot.id
                 or position.purpose not in IMAGE_PURPOSES | NOTE_PURPOSES
-                or (position.purpose in NOTE_PURPOSES and row.file_id)
-                or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
+                or (position.purpose in NOTE_PURPOSES and row.file_id)):
             raise HTTPException(409, "请重新核对图片位置的来源与正文")
         target = CanvasProductionPosition(**position.model_dump())
         card.production_positions.append(target)
@@ -170,6 +172,7 @@ def _images(plan, shot, card, originals):
         card.productions.append(ShotProduction(
             model_card_id=image.id, position_id=position.position_id,
             role="image" if position.purpose == "key_frame" else position.purpose))
+        _prompt(document, plan, shot, row, image)
         yield image
 
 
@@ -211,15 +214,57 @@ def _video_source(document, image, video):
     subject = None
     if image.role == "subject":
         subject = "、".join(sorted({source.participant_id for source in image.sources}))
-    content = ImageContentCard(id=uuid4().hex, file_id=image.file_id)
+    _bind_image(document, video, image.file_id, port, subject)
+
+
+def _bind_image(document, model, file_id, port, subject=None):
+    content = ImageContentCard(id=uuid4().hex, file_id=file_id)
     edge = GenerationCanvasEdge(id=uuid4().hex, source_card=content.id, source_port="image",
-                                target_card=video.id, target_port=port)
+                                target_card=model.id, target_port=port)
     document.cards.append(content)
     document.edges.append(edge)
-    document.input_order.setdefault(video.id, {}).setdefault(port, []).append(edge.id)
-    video.input_bindings.append(InputBinding(
+    document.input_order.setdefault(model.id, {}).setdefault(port, []).append(edge.id)
+    model.input_bindings.append(InputBinding(
         id=uuid4().hex, input_port=port, subject_name=subject,
         source=OutputIdentity(canvas_id=document.id, card_id=content.id, port_id="image", position=0)))
+
+
+def _prompt(document, plan, shot, row, model):
+    """只还原正式采用的有序引用。视频复用已核定输入，不能借正文改变模式或添加素材。"""
+    location = row.position.position_id
+    matches = [p for p in plan.position_prompts if p.shot_id == shot.id and p.approach_id == row.approach_id
+               and p.position_id == location and p.purpose == row.position.purpose]
+    if not matches:
+        return
+    prompt = matches[0]
+    basis = prompt.basis
+    if len(matches) != 1 or basis.get("relocated_position", basis.get("position")) != row.model_dump(mode="json"):
+        raise HTTPException(409, f"{location} · 正文不唯一或制作位置已变，请重新核对")
+    if re.search(r"R[0-9a-fA-F]{32}|\{\{设计:", prompt.text):
+        raise HTTPException(409, f"{location} · 正文含未解析的素材代号或设计引用")
+    model.prompt.segments.append(PromptText(id=uuid4().hex, kind="text", text=prompt.text))
+    video = isinstance(model, VideoModelCard)
+    interval = (row.start_seconds, row.end_seconds) if video else None
+    choices = list(player_images([shot.model_dump(mode="json")], interval=interval))
+    for index, ref in enumerate(prompt.references, 1):
+        identity = ref.model_dump(mode="json", exclude={"participant_id", "span_id"})
+        originals = [image for _, player, span, image in choices
+                     if player == ref.participant_id and span == (str(ref.span_id) if ref.span_id else None)]
+        error = f"{location} · 正文素材第{index}项原件、用途或参与位置已变化或不唯一"
+        if len(originals) != 1 or identity != {k: v for k, v in originals[0].items() if k != "input_order"}:
+            raise HTTPException(409, error)
+        if video:
+            bindings = [binding for image, binding in zip(row.image_inputs, model.input_bindings)
+                        if image.file_id == ref.file_id and any(
+                            source.participant_id == ref.participant_id and source.span_id == ref.span_id
+                            for source in image.sources)]
+            if len(bindings) != 1:
+                raise HTTPException(409, error)
+            binding = bindings[0]
+        else:
+            _bind_image(document, model, ref.file_id, "image")
+            binding = model.input_bindings[-1]
+        model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id))
 
 
 def _videos(document, plan, shot, card, scene):
@@ -229,8 +274,7 @@ def _videos(document, plan, shot, card, scene):
             continue
         position = row.position
         if (not plan.video_models.get(scene.id) or row.approach_id != shot.id
-                or (row.segment and row.segment.bridge)
-                or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
+                or (row.segment and row.segment.bridge)):
             raise HTTPException(409, "请重新核对视频位置的模型、来源与正文")
         config = VideoModelConfig(seconds=row.seconds, ratio=row.ratio, resolution=row.resolution, audio=row.audio)
         video = VideoModelCard(id=uuid4().hex, model_id=row.model_id, config=config)
@@ -240,6 +284,7 @@ def _videos(document, plan, shot, card, scene):
             model_card_id=video.id, position_id=position.position_id, role="segment"))
         for image in row.image_inputs:
             _video_source(document, image, video)
+        _prompt(document, plan, shot, row, video)
         yield video
 
 
@@ -343,7 +388,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     originals = {}
     for scene, shot, card in selected:
         document.cards.append(card)
-        document.cards.extend(_images(plan, shot, card, originals))
+        document.cards.extend(_images(plan, shot, card, originals, document))
         document.cards.extend(_videos(document, plan, shot, card, scene))
     document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
@@ -413,7 +458,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         additions.append((plan, scene, shot, card))
     for scope, scene, shot, card in additions:
         await _check_video_sources(db, [(scene, shot, card)], scope)
-        document.cards.extend(_images(scope, shot, card, originals))
+        document.cards.extend(_images(scope, shot, card, originals, document))
         document.cards.extend(_videos(document, scope, shot, card, scene))
         added.append(_added(scope, scene, shot, card, body))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
