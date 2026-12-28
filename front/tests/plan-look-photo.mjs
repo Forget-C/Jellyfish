@@ -51,6 +51,9 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   assert.match(await dialog.innerText(), /常用/)
   assert.equal(await dialog.getByRole('radio', { checked: true }).count(), 0)
   await dialog.getByRole('img', { name: /工装.*右侧.*#2/ }).evaluate(img => img.decode())
+  if (process.argv.includes('--removal-race')) return (await import('./plan-removal-race.mjs')).checkRemovalRace({
+    device, page, dialog, read, send, target, controls, second, third, studio, buffers, output, base, role, other, url,
+  })
   if (process.argv.includes('--usage-locations')) return (await import('./plan-usage-locations.mjs')).checkLocations({
     device, page, dialog, read, send, target, button, controls, before, second, third, studio, buffers, writes, output, base, detail,
   })
