@@ -63,6 +63,7 @@ type GenerationState = { taskId?: string; status: string; error?: string; slotId
 export type Resource = AssetFacts & { can_update_actor?: boolean; can_publish_actor?: boolean; can_derive_actor?: boolean; derived_from_id?: string; derived_from_name?: string; visual_style?: '现实' | '动漫' | null; style?: string | null; tags?: string[]; default_actor_id?: string | null; id: string; name: string; description?: string; references?: AssetPromptReference[]; project_id?: string | null; source_character_id?: string | null; details_editable?: boolean; library_copy_id?: string | null; origin?: string; source_kind?: string | null; source_id?: string | null }
 type Props = {
   initialLook?: CharacterLookRead
+  initialEditImage?: CharacterLookRead['images'][number]
   initialRemakeSource?: CharacterLookRead
   initialTrialActorId?: string
   generationContext?: (defaultActorId?: string | null, count?: number) => ReactNode
@@ -87,7 +88,7 @@ export function ResourceEditorDrawer(props: Props) {
 }
 
 /** 新建和详情共用对象草稿，定妆照生成设置与角色设定分别暂存。 */
-function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId, generationContext, forCasting, open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
+function ResourceEditor({ initialLook, initialEditImage, initialRemakeSource, initialTrialActorId, generationContext, forCasting, open, kind, projectId, assetId, seed, onClose, onSaved, onMainImageSaved, objectKind, onKindChange, initialPage = 'editor', drawer, inline, fullDetails = false, renderToolbar }: Props) {
   const uiText = useUiText()
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 767px)').matches)
   useEffect(() => {
@@ -1434,7 +1435,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
   useEffect(() => {
     if (!initialLook || enteredLook.current || busy || loadFailed || resource?.id !== initialLook.character_id) return
     enteredLook.current = true
-    openGeneration(initialLook, undefined, initialRemakeSource, initialTrialActorId)
+    openGeneration(initialLook, initialEditImage, initialRemakeSource, initialTrialActorId)
   })
 
   const analysis = <ResourceAnalysis key={`${kind}:${resource?.id}`} request={analysisRequest} kind={kind === 'character' ? 'actor' : kind} id={resource?.id ?? ''} name={name} facts={facts} supplement={description} disabled={busy || generating}

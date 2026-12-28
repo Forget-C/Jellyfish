@@ -47,7 +47,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
   saveLook: (look: SharedLook) => Promise<boolean>
   context: LookContext; projectId: string; actor?: PlanActor
   place: string; use: ProductionUse; visual: boolean; disabled: boolean
-  save: (choice: LookPhotoChoice) => Promise<boolean>
+  save: (choice: LookPhotoChoice, revision?: number) => Promise<boolean>
 }) {
   const t = useUiText()
   const [loan, setLoan] = useState<BorrowDraft>()
@@ -208,8 +208,8 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
     {pending && !open && <Tag>{t('有未保存的选图或文字')}</Tag>}
     {reviewing && source && image && <SelectiveLookUpdate plan={plan} objectId={context.objectId}
       source={source} image={image} disabled={disabled} close={() => setReviewing(false)}
-      save={async choice => {
-        const ok = await save(choice)
+      save={async (choice, reviewedRevision) => {
+        const ok = await save(choice, reviewedRevision)
         if (ok) {
           setReviewing(false)
           update(undefined, false)
@@ -344,6 +344,8 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
                     <figcaption>{row.actual_actor
                       ? t('实际演员 · {{name}}', { name: row.actual_actor.name }) + ' · ' + row.actual_actor.id
                       : t('实际演员未记录')}</figcaption>
+                    {row.view_angle !== 'UNKNOWN' && <SceneLookGeneration projectId={projectId} look={look}
+                      actor={actor} editImage={row} disabled={disabled} refresh={refresh} />}
                   </figure>
                 })}
               </div>

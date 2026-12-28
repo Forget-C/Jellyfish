@@ -2,7 +2,7 @@ import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|19|20|21|23|25|26|27|28|29|31|32|41|45|46|47|48|49|50|51|53|54|57|58|59)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|19|20|21|23|25|26|27|28|29|31|32|33|41|45|46|47|48|49|50|51|53|54|57|58|59)\w*$/)
 const glasses = process.argv.includes('--glasses')
 const existing = process.argv.includes('--existing-look')
 const mixed = process.argv.includes('--mixed-actors')

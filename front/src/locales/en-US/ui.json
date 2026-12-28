@@ -1,6 +1,9 @@
 {
   "当前角色": "Current character",
   "借用其他角色图片": "Borrow another character’s photo",
+  "之前所见": "Previously reviewed",
+  "内容已变化，请重新勾选受影响的位置。": "Changes detected. Select the affected positions again.",
+  "来源图片已不可用，请重新选图。": "The source photo is no longer available. Choose another photo.",
   "保存未确认，请重开方案核对位置和图片。": "Save unconfirmed. Reopen the plan and check the positions and photos.",
   "确认选角差异并采用新图": "Acknowledge casting difference and use the new photo",
   "保留共享描述": "Keep shared description",

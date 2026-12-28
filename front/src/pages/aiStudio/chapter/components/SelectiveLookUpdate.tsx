@@ -1,64 +1,102 @@
 import { Alert, Button, Checkbox, Image, Input, Modal, Space } from 'antd'
 import { useState } from 'react'
 import { ResourceComparison } from '../../../../components/ResourceComparison'
+import { StudioChaptersService, StudioCharacterLooksService } from '../../../../services/generated'
 import type { CharacterLookRead, LookImageRead, LookPhotoChoice, PhotoUpdatePosition, PlanRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { buildFileDownloadUrl } from '../../assets/utils'
 import { visualParticipation } from './visualParticipation'
 
 /** 只更新参考图。共享形象文字、局部人选和各处参考顺序都沿用正式稿。 */
-export function SelectiveLookUpdate({ plan, objectId, source, image, disabled, close, save }: {
+export function SelectiveLookUpdate({ plan: initial, objectId, source: original, image, disabled, close, save }: {
   plan: PlanRead; objectId: string; source: CharacterLookRead; image: LookImageRead
-  disabled: boolean; close: () => void; save: (choice: LookPhotoChoice) => Promise<boolean>
+  disabled: boolean; close: () => void; save: (choice: LookPhotoChoice, revision: number) => Promise<boolean>
 }) {
   const t = useUiText()
-  const [revision] = useState(plan.revision)
+  const [plan, refresh] = useState(initial)
+  const [source, setSource] = useState(original)
+  const [missing, setMissing] = useState(false)
   const [selected, select] = useState<string[]>([])
   const [purposes, edit] = useState<Record<string, string>>({})
   const [saving, setSaving] = useState(false)
   const [failed, setFailed] = useState(false)
-  const script = plan.structured_script
-  const visual = visualParticipation(script)
-  const obj = plan.production_objects?.find(row => row.id === objectId)
-  const rows = (obj?.uses ?? []).filter(visual).flatMap(use => {
-    const { scene_id, participant_id, item_id, look_photo: photo } = use
-    const n = script.scenes.findIndex(s => s.id === scene_id)
-    const scene = script.scenes[n]
-    const item = scene?.items.find(i => i.id === item_id)
-    if (!item || !participant_id || !item_id) return []
-    const member = scene.participants?.find(p => p.id === participant_id)
-    const design = plan.object_designs?.find(d => d.scene_id === scene_id && d.object_id === objectId)
-    const look = plan.shared_looks?.find(row => row.id === (use.look_id ?? design?.look_id))
-    const key = JSON.stringify([scene_id, participant_id, item_id])
-    const location = [t('第 {{count}} 场', { count: n + 1 }), scene.items.indexOf(item) + 1,
-      member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`, item.text].join(' · ')
-    const local = use.action_cast ?? use.scene_cast
-    const actor = use.character_id ? plan.plan_cast?.[use.character_id] : undefined
-    const current = local ? local.actor_id : actor?.id
-    const actual = image.actual_actor
-    const retain = actual && current && current !== actual.id ? { actual_actor_id: actual.id, cast_actor_id: current } : undefined
-    const unavailable = use.character_id !== source.character_id || use.review_reason || !plan.shooting_order.includes(scene_id) ||
-      (local && (local.status !== 'valid' || local.character_id !== source.character_id)) ||
-      ['defer', 'exclude'].includes(design?.choice?.method ?? '')
-    const purpose = purposes[key] ?? photo?.purpose ?? ''
-    const position: PhotoUpdatePosition = { scene_id, participant_id, item_id, purpose: purpose.trim(), order: photo?.order ?? 1, retain }
-    const changed = photo?.look_image_id !== image.id || photo.file_id !== image.file_id || photo.purpose !== position.purpose
-    const art = plan.direction?.art?.[scene_id]?.text
-    const camera = plan.direction?.camera?.[scene_id]
-    const cast = [use.action_cast ? t('动作指定') : use.scene_cast ? t('本场指定') : t('方案选角'),
-      local?.character_name ?? use.character_name, (local ? local.actor_name : actor?.name) ?? t('暂未选角'), current].filter(Boolean)
-    return [{ use, key, location, cast, look, photo, position, purpose, unavailable, changed, art, camera }]
-  })
+  const compare = (plan: PlanRead) => {
+    const script = plan.structured_script
+    const visual = visualParticipation(script)
+    const obj = plan.production_objects?.find(row => row.id === objectId)
+    const rows = (obj?.uses ?? []).filter(visual).flatMap(use => {
+      const { scene_id, participant_id, item_id, look_photo: photo } = use
+      const n = script.scenes.findIndex(s => s.id === scene_id)
+      const scene = script.scenes[n]
+      const item = scene?.items.find(i => i.id === item_id)
+      if (!item || !participant_id || !item_id) return []
+      const member = scene.participants?.find(p => p.id === participant_id)
+      const design = plan.object_designs?.find(d => d.scene_id === scene_id && d.object_id === objectId)
+      const look = plan.shared_looks?.find(row => row.id === (use.look_id ?? design?.look_id))
+      const key = JSON.stringify([scene_id, participant_id, item_id])
+      const location = [t('第 {{count}} 场', { count: n + 1 }), scene.items.indexOf(item) + 1,
+        member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`, item.text].join(' · ')
+      const local = use.action_cast ?? use.scene_cast
+      const actor = use.character_id ? plan.plan_cast?.[use.character_id] : undefined
+      const current = local ? local.actor_id : actor?.id
+      const actual = image.actual_actor
+      const retain = actual && current && current !== actual.id ? { actual_actor_id: actual.id, cast_actor_id: current } : undefined
+      const unavailable = use.character_id !== source.character_id || use.review_reason || !plan.shooting_order.includes(scene_id) ||
+        (local && (local.status !== 'valid' || local.character_id !== source.character_id)) ||
+        ['defer', 'exclude'].includes(design?.choice?.method ?? '')
+      const purpose = purposes[key] ?? photo?.purpose ?? ''
+      const position: PhotoUpdatePosition = { scene_id, participant_id, item_id, purpose: purpose.trim(), order: photo?.order ?? 1, retain }
+      const changed = photo?.look_image_id !== image.id || photo.file_id !== image.file_id || photo.purpose !== position.purpose
+      const art = plan.direction?.art?.[scene_id]?.text
+      const camera = plan.direction?.camera?.[scene_id]
+      const cast = [use.action_cast ? t('动作指定') : use.scene_cast ? t('本场指定') : t('方案选角'),
+        local?.character_name ?? use.character_name, (local ? local.actor_name : actor?.name) ?? t('暂未选角'), current].filter(Boolean)
+      const basis = JSON.stringify([use, location, actor, look, design, art, camera])
+      return [{ basis, use, key, location, cast, look, photo, position, purpose, unavailable, changed, art, camera }]
+    })
+    return { rows, obj }
+  }
+  const { rows, obj } = compare(plan)
+  const [previous, remember] = useState<typeof rows>()
   const chosen = rows.filter(r => selected.includes(r.key) && r.changed && !r.unavailable)
-  const stale = plan.revision !== revision
+  const stale = missing || failed || initial.revision > plan.revision
+  // 拒绝后只保留所见依据仍一致的位置。用途独立保存，重新勾选时继续编辑。
+  const recheck = async () => {
+    const [{ data: latest }, { data: looks }] = await Promise.all([
+      StudioChaptersService.getShootingPlan({ chapterId: plan.chapter_id, planId: plan.id }),
+      StudioCharacterLooksService.listCharacterLooks({ characterId: source.character_id, includePending: true }),
+    ])
+    if (!latest || !looks || latest.basis_version !== plan.basis_version || latest.name !== plan.name ||
+      JSON.stringify([latest.requirements, latest.shooting_order]) !== JSON.stringify([plan.requirements, plan.shooting_order])) {
+      setFailed(true)
+      return
+    }
+    const current = looks.find(row => row.id === source.id)
+    const member = current?.images.find(row => row.id === image.id && row.file_id === image.file_id)
+    const removed = !current || !member || member.actual_actor?.id !== image.actual_actor?.id
+    const next = compare(latest).rows
+    remember(rows)
+    refresh(latest)
+    setMissing(removed)
+    if (current) setSource(current)
+    select(removed || current?.name !== source.name ? [] : selected.filter(key => {
+      const row = next.find(r => r.key === key)
+      return row && !row.unavailable && row.basis === rows.find(r => r.key === key)?.basis
+    }))
+  }
   const apply = async () => {
     const [first, ...additional] = chosen.map(row => row.position)
     const { purpose, order, ...target } = first
     setSaving(true)
-    const ok = await save({ ...target, photo: { character_id: source.character_id, look_id: source.id,
-      look_image_id: image.id, file_id: image.file_id, purpose, order }, update: { object_id: objectId, source_name: source.name, additional } })
-    setSaving(false)
-    setFailed(!ok)
+    try {
+      const ok = await save({ ...target, photo: { character_id: source.character_id, look_id: source.id,
+        look_image_id: image.id, file_id: image.file_id, purpose, order }, update: { object_id: objectId, source_name: source.name, additional } }, plan.revision)
+      if (!ok) await recheck()
+    } catch {
+      setFailed(true)
+    } finally {
+      setSaving(false)
+    }
   }
   const preview = (id: string) => <Image width={72} src={buildFileDownloadUrl(id)} alt={id} />
   return <Modal open centered width={760} title={t('跨场统一更新')} onCancel={saving ? undefined : close}
@@ -69,14 +107,25 @@ export function SelectiveLookUpdate({ plan, objectId, source, image, disabled, c
         onClick={() => void apply()}>{t('应用所选')} · {chosen.length}</Button>
     </Space>}>
     <p>{plan.name} · {obj?.name} · {t('仅替换勾选位置的参考图与用途。保留选角和共享描述，专业设计不变。')}</p>
-    {(failed || stale) && <Alert type="warning" message={t('保存未确认，请重开方案核对位置和图片。')} />}
+    {previous && <Alert type="warning" message={t('内容已变化，请重新勾选受影响的位置。')} />}
+    {missing && <Alert type="error" message={t('来源图片已不可用，请重新选图。')} />}
+    {previous?.map(row => {
+      if (!missing && source.name === original.name && rows.some(r => row.key === r.key && row.basis === r.basis)) return null
+      return <div key={row.key} className="mb-4 break-all">
+        <strong>{t('之前所见')} · {row.location}</strong>
+        <p>{row.cast.join(' · ')} · {row.look?.name} · {row.look?.description}</p>
+        <p>{row.use.look_photo_name} · {row.photo?.purpose} · {row.photo?.look_image_id} · {row.art} · {row.camera?.text}</p>
+        <p>{t('拟用图片')} · {original.name} · {image.id} · {row.purpose}</p>
+      </div>
+    })}
+    {(failed || initial.revision > plan.revision) && <Alert type="warning" message={t('保存未确认，请重开方案核对位置和图片。')} />}
     {rows.map(({ use, key, location, cast, look, photo, position, purpose, unavailable, changed, art, camera }) => {
       const checked = selected.includes(key)
       return <div key={key} className="mb-4 break-all">
         <ResourceComparison location={location} beforeLabel={t('原选择')} afterLabel={t('拟用图片')}
           before={photo ? { id: photo.look_image_id, name: [use.look_photo_name, photo.purpose, use.look_actor?.name].filter(Boolean).join(' · '),
             preview: preview(photo.file_id) } : use.look_photo_unavailable ? { error: t('原图不可用') } : { removed: t('未选图') }}
-          after={{ id: image.id, name: [source.name, image.actual_actor?.name ?? t('实际演员未记录')].join(' · '), preview: preview(image.file_id) }} />
+          after={missing ? { removed: t('来源图片已不可用，请重新选图。') } : { id: image.id, name: [source.name, image.actual_actor?.name ?? t('实际演员未记录')].join(' · '), preview: preview(image.file_id) }} />
         <p>{cast.join(' · ')}</p>
         {look && <p>{t('保留共享描述')} · {look.name} · {look.description}</p>}
         {art && <p>{t('保留美术设计')} · {art}</p>}

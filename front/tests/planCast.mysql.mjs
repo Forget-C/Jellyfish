@@ -4,7 +4,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|37|38|39|40|42|44|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|36|37|38|39|40|42|44|55)\w*$/)
 const recover = process.argv.includes('--recover-outputs')
 const stop = process.argv.includes('--stop-look')
 const late = process.argv.includes('--late-look')
@@ -207,6 +207,10 @@ async function run() {
     row.request = response.request().postDataJSON()
     await modal.waitFor({ state: 'hidden' })
     console.log(JSON.stringify({ plan: receipt.id, revision: receipt.revision, cast: receipt.plan_cast ?? null }))
+  }
+  if (process.argv.includes('--edit-look')) {
+    const { checkEdit } = await import('./plan-edit-look.mjs')
+    return checkEdit({ page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, url, prepare })
   }
   if (process.argv.includes('--remake-look')) {
     const { checkRemake } = await import('./plan-remake-look.mjs')

@@ -28,7 +28,7 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
   decide: (value: ObjectDecision) => Promise<boolean>
   saveLook: (look: SharedLook) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
-  saveLookPhoto: (choice: LookPhotoChoice) => Promise<boolean>
+  saveLookPhoto: (choice: LookPhotoChoice, revision?: number) => Promise<boolean>
   saveLocalCast: (value: LocalCast) => Promise<boolean>
   saveCast: (value: PlanCast) => Promise<boolean>
   savePhoto: (choice: ActorPhotoChoice) => Promise<boolean>
