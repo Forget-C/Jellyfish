@@ -9,11 +9,16 @@ from .storyboard_receipts import storyboard_workload
 
 
 def test_prompt_writing():
+    prompt_writing()
+
+
+def prompt_writing(**options):
+    card_id = "ab" * 16
     target = dict(kind='model_prompt_segment', segment_id='body', basis_ids=[])
-    change = dict(kind='edit_field', change=dict(card_id='free', text='雨夜的街道', target=target))
+    change = dict(kind='edit_field', change=dict(card_id=card_id, text='雨夜的街道', target=target))
     answers = iter([_tool('read_canvas'), _tool('preview_canvas_changes', groups=[
         dict(title='自由初稿', changes=[change])]), ('初稿已准备', 'stop')])
-    with storyboard_workload(answers, provider_handler=provider, isolated_images=True) as (api, _, receipts, _):
+    with storyboard_workload(answers, provider_handler=provider, isolated_images=True, **options) as (api, _, receipts, _):
         api.patch('/api/v1/llm/models/model', json={'capability_profile': {
             'tool_calling': {'declaration': 'supported'}}}).raise_for_status()
         base = '/api/v1/studio'
@@ -25,7 +30,7 @@ def test_prompt_writing():
         def read():
             return api.get(path).raise_for_status().json()['data']
 
-        draft = dict(canvas['document'], cards=[dict(id='free', type='model.image'),
+        draft = dict(canvas['document'], cards=[dict(id=card_id, type='model.image'),
                                                 dict(id='other', type='content.text', text='未选雪山')])
         api.put(path, json=dict(request_id='seed', expected_revision=canvas['revision'],
                                 document=draft)).raise_for_status()
@@ -46,7 +51,7 @@ def test_prompt_writing():
 
         text = '仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。\n本次生成建议 · 雨夜'
         body = dict(request_id='write', text=text, context=dict(
-            draft=saved['document'], revision=saved['revision'], scope='selection', card_ids=['free']))
+            draft=saved['document'], revision=saved['revision'], scope='selection', card_ids=[card_id]))
         assert api.post(url + '/turns', json=body).status_code == 202
 
         def turns():
@@ -71,3 +76,4 @@ def test_prompt_writing():
         assert other == saved['document']['cards'][1]
         assert not api.get(path + '/runtime').raise_for_status().json()['data']['runs']
         assert len(receipts) == 3
+        return card_id, len(receipts)

@@ -367,6 +367,8 @@ class RequestBatch(BatchSpanProcessor):
                 "openinference.span.kind", "output.schema", "output.outcome",
                 "storyboard.change", "storyboard.before", "storyboard.after",
                 "output.errors", "output.location", "output.reason", "input.value", "output.value",
+                "card.id", "shot.card_id", "segment.id", "production.model_id", "production.seconds",
+                "production.references", "production.bindings", "production.mode", "segment.number", "prompt.source",
                 "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
                 "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
             ) if key in attributes}
