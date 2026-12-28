@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
+import { createActorCopies } from './plan-actor-copies.mjs'
 import { tabTo } from './personLayouts.mjs'
 
 export async function checkInteraction({ page, read, send, target, button, studio, output, role, second, third, base, controls, before }) {
-  const name = '江涛·海岸医院急诊室夜班护士长特别出演'
-  const create = () => send(studio + '/entities/actor', { id: crypto.randomUUID(), project_id: 'canvas-project', name })
-  const actors = [await create(), await create()]
+  const { library, actors } = await createActorCopies({ studio, send, read })
+  const { name } = library
   let plan = await read(target)
   const photo = () => plan.production_objects.flatMap(row => row.uses)
     .find(use => use.item_id === 'i1' && use.participant_id === 'p1').look_photo
@@ -73,11 +73,58 @@ export async function checkInteraction({ page, read, send, target, button, studi
     }
     assert.match(await cast.locator('..').innerText(), /#1 护士.*护士递水/)
     await act(cast)
+    await act(button('从资产库导入演员'))
+    const drawer = page.getByRole('dialog', { name: '从资产库导入', exact: true })
+    await act(button('选择' + name))
+    await drawer.getByText(library.id, { exact: true }).waitFor()
+    for (const copy of actors) {
+      const row = drawer.getByText(copy.id, { exact: true }).locator('xpath=ancestor::div[1]')
+      await act(row.getByRole('button', { name: '查看已有演员' }))
+      await row.getByText('黑色短卷发', { exact: true }).waitFor()
+      await capture('existing-' + copy.id)
+      await act(row.getByRole('button', { name: '收起' }))
+    }
+    await act(button('再次导入'))
+    const input = drawer.getByRole('textbox', { name: '副本名称' })
+    await act(button('查看同名演员'))
+    assert.equal(await input.inputValue(), name + '（2）')
+    await drawer.getByText(actors[0].id, { exact: true }).waitFor()
+    await capture('suggestion')
+    const draft = name + '·候补'
+    if (keyboard) {
+      await tabTo(page, input)
+      await page.keyboard.press('ControlOrMeta+a')
+      await page.keyboard.insertText(draft)
+    } else {
+      await act(input)
+      await input.fill(draft)
+    }
+    assert.equal(await input.inputValue(), draft)
+    await capture('rename', input)
+    if (touch) {
+      const receipt = page.waitForResponse(r => r.url().endsWith('/actor/image-source') && r.request().method() === 'POST')
+      await act(button('仅导入'))
+      const response = await receipt
+      assert.ok(response.ok(), await response.text())
+      const { data } = await response.json()
+      const copy = await read(studio + '/entities/actor/' + data.id)
+      assert.deepEqual([copy.name, copy.source_id, copy.project_id], [draft, library.id, 'canvas-project'])
+      actors.push(copy)
+    } else {
+      await act(drawer.getByRole('button', { name: '返回', exact: true }))
+      await act(button('放弃修改并离开'))
+    }
+    await drawer.waitFor({ state: 'hidden' })
+    await capture('import-return', cast)
+    const copies = await read(studio + '/entities/actor?project_id=canvas-project&imported_actor_id=' + library.id)
+    assert.deepEqual(copies.items.map(row => row.name).sort(), actors.map(row => row.name).sort())
+    assert.deepEqual(await read(target), plan)
+    await act(cast)
     await picker.getByText(/项目默认演员 · 张晨/).waitFor()
-    const actor = actors[mode === 'mouse' ? 1 : 0]
+    const actor = actors[touch ? 2 : keyboard ? 0 : 1]
     const choice = row => picker.getByRole('radio', { name: new RegExp(row.id) })
     await choice(actor).waitFor()
-    assert.equal(await picker.getByRole('radio', { name: new RegExp(name) }).count(), 2)
+    assert.equal(await picker.getByRole('radio', { name: new RegExp(name) }).count(), actors.length)
     await select(choice(actors.find(row => row.id !== actor.id)))
     await select(choice(actor))
     await picker.getByText(/应用于本方案该角色未局部指定的出镜/).waitFor()
@@ -86,7 +133,7 @@ export async function checkInteraction({ page, read, send, target, button, studi
     assert.deepEqual(await read(target), plan)
     await save(button('确认方案选角'))
     await picker.waitFor({ state: 'hidden' })
-    assert.equal(plan.plan_cast[role].id, actor.id)
+    assert.deepEqual(plan.plan_cast[role], { id: actor.id, name: actor.name })
     await capture('cast-return', cast)
     await act(entry)
     const preview = figure(second).getByRole('button')
@@ -154,4 +201,5 @@ export async function checkInteraction({ page, read, send, target, button, studi
   const after = await send(controls)
   assert.deepEqual(after.analysis_calls, before.analysis_calls)
   assert.deepEqual(after.calls, before.calls)
+  assert.deepEqual(after.media_calls, before.media_calls)
 }
