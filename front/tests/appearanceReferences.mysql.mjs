@@ -76,12 +76,39 @@ try {
   await page.getByText(/失效图片请重新选择/).waitFor({ timeout: 4000 })
   assert.deepEqual((await send(controls)).media_calls, [])
   assert.equal(await field('最终提示词').inputValue(), prompt)
-  await send(controls, { unavailable_media_key: null })
+  await send(controls, { unavailable_media_key: null, pause_worker: true })
   const [response] = await submit()
   assert.equal(response.status(), 201, await response.text())
   const { data: { task_id } } = await response.json()
+  // 同一批原件在任务和档案中的状态必须与项目文件筛选一致。
+  const verify = async (id, status, count) => {
+    const detail = await send(studio + '/files/' + id)
+    assert.deepEqual(detail.projects, { [project.id]: project.name })
+    assert.equal(detail.usage_status, status)
+    assert.equal(detail.usage_count, count)
+    const list = studio + '/files?project_id=' + project.id
+    for (const filter of ['', 'in_use', 'history', 'unused']) {
+      const { items } = await send(list + (filter ? '&usage_status=' + filter : ''))
+      // 未使用筛选包含已核清的仅历史文件，行上仍标记为仅历史。
+      const included = !filter || filter === status || (filter === 'unused' && status === 'history')
+      assert.deepEqual(items.filter(row => row.id === id).map(row => row.usage_status),
+        included ? [status] : [])
+    }
+    console.log(id, status, count)
+    return detail
+  }
+  const queued = await verify(red.id, 'in_use', 1)
+  assert.deepEqual(queued.task_locations, [{ task_id, role: 'input', state: 'queued' }])
+  await send(controls, { pause_worker: false })
   await page.getByText('已归档，待采用', { exact: true }).waitFor({timeout: 15000})
   const url = api + '/api/v1/film/tasks/' + task_id + '/result'
+  const key = response.request().headers()['idempotency-key']
+  assert.ok(key)
+  const reordered = await page.request.post(endpoint, {
+    headers: { 'Idempotency-Key': key },
+    data: { ...response.request().postDataJSON(), references: [...expected].reverse() },
+  })
+  assert.equal(reordered.status(), 409, await reordered.text())
   const result = await send(url)
   assert.equal(result.metadata.appearance_candidate.execution_prompt, prompt)
   assert.deepEqual(result.metadata.appearance_candidate.references, expected)
@@ -117,6 +144,59 @@ try {
     await image.waitFor()
     assert.ok((await image.getAttribute('src')).includes(file.id))
   }
+  assert.deepEqual((await send(controls)).media_calls, media_calls)
+  assert.deepEqual((await send(controls)).calls, [])
+  const output = result.outputs[0].file_id
+  const ended = await verify(red.id, 'history', 0)
+  assert.deepEqual(ended.task_locations, [{ task_id, role: 'input', state: 'history' }])
+  assert.deepEqual(await (await page.request.get(files[0] + '/download')).body(), red.buffer)
+  const archived = await verify(output, 'history', 0)
+  assert.deepEqual(archived.task_locations, [{ task_id, role: 'output', state: 'history' }])
+  const actors = studio + '/entities/actor'
+  const actor = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '江涛' })
+  const images = actors + '/' + actor.id + '/images'
+  const entry = origin + '/projects/' + project.id + '?tab=actors'
+  const reopen = async () => {
+    await page.goto(entry)
+    await button('江涛').click()
+    await button('从已有文件选择').waitFor()
+  }
+  const append = async (file, cancel = false) => {
+    await button('从已有文件选择').click()
+    await button('选择 ' + file.name).click()
+    const modal = page.getByRole('dialog').filter({ hasText: '图片可能保留角色造型' })
+    await modal.getByText('文件已归档，待确认加入演员档案').waitFor()
+    if (cancel) {
+      await modal.getByRole('button', { name: /取.*消/ }).click()
+      return
+    }
+    const saved = page.waitForResponse(r => r.url().endsWith('/actor/' + actor.id + '/images') && r.request().method() === 'POST')
+    await button('确认加入档案').click()
+    const response = await saved
+    assert.ok(response.ok(), await response.text())
+    return (await response.json()).data
+  }
+  await reopen()
+  await append(archived, true)
+  assert.deepEqual(await send(studio + '/files/' + output), archived)
+  const first = await append(archived)
+  await reopen()
+  const extra = await append(initial[2])
+  const used = await verify(green.id, 'in_use', 1)
+  assert.equal(used.asset_locations[0].image_id, extra.id)
+  const member = images + '/' + extra.id
+  const { review } = await send(member + '/removal')
+  const removed = await page.request.delete(member + '?review=' + review)
+  assert.equal(removed.status(), 200, await removed.text())
+  await reopen()
+  const unused = await verify(green.id, 'unused', 0)
+  assert.deepEqual(unused.asset_locations, [])
+  assert.deepEqual(await (await page.request.get(files[2] + '/download')).body(), green.buffer)
+  const adopted = await verify(output, 'in_use', 1)
+  assert.deepEqual(adopted.task_locations, archived.task_locations)
+  assert.equal(adopted.asset_locations[0].image_id, first.id)
+  assert.deepEqual((await send(images)).items.filter(row => row.file_id).map(row => row.file_id), [output])
+  assert.deepEqual((await send(api + '/api/v1/film/tasks?project_id=' + project.id)).items.map(row => row.task_id), [task_id])
   assert.deepEqual((await send(controls)).media_calls, media_calls)
   assert.deepEqual((await send(controls)).calls, [])
   recordEvidence({ project: project.id, task_id, output: result.outputs[0].file_id, expected, prompt, path, count: media_calls.length })

@@ -118,6 +118,9 @@ try {
   const delivered = await read(result(accepted))
   assert.equal(delivered.outputs.length, 1)
   assert.equal(delivered.outputs[0].delivery_status, 'published')
+  const afterSuccess = await read(tasks + '/' + accepted + '/cancel', {})
+  assert.equal(afterSuccess.status, 'succeeded')
+  record({ accepted, afterSuccess })
   const members = await read(images)
   assert.deepEqual(members.items.filter(i => i.file_id).map(i => i.file_id), [delivered.outputs[0].file_id])
   const [side] = members.items.filter(i => i.file_id)
@@ -226,6 +229,52 @@ try {
   assert.equal(late.length, 9)
   assert.equal(sent.at(-2).body.contents[0].text, paused.metadata.appearance_candidate.execution_prompt)
   record({ revoked, request: revokedKey, actor: actor.id, rejected: stopped.error_code, late: late.slice(-2) })
+
+  // 两位执行者均在查原号。旧成功先返回时不可交付，取消先落定时也不可复活。
+  for (const oldFirst of [true, false]) {
+    const offset = (await update()).media_calls.length
+    const receipts = async () => (await update()).media_calls.slice(offset)
+    await update({ hold_first_poll: true })
+    const { id } = await submit(tab, true)
+    await until(async () => (await receipts()).some(c => c.held))
+    const remoteId = (await receipts())[0].submit
+    assert.ok(remoteId)
+    assert.equal((await read(result(id))).metadata.appearance_candidate.external_status, 'accepted')
+    await update({ restart_worker: 'takeover', hold_next_poll: true })
+    await until(async () => (await receipts()).some(c => c.next))
+    assert.equal((await update()).late_worker_done, false)
+    const releaseOld = async () => {
+      await update({ hold_first_poll: false })
+      await until(async () => (await update()).late_worker_done)
+    }
+    if (oldFirst) {
+      await releaseOld()
+      const pending = await read(result(id))
+      assert.equal(pending.status, 'running')
+      assert.deepEqual(pending.outputs, [])
+      assert.deepEqual(await read(images), corrected)
+    }
+    const receipt = await read(tasks + '/' + id + '/cancel', {})
+    assert.ok(receipt.cancel_requested)
+    assert.equal(receipt.effective_immediately, false)
+    await update({ hold_next_poll: false })
+    await until(async () => (await read(result(id))).status === 'cancelled')
+    if (!oldFirst) await releaseOld()
+    const final = await read(result(id))
+    const observed = await receipts()
+    record({ oldFirst, id, receipt, status: final.status, remoteCancellation: final.remote_cancellation,
+      external: final.metadata.appearance_candidate.external_status, observed })
+    assert.equal(final.status, 'cancelled')
+    assert.deepEqual(final.outputs, [])
+    assert.deepEqual(await read(images), corrected)
+    assert.deepEqual(observed.slice(1), [
+      { poll: remoteId, held: true, returned: true },
+      { poll: remoteId, next: true, returned: true },
+    ])
+  }
+  await update({ subject: ['default', 'admin'] })
+  assert.equal((await read(studio + '/files?project_id=' + project.id)).pagination.total, 2)
+  assert.deepEqual((await update()).calls, [])
 } finally {
   await next.cleanup()
 }

@@ -1,3 +1,5 @@
+import { reopenJourney } from './personJourneyReopen.mjs'
+import { retryReceipt } from './personReceipt.mjs'
 // 样本 M。正面在途，侧面先归档，背面首次明确被拒。按具体原任务核实重试范围。
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
@@ -9,6 +11,7 @@ const { api, studio, origin, device, cleanup } = await storyRuntime({
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
+  const peer = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = await send(studio + '/projects', { id: crypto.randomUUID(), name: '潮汐', style: '真人都市' })
@@ -22,7 +25,24 @@ try {
   }
   const actors = studio + '/entities/actor'
   for (const portrait of [false, true]) {
-    const actor = portrait && await send(actors, { project_id: project.id, id: crypto.randomUUID(), name: '江涛' })
+    let actor, first
+    if (portrait) {
+      await open()
+      await page.getByRole('textbox', { name: '外貌要求' }).fill('青年短发，鼻梁有一颗小痣')
+      await button('生成候选').click()
+      await page.getByText('已归档，待采用', { exact: true }).waitFor()
+      await button('选用这张图片').click()
+      await page.getByRole('textbox', { name: '演员姓名' }).fill('江涛')
+      await page.getByRole('combobox', { name: '档案照视角' }).click()
+      await page.locator('.ant-select-item-option').getByText('正面', { exact: true }).click()
+      const saved = page.waitForResponse(r => r.url().endsWith('/entities/actor/image-source') && r.request().method() === 'POST')
+      await button('确认创建演员').click()
+      actor = (await (await saved).json()).data
+      const images = (await send(actors + '/' + actor.id + '/images')).items
+      assert.equal(images.length, 1)
+      first = images[0]
+      assert.ok(first.is_primary && first.is_view_default && first.view_angle === 'FRONT')
+    }
     const album = async () => (await send(actors + '/' + actor.id + '/images')).items
     const empty = portrait && (await album()).filter(item => !item.file_id)
     const members = async () => {
@@ -36,6 +56,8 @@ try {
       await button('江涛').first().click()
       await page.locator('input[value="江涛"]').waitFor()
       await button('直接补图').click()
+      // 受控模型编辑限一张。明确移除预选主图后走三张文生图。
+      await button('移除参考图 1').click()
     } else await open()
     await page.getByRole('textbox', { name: '外貌要求' }).fill(portrait ? '银发' : '黑发')
     await button('增加一张').click()
@@ -45,6 +67,9 @@ try {
       await page.locator('.ant-select-item-option:visible').getByText(name, { exact: true }).click()
       await page.locator('.ant-select-item-option:visible').first().waitFor({ state: 'hidden' })
     }
+    const preview = await page.getByRole('textbox', { name: '最终提示词' }).evaluateAll(nodes => nodes.map(node => node.value))
+    assert.equal(preview.length, 3)
+    if (portrait) await retryReceipt(page, peer, api, '**/actor-portraits/*', data => data.task_ids)
     const pending = page.waitForResponse(r => r.url().includes(portrait ? '/actor-portraits/' : '/appearance-candidates') && r.request().method() === 'POST')
     await button(portrait ? '生成并补入档案' : '生成候选').click()
     const initial = await pending
@@ -64,13 +89,25 @@ try {
     assert.equal(failed.status, 'failed')
     if (portrait) {
       const items = await members()
-      assert.equal(items.length, 1)
-      assert.equal(items[0].file_id, early.outputs[0].file_id)
-      assert.ok(items[0].is_primary && items[0].is_view_default)
-      await page.goto(origin)
-      await button('任务中心').click()
-      await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
-      await page.getByRole('row').filter({ hasText: '演员补图' }).filter({ hasText: '失败' }).getByRole('button', { name: '查看结果' }).click({ timeout: 7000 })
+      assert.equal(items.length, 2)
+      assert.ok(items.some(image => image.file_id === early.outputs[0].file_id && image.is_view_default))
+      assert.equal(early.outputs[0].delivery_status, 'published')
+      for (const id of [side, front, back]) {
+        await page.goto(origin)
+        await button('任务中心').click()
+        await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+        const history = page.getByRole('dialog', { name: '任务历史' })
+        await history.locator('[data-row-key="' + id + '"]').filter({ hasText: '演员补图' })
+          .getByRole('button', { name: '查看结果' }).click({ timeout: 7000 })
+        const dialog = page.getByRole('dialog', { name: '任务结果' })
+        await dialog.getByText(new RegExp(id)).first().waitFor({ timeout: 5000 })
+        const external = id === side ? '已受理并生成' : id === front ? '受理与产出无法核实' : '提供方已拒绝'
+        await dialog.getByText('外部执行 · ' + external).waitFor({ timeout: 5000 })
+        await dialog.getByText('文件归档 · ' + (id === side ? '已归档' : '未进入')).waitFor({ timeout: 5000 })
+        await dialog.getByText('原目标 · ' + (id === side ? delivered : '未进入')).waitFor({ timeout: 5000 })
+        if (id === side) assert.equal(await dialog.locator('li img').getAttribute('data-preview-file-id'), early.outputs[0].file_id)
+        if (id !== back) assert.equal(await button('仅重试这一张').count(), 0)
+      }
     } else {
       await open()
       await button('找回已提交的候选').click()
@@ -93,6 +130,20 @@ try {
     }
     await send(controls, { subject })
     await failedArea.getByText('外部执行 · 提供方已拒绝').waitFor()
+    if (portrait) {
+      const running = await read(front)
+      assert.equal(running.status, 'running')
+      assert.deepEqual(running.outputs, [])
+      assert.deepEqual(failed.outputs, [])
+      const before = (await send(controls)).media_calls
+      assert.equal(before.length, 8)
+      assert.deepEqual(before.slice(-3).map(call => call.body.prompt).sort(),
+        [running, early, failed].map(task => task.metadata.appearance_candidate.execution_prompt).sort())
+      await send(controls, { media_hold: false })
+      for (let i = 0; i < 130 && (await read(front)).status !== 'succeeded'; i++) await page.waitForTimeout(100)
+      assert.equal((await read(front)).status, 'succeeded')
+      assert.deepEqual((await send(controls)).media_calls, before)
+    }
     const retry = page.waitForResponse(r => r.url().endsWith('/' + back + '/retry'))
     // 浏览器定位完成再同时发出两个真实请求，避免单独接口提前完成。
     let concurrent
@@ -128,8 +179,10 @@ try {
     assert.deepEqual((await initialReplay.json()).data.task_ids, [front, side, back])
     assert.deepEqual(retried.metadata.appearance_candidate.view, failed.metadata.appearance_candidate.view)
     assert.deepEqual(await read(side), early)
-    assert.equal((await read(front)).status, 'running')
-    await send(controls, { media_hold: false })
+    if (!portrait) {
+      assert.equal((await read(front)).status, 'running')
+      await send(controls, { media_hold: false })
+    }
     await done(front)
     const completed = await read(front)
     if (!portrait) {
@@ -139,7 +192,10 @@ try {
     } else {
       await page.goto(origin + '/projects/' + project.id + '?tab=actors')
       await button('江涛').first().click()
-      assert.equal((await members()).length, 3)
+      const final = await members()
+      assert.equal(final.length, 4)
+      assert.deepEqual(final.find(image => image.id === first.id), first)
+      assert.equal((await read(back)).status, 'failed')
     }
     for (const [index, task] of [completed, early, retried].entries()) {
       const file = task.outputs[0].file_id
@@ -151,8 +207,8 @@ try {
         assert.equal(task.metadata.appearance_candidate.portrait_actor_id, actor.id)
         const image = (await members()).find(item => item.file_id === file)
         assert.equal(image.view_angle, task.metadata.appearance_candidate.view.angle)
-        assert.equal(image.is_primary, index === 1)
-        assert.equal(image.is_view_default, true)
+        assert.equal(image.is_primary, false)
+        assert.equal(image.is_view_default, index !== 0)
       } else await own(task.task_id).getByText('输出 #1 · ' + file).waitFor({ timeout: 7000 })
       assert.equal(task.metadata.appearance_candidate.view.angle, ['FRONT', 'LEFT', 'BACK'][index])
       assert.equal((await send(studio + '/files/' + file)).usage_count, portrait ? 1 : 0)
@@ -163,13 +219,20 @@ try {
     if (!portrait) assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
     const { calls, media_calls } = await send(controls)
     assert.deepEqual(calls, [])
-    assert.equal(media_calls.length, portrait ? 8 : 4)
+    assert.equal(media_calls.length, portrait ? 9 : 4)
     const current = media_calls.slice(-4)
     assert.deepEqual(current.map(call => call.body.prompt.slice(-2)).sort(), ['侧面', '正面', '背面', '背面'])
+    assert.deepEqual([completed, early, failed].map(task => task.metadata.appearance_candidate.execution_prompt), preview)
     const expected = [completed, early, failed, retried].map(task => task.metadata.appearance_candidate.execution_prompt)
     assert.deepEqual(current.map(call => call.body.prompt).sort(), expected.sort())
-    assert.ok(current.every(call => call.body.n === 1))
+    for (const { body } of current) {
+      assert.deepEqual(body, { prompt: body.prompt, model: 'gpt-image-1', n: 1, response_format: 'url' })
+    }
     const backs = current.filter(call => call.body.prompt.endsWith('背面'))
     assert.deepEqual(backs[0], backs[1])
+    if (portrait) await reopenJourney({
+      pages: [page, peer], device, api, studio, actors: [[actor, await members()]],
+      tasks: [completed, early, retried].map(task => [task.task_id, task.outputs[0].file_id]),
+    })
   }
 } finally { await cleanup() }

@@ -1,4 +1,5 @@
 // 样本 B。采用只公开获准的库成员，不连带公开候选或任务。
+import { deniedCandidateAdoption } from './appearance-private-adoption.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
@@ -58,6 +59,9 @@ try {
     page = await device({ viewport: { width: 1440, height: 900 } })
     track(page)
   }
+  await button('外貌要求').click()
+  await page.getByRole('textbox', { name: '外貌要求' }).fill('未提交的灰眉')
+  await page.getByText('已暂存到本浏览器，清除数据或换设备后无法恢复。').waitFor()
   await reopen()
   await openLibrary()
   await button('找回已提交的候选').click()
@@ -208,6 +212,7 @@ try {
       assert.ok(hidden.status() === 404 || (hidden.status() === 200 && (await hidden.json()).data === null))
     }
     const adopted = await send(secondFile)
+    if (!initiator) assert.deepEqual(adopted.task_locations, [])
     assert.equal(adopted.usage_status, 'in_use')
     assert.equal(adopted.visible_usage_count, 1)
     assert.deepEqual(adopted.asset_locations.map(m => [m.asset_id, m.image_id]), [[actor.id, members[0].id]])
@@ -216,13 +221,16 @@ try {
       for (const hidden of [appearance, secondPrompt, creation]) assert.ok(!JSON.stringify(row).includes(hidden))
     }
   }
+  process.stdout.write(JSON.stringify({ member: (await send(asset + '/images')).items[0].id }) + '\n')
   await checkLibrary(true)
   assert.equal((await send(secondFile)).usage_count, 1)
   assert.equal((await page.request.delete(secondFile)).status(), 409)
   assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
   assert.deepEqual((await send(studio + '/entities/character?project_id=' + project.id)).items, [])
-  for (const subject of [artist, ['default', 'library-manager'], ['another', 'admin']]) {
+  for (const subject of [artist, ['default', 'reader'], ['default', 'library-manager'], ['another', 'admin']]) {
     await send(controls, { subject })
+    const adoption = await deniedCandidateAdoption(page, asset, null, task_id, fileId)
+    process.stdout.write(JSON.stringify({ subject, adoption, media: (await send(controls)).media_calls.length }) + '\n')
     await deniedRead(rounds)
     await deniedRead(rounds + '?project_id=' + project.id)
     await deniedRead(resultUrl)
@@ -241,7 +249,7 @@ try {
       continue
     }
     await checkLibrary()
-    if (subject === artist) {
+    if (subject[1] !== 'library-manager') {
       await deniedRead(file)
       await deniedRead(file + '/download')
       assert.equal(await visible(), false)

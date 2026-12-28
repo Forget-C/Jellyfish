@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { queuedWrites } from './personLockRace.mjs'
 import { request } from 'node:http'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { storyRuntime } from './story-runtime.mjs'
@@ -53,7 +54,10 @@ try {
     return { file_id, path: studio + '/files/' + file_id, bytes: file.buffer }
   }
   const race = async (kind, useFirst, use, remove) => {
-    const results = await Promise.all([useFirst ? use() : remove(), sleep(8).then(useFirst ? remove : use)])
+    const [left, right] = useFirst ? [use, remove] : [remove, use]
+    const results = kind === 'adopt'
+      ? await queuedWrites('character', source.id, left, right)
+      : await Promise.all([left(), sleep(8).then(right)])
     const [a, b] = useFirst ? results : results.reverse()
     const overlap = Math.min(a.end, b.end) - Math.max(a.start, b.start)
     record({ kind, useFirst, overlap, a, b })
@@ -110,6 +114,39 @@ try {
     } else assert.equal((await page.request.get(path + '/download')).status(), 410)
     await send(controls, { pause_worker: false })
   }
+  const second = await send(studio + '/projects', {
+    id: crypto.randomUUID(), name: '隐藏归属乙', style: '真人都市',
+  })
+  for (const first of [true, false]) {
+    const { file_id, path, bytes } = await upload()
+    const relation = path + '/projects/' + second.id + '?request_id=' + crypto.randomUUID()
+    await send(controls, { pause_worker: true })
+    await race('join', first, () => exchange(relation, undefined, 'PUT'), () => exchange(path + '?project_id=' + id))
+    await send(controls, { pause_worker: false })
+    if (!first) {
+      assert.equal((await page.request.get(path + '/download')).status(), 410)
+      continue
+    }
+    assert.deepEqual(await send(relation + '&action=join'), { changed: true, present: true })
+    const actors = studio + '/entities/actor'
+    const actor = await send(actors, { id: crypto.randomUUID(), project_id: second.id, name: '隐藏演员乙' })
+    const photo = await send(actors + '/' + actor.id + '/images', { file_id, view_angle: 'FRONT' })
+    await send(controls, { subject: ['default', 'admin'], denied_projects: [second.id] })
+    const hidden = await send(path)
+    const denied = await page.request.delete(path + '?project_id=' + id)
+    assert.equal(denied.status(), 409)
+    assert.equal(hidden.usage_count, null)
+    assert.deepEqual(hidden.asset_locations, [])
+    const info = JSON.stringify([hidden, await denied.json()])
+    for (const value of [second.id, second.name, actor.id, actor.name]) assert.ok(!info.includes(value))
+    await send(controls, { subject: ['another', 'admin'], denied_projects: [] })
+    assert.equal((await page.request.get(path + '/download')).status(), 404)
+    await send(controls, { subject: ['default', 'admin'] })
+    const detail = await send(path)
+    assert.deepEqual(Object.keys(detail.projects).sort(), [id, second.id].sort())
+    assert.deepEqual(detail.asset_locations.map(r => [r.asset_id, r.image_id]), [[actor.id, photo.id]])
+    assert.deepEqual(await (await page.request.get(path + '/download')).body(), bytes)
+  }
   const wait = async (work, status, taskId) => {
     for (let i = 0; i < 150; i++) {
       const row = (await send(url + '?include_pending=true')).find(item => item.id === work.id)
@@ -118,6 +155,7 @@ try {
     }
     assert.fail(JSON.stringify(await send(controls)))
   }
+  let editSource
   for (const kind of ['generate', 'retrieve']) for (const first of [true, false]) {
     const { file_id, path, bytes } = await upload()
     const work = await make(kind + first, file_id)
@@ -154,6 +192,7 @@ try {
       assert.ok(detail.task_locations.some(item => item.task_id === result.task_id))
       const completed = await wait(work, 'succeeded', result.task_id)
       assert.equal(completed.images.length, 2)
+      if (kind === 'generate') editSource = completed
       const output = completed.tasks.find(task => task.task_id === result.task_id).archived_file_id
       assert.ok(completed.images.some(image => image.file_id === output))
       record({ output, usage: (await send(studio + '/files/' + output)).asset_locations })
@@ -166,9 +205,41 @@ try {
     }
     assert.deepEqual(await (await page.request.get(path + '/download')).body(), bytes)
   }
+  // 交付时暂时无法核对来源图。恢复后另行采用，和目标套的移除交换顺序。
+  for (const first of [true, false]) {
+    const input = editSource.tasks.find(task => task.status === 'succeeded')
+    const member = editSource.images.find(image => image.file_id === input.archived_file_id)
+    const base = url + '/' + editSource.id
+    const before = (await send(controls)).media_calls.filter(call => call.submit).length
+    await send(controls, { media_hold: true })
+    const { task_id } = await send(base + '/tasks', {
+      request_id: crypto.randomUUID(), model_id: 'story-image-model', mode: 'edit',
+      look_image_id: member.id, view_angle: 'LEFT', edit_instruction: '右肩加金扣',
+    })
+    for (let i = 0; i < 100 && (await send(controls)).media_calls.filter(call => call.submit).length === before; i++) await sleep(100)
+    assert.equal((await send(controls)).media_calls.filter(call => call.submit).length, before + 1)
+    await send(controls, { unavailable_media_key: 'generated/' + input.task_id + '/0', media_hold: false })
+    const stopped = await wait(editSource, 'succeeded', task_id)
+    await send(controls, { unavailable_media_key: null })
+    const output = stopped.tasks.find(task => task.task_id === task_id)
+    assert.equal(output.delivery_status, 'conflicted')
+    const file_id = output.archived_file_id
+    const path = studio + '/files/' + file_id
+    const bytes = await (await page.request.get(path + '/download')).body()
+    const dest = await make('采用' + first, (await upload()).file_id)
+    const adopt = () => exchange(base + '/tasks/' + task_id + '/adopt', {
+      file_id, target_look_id: dest.id, request_id: crypto.randomUUID(),
+    })
+    await race('adopt', first, adopt, () => exchange(url + '/' + dest.id + '/remove', dest))
+    const saved = (await send(url)).find(row => row.id === dest.id)
+    if (first) assert.ok(saved.images.some(image => image.file_id === file_id))
+    else assert.equal(saved, undefined)
+    assert.equal((await send(path)).usage_count, first ? 1 : 0)
+    assert.deepEqual(await (await page.request.get(path + '/download')).body(), bytes)
+  }
   const { media_calls, calls } = await send(controls)
   record(media_calls)
-  assert.equal(media_calls.filter(call => call.submit).length, 3)
+  assert.equal(media_calls.filter(call => call.submit).length, 5)
   assert.deepEqual(calls, [])
 } finally {
   await cleanup()

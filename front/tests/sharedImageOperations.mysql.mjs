@@ -183,6 +183,49 @@ try {
     await send(path, { ...text, id: request.id, project_id: project.id })
     assert.equal((await page.request.post(empty + '/publish-to-library', { data: { name: name + '无图入库' } })).status(), 422)
     assert.ok(!(await send(empty)).library_copy_id)
+
+    // 项目资源列表只提供从库导入，直接上传走公开入口，回到项目调整两种选择。
+    const uploads = []
+    for (const file of inputs) {
+      const response = await page.request.post(studio + '/files/upload', {
+        multipart: { file, project_id: project.id, usage_kind: 'generation_upload' },
+      })
+      assert.ok(response.ok(), await response.text())
+      uploads.push({ file_id: (await response.json()).data.id, view_angle: 'FRONT' })
+    }
+    const direct = { id: crypto.randomUUID(), project_id: project.id, name: name + '直传' }
+    const data = { ...direct, images: uploads }
+    if (kind === 'costume') {
+      // 服装不支持项目图片建档，先建档再逐张添加。
+      assert.equal((await page.request.post(path + '/image-source', { data })).status(), 422)
+      assert.equal((await page.request.get(path + '/' + direct.id)).status(), 404)
+      await send(path, direct)
+      for (const upload of uploads) await send(path + '/' + direct.id + '/images', upload)
+    } else {
+      await send(path + '/image-source', data)
+    }
+    const directImages = async () => (await send(path + '/' + direct.id + '/images')).items.filter(row => row.file_id)
+    const chosen = (await directImages()).find(row => row.file_id === uploads[1].file_id)
+    assert.ok(!chosen.is_primary && !chosen.is_view_default)
+    const reopen = async () => {
+      await page.goto(projectPage)
+      await click(name + '直传')
+      await click('查看全部（2）')
+      assert.equal(await page.getByRole('button', { name: /选角|定妆照|上传档案照/ }).count(), 0)
+    }
+    await reopen()
+    await save('设为主图正面图片 2', '/images/' + chosen.id, 'PATCH')
+    await save('设为正面默认图 ' + chosen.id, '/images/' + chosen.id, 'PATCH')
+    await reopen()
+    const final = await directImages()
+    assert.equal(final.length, 2)
+    for (const [index, upload] of uploads.entries()) {
+      const image = final.find(row => row.file_id === upload.file_id)
+      assert.equal(image.is_primary, index === 1)
+      assert.equal(image.is_view_default, index === 1)
+      assert.deepEqual(await (await page.request.get(file(image) + '/download')).body(), inputs[index].buffer)
+    }
+    assert.deepEqual(Object.keys((await send(file(chosen))).projects), [project.id])
   }
   assert.deepEqual((await send(entities + 'actor')).items, actors)
   const inputs = await pictures('工装')

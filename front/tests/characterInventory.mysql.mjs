@@ -264,7 +264,8 @@ try {
     const { checkPeople } = await import('./checkPeople.mjs')
     await checkPeople({ ...next, inventory, project_id, role, side, look })
   }
-  if (upgrade) {
+  // 单项解除已安装自己的重启核对，普通升级样本才保留旧相册并新增演员。
+  if (upgrade && !release) {
     const actors = next.studio + '/entities/actor'
     const actor = await send(actors, { id: crypto.randomUUID(), name: '江涛', project_id })
     const album = actors + '/' + actor.id + '/images'

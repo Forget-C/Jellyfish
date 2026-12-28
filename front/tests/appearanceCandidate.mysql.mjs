@@ -1,14 +1,16 @@
 // 样本 A：从产品入口生成，经公开任务、原件与提供方实收核对，先核对待采用，再确认单图建档。
 import { recordEvidence } from './appearance-evidence.mjs'
+import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { defaultPrompt } from './appearancePrompt.mjs'
 
-const { api, studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, browser, device, cleanup } = await storyRuntime({
   prefix: 's05a3_t01-', port: 28301, apiPort: 29301,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1' },
 })
+let secondBrowser
 try {
   let page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
@@ -20,17 +22,27 @@ try {
     }
   }
   await checkEmpty()
+  assert.deepEqual((await send(studio + '/generation-canvases')).items, [])
+  assert.deepEqual((await send(studio + '/chapters?project_id=' + project.id)).items, [])
   await page.goto(origin + '/projects/' + project.id + '?tab=actors')
   await page.getByRole('button', { name: '新建', exact: true }).first().click()
   await page.getByRole('button', { name: /^智能创建/ }).click({ timeout: 5000 })
   const appearance = '青年短发，鼻梁有一颗小痣'
   await page.getByRole('textbox', { name: '外貌要求' }).fill(appearance)
   await page.getByText(/潮汐.*候选.*1 张辨识图/).waitFor()
+  const prompt = await page.getByRole('textbox', { name: '最终提示词' }).inputValue()
+  assert.equal(prompt, defaultPrompt(appearance))
   const submission = page.waitForResponse(r => r.url().endsWith('/appearance-candidates') && r.request().method() === 'POST')
   await page.getByRole('button', { name: '生成候选', exact: true }).click()
   const response = await submission
   assert.equal(response.status(), 201, await response.text())
-  const { data: { task_id } } = await response.json()
+  const { data: receipt } = await response.json()
+  const { task_id } = receipt
+  assert.equal(receipt.status, 'queued')
+  assert.equal(receipt.reused, false)
+  const key = response.request().headers()['idempotency-key']
+  assert.ok(key)
+  const submitted = response.request().postDataJSON()
   await page.getByText('已归档，待采用', { exact: true }).waitFor()
   const result = await send(api + '/api/v1/film/tasks/' + task_id + '/result')
   assert.equal(result.status, 'succeeded')
@@ -45,6 +57,17 @@ try {
   const detail = await send(file)
   assert.deepEqual(detail.projects, { [project.id]: project.name })
   assert.equal(detail.usage_status, 'history')
+  assert.deepEqual(detail.task_locations, [{ task_id, role: 'output', state: 'history' }])
+  assert.equal(detail.usage_count, 0)
+  const button = name => page.getByRole('button', { name, exact: true })
+  await button('选用这张图片').click()
+  await button('取消选择').click()
+  await button('外貌要求').click()
+  await page.getByRole('textbox', { name: '外貌要求' }).fill('本机未提交的新描述')
+  await page.getByText('已暂存到本浏览器，清除数据或换设备后无法恢复。').waitFor()
+  await page.goto(origin + '/projects/' + project.id + '?tab=files')
+  await page.locator('[data-file-id="' + detail.id + '"]').getByRole('button', { name: '预览' + detail.name }).click()
+  await page.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
   const original = await page.request.get(file + '/download')
   assert.equal(original.status(), 200)
   const bytes = await original.body()
@@ -67,21 +90,21 @@ try {
   }
   await send(controls, { subject })
   assert.deepEqual((await send(api + '/api/v1/film/tasks?project_id=' + project.id)).items.map(row => row.task_id), [task_id])
-  const button = name => page.getByRole('button', { name, exact: true })
+  const received = await send(controls)
+  assert.deepEqual(received.calls, [])
+  assert.deepEqual(received.media_calls.map(row => row.body), [{ prompt, n: 1, model: 'gpt-image-1', response_format: 'url' }])
+  recordEvidence({ project: project.id, receipt, file: detail.id, media: received.media_calls[0].body, calls: received.calls })
+  await browser.close()
+  secondBrowser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' })
   const reopen = async () => {
     const previous = page.context()
-    await previous.close()
-    page = await device({ viewport: { width: 1440, height: 900 } })
+    if (!page.isClosed()) await previous.close()
+    page = await secondBrowser.newPage({ viewport: { width: 1440, height: 900 } })
+    page.setDefaultTimeout(15000)
+    await page.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
     assert.notEqual(page.context(), previous)
     track(page)
   }
-  // No cookies, draft or open window from generation survive the return through task history.
-  await reopen()
-  await page.goto(origin)
-  await button('任务中心').click()
-  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
-  const history = page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '外貌候选' })
-  await history.getByRole('button', { name: '查看', exact: true }).click({ timeout: 5000 })
   const checkRestored = async () => {
     await page.getByText('任务编号 · ' + task_id, { exact: true }).waitFor({ timeout: 5000 })
     await page.getByText('已归档，待采用', { exact: true }).waitFor({ timeout: 5000 })
@@ -91,7 +114,6 @@ try {
     await page.getByText(/无法恢复未提交/).waitFor({ timeout: 3000 })
     await checkEmpty()
   }
-  await checkRestored()
   const returnFromCreation = async () => {
     await reopen()
     await page.goto(origin + '/projects/' + project.id + '?tab=actors')
@@ -101,6 +123,14 @@ try {
     await page.getByRole('button').filter({ hasText: task_id }).click({ timeout: 4000 })
   }
   await returnFromCreation()
+  await checkRestored()
+  // No cookies, draft or open window from generation survive the return through task history.
+  await reopen()
+  await page.goto(origin)
+  await button('任务中心').click()
+  await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+  const history = page.getByRole('dialog', { name: '任务历史' }).getByRole('row').filter({ hasText: '外貌候选' })
+  await history.getByRole('button', { name: '查看', exact: true }).click({ timeout: 5000 })
   await checkRestored()
   await button('选用这张图片').click({ timeout: 5000 })
   await button('取消选择').click()
@@ -131,6 +161,9 @@ try {
   assert.equal(actor.id, payload.id)
   assert.deepEqual(payload.images, [{ file_id: detail.id, view_angle: 'FRONT' }])
   assert.ok(!actor.supplementary_info && !actor.description && !actor.style && !actor.prompt_template_id)
+  const recovered = await page.request.post(endpoint, { data: submitted, headers: { 'Idempotency-Key': key } })
+  assert.equal(recovered.status(), 201)
+  assert.deepEqual((await recovered.json()).data, { ...receipt, reused: true, status: result.status })
   const replay = await send(create, payload)
   assert.equal(replay.id, actor.id)
   assert.equal((await page.request.post(create, { data: { ...payload, name: '不同姓名' } })).status(), 409)
@@ -175,11 +208,8 @@ try {
   assert.equal(await button('选用这张图片').count(), 0)
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])
-  assert.equal(media_calls.length, 1)
-  assert.equal(media_calls[0].body.n, 1)
-  assert.equal(media_calls[0].body.model, 'gpt-image-1')
-  assert.equal(media_calls[0].body.prompt, defaultPrompt(appearance))
+  assert.deepEqual(media_calls, received.media_calls)
   recordEvidence({ project: project.id, task_id, file: detail.id, media: media_calls[0].body, calls })
 } finally {
-  await cleanup()
+  try { await secondBrowser?.close() } finally { await cleanup() }
 }

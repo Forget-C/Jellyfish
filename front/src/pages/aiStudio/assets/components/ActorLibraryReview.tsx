@@ -4,7 +4,7 @@ import { ActorPhotoComparison, photoAngles, type PhotoSelection } from './ActorP
 import { loadCurrentUser } from '../../../../store/useCurrentUser'
 import { readWorkDraft, removeWorkDraft, workDraftPrefix, writeWorkDraft } from '../../../../store/workDraft'
 import { Alert, Button, Space } from 'antd'
-import { type ComponentProps, useEffect, useState } from 'react'
+import { type ComponentProps, useEffect, useRef, useState } from 'react'
 import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { TextComparison } from '../../../../components/TextComparison'
 import { ASSET_FIELDS } from './AssetFactsFields'
@@ -74,6 +74,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
   for (const row of photos.retained) if (row.is_view_default) missingAngles.delete(row.view_angle)
   for (const item of photos.display) if (item.position === 'view_default') missingAngles.delete(item.view_angle)
   const photoChanged = !!(photos.selected.length || photos.display.length)
+  const previewButton = useRef<HTMLButtonElement>(null)
   const [preview, setPreview] = useState<Change[]>()
   const [unconfirmed, setUnconfirmed] = useState<ActorLibraryUpdate>()
   const [feedback, setFeedback] = useState('')
@@ -265,7 +266,7 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
       onSelection={next => { setPhotos(next); setCheckingPhotos(false) }} beforeId={targetId} afterId={sourceId} beforeLabel={beforeLabel} afterLabel={afterLabel}
       previewOpen={previewOpen} onPreview={onPreview} /></div>
     {!groups.length && !preview && photoChanged &&
-      <Button onClick={() => setPreview([])}>{t('预览更新')}</Button>}
+      <Button ref={previewButton} onClick={() => setPreview([])}>{t('预览更新')}</Button>}
     {preview && <>
       {!!photos.selected.length && <>
         <strong>{t('追加档案照')} · {photos.selected.length}</strong>
@@ -288,11 +289,14 @@ export function ActorLibraryReview({ previewOpen, onPreview, drafts, onDraft, on
         state={{ before, after: display(value) }} />)}
       {rejected && <Alert type="error" message={rejected} />}
       <Space wrap>
-        <Button disabled={busy} onClick={() => setPreview(undefined)}>{t('取消预览')}</Button>
+        <Button disabled={busy} onClick={() => {
+          setPreview(undefined)
+          requestAnimationFrame(() => previewButton.current?.focus())
+        }}>{t('取消预览')}</Button>
         <Button type="primary" loading={busy} onClick={() => void submit(preview)}>{t('确认更新')}</Button>
       </Space>
     </>}
-    {!!groups.length && <div hidden={!!preview}><LinkedComparison groups={groups}
+    {!!groups.length && <div hidden={!!preview}><LinkedComparison submitRef={previewButton} groups={groups}
       bulk={{ saved: notes, onDrafts: edit,
         scope: t('可批量处理'), excluded: t('未纳入'), filtered: t('筛选外'),
         keep: t('批量保留'), accept: t('批量采用'), reverse: t('字段倒序'), compact: t('紧凑布局'), reset: t('显示全部字段') }}

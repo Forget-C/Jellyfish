@@ -903,6 +903,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   }
   const actorCopy = kind === 'actor'
   const review = useActorCopyReview(actorCopy ? resource : undefined, actorCopy ? images : [])
+  const actorMenu = useRef<HTMLButtonElement>(null)
   const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
   const previousScroll = useRef<number[]>()
   const editorPanels = useCallback(() => document.getElementById(drawerId)?.querySelectorAll<HTMLElement>(
@@ -1465,7 +1466,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
     portraitUpload={kind === 'actor' && resource && (!assetId || resource.id === assetId) && <>
       {actorTrial.actions}
       <ActorPortraitUpload
-        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={views}
+        actorId={resource.id} projectId={resource.project_id} name={resource.name} views={[...views, ['RIGHT', '右侧']]}
         disabled={busy || generating || analysisBusy || loadFailed}
         onSaved={() => { recordSave(uiText("档案照")); onMainImageSaved?.(); void reloadImages(resource.id) }} />
     </>}
@@ -1533,7 +1534,13 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
   if (open && updatingCopy && resource) return <ResourceEditorFrame
     id={drawerId} open drawer={isDrawer} inline={inline} renderToolbar={renderToolbar}
     title={updatingCopy.reverse ? uiText('资料更新 · 资产库到项目') : uiText('资料更新 · 项目到资产库')} backLabel={uiText('返回编辑')} actions={null}
-    onClose={() => { if (copyPreview) setCopyPreview(false); else if (!busy) setUpdatingCopy(undefined) }}>
+    onClose={() => {
+      if (copyPreview) setCopyPreview(false)
+      else if (!busy) {
+        setUpdatingCopy(undefined)
+        requestAnimationFrame(() => actorMenu.current?.focus({ preventScroll: true }))
+      }
+    }}>
     {dirty && <Alert message={uiText('未保存的修改仍留在编辑器。本次只核对已保存的资料。')} />}
     <ActorLibraryReview previewOpen={copyPreview} onPreview={setCopyPreview} onUpdated={() => recordSave(uiText('演员资料更新'))}
       onDraft={trackReview} drafts={reviewDrafts.current} key={resource.id + updatingCopy.libraryId + updatingCopy.reverse} projectActorId={resource.id} {...updatingCopy}
@@ -1560,7 +1567,7 @@ function ResourceEditor({ forCasting, open, kind, projectId, assetId, seed, onCl
         {kind === 'actor' && !forCasting && resource?.project_id && <Button disabled={dirty || controlsBusy}
           onClick={() => setCreatingRole(true)}>{uiText("用此演员新建制作角色")}</Button>}
         {kind === 'actor' && actorActions.length > 0 && <Dropdown trigger={['click']} menu={{ items: actorActions }}>
-          <Button disabled={controlsBusy}>{uiText('更多操作')}</Button>
+          <Button ref={actorMenu} disabled={controlsBusy}>{uiText('更多操作')}</Button>
         </Dropdown>}
         {libraryAction}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{importedActor ? uiText('确认另建库演员') : uiText('确认入库')}</Button>

@@ -16,7 +16,7 @@ try {
   const actors = studio + '/entities/actor'
   for (const [publish, adjust] of [[true, false], [false, false], [true, true], [false, true]]) {
     const name = (publish ? '甲演员' : '乙演员') + (adjust ? '调整' : '保留')
-    const create = project_id => send(actors, { id: crypto.randomUUID(), name, project_id, age_appearance: publish ? undefined : '青年' })
+    const create = project_id => send(actors, { id: crypto.randomUUID(), name, project_id, age_appearance: publish && !adjust ? undefined : '青年' })
     const local = await create(publish ? project.id : null)
     const images = actor => actors + '/' + actor.id + '/images'
     const rows = async actor => {
@@ -33,18 +33,21 @@ try {
     const tasks = api + '/api/v1/film/tasks'
     const before = await send(tasks)
     const originals = new Map()
-    async function add(color, label, actor = local) {
+    const add = async (color, label, actor = local) => {
       await reopen(actor)
       const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1'])
       const chooser = page.waitForEvent('filechooser')
       await button('上传档案照').click()
       await (await chooser).setFiles({ name: '绝密任务' + color + '.png', mimeType: 'image/png', buffer })
-      if (label) await page.getByText(label, { exact: true }).last().click()
+      const dialog = page.getByRole('dialog').filter({ has: button('确认加入档案') }).last()
+      await dialog.getByText('文件已归档，待确认加入演员档案').waitFor()
+      if (label) await dialog.getByText(label, { exact: true }).click()
       const confirmed = page.waitForResponse(r => r.url().endsWith('/images') && r.request().method() === 'POST')
       await button('确认加入档案').click()
       const response = await confirmed
       assert.ok(response.ok(), await response.text())
       const { data } = await response.json()
+      await dialog.waitFor({ state: 'hidden' })
       originals.set(data.file_id, buffer)
       console.log(color, data.id, data.file_id, data.view_angle)
       return data
@@ -104,7 +107,7 @@ try {
       await check(row).uncheck()
     }
     await count(0)
-    if (!publish) {
+    if (local.age_appearance) {
       assert.ok(await confirm.isEnabled())
       await page.getByRole('checkbox', { name: '外观年龄' }).uncheck()
     }
@@ -118,6 +121,17 @@ try {
     await page.locator('.ant-image-preview-mask').waitFor({ state: 'hidden', timeout: 4000 })
     await count(0)
     assert.deepEqual(await details(), usage)
+    if (publish && adjust) {
+      await check(other).check()
+      await count(1)
+      await button('返回编辑').click()
+      assert.equal((await send(actors + '/' + local.id)).library_copy_id, null)
+      assert.deepEqual(await rows(local), sources)
+      await button('更多操作').click()
+      await page.getByRole('menuitem', { name: '进入资产库' }).click()
+      await count(4)
+      await check(side).uncheck()
+    }
     const chosen = [front, other, unknown]
     for (const row of chosen) await check(row).check()
     assert.ok(!await check(side).isChecked())
@@ -158,6 +172,17 @@ try {
     assert.ok(result.ok(), await result.text())
     const copy = (await result.json()).data
     assert.equal(copy.project_id, publish ? null : project.id)
+    if (publish) {
+      assert.equal((await send(actors + '/' + copy.id)).age_appearance, local.age_appearance)
+      await reopen(local)
+      await page.getByRole('link', { name: '查看库中资产' }).waitFor()
+      assert.equal((await send(actors + '/' + local.id)).library_copy_id, copy.id)
+      for (const row of sources) {
+        const original = await page.request.get(file(row) + '/download')
+        assert.ok(original.ok())
+        assert.deepEqual(await original.body(), originals.get(row.file_id))
+      }
+    }
     await reopen(copy)
     const copied = await rows(copy)
     assert.equal(copied.length, chosen.length)

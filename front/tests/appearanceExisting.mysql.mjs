@@ -17,7 +17,10 @@ try {
   const button = name => page.getByRole('button', { name, exact: true })
   const actors = studio + '/entities/actor'
   const create = actors + '/image-source'
+  const roles = studio + '/entities/character'
+  const role = await send(roles, { id: crypto.randomUUID(), name: '林渡', project_id: project.id })
   for (const id of [null, project.id]) {
+    const library = await send(actors)
     const enter = () => page.goto(origin + (id ? '/projects/' + id + '?tab=actors' : '/assets?tab=actor'))
     const choose = async name => {
       await enter()
@@ -67,6 +70,7 @@ try {
     const pick = () => page.locator('.file-library-image-picker button:has(img[src*="' + file.id + '"])').click({ timeout: 4000 })
     await pick()
     await page.getByText(file.id, { exact: true }).waitFor()
+    await page.getByText('图片可能保留角色造型，请确认适合作为演员档案照。').waitFor()
     await button('取消选择').click()
     assert.deepEqual((await send(path)).asset_locations, initial.asset_locations)
     await pick()
@@ -114,6 +118,8 @@ try {
     assert.deepEqual(current.asset_locations.map(item => item.asset_id).sort(), [source.id, actor.id].sort())
     assert.deepEqual(await (await page.request.get(path + '/download')).body(), picture.buffer)
     assert.equal((await page.request.delete(path)).status(), 409)
+    assert.equal((await send(roles + '/' + role.id)).default_actor_id, null)
+    if (id) assert.deepEqual(await send(actors), library)
     recordEvidence({ id, source: source.id, actor: actor.id, file: file.id, member: member.id, uses: current.usage_count })
   }
   const { calls, media_calls } = await send(controls)

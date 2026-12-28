@@ -1,8 +1,9 @@
-import english from '../src/locales/en-US/ui.json' with { type: 'json' }
+import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
+const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url), 'utf8'))
 process.env.S05A_NO_GENERATION = '1'
 const { api, studio, origin, output, device, cleanup } = await storyRuntime({
   env: { CHAPTER_IDENTITY_TEST: '1' },
@@ -160,6 +161,7 @@ try {
     await page.getByText('暂无封面', { exact: true }).waitFor()
     await enter('无图演员')
     await page.getByRole('tab', { name: '图片', exact: true }).press('Enter')
+    await button('上传档案照').and(page.locator(':enabled')).waitFor()
     await page.getByText('暂无档案照，请补充图片').waitFor()
     await enter('返回')
     await page.waitForSelector('[data-project-asset-id="' + (await send(empty)).id + '"]:focus')
@@ -203,7 +205,7 @@ try {
     const row = page.locator('[data-project-asset-id]')
     const target = await row.getAttribute('data-project-asset-id')
     await row.press('Enter')
-    await page.locator('input[value="' + (await send(entities + 'actor/' + target)).name + '"]').waitFor()
+    await page.locator('input[value="' + (await send(entities + 'actor/' + target)).name + '"]:enabled').waitFor()
     await enter('返回')
     await page.waitForSelector('[data-project-asset-id="' + target + '"]:focus')
     assert.ok(await button('上一页').isEnabled())
