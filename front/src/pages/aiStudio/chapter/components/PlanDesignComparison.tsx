@@ -5,7 +5,7 @@ import type { Deliver } from './useDeliveryRequest'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { SegmentReview, type SegmentDecision } from './SegmentReview'
 import { StructureReview } from './StructureReview'
-import { useState } from 'react'
+import { useEffect, useState, type MutableRefObject } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { ApiError, StudioChaptersService, StudioGenerationCanvasesService,
@@ -174,7 +174,8 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
     }))
 }
 
-export function PlanDesignComparison({ locate, plan, projectId, editToken, deliver, disabled, recordAddition }: {
+export function PlanDesignComparison({ locate, plan, projectId, editToken, deliver, disabled, recordAddition, pausedInputs }: {
+  pausedInputs?: MutableRefObject<string[]>
   locate: (focus: DesignFocus) => void
   deliver: Deliver
   recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => void
@@ -196,6 +197,15 @@ export function PlanDesignComparison({ locate, plan, projectId, editToken, deliv
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [replacements, setReplacements] = useState<Record<string, PromptReplacement>>({})
+  // 失权后编辑控件会隐藏。保留手写文字供复制，不携带取舍或提交权限。
+  useEffect(() => {
+    if (!pausedInputs) return
+    const texts = [
+      ...Object.values(choices).flatMap(items => Object.values(items).map(choice => choice.text)),
+      ...Object.values(replacements).map(choice => choice.text),
+    ].filter((text): text is string => !!text)
+    if (texts.length) pausedInputs.current = texts
+  }, [pausedInputs, choices, replacements])
   const selectedPrompts = Object.values(replacements)
   const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
   const [previous, setPrevious] = useState<Record<string, { before: string; after: string }>>({})

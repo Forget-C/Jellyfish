@@ -172,11 +172,12 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const [editingDirection, setEditingDirection] = useState(!!direction.restored)
   const [directionInput, setDirectionInput] = useState(direction.restored)
   const fields = useRef<HTMLFieldSetElement>(null)
+  const pausedInputs = useRef<string[]>([])
   const [copy, setCopy] = useState<string>()
   const showInputs = () => {
     const inputs = fields.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox]), textarea')
     const values = Array.from(inputs ?? [], field => field.value)
-    setCopy([...values, ...directionInput?.others?.map(row => row.text) ?? []].filter(Boolean).join('\n'))
+    setCopy([...values, ...pausedInputs.current, ...directionInput?.others?.map(row => row.text) ?? []].filter(Boolean).join('\n'))
   }
   const [objectRisk, setObjectRisk] = useState(false)
   const [spaceRisk, setSpaceRisk] = useState(false)
@@ -236,7 +237,8 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     {canvasPending && <Alert type="warning" message={t('本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。')} />}
     {plan?.first_delivery && <PlanDesignComparison locate={setFocus} deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
       disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
-      key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
+      pausedInputs={ownership.paused ? pausedInputs : undefined}
+      key={[plan.id, plan.revision, plan.additions?.length, ownership.editToken].join('-')} plan={plan} projectId={chapter.project_id} />}
     {plan?.first_delivery && <Button disabled={busy}
       onClick={() => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, plan.first_delivery!.canvas_id), { state: { openCanvasDesign: true } }))}>
       {t('当前画布设计')}
