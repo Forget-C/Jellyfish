@@ -145,7 +145,12 @@ export function SelectiveLookUpdate({ plan: initial, objectId, source: original,
       return <div key={key} className="mb-4 break-all">
         {!current && rows.length > 1 && <>
           <div className="truncate" title={location}>{location}</div>
-          <div className="truncate">{use.look_photo_name || t('未选图')} → {source.name} · {checked ? t('采用新图') : t('保留原选择')}</div>
+          <div className="flex items-center gap-1">
+            <span className="truncate" title={use.look_photo_name ?? undefined}>{use.look_photo_name || t('未选图')}</span>
+            <span>→</span>
+            <span className="truncate" title={source.name}>{source.name}</span>
+            <span className="shrink-0 whitespace-nowrap">{checked ? t('采用新图') : t('保留原选择')}</span>
+          </div>
           <Button aria-expanded={open} onClick={() => expand(open ? expanded.filter(id => id !== key) : [...expanded, key])}>
             {t(open ? '收起明细' : '查看明细')}
           </Button>

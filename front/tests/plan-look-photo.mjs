@@ -18,7 +18,8 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   }
   const batch = (name, images) => send(url + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
   const look = await batch('工装', [await add('red'), await add('green'), await add('blue')])
-  const other = await batch('晚宴', [await add('yellow')])
+  const eveningName = process.argv.includes('--selective') ? '晚宴海岸医院急诊室夜班护士长特别出演蓝色礼服' : '晚宴'
+  const other = await batch(eveningName, [await add('yellow')])
   if (process.argv.includes('--invalid-look')) await batch('工装', [await add('purple')])
   const base = url + '/' + look.id
   if (process.argv.includes('--bring-look')) await send(base, { description: '蓝色工装', expected: { description: null } }, 'PATCH')
@@ -47,7 +48,7 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
     page, dialog, read, send, target, button, open, capture, controls, before, second, third, base, detail,
   })
   await dialog.getByRole('radio', { name: /晚宴/ }).waitFor()
-  await dialog.getByText('晚宴', { exact: true }).waitFor()
+  await dialog.getByText(eveningName, { exact: true }).waitFor()
   assert.match(await dialog.innerText(), /常用/)
   assert.equal(await dialog.getByRole('radio', { checked: true }).count(), 0)
   await dialog.getByRole('img', { name: /工装.*右侧.*#2/ }).evaluate(img => img.decode())

@@ -44,6 +44,17 @@ export async function checkSelective({ page, dialog, send, read, target, button,
     assert.ok(await overview.evaluate(el => el === document.activeElement))
     assert.ok(await review.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
     await capture('summary-' + session)
+    for (const status of ['采用新图', '保留原选择']) {
+      const bounds = await review.getByText(new RegExp(status + '$')).first().evaluate((node, text) => {
+        const range = document.createRange()
+        const last = node.lastChild
+        range.setStart(last, last.length - text.length)
+        range.setEnd(last, last.length)
+        const rect = range.getBoundingClientRect()
+        return { end: rect.right, limit: node.getBoundingClientRect().right }
+      }, status)
+      assert.ok(bounds.end <= bounds.limit + 1, JSON.stringify({ status, bounds }))
+    }
     await page.setViewportSize(viewport)
     const details = review.getByRole('button', { name: '查看明细' })
     for (let i = await details.count(); i > 0; i--) await details.first().click()
@@ -152,7 +163,7 @@ export async function checkSelective({ page, dialog, send, read, target, button,
   const [evening] = other.images
   const expected = structuredClone(plan)
   expected.revision++
-  Object.assign(use(expected, 'i1'), { look_photo_name: '晚宴', look_photo: { ...use(expected, 'i1').look_photo,
+  Object.assign(use(expected, 'i1'), { look_photo_name: other.name, look_photo: { ...use(expected, 'i1').look_photo,
     look_id: other.id, look_image_id: evening.id, file_id: evening.file_id, purpose: '晚宴递水' } })
   assert.deepEqual(updated, expected)
   const locations = async member => (await read(studio + '/files/' + member.file_id)).plan_locations.map(p => p.item_id).sort()
