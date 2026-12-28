@@ -23,7 +23,7 @@ def test_plan_actor_photo():
         scene = dict(id='room', participants=[dict(id=k, name=n, object_id=o) for k, n, o in people], items=[
             dict(id='watch', kind='action', text='林渡递表，另一位林渡接住观看。', participant_ids=['left', 'right']),
             dict(id='glasses', kind='action', text='林渡将工程师的眼镜转交阿旧，阿旧误以为是林渡的。',
-                 participant_ids=['left', 'old', 'owner'], participation=dict(owner=dict(modes=['mentioned'])))])
+                 participant_ids=['left', 'old', 'owner'], participation=dict(owner=dict(modes=['mentioned']), old=dict(modes=['voice'])))])
         script = dict(scenes=[scene], objects=[dict(id=o, name=n, origin='manual') for _, n, o in people[1:]])
         chapter = data(client.patch(CHAPTER, json=dict(expected_basis_version=read()['basis_version'],
                                                        structured_script=script)))
@@ -68,16 +68,23 @@ def test_plan_actor_photo():
                           (dict(photo, purpose='  '), 422), (dict(photo, image_id=True), 422)]:
             assert change(2, photo=bad).status_code == code
         assert change(2, participant_id='owner', item_id='glasses').status_code == 422
+        assert change(2, participant_id='old', item_id='glasses').status_code == 422
         assert data(client.get(path)) == saved
         assert data(client.get(path_file))['plan_locations'] == [location]
         data(change(2, participant_id='right'))
         data(change(3, photo=None))
         assert data(client.get(path_file))['plan_locations'] == [dict(location, participant_id='right')]
         assert data(client.get(image_path + '/removal'))['blockers']
-        data(change(4, participant_id='right', photo=None))
+        voice = dict(scene_id='room', participant_id='right', item_id='watch', position='', state='',
+                     separate=False, modes=['voice'])
+        muted = data(client.put(path, json=dict(base, revision=4, arrangement=voice)))
+        assert not any(row.get('actor_photo') for obj in muted['production_objects'] for row in obj['uses'])
+        assert change(5, participant_id='right').status_code == 422
+        assert data(client.get(image_path + '/removal'))['blockers']
+        data(change(5, participant_id='right', photo=None))
         preview = data(client.get(image_path + '/removal'))
         data(client.delete(image_path, params={'review': preview['review']}))
-        assert change(5).status_code == 409
-        assert data(client.get(path))['revision'] == 5
+        assert change(6).status_code == 409
+        assert data(client.get(path))['revision'] == 6
         assert not data(client.get(path_file))['plan_locations']
         assert len(receipts) == 1

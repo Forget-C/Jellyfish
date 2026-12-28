@@ -35,12 +35,20 @@ async def require_photo(db, chapter, photo, *, saving):
         await verify_image_storage(db.access.storage, file, "档案照")
 
 
+def _visual(use, items):
+    """人工方式优先。仅出声即使借助媒介也不使用视觉参考。"""
+    detail = items[use.item_id].participation.get(use.participant_id)
+    modes = use.modes if use.modes is not None else detail.modes if detail else []
+    return not modes or ("voice" not in modes and any(mode != "mentioned" for mode in modes))
+
+
 async def choose_photo(db, chapter, plan, change):
     """按稿内具体参与位置替换或解除，不改变同人物、同原件的其他使用。"""
     saved = plan.design_data or {}
     target = change.model_dump(exclude={"photo"})
     rows = [row for row in saved.get("_actor_photos", []) if any(row[k] != v for k, v in target.items())]
     script = AdoptedScript.model_validate(plan.structured_script)
+    items = {item.id: item for scene in script.scenes for item in scene.items}
     for obj in enumerate_objects(script, plan.manual_objects, plan.arrangements):
         for use in obj.uses:
             if any(getattr(use, k) != v for k, v in target.items()):
@@ -49,6 +57,8 @@ async def choose_photo(db, chapter, plan, change):
                 design = next((row for row in plan.object_designs or []
                                if row["scene_id"] == use.scene_id and row["object_id"] == obj.id), {})
                 method = (design.get("choice") or {}).get("method")
+                if not _visual(use, items):
+                    raise HTTPException(422, "请为实际出镜位置选用档案照")
                 if (use.scene_id not in plan.shooting_order or use.review_reason
                         or pending_items(plan.structured_script).intersection(target.values())
                         or method not in (None, "independent")):
@@ -65,12 +75,16 @@ async def show_photos(db, chapter, plan, view):
     photos = {(row["scene_id"], row["participant_id"], row["item_id"]): row
               for row in (plan.design_data or {}).get("_actor_photos", [])}
     if photos:
+        items = {item.id: item for scene in view.structured_script.scenes for item in scene.items}
         checked = {}
         for obj in view.production_objects:
             for use in obj.uses:
                 row = photos.get((use.scene_id, use.participant_id, use.item_id))
-                if row:
-                    photo = FixedActorPhoto(**{k: row[k] for k in FixedActorPhoto.model_fields})
+                if row and not _visual(use, items):
+                    use.photo_unavailable = True
+                elif row:
+                    photo = FixedActorPhoto(actor_id=row["actor_id"], image_id=row["image_id"],
+                                            file_id=row["file_id"], purpose=row["purpose"])
                     key = (photo.actor_id, photo.image_id, photo.file_id)
                     if key not in checked:
                         try:

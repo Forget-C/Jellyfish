@@ -1,4 +1,5 @@
 import { DirectActorPhotoPicker } from './DirectActorPhotoPicker'
+import { visualParticipation } from './visualParticipation'
 import { SceneCharacterPicker } from './SceneCharacterPicker'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
@@ -86,6 +87,7 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
   const filtering = !!sceneFilter || !!term
   const locked = busy || dirty || !!edit || !!review
   // 筛选仅影响所见位置。编辑用途、引用关系和保存仍使用完整对象。
+  const visual = visualParticipation(script)
   const visible = objects?.map(obj => ({
     obj,
     uses: obj.uses.filter(use => {
@@ -115,7 +117,7 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
     {!objects && !error && t('加载中…')}
     {script.scenes.map((scene, index) => {
       if (!review && (term || (sceneFilter && sceneFilter !== scene.id))) return null
-      const pending = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id && use.review_reason)
+      const pending = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id && visual(use) && use.review_reason)
         && !plan?.object_designs?.some(row => row.scene_id === scene.id && row.object_id === obj.id))
       const selected = review?.scene === scene.id && review.id
       const local = objects?.filter(obj => obj.uses.some(use => use.scene_id === scene.id)) ?? []
@@ -131,6 +133,7 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
       </div>
     })}
     {objects && visible?.map(({ obj, uses }) => {
+      const visualUses = uses.filter(visual)
       const looks = plan?.shared_looks?.filter(row => row.object_id === obj.id) ?? []
       return <div key={obj.id}>
       <strong>{obj.name}</strong> · {obj.source === 'manual' && obj.uses[0]?.item_id
@@ -149,7 +152,7 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
         const activeModes: Array<keyof typeof modes> = use.modes ?? detail?.modes ?? []
         const selected = edit?.modes ?? activeModes.filter(isProductionMode)
         const designHere = plan?.object_designs?.find(row => row.scene_id === scene.id && row.object_id === obj.id)
-        const actual = looks.find(row => row.id === (use.look_id ?? designHere?.look_id))
+        const actual = visual(use) ? looks.find(row => row.id === (use.look_id ?? designHere?.look_id)) : undefined
         const place = [sceneLabel(n), i >= 0 && i + 1,
           member && `#${scene.participants!.indexOf(member) + 1} ${member.name}`].filter(Boolean).join(' · ')
         return <div key={index} style={{ marginBlockEnd: 8, overflowWrap: 'anywhere' }}>
@@ -159,10 +162,14 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
           detail?.roles?.includes('speaker') && item.attributes?.delivery,
           detail?.roles?.includes('speaker') && item.attributes?.performance,
           use.manual_mode && t(modes[use.manual_mode]), item?.text,
-          actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, designHere?.variation].filter(Boolean).join(' · ')}
-          {plan && member && use.item_id && <DirectActorPhotoPicker
+          actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, visual(use) && designHere?.variation].filter(Boolean).join(' · ')}
+          {plan && member && use.item_id && visual(use) && <DirectActorPhotoPicker
             key={JSON.stringify([plan.id, plan.revision, scene.id, member.id, use.item_id])}
             projectId={projectId} place={place} use={use} disabled={locked || planChanged} save={savePhoto} />}
+          {plan && member && use.item_id && !visual(use) && use.photo_unavailable &&
+            <Button size="small" type="link" disabled={locked || planChanged}
+              onClick={() => void savePhoto({ scene_id: scene.id, participant_id: member.id, item_id: item.id, photo: null })}>
+              {t('解除原档案照引用')}</Button>}
           {member && <Button size="small" type="link" aria-label={t('安排{{place}}', { place })}
             disabled={busy || !!edit} onClick={() => { setEditing(false); setEdit({
               scene_id: scene.id, item_id: use.item_id, participant_id: member.id,
@@ -175,8 +182,8 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
             method={designHere?.choice?.method} />}
           {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
             <Space direction="vertical" style={{ display: 'flex' }}>
-              <LookChoice local looks={looks} busy={busy} value={edit.look_id}
-                change={look_id => change({ ...edit, look_id })} />
+              {!selected.includes('voice') && <LookChoice local looks={looks} busy={busy} value={edit.look_id}
+                change={look_id => change({ ...edit, look_id })} />}
               <label>{t('本次位置')}<Input value={edit.position} maxLength={128}
                 placeholder={member.position} onChange={e => change({ ...edit, position: e.target.value })} /></label>
               <label>{t('本次状态')}<Input.TextArea value={edit.state} maxLength={500}
@@ -207,7 +214,7 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
             </Space>}
         </div>
       })}
-      {Array.from(new Set(uses.map(u => u.scene_id))).map(scene =>
+      {Array.from(new Set(visualUses.map(u => u.scene_id))).map(scene =>
         <div key={scene}>
           <Button size="small" type="link" disabled={busy || !!review || dirty} onClick={() => setReview({ scene, id: obj.id })}
             aria-label={sceneLabel(script.scenes.findIndex(s => s.id === scene)) + ' · ' + obj.name + t('制作取舍')}>
@@ -216,12 +223,12 @@ export function ShootingObjects({ saveCharacter, planChanged, projectId, draftKe
             items={script.scenes.find(s => s.id === scene)!.items} object={obj} objects={objects}
             designs={plan?.object_designs ?? []} busy={busy || !!review} save={saveDesign} />
         </div>)}
-      <Space wrap>
+      {!!visualUses.length && <Space wrap>
         <Button size="small" disabled={busy || !!look} aria-label={obj.name + ' · ' + t('新建形象')}
           onClick={() => setLook({ object_id: obj.id, id: crypto.randomUUID(), name: '', description: '' })}>{t('新建形象')}</Button>
         {looks.map(row => <Button key={row.id} size="small" disabled={busy || !!look}
           aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook(row)}>{row.name}</Button>)}
-      </Space>
+      </Space>}
       {look?.object_id === obj.id && <Space direction="vertical" style={{ display: 'flex' }}>
         <label>{t('形象名称')}<Input value={look.name} disabled={busy} maxLength={128}
           onChange={e => setLook({ ...look, name: e.target.value })} /></label>
