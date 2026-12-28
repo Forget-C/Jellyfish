@@ -2,23 +2,25 @@ import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|20|21|23|26|27|28|29|31|32|41|46|49|50|53|54|57|58|59)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|20|21|23|26|27|28|29|31|32|41|45|46|49|50|51|53|54|57|58|59)\w*$/)
 const mixed = process.argv.includes('--mixed-actors')
 const quick = process.argv.includes('--quick-create')
 const cross = process.argv.includes('--cross-look')
 const recoverLook = process.argv.includes('--recover-look')
 const retryLook = process.argv.includes('--retry-look')
 const derive = process.argv.includes('--derive-look')
-const locations = process.argv.includes('--usage-locations')
-const borrow = process.argv.includes('--borrow-photo')
+const race = process.argv.includes('--removal-race')
+const locations = race || process.argv.includes('--usage-locations')
+const scope = process.argv.includes('--scope-look')
+const borrow = scope || process.argv.includes('--borrow-photo')
 const selective = process.argv.includes('--selective')
 const dynamic = process.argv.includes('--dynamic-look')
 const exitLook = process.argv.includes('--exit-look')
 const invalid = process.argv.includes('--invalid-look')
 const discard = process.argv.includes('--discard-look')
 const interaction = process.argv.includes('--interaction')
-const trace = interaction || discard || invalid || exitLook || dynamic || process.argv.includes('--trace')
-const port = process.argv.includes('--shared-original') ? 31250 : interaction ? Number(process.env.CAST_PORT || 31257) : discard ? 31254 : invalid ? 31228 : exitLook ? 31253 : dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const trace = race || scope || interaction || discard || invalid || exitLook || dynamic || process.argv.includes('--trace')
+const port = race ? 31251 : scope ? 31245 : process.argv.includes('--shared-original') ? 31250 : interaction ? Number(process.env.CAST_PORT || 31257) : discard ? 31254 : invalid ? 31228 : exitLook ? 31253 : dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -31,7 +33,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device: newDevice, browser, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's05b-role-', port, apiPort: port + 100,
-  env: { ...(dynamic && { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1' }), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { ...(race && { LOOK_ANGLE_FIXTURE: '1' }), ...(dynamic && { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1' }), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 const tasks = []
 const recorded = recordLookTrace(newDevice, output, trace)
@@ -112,9 +114,11 @@ async function run() {
   const url = origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id
   await page.goto(url)
   await button('新建拍摄方案').click()
-  const createdPlan = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
-  await button('保存方案').click()
-  assert.ok((await createdPlan).ok())
+  const [createdPlan] = await Promise.all([
+    page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/')),
+    button('保存方案').click(),
+  ])
+  assert.ok(createdPlan.ok())
   const role = crypto.randomUUID()
   const character = studio + '/entities/character'
   const usual = interaction && await send(studio + '/entities/actor', {
@@ -181,7 +185,7 @@ async function run() {
   }
   if (borrow) {
     const { checkBorrow } = await import('./plan-borrow-photo.mjs')
-    return checkBorrow({ page, send, read, studio, controls, target, detail, role, button, output, writes })
+    return checkBorrow({ scope, api, page, send, read, studio, controls, target, detail, role, button, output, writes })
   }
   if (interaction || invalid || dynamic || locations || process.argv.includes('--look-photo')) {
     const { checkLookPhoto } = await import('./plan-look-photo.mjs')
