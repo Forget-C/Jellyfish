@@ -772,7 +772,9 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
             if replay or step in host.authorized or (step.source and step in submission.steps):
                 updated = operation if calls or operation is not host.operations[submission.operation_id] else None
                 # 无在途调用时只保留业务重核的独立成果，排除所有受阻范围。
-                kept = delivery if calls else delivery & feedback.retained
+                kept = delivery if calls else frozenset()
+                if not calls and host.retained_feedback:
+                    kept = delivery & _delivery(accepted, host.retained_feedback, calls)
                 for _, blocked in actions.blocked:
                     kept -= blocked.scope
                 return Result(denied, operation=updated,

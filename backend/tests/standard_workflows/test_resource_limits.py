@@ -106,7 +106,7 @@ def test_wait_then_stop_across_carriers_preserves_independent_delivery(changes, 
         facts = host.refresh(step)
         if not waiting:
             facts = replace(facts, eligibility=replace(facts.eligibility, **changes))
-        host = replace(host, operations={"op1": operation}, refresh=lambda _: facts,
+        host = replace(host, operations={"op1": operation}, refresh=lambda _: facts, retained_feedback=feedback,
                        submissions={"request1": replace(host.submissions["request1"], key=key)},
                        eligibility=replace(host.eligibility, scope=scope))
         result, = run(replace(item, host=host, context=ctx, flow=replace(item.flow, feedback=lambda _: feedback)))
