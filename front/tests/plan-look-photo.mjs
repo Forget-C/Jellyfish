@@ -65,6 +65,9 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   const [position] = (await read(file)).plan_locations
   assert.deepEqual(position, { ...position, ...photo, participant_id: 'p1', scene_id: 's1', item_id: 'i1', plan_id: saved.id })
   assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffers.get(second.id))
+  if (process.argv.includes('--dynamic-look')) return (await import('./plan-dynamic-look.mjs')).checkDynamic({
+    device, page, send, read, studio, controls, target, role, button, output, before, saved, second, third, other, base, url, add, capture,
+  })
   await send(url + '/preferred', { look_id: other.id, expected_look_id: look.id }, 'PUT')
   await selectImage(send, base, third.id, 'view-default')
   await selectImage(send, base, third.id, 'primary')

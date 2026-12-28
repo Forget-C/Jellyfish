@@ -116,7 +116,9 @@ export function NamedImageReferenceEditor({ card: raw, document, projectId, save
   const status = [disabled && '只读', missed && '补漏对象', selected ? '1 张参考图' : '未选择图片'].filter(Boolean).join(' · ')
   if (card.scene_object_source) {
     const current = resolved.outputs.find(output => output.modality === 'image' && output.source.position === 0 && output.available !== false)
-    return <ReferenceCardEditor parameters={<span>{uiText("场次对象参考 · 使用当前资源主图")}</span>} status={<span>{resolved.error || (current?.file_id ? uiText("主图随对象选用更新") : uiText("未选用资源或暂无主图"))}</span>}>
+    const sourceStatus = resolved.loading ? uiText("正在读取") : resolved.error ||
+      (current?.file_id ? uiText("主图随对象选用更新") : uiText("主图不可用，请重新选择场次资源或改用固定图片"))
+    return <ReferenceCardEditor parameters={<span>{uiText("场次对象参考 · 使用当前资源主图")}</span>} status={<span>{sourceStatus}</span>}>
       <div className="generation-reference-image">{current?.file_id && <img alt={uiText("当前资源主图")} src={buildFileDownloadUrl(current.file_id)} />}</div>
       <WorkbenchButton variant="quiet" disabled={disabled} onClick={() => setCanvasPicker(true)}>{uiText("改用固定图片")}</WorkbenchButton>
       <WorkbenchModal title={uiText("从当前画布选择参考图")} open={canvasPicker} onCancel={() => setCanvasPicker(false)} footer={null}>
