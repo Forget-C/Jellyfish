@@ -2,6 +2,8 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from itertools import groupby
+from operator import itemgetter
 from typing import Literal
 
 from app import agent_execution as ae
@@ -70,6 +72,31 @@ class Step:
 
 
 @dataclass(frozen=True)
+class Requirement:
+    """业务声明消费者需要的前提，候选项附带优先级，较小者优先。"""
+
+    name: str
+    options: tuple[tuple[Step, int], ...] = ()
+    skip: str = ""
+    provider: str = ""
+    waiting_for: str = ""
+    fallback: str = ""
+
+
+@dataclass(frozen=True)
+class Dependency:
+    """前提对具体消费者的影响，选中只证明来源可用，不读取正文。"""
+
+    consumer: Step
+    name: str
+    status: Literal["satisfied", "unneeded", "missing", "waiting"]
+    reason: str
+    selected: Step | None = None
+    choices: frozenset[Step] = frozenset()
+    rejected: tuple[tuple[Step, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class Task:
     """宿主已核实的任务状态及成果，状态本身不证明达成。"""
 
@@ -134,6 +161,7 @@ class Host:
     refresh: Callable[[Step], Facts] | None = None
     resolve: Callable[[Source], Material | None] | None = None
     handoff: Origin | None = None
+    requirements: Mapping[Step, tuple[Requirement, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -150,6 +178,7 @@ class Result:
     reused: tuple[Source, ...] = ()
     advice: tuple[tuple[Step, Advice], ...] = ()
     uses: tuple[MaterialUse, ...] = ()
+    dependencies: tuple[Dependency, ...] = ()
 
 
 class Actions:
@@ -159,6 +188,7 @@ class Actions:
         self._accepted = accepted
         self._submission = submission
         self._host = host
+        self.dependencies: list[Dependency] = []
         self.uses: list[MaterialUse] = []
         self.receipts: list[str] = []
         self.advice: list[tuple[Step, Advice]] = []
@@ -169,16 +199,45 @@ class Actions:
         """保留按读取顺序返回的来源。"""
         return tuple(use.source for use in self.uses)
 
-    def read(self, step: Step) -> str | None:
-        """从宿主按原提交固定的来源读取该步骤所需正文。"""
-        if not step.source or step not in self._submission.steps or step not in self._host.authorized:
-            self.blocked.append((step, replace(self._accepted, action="stop", reason="unauthorized_step")))
-            return None
+    def assess(self, consumer: Step) -> tuple[Dependency, ...]:
+        """按需核对业务声明的前提，保留每次核对的出处。"""
+        results = tuple(self._classify(consumer, req) for req in self._host.requirements.get(consumer, ()))
+        self.dependencies.extend(results)
+        return results
+
+    def _classify(self, consumer: Step, req: Requirement) -> Dependency:
+        if req.skip:
+            return Dependency(consumer, req.name, "unneeded", req.skip)
+        rejected = []
+        priority = itemgetter(1)
+        for _, group in groupby(sorted(req.options, key=priority), key=priority):
+            choices = set()
+            for step, _ in group:
+                material, decision = self._material(step)
+                if material:
+                    choices.add(step)
+                else:
+                    rejected.append((step, decision.reason))
+            if len(choices) > 1:
+                return Dependency(consumer, req.name, "waiting", "creator_choice", choices=frozenset(choices),
+                                  rejected=tuple(rejected))
+            if choices:
+                return Dependency(consumer, req.name, "satisfied", "source_verified", choices.pop(),
+                                  rejected=tuple(rejected))
+        if req.fallback:
+            return Dependency(consumer, req.name, "unneeded", req.fallback, rejected=tuple(rejected))
+        if req.waiting_for:
+            return Dependency(consumer, req.name, "waiting", req.waiting_for, rejected=tuple(rejected))
+        return Dependency(consumer, req.name, "missing", req.provider or "source_missing",
+                          rejected=tuple(rejected))
+
+    def _material(self, step: Step) -> tuple[Material | None, ae.ExecutionDecision]:
+        pin = step.source
+        if not pin or step not in self._submission.steps or step not in self._host.authorized:
+            return None, replace(self._accepted, action="stop", reason="unauthorized_step")
         decision = self._review(step, "read")
         if decision.action != "continue":
-            self.blocked.append((step, decision))
-            return None
-        pin = step.source
+            return None, decision
         material = self._host.resolve(pin) if self._host.resolve else None
         if not material:
             reason = "source_missing"
@@ -187,12 +246,21 @@ class Actions:
         elif material.source != pin or pin.object_ref != step.object_ref:
             reason = "source_changed"
         elif not (reason := material.rejection(step.purpose)):
-            content = material.load()
-            self.uses.append(MaterialUse(pin, material.kind, step.purpose,
-                                         material.adoption if step.purpose == "formal" else None))
-            return content
-        self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
-        return None
+            return material, decision
+        return None, replace(self._accepted, action="stop", reason=reason)
+
+    def read(self, step: Step) -> str | None:
+        """从宿主按原提交固定的来源读取该步骤所需正文。"""
+        material, decision = self._material(step)
+        if not material:
+            self.blocked.append((step, decision))
+            return None
+        if self._pending(step):
+            return None
+        content = material.load()
+        self.uses.append(MaterialUse(material.source, material.kind, step.purpose,
+                                     material.adoption if step.purpose == "formal" else None))
+        return content
 
     def perform(self, step: Step, *, request: Request | None = None) -> str | Advice | None:
         """仅提交中已获授权的步骤可交给对应接收方。"""
@@ -203,6 +271,8 @@ class Actions:
         if ((isinstance(action, Consultation) and not isinstance(request, Request))
                 or (isinstance(action, Action) and request is not None)):
             self.blocked.append((step, replace(self._accepted, action="stop", reason="invalid_consultation")))
+            return None
+        if self._pending(step):
             return None
         kind = "read" if isinstance(action, Consultation) else action.kind
         decision = self._review(step, kind)
@@ -216,10 +286,13 @@ class Actions:
                 self.blocked.append((step, replace(decision, action="stop", reason=str(exc))))
                 return None
             self.advice.append((step, answer))
-            return answer
-        receipt = action.receive(step)
-        self.receipts.append(receipt)
-        return receipt
+        else:
+            answer = action.receive(step)
+            self.receipts.append(answer)
+        return answer
+
+    def _pending(self, step: Step) -> bool:
+        return any(d.status in {"missing", "waiting"} for d in self.assess(step))
 
     def _review(self, step: Step, kind: str) -> ae.ExecutionDecision:
         if self._host.refresh is None:
@@ -299,9 +372,13 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
     rules = ae.ExecutionRules(accepted, operation.ledger(accepted))
     actions = Actions(accepted, submission, host) if (
-        host.actions or any(step.source for step in submission.steps)
+        host.actions or host.requirements or any(step.source for step in submission.steps)
     ) else None
     feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
+    dependencies = tuple(actions.dependencies) if actions else ()
+    pending = frozenset(d.consumer.object_ref for d in dependencies if d.status in {"missing", "waiting"})
+    if pending:
+        feedback = replace(feedback, dependencies=feedback.dependencies | pending)
     decision = rules.decide(host.eligibility, host.basis, feedback).decision
     if actions:
         # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
@@ -309,12 +386,13 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
             if step in host.authorized or (step.source and step in submission.steps):
                 return Result(denied, next_actor=host.next_actor, receipts=tuple(actions.receipts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
-                              blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses))
+                              blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
+                              dependencies=dependencies)
     done = decision.outcome and decision.outcome.goal_met
     return Result(decision, submission, operation, None if done else host.next_actor, tasks,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
                   actions.reused if actions else (), tuple(actions.advice) if actions else (),
-                  tuple(actions.uses) if actions else ())
+                  tuple(actions.uses) if actions else (), dependencies)
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
