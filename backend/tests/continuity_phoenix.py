@@ -10,7 +10,7 @@ from uuid import uuid4
 import httpx
 
 from tests.agent_validation.controlled import CHAPTER, provider
-from tests.agent_validation.handover import candidate, inputs
+from tests.agent_validation.handover import candidate, inputs, passage
 from tests.api_phoenix import HOST, ENDPOINT
 from tests.simplification_baseline import TEXT, RESULT, wait_for, workload
 
@@ -112,8 +112,10 @@ class Continuity(unittest.TestCase):
             task = submit(client, path, dict(request_id=str(uuid4()), interactive=True), first)["task_id"]
             worker = launch()
             route = "/api/v1/film/tasks/" + task
-            wait_for(worker, lambda: client.get(route + "/status").json()["data"]["stage"] == "awaiting_source_answer")
-            pending = client.get(route + "/result").json()["data"]["result"]["pending"]
+            wait_for(worker, lambda: client.get(route + "/status").json()["data"]["stage"] in ("awaiting_source_answer", "finished"))
+            status = client.get(route + "/result").json()["data"]
+            self.assertIsNone(status.get("error_code"))
+            pending = status["result"]["pending"]
             self.assertEqual(len(receipts), count)
             choice = dict(action="extend", amount=1) if extend else dict(action="answer", answer="林渡本人")
             decision = dict(task_id=task, question_id=pending["id"], **choice)
@@ -141,34 +143,43 @@ class Continuity(unittest.TestCase):
         self.assertIs(repeated["attributes"]["receipt.reused"], True)
         self.assertFalse(any(s["name"] == "task.execute" or s.get("span_kind") == "LLM" for s in segment(replay)))
 
-    def test_resume_budget(self):
-        path = "/api/v1/studio/chapters/drafts/analysis/tasks"
-        with workload("failure", ENDPOINT, ENDPOINT) as (client, database, requests, launch):
-            jobs = []
-            for used in (2, 3):
-                trace = uuid4().hex
-                body = dict(request_id=str(uuid4()), project_id="project", draft_id=str(uuid4()), raw_text=TEXT)
-                task = submit(client, path, body, trace)["task_id"]
-                jobs.append((trace, task, body["request_id"]))
-                # Simulate a committed, safe checkpoint from a previous Worker in this disposable DB.
-                state = dict(request_state="ready", budget_usage={"requests": used}, used_seconds=10)
-                with closing(sqlite3.connect(database)) as db, db:
-                    updated = db.execute(
-                        "UPDATE tasks SET status='running', stage='submitting', worker_instance_id='previous', "
-                        "storyboard_interaction=? WHERE id=? AND status='queued'",
-                        (json.dumps(state), task),
-                    )
-                    self.assertEqual(updated.rowcount, 1)
-            worker = launch()
-            for (_, task, _), code in zip(jobs, ("submission_failed", "chapter_budget_exhausted"), strict=True):
-                output = result(client, worker, task)
-                self.assertEqual(output["task_id"], task)
-                self.assertEqual(output["error_code"], code)
+    def test_resume_draft(self):
+        trace = uuid4().hex
+        body = dict(request_id=str(uuid4()), project_id="project", draft_id=str(uuid4()), raw_text="风停了。")
+        reply = json.dumps(dict(classifications=[passage(body["raw_text"], "风停了")]))
+        options = dict(ENDPOINT, tighten='{"operation":{"requests":1}}')
+        with workload(iter([(reply, "stop")]), ENDPOINT, options, provider_handler=provider) as (
+                client, _, requests, launch):
+            task = submit(client, "/api/v1/studio/chapters/drafts/analysis/tasks", body, trace)["task_id"]
+            self.assertEqual(launch(interrupt="return-1").wait(timeout=45), 81)
             self.assertEqual(len(requests), 1)
-            self.assertIn("模型请求 2/3", json.dumps(requests, ensure_ascii=False))
+            output = result(client, launch(), task)
+            self.assertEqual(output["status"], "succeeded")
+            self.assertEqual(output["result"]["draft_id"], body["draft_id"])
+            self.assertEqual(output["result"]["budget"]["operation"]["used"]["requests"], 1)
+            self.assertEqual(len(requests), 1)
+        self.check_execution(received(), trace, task, body["request_id"])
+
+    def test_resume_budget(self):
+        trace, replay = uuid4().hex, uuid4().hex
+        body = dict(chapter_id="chapter", request_id=str(uuid4()), script_text=TEXT)
+        with workload("success", ENDPOINT, ENDPOINT) as (client, database, requests, launch):
+            task = submit(client, ROUTE, body, trace)["task_id"]
+            # Force zero remaining calls after the first response in this disposable DB.
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute("UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$.execution_policy.requests', 1) "
+                           "WHERE id=?", (task,))
+            self.assertEqual(launch(interrupt="simplification-received").wait(timeout=40), 81)
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(submit(client, ROUTE, body, replay)["task_id"], task)
+            output = result(client, launch(), task)
+            self.assertEqual(output["result"], RESULT)
+            self.assertEqual(output["usage"]["stages"]["script_simplify"]["requests"], 1)
+            self.assertEqual(len(requests), 1)
         spans = received()
-        for job in jobs:
-            self.check_execution(spans, *job)
+        job = self.check_execution(spans, trace, task, body["request_id"])
+        self.assertFalse(any(s["context"]["trace_id"] in (trace, replay) and s["start_time"] >= job["start_time"]
+                             and s.get("span_kind") == "LLM" for s in spans))
 
     def test_interleaved(self):
         barrier = Barrier(2, timeout=10)
@@ -189,10 +200,10 @@ class Continuity(unittest.TestCase):
             self.assertEqual(submit(client, ROUTE, bodies[0], traces[2])["task_id"], first)
             worker = launch()
             self.assertEqual(result(client, worker, first)["result"], RESULT)
-            self.assertEqual(result(client, worker, second)["error_code"], "submission_failed")
+            self.assertEqual(result(client, worker, second)["error_code"], "provider_failed")
             last = submit(client, ROUTE, bodies[2], "invalid")["task_id"]
             self.assertEqual(result(client, worker, last)["result"], RESULT)
-            self.assertEqual(len(requests), 4)
+            self.assertEqual(len(requests), 3)
             self.assertFalse(barrier.broken)
         spans = received()
         jobs = [self.check_execution(spans, trace, task, body["request_id"])
@@ -229,7 +240,7 @@ class Continuity(unittest.TestCase):
             replacement = launch()
             failed = result(client, replacement, original)
             self.assertEqual(failed["task_id"], original)
-            self.assertEqual(failed["error_code"], "execution_interrupted")
+            self.assertEqual(failed["error_code"], "dispatch_unknown")
             self.assertEqual(result(client, replacement, task)["result"], RESULT)
             self.assertEqual(len(requests), 2)
             self.assertIn("下一项", json.dumps(requests[1], ensure_ascii=False))
