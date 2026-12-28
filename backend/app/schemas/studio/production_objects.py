@@ -46,7 +46,23 @@ class SceneCharacter(BaseModel, extra="forbid"):
     character_id: str = Field(pattern=r"\S", max_length=64)
 
 
+class FixedActorPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
+    actor_id: str = Field(min_length=1, max_length=64)
+    image_id: int = Field(gt=0, strict=True, le=2147483647)
+    file_id: str = Field(min_length=1, max_length=64)
+    purpose: str = Field(min_length=1, max_length=128)
+
+
+class ActorPhotoChoice(BaseModel, extra="forbid"):
+    scene_id: str
+    participant_id: str
+    item_id: str
+    photo: FixedActorPhoto | None = Field(description="仅解除本次出镜时明确传 null")
+
+
 class ProductionUse(BaseModel):
+    actor_photo: FixedActorPhoto | None = Field(None, exclude_if=lambda v: v is None)
+    photo_unavailable: bool = Field(False, exclude_if=lambda v: not v)
     character_id: str | None = None
     character_name: str | None = Field(None, description="选用时的项目制作角色名称")
     review_reason: Literal["appearance", "independent"] | None = None

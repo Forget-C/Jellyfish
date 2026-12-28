@@ -73,6 +73,10 @@ export async function deliver({ device, url, api, studio, path, expected, limite
   await button(/车间 · 编辑章节/).click()
   await button('剧本').click()
   await checkPreparation(page, send, path, [], limited)
+  if (process.argv.includes('--actor-photo')) {
+    const { checkActorPhoto } = await import('./plan-actor-photo.mjs')
+    return checkActorPhoto({ page, send, studio, path, url, controls })
+  }
   if (process.argv.includes('--direction') && !process.argv.includes('--journey')) return verifyDirection(page, send, path, limited, controls, url)
   const { id, structured_script: script } = await read()
   const { links, events, relations, task_id } = script.conversion

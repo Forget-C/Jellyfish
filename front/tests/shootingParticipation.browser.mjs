@@ -105,6 +105,9 @@ try {
   await button(plan.name).click()
   await voice.waitFor()
   await verify()
+  assert.equal(await objects.getByRole('button', { name: /^选用档案照 · / }).count(), 5)
+  assert.equal(await button('选用档案照 · 第 1 场 · 6 · #3 报幕者').count(), 0)
+  assert.equal(await button('选用档案照 · 第 1 场 · 7 · #1 林渡').count(), 0)
   const reopened = await objects.innerText()
   for (const pattern of [/林渡.*在场.*同步倒影/, /镜中人.*单独制作/, /林渡.*媒介呈现.*旧照片/,
     /林渡.*银幕.*投影录像/, /林渡.*回忆.*转身/, /报幕者.*隔门喊话/]) assert.match(reopened, pattern)

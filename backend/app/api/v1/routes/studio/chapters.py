@@ -22,6 +22,7 @@ from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
+from app.services.chapters.plan_actor_photos import show_photos
 from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
@@ -918,7 +919,8 @@ async def get_shooting_plan(
 ) -> ApiResponse[PlanRead]:
     """读取指定方案实际采用的正式剧本。"""
     chapter = await require_chapter(db, chapter_id, "read")
-    return success_response(shooting_plans.detail(await shooting_plans.read(db, chapter.id, str(plan_id))))
+    plan = await shooting_plans.read(db, chapter.id, str(plan_id))
+    return success_response(await show_photos(db, chapter, plan, shooting_plans.detail(plan)))
 
 
 @router.get("/{chapter_id}/shooting-plans/{plan_id}/discard-preview", operation_id="preview_plan_discard")
@@ -972,7 +974,8 @@ async def save_shooting_plan(
     # 首次创建时尚无方案行可锁。已有方案只需共享章锁稳定剧本，各自独占方案行。
     chapter = await require_chapter(db, chapter_id, "update", lock={"read": True} if body.revision else True)
     await require_chapter(db, chapter_id, "read")
-    return success_response(shooting_plans.detail(await shooting_plans.save(db, chapter, str(plan_id), body)))
+    plan = await shooting_plans.save(db, chapter, str(plan_id), body)
+    return success_response(await show_photos(db, chapter, plan, shooting_plans.detail(plan)))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/copies", operation_id="copy_shooting_plan")
