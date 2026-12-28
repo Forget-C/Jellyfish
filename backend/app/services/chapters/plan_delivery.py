@@ -64,7 +64,11 @@ def _selected(plan, body):
         index, shot = shots.get(row.shot_id, (None, None))
         if not scene or not shot:
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
-        if (shot.staging or shot.id in planned or _blocked(plan, shot)
+        # 只接收文字调度，逐人和片段的用图仍需单独核实文件使用。
+        references = shot.staging and any(
+            player.reference or any(span.reference for span in player.spans)
+            for player in shot.staging.players)
+        if (references or shot.id in planned or _blocked(plan, shot)
                 or not set(shot.item_ids).issubset({item.id for item in scene.items})):
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
         yield scene, shot, _shot_card(plan, shot, scene, index)

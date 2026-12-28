@@ -18,6 +18,13 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
     const card = cards?.find(c => c.id === id)
     return card && 'name' in card ? card.name : ''
   }
+  const { players = [], transfer } = shot.staging ?? {}
+  const participant = (id: string) => {
+    const index = players.findIndex(row => row.participant_id === id)
+    const player = players[index]
+    const use = basis.appearances?.find(row => row.participant_id === id)
+    return [index + 1, use?.name, player?.alias, player?.position || use?.position].filter(Boolean).join(' · ')
+  }
   const sceneName = t('第 {{count}} 场', { count: basis.scene_number })
   const scope = (target: string) => !target ? t('全方案') : target === scene.id ? sceneName : items[target] || t('本镜安排')
   return <details style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
@@ -37,6 +44,18 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
         {[row.name, row.look_name || t('默认形象'), row.position, row.state, row.variation,
           row.reference_note, row.reference_file_id, cardName(row.card_id)].filter(Boolean).join(' · ')}
       </div>)}
+      {shot.staging && <>
+        <div>{[shot.staging.phase, shot.staging.continuity, shot.staging.ownership, shot.staging.audience].filter(Boolean).join(' · ')}</div>
+        {players.map(player => <div key={player.participant_id}>
+          {[participant(player.participant_id), player.interval, player.gaze, player.action, player.holding, player.belief].filter(Boolean).join(' · ')}
+          {player.spans?.map(span => <div key={span.id}>
+            {span.start_seconds}–{span.end_seconds}{t('秒')} · {[span.action, span.performer].filter(Boolean).join(' · ')}
+          </div>)}
+        </div>)}
+        {transfer && <div>
+          {transfer.moment} · {transfer.prop} · {participant(transfer.giver)} {transfer.from_hand} → {participant(transfer.receiver)} {transfer.to_hand}
+        </div>}
+      </>}
       {designs.map(row => <p key={row.source}>
         {scope(row.target)} · {t(parts[row.part])} · {describe(row.content)}
         <br />{row.changed && t('待核对')}{row.status ? t(statuses[row.status]) : t('待安排')} {row.note}
