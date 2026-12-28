@@ -47,7 +47,7 @@ import type { CanvasPoint } from '../../../components/canvas/geometry'
 import { createSurfaceGesture } from './surfaceGesture'
 import { createConnectionSession, type ConnectionState } from './connectionSession'
 import { createMoveTransaction } from './moveTransaction'
-import { arrangeGenerationCards, generationVisibleFrames, placeProductions, placeStoryboardCards, type GenerationCanvasLayoutPolicy } from './generationLayout'
+import { arrangeGenerationCards, generationVisibleFrames, placeDeliveryAdditions, placeProductions, placeStoryboardCards, type GenerationCanvasLayoutPolicy } from './generationLayout'
 import { useCanvasEditorReveal } from './useCanvasEditorReveal'
 import { readStoredGraphView, useGraphLayout } from './useGraphLayout'
 import type { GraphArrange, GraphSize } from './graphLayout'
@@ -436,7 +436,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
         ? placeStoryboardCards(arranged, saved, groups, document.storyboard, sizes)
         : arranged
     const base = !initial && saved && layoutPolicy?.placeAdditions ? layoutPolicy.placeAdditions(fallback, saved, sizes, width) : fallback
-    return completeArrangement(base, sizes, viewGroups, visibleCardIds, retained)
+    const delivered = retained && document.fixed_source?.shooting_plan_id
+      ? placeDeliveryAdditions(document, base, { ...historicalPositions.current, ...retained }, { ...sizes, ...pendingMediaSizes }, viewGroups)
+      : base
+    return completeArrangement(delivered, sizes, viewGroups, visibleCardIds, retained)
   }
   const completeArrangement = (base: Record<string, CanvasPoint>, sizes: Record<string, GraphSize>,
     activeGroups: typeof viewGroups, visible: string[], retained?: Record<string, CanvasPoint>) => {
@@ -707,6 +710,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
     connectionLayout.setSides(previous => ({ ...previous, ...Object.fromEntries(missing.map(edge => [edge.id, defaultSides(layout.view.positions[edge.source_card] || { x: 0, y: 0 }, layout.view.positions[edge.target_card] || { x: 0, y: 0 })])) }))
   }, [edges, layout, connectionLayout])
   const transform = layout.view.transform
+  const [productionReturn, setProductionReturn] = useState<{ transform: typeof transform; selected: string[] }>()
   const [reportReturn, setReportReturn] = useState<{ check: string; target: string; trigger: HTMLElement; view: typeof transform }>()
   useEffect(() => {
     if (reportReturn && detailId !== reportReturn.target) setReportReturn(undefined)
@@ -1670,6 +1674,7 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
                 navigateInspection.current(id, { cardId: id, serial: Date.now(), writePrompt: write })
                 return
               }
+              if (document.fixed_source?.shooting_plan_id) setProductionReturn({ transform, selected })
               clearSelection()
               setSelected([id])
               locateCardFromPanel.current?.(id)
@@ -1823,6 +1828,11 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
       <WorkbenchIconButton label={uiText("缩小")} variant="quiet" icon={<MinusOutlined />} onClick={() => zoomAt(transform.scale - .1, (viewport.surface.current?.clientWidth || 0) / 2, (viewport.surface.current?.clientHeight || 0) / 2)} />
       <span aria-label={uiText("画布缩放比例")}>{Math.round(transform.scale * 100)}%</span>
       <WorkbenchIconButton label={uiText("放大")} variant="quiet" icon={<PlusOutlined />} onClick={() => zoomAt(transform.scale + .1, (viewport.surface.current?.clientWidth || 0) / 2, (viewport.surface.current?.clientHeight || 0) / 2)} />
+      {productionReturn && <Button variant="quiet" onClick={() => {
+        layout.setView(previous => ({ ...previous, transform: productionReturn.transform }))
+        setSelected(productionReturn.selected.filter(isCardVisible))
+        setProductionReturn(undefined)
+      }}>{uiText('返回定位处')}</Button>}
       <Button variant="quiet" onClick={fitVisibleCards}>{uiText("适应全部")}</Button>
       {document.storyboard && <StoryboardReferences document={document} readonly={readonly}
         setDefault={(reference, image) => {
