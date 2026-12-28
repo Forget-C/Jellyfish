@@ -532,7 +532,7 @@ class OmittedShot(BaseModel):
 
 
 class FirstDeliveryReceipt(BaseModel):
-    """首次成功的固定对应，不随两侧后续修改漂移。"""
+    """每次成功的固定对应，不随两侧后续修改漂移。"""
     chapter_id: str
     plan_id: str
     revision: int
@@ -588,6 +588,8 @@ class ProductionHistory(BaseModel):
 class PlanRead(PlanIdentity):
     renamed_canvas_revision: int | None = Field(None, exclude_if=lambda value: value is None,
                                                 description="首交后双方仅改名时可复用的画布修订，仍需核对实际画布")
+    additions: list[FirstDeliveryReceipt] = Field(default_factory=list, exclude_if=lambda value: not value,
+                                                   description="按实际加入顺序保留各批补镜对应")
     first_delivery: FirstDeliveryReceipt | None = Field(None, exclude_if=lambda value: value is None)
     production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)

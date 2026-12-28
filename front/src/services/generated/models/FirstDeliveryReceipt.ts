@@ -5,7 +5,7 @@
 import type { AddedPlanShot } from './AddedPlanShot';
 import type { OmittedShot } from './OmittedShot';
 /**
- * 首次成功的固定对应，不随两侧后续修改漂移。
+ * 每次成功的固定对应，不随两侧后续修改漂移。
  */
 export type FirstDeliveryReceipt = {
     chapter_id: string;

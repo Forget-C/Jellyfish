@@ -2884,6 +2884,40 @@ export class StudioChaptersService {
         });
     }
     /**
+     * Add Plan Shots
+     * 只向首交对应画布加入已选文字镜头，重复镜头沿用原对应。
+     * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static addPlanShots({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: FirstDeliveryRequest,
+    }): CancelablePromise<ApiResponse_FirstDeliveryReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/add-shots',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Sync Shooting Plan
      * 预览或明确确认整套方案换稿，不自动发起任务。
      * @returns ApiResponse_PlanSyncResult_ Successful Response

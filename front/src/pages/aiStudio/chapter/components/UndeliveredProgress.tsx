@@ -85,10 +85,10 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   })
   const included = shots.filter(({ eligible, shot }) => eligible && !excluded.has(shot.id))
   const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
-  const receipt = plan.first_delivery
-  const heading = t(receipt ? '分镜成果' : '未交付成果')
-  const delivered = new Map((receipt?.added?.length ? receipt.added : receipt ? [receipt] : [])
-    .map(item => [item.shot_id, item]))
+  const first = plan.first_delivery
+  const heading = t(first ? '分镜成果' : '未交付成果')
+  const delivered = new Map((first ? [first, ...(plan.additions ?? [])] : []).flatMap(batch =>
+    (batch.added?.length ? batch.added : [batch]).map(item => [item.shot_id, { ...batch, ...item }] as const)))
   const additions = included.filter(({ shot }) => !delivered.has(shot.id))
   const selection = included.flatMap(({ shot, takes }) => {
     if (shot.staging || takes.length > 1 || takes[0].keys.length) return []
@@ -122,7 +122,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
           {' '}{shot.source_ranges?.[id]?.handoff}</span>)}
       </p>
       const scenes = [...new Set(shot.item_ids.map(id => labels.get(id)))]
-      const item = delivered.get(shot.id)
+      const receipt = delivered.get(shot.id)
       const checked = eligible && !excluded.has(shot.id)
       return <article key={shot.id}>
         {delivery && <>
@@ -136,10 +136,10 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           takes[0].stills.length || takes[0].videos.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
-        {receipt && item && <div>
+        {receipt && <div>
           {t('已交付')} · {t('修订')} {receipt.revision}
           {delivery && checked && projectId && (receipt.revision === plan.revision || plan.renamed_canvas_revision != null
-            ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={{ ...receipt, ...item }} projectId={projectId} />
+            ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={receipt} projectId={projectId} />
             : <strong>{t('请核对原画布与方案差异')}</strong>)}
         </div>}
         {takes.map(({ stills, videos, keys }, take) => {

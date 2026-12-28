@@ -29,6 +29,10 @@ export type PlanRead = {
      * 首交后双方仅改名时可复用的画布修订，仍需核对实际画布
      */
     renamed_canvas_revision?: (number | null);
+    /**
+     * 按实际加入顺序保留各批补镜对应
+     */
+    additions?: Array<FirstDeliveryReceipt>;
     first_delivery?: (FirstDeliveryReceipt | null);
     production_history?: (ProductionHistory | null);
     position_prompts?: Array<PositionPromptRead>;
