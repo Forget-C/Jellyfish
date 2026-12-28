@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const delivery = process.argv.includes('--delivery')
+const narrow = process.argv.includes('--narrow')
+const delivery = narrow || process.argv.includes('--delivery')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-cross-', port: delivery ? 37113 : 37108, apiPort: delivery ? 38113 : 38108,
@@ -94,7 +95,9 @@ try {
     const data = { edit_token: (await opening).postDataJSON().edit_token, revision: plan.revision,
       basis_version: plan.basis_version, scene_id: 'mill', shot_id: plan.shots[1].id }
     const endpoint = detail + '/first-delivery?project_id=canvas-project'
-    assert.equal((await page.request.post(endpoint, { data })).status(), 409)
+    for (const other_scene_ids of [[], ['door', 'door'], ['door', 'whistle']]) {
+      assert.equal((await page.request.post(endpoint, { data: { ...data, other_scene_ids } })).status(), 409)
+    }
     await second.check()
     assert.match(await preview.innerText(), /工厂.*穿过门框.*工厂.*推向远处.*门外空镜/s)
     assert.match(await preview.innerText(), /厂房通往门口.*门框向外/s)
@@ -104,7 +107,8 @@ try {
     assert.deepEqual(await read(canvases), original)
     await second.check()
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
-    await preview.getByLabel('纳入第 3 镜').uncheck()
+    if (narrow) await page.getByLabel('拟交付第 1 场', { exact: true }).uncheck()
+    else await preview.getByLabel('纳入第 3 镜').uncheck()
     assert.match(await preview.innerText(), /拟新增 1 镜/)
     await button.waitFor({ timeout: 3000 })
     const pending = page.waitForResponse(r => r.url().includes('/first-delivery?'))
@@ -113,19 +117,33 @@ try {
     assert.ok(response.ok(), await response.text())
     const receipt = (await response.json()).data
     assert.equal(receipt.added.length, 1)
-    assert.deepEqual(receipt.added[0].other_scene_ids, ['door'])
+    assert.equal(receipt.shot_id, plan.shots[narrow ? 2 : 1].id)
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     const canvas = await read(canvases + '/' + receipt.canvas_id + '?project_id=canvas-project')
     assert.equal(canvas.document.cards.filter(card => card.type === 'direction.shot').length, 1)
-    await page.getByText('空厂', { exact: false }).first().dblclick({ timeout: 8000 })
-    await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 4000 })
-    const visible = page.getByRole('region', { name: '交付依据' })
-    assert.match(await visible.innerText(), /第 1 场.*计划拍摄顺序 · 3.*第 2 场.*计划拍摄顺序 · 2.*第 1 场.*穿过门框.*第 2 场.*推向远处.*一镜穿场/s)
-    const basis = canvas.document.fixed_source.shot_basis[receipt.card_id]
-    assert.deepEqual(basis.shot, plan.shots[1])
-    assert.deepEqual(basis.items, { 'mill-1': '清晨，工厂空无一人', 'door-1': '远处' })
-    assert.deepEqual(basis.cross_scenes.map(row => [row.id, row.scene_number, row.shooting_number, row.story_time]),
-      [['mill', 1, 3, '今天'], ['door', 2, 2, '今天']])
+    if (narrow) {
+      assert.deepEqual(canvas.document.fixed_source.shot_basis[receipt.card_id].items, { 'door-1': '远处' })
+      assert.equal(receipt.scene_id, 'door')
+    } else {
+      assert.deepEqual(receipt.added[0].other_scene_ids, ['door'])
+      for (const name of ['经典深色', '雾蓝纯色', '雾蓝微渐变']) {
+        await page.getByRole('button', { name: '画布配色', exact: true }).press('Enter')
+        await page.getByRole('menuitemradio', { name, exact: true }).click()
+        await page.screenshot({ path: output + '/cross-' + name + '.png' })
+      }
+      await page.getByText('空厂', { exact: false }).first().dblclick({ timeout: 8000 })
+      await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 4000 })
+      const visible = page.getByRole('region', { name: '交付依据' })
+      assert.match(await visible.innerText(), /第 1 场.*计划拍摄顺序 · 3.*第 2 场.*计划拍摄顺序 · 2.*第 1 场.*穿过门框.*第 2 场.*推向远处.*一镜穿场/s)
+      const basis = canvas.document.fixed_source.shot_basis[receipt.card_id]
+      assert.deepEqual(basis.shot, plan.shots[1])
+      assert.deepEqual(basis.items, { 'mill-1': '清晨，工厂空无一人', 'door-1': '远处' })
+      assert.deepEqual(basis.cross_scenes.map(row => [row.id, row.scene_number, row.shooting_number, row.story_time]),
+        [['mill', 1, 3, '今天'], ['door', 2, 2, '今天']])
+      await page.setViewportSize({ width: 375, height: 768 })
+      await page.screenshot({ path: output + '/cross-mobile.png' })
+      assert.ok(await visible.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+    }
     assert.deepEqual(await read(detail), { ...plan, first_delivery: receipt })
     assert.deepEqual(await read(tasks), baseline)
     console.log(receipt, await read(controls).then(c => c.analysis_calls))
