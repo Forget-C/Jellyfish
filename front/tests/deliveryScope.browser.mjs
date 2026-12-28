@@ -779,12 +779,12 @@ journey: try {
       }
       await reopenPlan()
       await page.getByLabel('纳入第 8 场', { exact: true }).click({ timeout: 5000 })
-      const modal = page.getByRole('dialog')
+      const modal = page.getByRole('dialog', { name: '移出第 8 场' })
       await modal.getByText(/停止后续交付/).waitFor({ timeout: 3000 })
       assert.match(await modal.innerText(), /场景8/)
       await click('移出并保留成果')
       const write = async name => {
-        const response = page.waitForResponse(r => r.url() === target && r.request().method() === 'PUT')
+        const response = page.waitForResponse(r => r.url().endsWith(batch.id) && r.request().method() === 'PUT')
         await click(name)
         const saved = await response
         assert.ok(saved.ok(), await saved.text())
