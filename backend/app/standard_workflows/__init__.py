@@ -16,7 +16,7 @@ class Workflow:
     name: str
     goal: str
     prepare: Callable[[ae.ExecutionContext], Any]
-    _invoke: Callable[[Any], Any]
+    _invoke: Callable[..., Any]
     feedback: Callable[[Any], ae.ExecutionFeedback]
 
     def run(self, context: ae.ExecutionContext, policy: ae.ExecutionPolicy) -> ae.ExecutionDecision:
@@ -26,8 +26,13 @@ class Workflow:
             return accepted
         if context.goal != self.goal:
             return replace(accepted, action="reject", reason="unsupported_goal")
-        state = self._invoke(self.prepare(context))
-        return ae.verify(accepted, self.feedback(state))
+        return ae.verify(accepted, _evaluate(self, context))
+
+
+def _evaluate(flow: Workflow, context: ae.ExecutionContext, submission=None) -> ae.ExecutionFeedback:
+    """仅在受理后执行图，原提交引用随本次调用传递，不进入图状态。"""
+    state = flow._invoke(flow.prepare(context), context=submission)
+    return flow.feedback(state)
 
 
 def assemble(
