@@ -169,6 +169,7 @@ export function ShootingObjects({ saveCast, saveCharacter, planChanged, projectI
           actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, visual(use) && designHere?.variation].filter(Boolean).join(' · ')}
           {plan && member && use.item_id && ((use.character_id && visual(use)) || use.look_photo_unavailable) &&
             <LookPhotoPicker key={JSON.stringify(['look', plan.id, plan.revision, scene.id, member.id, use.item_id])}
+              projectId={projectId} actor={use.character_id ? plan.plan_cast?.[use.character_id] : undefined}
               place={place} use={use} visual={visual(use)} disabled={locked || planChanged} save={saveLookPhoto} />}
           {plan && member && use.item_id && visual(use) && <DirectActorPhotoPicker
             key={JSON.stringify([plan.id, plan.revision, scene.id, member.id, use.item_id])}

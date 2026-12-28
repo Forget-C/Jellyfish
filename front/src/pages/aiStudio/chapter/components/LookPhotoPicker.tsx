@@ -1,13 +1,15 @@
 import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'antd'
 import { useState } from 'react'
-import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type ProductionUse } from '../../../../services/generated'
+import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type PlanActor, type ProductionUse } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { SceneLookGeneration } from './SceneLookGeneration'
 import { SceneLookEditor, SceneLookUpload } from './SceneLookEditor'
 import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
 /** 仅显式勾选的成员参与保存，推荐信息只供浏览。 */
-export function LookPhotoPicker({ place, use, visual, disabled, save }: {
+export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled, save }: {
+  projectId: string; actor?: PlanActor
   place: string; use: ProductionUse; visual: boolean; disabled: boolean
   save: (choice: LookPhotoChoice) => Promise<boolean>
 }) {
@@ -78,6 +80,8 @@ export function LookPhotoPicker({ place, use, visual, disabled, save }: {
                 {cover ? <Image width={36} alt={t('套别封面')} src={buildFileDownloadUrl(cover.file_id)} />
                   : <Tag>{t('待制作')}</Tag>}
                 <strong className="text-sm">{look.name}</strong>{look.preferred && <Tag>{t('常用')}</Tag>}
+                {!cover && !look.derived_from && !look.tasks?.length && <SceneLookGeneration
+                  projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={browse} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
