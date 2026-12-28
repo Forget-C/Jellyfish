@@ -65,6 +65,7 @@ class Isolation(unittest.TestCase):
         for body, trace in zip(bodies, traces):
             task = submit(client, ROUTE, body, trace)["task_id"]
             results.append(result(client, worker, task))
+            self.assertEqual(results[-1]["task_id"], task)
         self.assertEqual(results[0]["result"], RESULT)
         self.assertEqual(results[1]["error_code"], "provider_failed")
         self.assertEqual(len(requests) - before, 2)
