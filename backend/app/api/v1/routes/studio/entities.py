@@ -125,12 +125,12 @@ async def create_asset_analysis_task(
 async def create_image_source_entity(
     request: Request, entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ):
-    from app.services.studio.image_sources import create_image_source
+    from app.services.studio.image_sources import create_image_source, primary_image
     result = await create_image_source(db, entity_type=entity_type, request=body)
     if entity_type == "actor" and result.get("origin") == "created" and body.images:
         if observe := getattr(request.app.state, "trace_person", None):
             observe("candidate_actor", actor_id=result["id"],
-                    file_id=body.images[0].file_id if len(body.images) == 1 else body.primary_file_id)
+                    file_id=primary_image(body).file_id)
     return created_response(result)
 
 

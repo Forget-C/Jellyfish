@@ -189,3 +189,32 @@ def test_person_images(receiver, enabled):
     for batch in batches:
         for marker in (b'private-marker', b'base64,', b'iVBORw0KGgo', b'synthetic'):
             assert marker not in batch.SerializeToString()
+
+
+def test_candidate_primary(receiver):
+    endpoint, batches = receiver
+    expected = {}
+    with workload(None, endpoint, endpoint, shared_images=True, provider_handler=images) as (client, database, receipts, launch):
+        seed_templates(database)
+        data(client.post('/api/v1/llm/models', json=dict(id='photo', name='gpt-image-1', category='image', provider_id='provider')))
+        data(client.put('/api/v1/llm/model-settings', json=dict(default_image_model_id='photo')))
+        worker = launch()
+        actors = '/api/v1/studio/entities/actor'
+        for explicit in (False, True):
+            photos = []
+            for angle in ('FRONT', 'LEFT'):
+                accepted = client.post(TASKS + '/projects/project/appearance-candidates', json=dict(appearance='private-marker'))
+                result = execute(client, worker, accepted)
+                photos.append(dict(file_id=result['outputs'][0]['file_id'], view_angle=angle))
+            actor = str(uuid4())
+            body = dict(id=actor, project_id='project', name='合成' + ('乙' if explicit else '甲'), images=photos)
+            if explicit:
+                body['primary_file_id'] = photos[1]['file_id']
+            data(client.post(actors + '/image-source', json=body))
+            primary, = [i for i in data(client.get(actors + '/' + actor + '/images'))['items'] if i['is_primary']]
+            assert primary['file_id'] == photos[int(explicit)]['file_id']
+            expected[actor] = primary['file_id']
+        assert len(receipts) == 4
+    saved = [attributes([s], s.name) for b in batches for r in b.resource_spans
+             for scope in r.scope_spans for s in scope.spans if s.name.endswith('/image-source')]
+    assert {row['person.actor_id']: row.get('person.file_id') for row in saved} == expected

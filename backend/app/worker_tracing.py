@@ -140,11 +140,6 @@ async def observe_stream(tracer, endpoint, stream, messages, options):
         current = _callback_span()
         span = current or tracer.start_span("model.invoke", attributes={"openinference.span.kind": "LLM"})
         span.set_attribute("model.protocol", endpoint)
-    if span is None:
-        async with aclosing(stream(messages, options, None)) as events:
-            async for event in events:
-                yield event
-        return
     reported = None
     outcome = None
 
@@ -159,10 +154,15 @@ async def observe_stream(tracer, endpoint, stream, messages, options):
 
     observe = None
     with suppress(Exception):
-        observe = report if span.is_recording() else None
+        observe = report if span is not None and span.is_recording() else None
+    reasons = []
     first_text = first_tool = False
     try:
         async with aclosing(stream(messages, options, observe)) as events:
+            if span is None:
+                async for event in events:
+                    yield event
+                return
             while True:
                 parent = None
                 with suppress(Exception):
@@ -190,21 +190,24 @@ async def observe_stream(tracer, endpoint, stream, messages, options):
                     if event.tool_calls and not first_tool:
                         first_tool = True
                         span.set_attribute("stream.first_tool_ms", (monotonic_ns() - started) / 1e6)
-                    if event.kind == "completed" and event.finish_reason in _FINISH_REASONS:
-                        span.set_attribute("gen_ai.response.finish_reasons", [event.finish_reason])
+                    if event.kind == "completed" and len(reasons) < 16:
+                        reasons.append(event.finish_reason)
                 yield event
     except (asyncio.CancelledError, GeneratorExit):
         outcome = outcome or "cancelled"
         raise
     finally:
-        with suppress(Exception):
-            span.set_attribute("stream.outcome", outcome or "interrupted")
-            if outcome != "completed":
-                span.set_status(trace.StatusCode.ERROR)
-            _reported_usage(span, endpoint, reported)
-        if current is None:
+        if span is not None:
             with suppress(Exception):
-                span.end()
+                span.set_attribute("stream.outcome", outcome or "interrupted")
+                if outcome != "completed":
+                    span.set_status(trace.StatusCode.ERROR)
+                _reported_usage(span, endpoint, reported)
+                if reasons and all(reason in _FINISH_REASONS for reason in reasons):
+                    span.set_attribute("gen_ai.response.finish_reasons", reasons)
+            if current is None:
+                with suppress(Exception):
+                    span.end()
 
 
 class ModelCalls(BaseCallbackHandler):

@@ -10,6 +10,7 @@ from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
 
 from app.trace_ids import safe_id
+from app.turn_context import current_turn
 from app.model_inputs import KNOWN_TOOLS, approved_call_id, approved_prose
 
 _handler = ContextVar("chat_tool_handler", default=None)
@@ -52,6 +53,9 @@ class ToolCall(BaseCallbackHandler):
             self.span.set_attribute("openinference.span.kind", "TOOL")
             self.decide("executed")
             _output(self.span, output, "tool.output")
+            content = getattr(output, "content", None)
+            if getattr(output, "status", None) == "success" and content and approved_prose(content):
+                self.span.set_attribute("output.value", content)
 
 
 @contextmanager
@@ -69,6 +73,8 @@ def _observe_tool(request):
     try:
         with suppress(Exception):
             parent = context.attach(trace.set_span_in_context(span))
+            if safe_id(turn := current_turn.get()):
+                span.set_attribute("turn.id", turn)
             if approved_call_id(call["id"]):
                 span.set_attribute("tool.call.id", call["id"])
             if call["name"] in KNOWN_TOOLS:

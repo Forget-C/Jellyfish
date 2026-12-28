@@ -162,3 +162,26 @@ async def test_usage_before_close(setup, segments, outcome):
     assert usage_reports(spans) == [{"prompt": 7, "completion": 0}]
     call, = [s for s in spans if s.name == "model.invoke"]
     assert call.attributes["stream.outcome"] == outcome
+
+
+@pytest.mark.parametrize("count", [2, 17])
+async def test_multiple_finishes(setup, segments, count):
+    from tests.model_tracing import usage_reports
+
+    sdk, sink, *_ = setup
+    server, requests, release = segments
+    server.reason = "stop"
+    server.extra_choices = [{"index": i, "delta": {"content": "晴"}, "finish_reason": "length"}
+                            for i in range(1, count)]
+    server.usage = {"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10}
+    release.set()
+    model = provider(server, OpenAICompatibleChat)
+    events = [event async for event in model.stream([{"role": "user", "content": "天气"}], options={"n": count})]
+    assert len(requests) == 1 and requests[0]["n"] == count
+    reasons = tuple(event.finish_reason for event in events if event.kind == "completed")
+    assert reasons == ("stop",) + ("length",) * (count - 1)
+    sdk.force_flush()
+    spans = sink.get_finished_spans()
+    assert usage_reports(spans) == [{"prompt": 7, "completion": 3, "total": 10}]
+    call, = [s for s in spans if s.name == "model.invoke"]
+    assert call.attributes["gen_ai.response.finish_reasons"] == reasons[:16]

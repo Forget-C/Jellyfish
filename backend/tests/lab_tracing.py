@@ -111,7 +111,11 @@ async def test_nested_image(setup, lab, monkeypatch):
     assert all('data:image/' not in s.to_json() and 'iVBOR' not in s.to_json() and file_id not in s.to_json()
                for s in spans)
     inspect, = [s for s in spans if s.attributes.get('tool.name') == 'inspect_artifact']
-    calls = [s for s in spans if s.attributes.get('turn.id') == turn]
+    assert inspect.attributes['turn.id'] == turn
+    assert inspect.attributes['output.value'] == '红色'
+    calls = [s for s in spans if s.attributes.get('turn.id') == turn
+             and s.attributes.get('openinference.span.kind') == 'LLM']
+    assert json.loads(calls[-1].attributes['input.value'])[-1]['content'] == last[-1]['content']
     assert len(calls) == 3 and any(s.parent and s.parent.span_id == inspect.context.span_id for s in calls)
 
 

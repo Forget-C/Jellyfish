@@ -342,84 +342,88 @@ def task_execution(provider, task):
         yield
 
 
+_TASK_FIELDS = (
+    'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
+    'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
+    'division.analysis',
+    'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+    "storyboard.review", "storyboard.recheck", "storyboard.repair", "storyboard.scope_size",
+    "storyboard.changes", "storyboard.outcome",
+    'design.coordinated_from', 'design.review_method', 'design.director', 'design.staging',
+    'design.recommendation', 'design.problem', 'design.text', 'design.review_dependencies',
+    'design.profession', 'design.status', 'design.suggestion', 'design.scene_requirement',
+    'design.statement', 'design.creative_direction', 'design.directing_requirements',
+    'design.art_requirements', 'design.performance_requirements', 'design.editing_requirements',
+    'design.sound_requirements', 'design.cinematography_requirements', 'design.script_requirements',
+    'script.existing_rules', 'script.model_rules', 'script.direct',
+    'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
+    'facts.stop', 'facts.review_stop', 'facts.goal',
+    'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
+)
+_SCOPE_FIELDS = {
+    "app.output_tracing": (
+        "openinference.span.kind", "output.schema", "output.outcome",
+        "storyboard.change", "storyboard.before", "storyboard.after",
+        "output.errors", "output.location", "output.reason", "input.value", "output.value",
+        "organization.before", "organization.after", "organization.reused", "organization.independent",
+        "card.id", "shot.card_id", "segment.id", "production.model_id", "production.seconds",
+        "production.references", "production.bindings", "production.mode", "segment.number", "prompt.source",
+        "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
+        "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
+    ),
+    "app.tool_tracing": (
+        "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
+        "canvas.prompt_candidates",
+        "tool.output.characters", "tool.feedback.characters", "project.lookup",
+        "specialist.index", "specialist.outcomes",
+        "turn.id", "approval.opinions", "approval.results", "approval.receipts",
+        "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
+        "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
+    ),
+    "app.workflow_tracing": (
+        "openinference.span.kind", "workflow.node", "workflow.dependencies", "workflow.received",
+        "workflow.specialist", "workflow.entry", "workflow.references", "workflow.checkpoint",
+        "workflow.recovery", "workflow.reason", "workflow.limits", "workflow.planned",
+    ),
+    "app.worker_tracing": (
+        "storyboard.stage", "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
+        *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
+        "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted", "output.omitted",
+        "lab.purpose", "turn.id", "stream.outcome", "stream.first_text_ms", "stream.first_tool_ms",
+        "model.protocol", "llm.model_name", "llm.invocation_parameters",
+        "gen_ai.response.model", "gen_ai.response.finish_reasons",
+        "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
+        "llm.token_count.total", "llm.token_count.prompt_details.cache_read",
+    ),
+}
+
+
 class RequestBatch(BatchSpanProcessor):
     """Only enqueue allowlisted request and task metadata."""
 
     def on_end(self, span):
         attributes = span.attributes
-        method = attributes.get("http.request.method", attributes.get("http.method"))
-        submission = span.name in ("canvas.submit", "canvas.review") and span.instrumentation_scope.name == __name__
+        scope = span.instrumentation_scope.name
+        submission = span.name in ("canvas.submit", "canvas.review") and scope == __name__
         if submission or (span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute"):
+            fields = _TASK_FIELDS
             safe = self._identifiers(attributes)
-            safe.update({key: attributes[key] for key in (
-                'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
-                'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
-                'division.analysis',
-                'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
-                "storyboard.review", "storyboard.recheck", "storyboard.repair", "storyboard.scope_size",
-                "storyboard.changes", "storyboard.outcome",
-                'design.coordinated_from', 'design.review_method', 'design.director', 'design.staging',
-                'design.recommendation', 'design.problem', 'design.text', 'design.review_dependencies',
-                'design.profession', 'design.status', 'design.suggestion', 'design.scene_requirement',
-                'design.statement', 'design.creative_direction', 'design.directing_requirements',
-                'design.art_requirements', 'design.performance_requirements', 'design.editing_requirements',
-                'design.sound_requirements', 'design.cinematography_requirements', 'design.script_requirements',
-                'script.existing_rules', 'script.model_rules', 'script.direct',
-                'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
-                'facts.stop', 'facts.review_stop', 'facts.goal',
-                'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
-            ) if key in attributes})
-            self._enqueue(span, span.name, safe)
+        elif scope in _SCOPE_FIELDS:
+            fields = _SCOPE_FIELDS[scope]
+            safe = {}
+        else:
+            self._http_span(span)
             return
-        if span.instrumentation_scope.name == "app.output_tracing":
-            safe = {key: attributes[key] for key in (
-                "openinference.span.kind", "output.schema", "output.outcome",
-                "storyboard.change", "storyboard.before", "storyboard.after",
-                "output.errors", "output.location", "output.reason", "input.value", "output.value",
-                "organization.before", "organization.after", "organization.reused", "organization.independent",
-                "card.id", "shot.card_id", "segment.id", "production.model_id", "production.seconds",
-                "production.references", "production.bindings", "production.mode", "segment.number", "prompt.source",
-                "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
-                "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
-            ) if key in attributes}
-            self._enqueue(span, span.name, safe)
-            return
-        if span.instrumentation_scope.name == "app.tool_tracing":
-            safe = {key: attributes[key] for key in (
-                "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
-                "canvas.prompt_candidates",
-                "tool.output.characters", "tool.feedback.characters", "project.lookup",
-                "specialist.index", "specialist.outcomes",
-                "turn.id", "approval.opinions", "approval.results", "approval.receipts",
-                "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
-                "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
-            ) if key in attributes}
+        safe.update({key: attributes[key] for key in fields if key in attributes})
+        if scope == "app.tool_tracing":
             if (safe.get("tool.name") == "submit_analysis_task" and safe_id(attributes.get("task.id"))
                     and isinstance(attributes.get("receipt.reused"), bool)):
                 safe.update({"task.id": attributes["task.id"], "receipt.reused": attributes["receipt.reused"]})
-            self._enqueue(span, span.name, safe)
-            return
-        if span.instrumentation_scope.name == "app.workflow_tracing":
-            safe = {key: attributes[key] for key in (
-                "openinference.span.kind", "workflow.node", "workflow.dependencies", "workflow.received",
-                "workflow.specialist", "workflow.entry", "workflow.references", "workflow.checkpoint",
-                "workflow.recovery", "workflow.reason", "workflow.limits", "workflow.planned",
-            ) if key in attributes}
-            self._enqueue(span, span.name, safe)
-            return
-        if span.instrumentation_scope.name == "app.worker_tracing":
-            safe = {key: attributes[key] for key in (
-                "storyboard.stage", "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
-                *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
-                "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted", "output.omitted",
-                "lab.purpose", "turn.id", "stream.outcome", "stream.first_text_ms", "stream.first_tool_ms",
-                "model.protocol", "llm.model_name", "llm.invocation_parameters",
-                "gen_ai.response.model", "gen_ai.response.finish_reasons",
-                "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
-                "llm.token_count.total", "llm.token_count.prompt_details.cache_read",
-            ) if key in attributes}
-            self._enqueue(span, span.name, safe)
-            return
+        self._enqueue(span, span.name, safe)
+
+    def _http_span(self, span):
+        attributes = span.attributes
+        method = attributes.get("http.request.method", attributes.get("http.method"))
         if span.kind == trace.SpanKind.CLIENT and method == "POST":
             from app.worker_tracing import in_model_call
             if in_model_call():

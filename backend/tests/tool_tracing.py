@@ -56,6 +56,7 @@ async def test_page(canvas_client, setup):
     assert actual['tool.call.id'] == 'call_1' and actual['tool.name'] == 'read_canvas'
     assert actual['tool.output.characters'] == len(result['content'])
     assert actual["tool.feedback.characters"] == len(result["content"])
+    assert "output.value" not in actual
     models = [s.attributes for s in spans if s.attributes.get("openinference.span.kind") == "LLM"]
     assert any(json.loads(value)["function"]["name"] == "read_canvas"
                for key, value in models[0].items() if key.startswith("llm.tools."))
@@ -92,3 +93,43 @@ async def test_invalid_arguments(canvas_client, setup):
     assert failed.attributes['openinference.span.kind'] == 'CHAIN'
     assert failed.attributes['tool.outcome'] == 'failed'
     assert failed.status.status_code.name == 'ERROR'
+
+
+@pytest.mark.asyncio
+async def test_concurrent_turns(setup):
+    import asyncio
+    import httpx
+    from langchain.agents import create_agent
+    from app.core.integrations.langchain_chat import LangChainChatModelAdapter
+    from app.core.integrations.openai.chat import OpenAICompatibleChat
+    from app.tool_tracing import TraceChatTool
+    from app.turn_context import reply_turn
+
+    sdk, sink, receipts, replies, config = setup
+    replies.extend([read('call_1'), read('call_1'), ('完成', 'stop'), ('完成', 'stop')])
+    both = asyncio.Barrier(2)
+
+    async def read_canvas(limit: int, card_type: str) -> str:
+        """读取画布内容。"""
+        await asyncio.wait_for(both.wait(), timeout=5)
+        return '窗外下着雨。'
+
+    model = OpenAICompatibleChat(config, 'gpt-4o', {}, httpx.AsyncClient)
+    adapter = LangChainChatModelAdapter(provider=model, model_name='gpt-4o', tools_available=True)
+    agent = create_agent(adapter, tools=[read_canvas], middleware=[TraceChatTool()])
+
+    async def run(turn, question):
+        async with reply_turn(turn):
+            result = await agent.ainvoke({'messages': [{'role': 'user', 'content': question}]})
+            assert result['messages'][-1].content == '完成'
+
+    await asyncio.gather(run('a' * 32, '甲'), run('b' * 32, '乙'))
+    sent = [r['request']['messages'][-1] for r in receipts if r['request']['messages'][-1]['role'] == 'tool']
+    assert len(sent) == 2 and all(m['tool_call_id'] == 'call_1' for m in sent)
+    sdk.force_flush()
+    spans = sink.get_finished_spans()
+    tools = [s.attributes for s in spans if s.name == 'tool.request']
+    assert sorted((t['turn.id'], t['tool.call.id']) for t in tools) == [('a' * 32, 'call_1'), ('b' * 32, 'call_1')]
+    assert [t['output.value'] for t in tools] == ['窗外下着雨。'] * 2
+    delivered = [json.loads(s.attributes['input.value'])[-1] for s in spans if s.name == 'model.invoke']
+    assert [m['content'] for m in delivered if m['role'] == 'tool'] == [m['content'] for m in sent]
