@@ -1,4 +1,5 @@
 {
+  "远端回执待核实，停止跟踪不代表远端已取消。请先核对原任务。": "Check the original task for confirmation. Stopping local tracking does not confirm remote cancellation.",
   "已撤下镜卡 {{id}}": "Shot card {{id}} withdrawn",
   "撤下镜卡 {{id}}": "Withdraw shot card {{id}}",
   "保留生成卡和原件": "Generation cards and originals retained",

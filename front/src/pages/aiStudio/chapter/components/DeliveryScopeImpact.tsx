@@ -73,7 +73,9 @@ function WithdrawShot({ plan, cardId, shotId, projectId, editToken, disabled }: 
   const doc = review?.canvas.document
   const shot = doc?.cards?.find((c): c is ShotDesignCard => c.id === cardId && c.type === 'direction.shot')
   const edges = doc?.edges?.filter(edge => edge.target_card === cardId || edge.source_card === cardId) ?? []
-  const blocked = review?.runtime.runs.some(run => run.lifecycle === 'active') || edges.some(edge => edge.source_card === cardId)
+  const uncertain = review?.runtime.runs.flatMap(run => run.nodes)
+    .find(node => node.stage === 'submission_unknown' || node.stage === 'tracking_stopped')
+  const blocked = !!uncertain || review?.runtime.runs.some(run => run.lifecycle === 'active') || edges.some(edge => edge.source_card === cardId)
   return <div>
     <Button disabled={disabled || busy} onClick={load} danger>{t('撤下镜卡 {{id}}', { id: cardId })}</Button>
     {error && <Alert message={error} type="warning" />}
@@ -89,7 +91,8 @@ function WithdrawShot({ plan, cardId, shotId, projectId, editToken, disabled }: 
       <p>{t('解除制作归属')} · {shot.productions?.map(item => item.model_card_id).join('、') || t('无')}</p>
       <p>{t('关联连线')} · {edges.map(edge => edge.source_card + ' → ' + edge.target_card).join('、') || t('无')}</p>
       <p>{t('画布运行记录')} · {review.runtime.runs.map(run => [run.id, ...run.nodes.map(node => node.card_id + ' · ' + (node.task_id ?? node.status))].join(' → ')).join('、') || t('无')}</p>
-      {blocked && <Alert type="warning" message={t('仍有运行中任务或下游引用，请处理后重新核对。')} />}
+      {uncertain ? <Alert type="warning" message={t('远端回执待核实，停止跟踪不代表远端已取消。请先核对原任务。') + ' ' + uncertain.task_id} />
+        : blocked && <Alert type="warning" message={t('仍有运行中任务或下游引用，请处理后重新核对。')} />}
     </Modal>}
   </div>
 }

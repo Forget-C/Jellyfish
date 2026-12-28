@@ -1928,7 +1928,7 @@ async def lifespan(_app):
                     results[1].update(message='未选花纹问题', suggestion='未选花纹建议', visible_evidence='未选花纹证据')
                 return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
                     'role': 'assistant', 'content': json.dumps({'results': results})}}]})
-            if portrait_fixture:
+            if portrait_fixture and not (storyboard_video_fixture and request.url.host in ('video.test', 'media.test')):
                 from base64 import b64encode
                 from io import BytesIO
                 from PIL import Image
