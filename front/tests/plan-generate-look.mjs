@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { actorPhotos } from './lookActorPhotos.mjs'
 
-export async function checkGeneration({ page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls }) {
+export async function checkGeneration({ stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls }) {
   const { photo, bytes } = actorPhotos(await device(), studio, send)
   const main = await photo(usual, 'purple', 'FRONT')
   const side = await photo(candidate, 'orange', 'LEFT')
@@ -75,6 +75,11 @@ export async function checkGeneration({ page, api, studio, read, send, device, p
   assert.match(final, /金色袖扣/)
   assert.match(final, /蓝色背景/)
   await page.screenshot({ path: output + '/preview.png' })
+  if (stop) {
+    const { checkStops } = await import('./plan-stop-look.mjs')
+    return checkStops({ page, api, studio, read, send, output, button, first, looks, controls,
+      preview: (await preview).request().postDataJSON(), empty, submit, final, project_id, url, open, rendered, main, uploaded })
+  }
   const response = await submit()
   assert.ok(response.ok(), await response.text())
   const input = response.request().postDataJSON()
