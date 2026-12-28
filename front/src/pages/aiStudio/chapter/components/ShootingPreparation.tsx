@@ -240,7 +240,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
             })}
           </div>
         }))}
-      {plan && !!delivery.length && !!plan.shots?.length && <section aria-label={t('交付准备预览')}>
+      {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
         <UndeliveredProgress plan={plan} locate={setFocus} delivery={delivery} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>

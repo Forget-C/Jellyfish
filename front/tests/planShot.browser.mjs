@@ -376,7 +376,16 @@ journey: try {
       const [first] = result.video_positions
       assert.deepEqual(first.segment.bridge, { kind: 'last_frame', position_id: first.position.position_id })
       assert.deepEqual(await send(detail), result)
-      if (follow) await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
+      if (follow) {
+        await page.locator('p').filter({ hasText: /7–12 秒.*可编写.*等待前段输出的文件末帧/ }).waitFor({ timeout: 3000 })
+        await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+        const scope = page.getByRole('region', { name: '交付准备预览' })
+        await scope.getByLabel('纳入主拍法').uncheck()
+        await scope.getByLabel('主拍法 · 纳入视频位置 2').check()
+        assert.match(await scope.innerText(), /7–12 秒.*待素材.*等待前段输出的文件末帧.*拟新增 1 镜.*制作位置 1/s)
+        await click('取消拟交付')
+        assert.deepEqual(await storyboardRequests(await device(), controls).send(detail), result)
+      }
       for (const value of ['manual', 'image:' + result.still_positions[2].file_id]) {
         await click('直配视频')
         assert.ok(await page.getByRole('button', { name: '拆分本段' }).first().isDisabled())
