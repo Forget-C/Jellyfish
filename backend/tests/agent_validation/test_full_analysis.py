@@ -38,8 +38,9 @@ def run(browser, pending=False, request_cap=None):
         worker = launch()
         path = CHAPTER + '/analysis/tasks'
         if browser:
+            mode = 'pending' if pending else 'full'
             subprocess.run(['node', 'tests/redoChapter.mjs', str(client.base_url).rstrip('/'),
-                            str(db.parent / 'vite'), 'full'], cwd=BACKEND.parent / 'front', check=True)
+                            str(db.parent / 'vite'), mode], cwd=BACKEND.parent / 'front', check=True)
             assert len(calls) == 2 and read()['source_classifications'][-1]['id'] == 'fixed'
             return
         first = execute(client, worker, client.post(path, json=dict(
@@ -99,3 +100,4 @@ def test_full_draft(request_cap):
 
 if __name__ == '__main__':
     run(True)
+    run(True, pending=True)

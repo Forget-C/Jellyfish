@@ -210,3 +210,37 @@ def test_inference_only_tool_requires_remaining_tokens(resource):
     assert (result.decision.action, result.decision.reason) == ("stop", "no_followup")
     assert result.ledger == ledger
     assert ae.reserve_work(accepted, ledger, CURRENT, replace(tool, tool_value="evidence")).decision.action == "continue"
+
+
+def test_last_response_with_model_output_limit_and_no_token_budget():
+    """V1-06 单次输出能力不代表已声明累计 Token 额度。"""
+    accepted, ledger = received()
+    ledger = replace(ledger, budget=replace(ledger.budget, model={"output": 100}))
+    tool = ae.WorkRequest(ae.CallRef("query", "turn1", "tool", SCOPE), tool_value="inference")
+    result = ae.reserve_work(accepted, ledger, CURRENT, tool)
+    assert (result.decision.action, result.decision.reason) == ("stop", "no_followup")
+    assert result.ledger == ledger
+
+
+@pytest.mark.parametrize("result", ["empty", "unchanged"])
+def test_fixing_one_item_keeps_it_deliverable_when_another_regresses(result):
+    missing = ae.Problem("校对", "a", "15:17", "缺端", "rev1")
+    owner = replace(missing, object_ref="b", nature="所属")
+    allowed = ae.admit(PAIR.context, replace(PAIR.policy, allow_empty=True))
+    previous = ae.verify(allowed, ae.ExecutionFeedback(
+        frozenset({"b"}), local=True,
+        findings=(ae.Finding(missing, "diagnosis"), ae.Finding(owner, "resolved")),
+    ))
+    assert previous.progress.unresolved == {missing}
+    checked = ae.verify(previous, ae.ExecutionFeedback(
+        SCOPE, local=True, findings=(ae.Finding(missing, "resolved"), ae.Finding(owner, "diagnosis")),
+    ))
+    assert checked.progress.unresolved == {owner}
+    report = ae.ExecutionFeedback(
+        frozenset({"b"}), retained=SCOPE, deliverable=BOTH, **{result: BOTH},
+    )
+    partial = ae.verify(checked, report)
+    assert (partial.action, partial.reason) == ("finish", "unresolved")
+    assert partial.outcome.completed == partial.outcome.deliverable == SCOPE
+    assert partial.outcome.pending == {"b"}
+    assert not partial.outcome.adopted

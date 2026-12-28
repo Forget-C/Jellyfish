@@ -58,11 +58,11 @@ async def generation_sessions(request, tmp_path, monkeypatch):
             yield await workbench_sessions(sessions)
 
 
-async def submit_video_approval(sessions):
+async def submit_video_approval(sessions, endpoint='https://mock-provider.test'):
     async with sessions.begin() as db:
         suffix = uuid4().hex
         provider = Provider(id=suffix, provider_key='openai', name=suffix,
-                            base_url='https://mock-provider.test', api_key='isolated-test')
+                            base_url=endpoint, api_key='isolated-test')
         db.add(provider)
         await db.flush()
         model_id = 'video-' + suffix

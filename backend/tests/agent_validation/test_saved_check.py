@@ -4,7 +4,8 @@ from threading import Event
 
 import pytest
 
-from .controlled import BACKEND, CHAPTER, wait_for, workload
+from .controlled import BACKEND, CHAPTER, wait_for
+from .storyboard_receipts import storyboard_workload
 from .shooting_baseline import DIRECTING, stream_provider
 from .test_workbench_storyboard import SOURCE
 
@@ -35,7 +36,7 @@ def test_saved_check(edit):
         role = dict(state='proposal', text='低机位绕行', excerpt=SOURCE)
         return json.dumps(dict(shots=[dict(id='conversation', excerpt=SOURCE, narrative_role=role)]))
 
-    with workload(answer, provider_handler=stream_provider) as (client, _, receipts, launch):
+    with storyboard_workload(answer, provider_handler=stream_provider) as (client, _, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 

@@ -11,12 +11,15 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
 from app.core.contracts.model_execution import ModelExecutionBasis
-from app.models import Actor, Chapter, Character, Costume, FileItem, FileUsage, Project, Prop, Scene, Task, TaskInput, TaskOutput
+from app.models import Actor, Chapter, Character, Costume, FileItem, FileUsage, Project, Prop, Scene, Task, TaskEvent, TaskInput, TaskOutput
 from app.models.canvas_assistant import CanvasAssistantSession
 from app.models.canvas_edit_approval import CanvasEditApprovalSnapshot
 from app.models.canvas_generation_approval import CanvasGenerationApproval
 from app.models.generation_canvas import CanvasRun, CanvasRunNode, GenerationCanvas
-from app.models.directing import StoryboardAbandonment, StoryboardDraft
+from app.models.directing import (
+    DirectingAction, DirectingBatchItem, DirectingRevision, DivisionVersion, StoryboardAbandonment, StoryboardDraft, Take,
+)
+from app.models.experiment_sessions import ExperimentMessage
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.chapters.storyboards import DELIVERY_STAGES, read_draft
 from app.services.generation_canvas.store import CanvasStore
@@ -126,6 +129,32 @@ TARGETS = ('storyboard_draft', 'storyboard_division', 'storyboard_clues', 'story
            'storyboard_note_extraction', 'storyboard_objects', 'storyboard_organization')
 
 
+def has_submission(snapshot):
+    """旧直接提交和嵌套业务请求均可用于防重。"""
+    if isinstance(snapshot, dict):
+        return any(key == 'request_id' or key.endswith('_request_id') or has_submission(value)
+                   for key, value in snapshot.items())
+    return isinstance(snapshot, list) and any(has_submission(value) for value in snapshot)
+
+
+def standalone_step(value):
+    """步骤号必须是独立整数，拒绝布尔值和混入选择等业务内容的对象。"""
+    resume = records(value)
+    step = resume.get('step')
+    return resume.keys() == {'step'} and isinstance(step, int) and not isinstance(step, bool)
+
+
+def protected_checkpoint(state):
+    """无法确认独立的步骤或夹有业务属性的记录均留待核实。"""
+    if state is None:
+        return False
+    if not isinstance(state, dict) or state.keys() - {'resume', 'pending', 'repair', 'request_state'}:
+        return True
+    if 'resume' not in state:
+        return False
+    return not standalone_step(state['resume'])
+
+
 def task_summary(task):
     """旧执行记录、待答和未知回执分别列明，禁止以失败状态推断未发送。"""
     snapshot = records(task.input_snapshot)
@@ -206,7 +235,7 @@ async def canvas_inventory(db, drafts, files, tasks):
     return canvases
 
 
-async def preflight(db):
+async def preflight(db, *, locking=False):
     """只返回标识与范围，不输出原文、模型配置或文件内容。"""
     files = {key: dict(canvases=[], drafts=[], usages=[], tasks=[]) for key in await db.scalars(select(FileItem.id))}
     protected = {}
@@ -215,8 +244,17 @@ async def preflight(db):
     owners = dict((await db.execute(select(Chapter.id, Chapter.project_id))).all())
     rows = list(await db.scalars(select(Task).order_by(Task.id)))
     tasks = {row.id: task_summary(row) for row in rows if row.target_type in TARGETS}
+    # 字符串来源也需保护。执行时用当前锁定读核对，包括首次盘点后新增的消息。
     shared = set()
+    for column in (TaskEvent.task_id, ExperimentMessage.task_id, CanvasGenerationApproval.task_id,
+                   DivisionVersion.source_task_id, DirectingRevision.source_task_id, Take.task_id,
+                   DirectingAction.task_id, DirectingBatchItem.task_id):
+        query = select(column).where(column.is_not(None))
+        shared.update(await db.scalars(query.with_for_update() if locking else query))
     for row in rows:
+        if (row.execution_progress is not None or row.result is not None or has_submission(row.input_snapshot)
+                or protected_checkpoint(row.storyboard_interaction)):
+            shared.add(row.id)
         links = set(references([row.retry_of_task_id, row.input_snapshot, row.storyboard_interaction, row.result]))
         shared.update((tasks.keys() & links) - {row.id})
     drafts = {}
@@ -286,7 +324,7 @@ async def retire(db, task_ids, draft_ids):
     """仅退役列明的旧执行。锁住副本中的草稿与任务，避免领取、重试与交付穿过复核窗口。"""
     drafts = {row.id: row for row in await db.scalars(select(StoryboardDraft).with_for_update())}
     rows = {row.id: row for row in await db.scalars(select(Task).with_for_update())}
-    report = await preflight(db)
+    report = await preflight(db, locking=True)
     blocked, revoked = {}, {}
     for key in draft_ids:
         item = report['drafts'].get(key)
@@ -303,7 +341,7 @@ async def retire(db, task_ids, draft_ids):
             draft.task_ids = {k: v for k, v in draft.task_ids.items() if v not in task_ids}
     if draft_ids:
         await db.flush()
-        report = await preflight(db)
+        report = await preflight(db, locking=True)
     linked = {key for file in report['protected_files'].values() for key in file['tasks']}
     for document in await db.scalars(select(GenerationCanvas.document).with_for_update()):
         linked.update(task_ids.intersection(references(document)))
@@ -321,7 +359,7 @@ async def retire(db, task_ids, draft_ids):
             blocked[key] = 'request_unknown'
         elif item['status'] == 'running' and item['stage'] != AWAITING_STORYBOARD_ANSWER:
             blocked[key] = 'active_write'
-        elif (key in linked or item.get('protected_by_canvas') or item.get('draft_references')
+        elif ('shared_reference' in item['blockers'] or key in linked or item.get('draft_references')
               or (item.get('protected_by_draft') and item['draft_id'] not in draft_ids)):
             blocked[key] = 'reference'
     if blocked:

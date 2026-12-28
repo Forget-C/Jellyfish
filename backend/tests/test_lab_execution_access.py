@@ -55,8 +55,11 @@ async def test_tool_response_requires_original_member(lab, local_agent):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
-@pytest.mark.parametrize('change', ['revoked', 'model', 'unchanged', 'rotation', 'disabled', 'service', 'capability', 'default'])
-async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, change):
+@pytest.mark.parametrize('change', [
+    'revoked', 'subject', 'tenant', 'skill', 'same_skill', 'model', 'unchanged',
+    'rotation', 'disabled', 'service', 'capability', 'default',
+])
+async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, change, tmp_path):
     import asyncio
     from datetime import timedelta
 
@@ -83,13 +86,41 @@ async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, chang
         return await resolve(**binding)
 
     monkeypatch.setattr(identity, 'resolve', delayed)
+    shortcut = change in ('skill', 'same_skill')
+    if shortcut:
+        from pathlib import Path
+        from app.services.chat import lab_access
+
+        # 在独立目录装配实际产品方法，避免修改共享安装。
+        package = Path(lab_access.__file__).resolve().parents[2]
+        relative = Path('assistant_skills/image-generation/SKILL.md')
+        skill = tmp_path / relative
+        skill.parent.mkdir(parents=True)
+        original = (package / relative).read_text(encoding='utf-8')
+        skill.write_text(original, encoding='utf-8')
+        monkeypatch.setattr(lab_access, '__file__', str(tmp_path / 'services/chat/lab_access.py'))
+        models = url.replace('/sessions/chat/', '/sessions/lab/') + '/models'
+        assert (await client.patch(models, json={'image': 'canvas-image'})).is_success
     cases.append(('接续结果', 'stop'))
-    result = await client.post(url + '/turns', json={'request_id': 'interrupted', 'text': '等待检查'})
-    assert result.status_code == 202
+    body = {'request_id': 'interrupted', 'text': '/imagegen 雨夜' if shortcut else '等待检查'}
+    result = await client.post(url + '/turns', json=body)
+    assert result.status_code == 202, result.text
     worker = TaskWorker(client.canvas_sessions, identity_provider=identity)
     try:
         await asyncio.wait_for(entered.wait(), 4)
         identity.valid = change != 'revoked'
+        if change == 'skill':
+            skill.write_text(original.replace('version: ', 'version: next-', 1), encoding='utf-8')
+        if change in ('subject', 'tenant'):
+            principal = await identity.current()
+
+            async def changed(**binding):
+                if change == 'subject':
+                    return principal.model_copy(update={'user': principal.user.model_copy(update={'user_id': 'peer'})})
+                membership = principal.membership.model_copy(update={'tenant_id': 'other'})
+                return principal.model_copy(update={'membership': membership})
+
+            identity.resolve = changed
         from app.models.llm import Model, ModelSettings
         async with client.canvas_sessions.begin() as db:
             provider = await db.get(Provider, 'canvas-provider')
@@ -110,13 +141,24 @@ async def test_worker_rechecks_expired_turn(lab, local_agent, monkeypatch, chang
         monkeypatch.setattr(turn_recovery, 'now', lambda: clock() + timedelta(minutes=2))
         await worker.tick()
         await asyncio.gather(*list(worker.chat_jobs.values()))
-        allowed = change in ('unchanged', 'rotation', 'default')
+        allowed = change in ('unchanged', 'rotation', 'default', 'same_skill')
         assert len(receipts) == int(allowed)
         if allowed:
             assert receipts[0]['request']['model'] == 'selected-lab-text'
+            if shortcut:
+                assert any(original.split('---', 2)[2].strip() in message['content']
+                           for message in receipts[0]['request']['messages'])
         identity.valid = True
+        identity.resolve = resolve
+        if change == 'skill':
+            skill.write_text(original, encoding='utf-8')
         event = await wait_for_chat_event(client, url, 'interrupted', 'turn.failed', 'turn.completed')
         assert event['type'] == ('turn.completed' if allowed else 'turn.failed')
+        if not allowed:
+            assert (await client.post(url + '/turns', json=body)).is_success
+            await worker.tick()
+            await asyncio.gather(*list(worker.chat_jobs.values()))
+            assert not receipts
     finally:
         release.set()
         await asyncio.sleep(.1)

@@ -7,6 +7,9 @@ from .admission import ExecutionFeedback
 from .evidence import ExecutionProgress, Finding, Problem
 
 
+_REASSESSMENT_KINDS = ("obtained", "counterevidence", "effective_decision", "dependency_released")
+
+
 @dataclass(frozen=True)
 class Query:
     """一次查询的业务反馈，未明确问题时归当前步骤。"""
@@ -98,12 +101,16 @@ class Exploration:
         progress = self.progress.observe(ExecutionFeedback(frozenset(), findings=tuple(findings)))
         pending = self.pending.union(f for f in progress.gains if f.problem in self.stopped)
         advanced = {f.problem for f in progress.gains}
+        changed = {f.problem for f in progress.gains if f.kind in _REASSESSMENT_KINDS}
         misses = self.misses.copy()
         history = self.history.copy()
         stopped = self.stopped.copy()
         for scope in active - stopped.keys():
             misses[scope] = 0 if scope in advanced else misses.get(scope, 0) + 1
             reasons[scope].add("progress" if scope in advanced else "no_progress")
+            # 同一判断仅在依据不变时算重复。已停问题仍须经 reassess 核准。
+            if scope in changed:
+                history.pop(scope, None)
             judgment = (judgments or {}).get(scope)
             if judgment:
                 prior = history.get(scope, ())
@@ -125,7 +132,7 @@ class Exploration:
         if (terminal is not False or authorized is not True or within_limits is not True
                 or problem not in self.stopped):
             return self
-        if finding.kind not in ("obtained", "counterevidence", "effective_decision", "dependency_released"):
+        if finding.kind not in _REASSESSMENT_KINDS:
             return self
         progress = self.progress.observe(ExecutionFeedback(frozenset(), findings=(finding,)))
         if not progress.gains and replace(finding, search=None) not in self.pending:

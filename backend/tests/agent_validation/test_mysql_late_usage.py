@@ -1,6 +1,7 @@
 """正式章请求返回前终结首任务，保留外发现场与原回执。"""
 import asyncio
 from functools import partial
+import json
 import os
 from time import monotonic
 from threading import Event
@@ -16,8 +17,12 @@ from .test_admission import execute
 from .test_owner_correction import call, feedback
 
 
-@pytest.mark.skipif(not os.getenv(TARGET_ENV), reason="requires fresh isolated MySQL")
-def test_late_usage():
+@pytest.mark.parametrize("mysql", [
+    pytest.param(False, id="sqlite"),
+    pytest.param(True, id="mysql", marks=pytest.mark.skipif(
+        not os.getenv(TARGET_ENV), reason="requires fresh isolated MySQL")),
+])
+def test_late_usage(mysql):
     from app.core.identity import Principal
     from app.core.tenant_access import TenantAccess
     from app.models.task import Task
@@ -33,7 +38,7 @@ def test_late_usage():
     replies = iter([(call("search_source", query="工程师"), "tool_calls"), (delay, "stop"), ("{}", "stop"), (delay, "stop")])
     usage = dict(prompt_tokens=7000, completion_tokens=1500, total_tokens=8500)
     try:
-        with workload(replies, provider_handler=partial(provider, usage=usage), mysql=True) as (client, _, calls, launch):
+        with workload(replies, provider_handler=partial(provider, usage=usage), mysql=mysql) as (client, database, calls, launch):
             def read(path):
                 return client.get(path).raise_for_status().json()["data"]
 
@@ -49,7 +54,8 @@ def test_late_usage():
             worker = launch()
 
             async def check():
-                engine = create_async_engine(isolated_mysql_url(os.environ[TARGET_ENV]))
+                url = isolated_mysql_url(os.environ[TARGET_ENV]) if mysql else f"sqlite+aiosqlite:///{database}"
+                engine = create_async_engine(url)
                 try:
                     await verify(engine)
                 finally:
@@ -104,6 +110,16 @@ def test_late_usage():
                 assert used["requests"] == len(calls) == 3 and used["input"] == 21000 and used["output"] == 4500
                 assert 0 < used["seconds"] <= monotonic() - started + .001
                 assert read(result_path) == frozen
+                assert "迟到正文" not in json.dumps([calls[2]["request"], child], ensure_ascii=False)
+                after_retry = await report()
+                assert await report(output=1501) == after_retry
+                assert tuple(after_retry[k] for k in ("requests", "input", "output")) == (3, 21000, 4500)
+                async with access.session() as db:
+                    root = await db.get(Task, key)
+                    assert any(item["reason"] == "conflict" for item in root.execution_progress["usage_review"])
+                assert read(result_path) == frozen and read(CHAPTER) == before
+                if not mysql:
+                    return  # 后续接管和并发写入依赖 MySQL 行锁
                 arrived.clear()
                 release.clear()
                 redo = dict(intent="reanalyze_with_new_budget", task_id=child["task_id"])
@@ -150,7 +166,7 @@ def late_reporter(access, template):
     ref = CallRef(key, call["owner"], "model", frozenset(call["scope"]))
     old = replace(access, execution=(template.id, ref.owner))
 
-    async def report(mismatch=None):
+    async def report(mismatch=None, *, output=1500, barrier=None):
         budget = ChapterBudget.for_task(template, 180)
         budget.worker_id = ref.owner
         budget.source_call = key
@@ -159,8 +175,11 @@ def late_reporter(access, template):
             value = frozenset({"other:0:46"}) if mismatch == "scope" else "other"
             budget.source_ref = replace(ref, **{mismatch: value})
         budget.remember(AIMessage(content="迟到正文"))
-        budget.source_usage = dict(input=7000, output=1500)
+        budget.source_usage = dict(input=7000, output=output)
         async with old.sessions().begin() as db:
+            if barrier is not None:
+                assert (await db.get(Task, template.id)).status == "failed"
+                await asyncio.wait_for(barrier.wait(), timeout=10)
             assert await TaskService(db).record_chapter_request(budget, ref.owner, False) is False
         async with access.session() as db:
             row = await db.get(Task, template.input_snapshot["operation_root"])

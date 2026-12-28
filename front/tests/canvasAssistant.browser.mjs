@@ -33,6 +33,16 @@ const parameterRequest = '确认 2.5 秒设计时长并更新构图说明'
 const parameterDesign = '用 2.5 秒留出半拍，再切到近景。'
 let continuationRequests = 0
 let elapsed = 0
+const parameterMode = process.env.CANVAS_ASSISTANT_PARAMETER_ONLY
+const partialPreview = parameterMode?.startsWith('partial')
+const expireAnswer = parameterMode === 'partial-expire'
+const repeatAnswer = parameterMode === 'partial-repeat'
+const retryAnswer = repeatAnswer || parameterMode === 'partial-retry'
+let previewReports
+async function advanceClock(seconds) {
+  elapsed += seconds
+  await writeFile(join(output, 'elapsed'), String(elapsed))
+}
 let parameterRequests = 0
 let matrixRequests = 0
 const parameterQuestion = '镜头时长组只支持整秒。延长半拍到 3 秒，还是保留 2.5 秒设计、暂缓修改？'
@@ -300,8 +310,7 @@ const provider = createHttpServer(async (request, response) => {
         ] }) } }] }
     } else {
       if (process.env.CANVAS_ASSISTANT_CONTINUATION_ONLY) {
-        elapsed += 80
-        await writeFile(join(output, 'elapsed'), String(elapsed))
+        await advanceClock(80)
       }
       message = { role: 'assistant', content: '已有的缓慢推镜设计。', tool_calls: [{
         index: 0, id: 'budget-consent', type: 'function', function: { name: 'ask_canvas_question',
@@ -433,7 +442,7 @@ const provider = createHttpServer(async (request, response) => {
       }
       chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(groups).slice(1) + '}' } }] }, 'tool_calls')
     } else {
-      chunk({ content: refreshOnly ? '\n\n' + layoutMarkdown : layoutMarkdown }, 'stop')
+      chunk({ content: refreshOnly ? '\n\n' + '小雨'.repeat(11000) + '\n\n' + layoutMarkdown : layoutMarkdown }, 'stop')
     }
     response.end('data: [DONE]\n\n')
     return
@@ -673,6 +682,12 @@ const provider = createHttpServer(async (request, response) => {
       parameterRequests++
       const received = new Map(messages.filter(message => message.role === 'tool')
         .map(message => [message.tool_call_id, message.content]))
+      if (partialPreview) {
+        await advanceClock(expireAnswer && received.has('parameter-answer') ? 261 : 20)
+        previewReports = messages.filter(item => item.role === 'tool' && item.name === 'preview_canvas_changes')
+          .flatMap(item => JSON.parse(item.content).preview_attempts)
+        assert.ok(received.has('context'))
+      }
       const duration = value => ({ title: '镜头时长', changes: [editChange({
         card_id: 'parameter-shot', target: { kind: 'video_duration' }, text: value,
       })] })
@@ -689,7 +704,11 @@ const provider = createHttpServer(async (request, response) => {
         call = [received.has('parameter-answer') ? 'parameter-repeat' : 'parameter-answer', { name: 'ask_canvas_question', arguments: JSON.stringify({
           question: parameterQuestion, options: parameterChoices,
         }) }]
-      } else if (received.get('parameter-answer') === parameterChoices[0] && !received.has('parameter-update')) {
+      } else if (retryAnswer && !received.has('retry-3')) {
+        const index = [...received.keys()].filter(id => id.startsWith('retry-')).length
+        const attempts = repeatAnswer ? ['2.5', '4.5', '5'] : ['3.5', '4.5', '5']
+        call = ['retry-' + (index + 1), preview([{ ...duration(attempts[index]), title: '再试' + index }])]
+      } else if (!retryAnswer && received.get('parameter-answer') === parameterChoices[0] && !received.has('parameter-update')) {
         call = ['parameter-update', preview([duration('3')])]
       } else {
         content = matrix ? layoutMarkdown : received.get('parameter-answer')
@@ -1894,8 +1913,7 @@ try {
       assert.deepEqual(paused.pending_progress.execution_budget,
         { limit_seconds: 300, used_seconds: 80, remaining_seconds: 220, running: false })
       const sent = continuationRequests
-      elapsed += 600
-      await writeFile(join(output, 'elapsed'), String(elapsed))
+      await advanceClock(600)
       await page.reload()
       await open()
       await panel.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
@@ -2619,7 +2637,8 @@ try {
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
     const stale = process.env.CANVAS_ASSISTANT_STALE_ONLY
     const cases = matrix || stale ? [] : [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
-    const answers = stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
+    if (expireAnswer || retryAnswer) cases.pop()
+    const answers = partialPreview ? [] : stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
     const layouts = matrix && await import('./canvasAssistantMatrix.mjs')
     for (const item of matrix ? layouts.layoutCases() : answers) {
       const name = matrix ? item.key : item
@@ -2685,6 +2704,10 @@ try {
       assert.deepEqual(waiting.pending_question.options, parameterChoices)
       assert.deepEqual(waiting.pending_progress.tool_calls.filter(call => call.state === 'paused').map(call => call.id), ['parameter-answer'])
       assert.deepEqual(waiting.pending_question.preview.proposal.groups.map(group => group.title), ['构图说明'])
+      if (partialPreview) {
+        assert.equal(waiting.pending_progress.execution_budget.used_seconds, 40)
+        await advanceClock(600)
+      }
       assert.equal(await panel.getByRole('button', { name: '送审', exact: true }).count(), 0)
       await page.reload()
       await open()
@@ -2774,7 +2797,7 @@ try {
       }
       await question.waitFor({ state: 'hidden' })
       const proposal = activeDecision(approvalTitle)
-      const written = choice === parameterChoices[0] ? 2 : 1
+      const written = !expireAnswer && !retryAnswer && choice === parameterChoices[0] ? 2 : 1
       const ending = choice === '保留并结束'
       if (ending) {
         await panel.getByRole('button', { name: '送审', exact: true }).waitFor()
@@ -2797,7 +2820,8 @@ try {
         .map(line => JSON.parse(line.slice(6)))
       const previews = events.filter(event => event.type === 'tool.completed' && event.payload.tool === 'preview_canvas_changes')
       assert.deepEqual(previews.map(event => event.payload.tool_call_id),
-        written === 2 ? ['parameter-preview', 'parameter-update'] : ['parameter-preview'])
+        retryAnswer ? ['parameter-preview', 'retry-1', 'retry-2', 'retry-3']
+          : written === 2 ? ['parameter-preview', 'parameter-update'] : ['parameter-preview'])
       const asked = events.filter(event => event.type === 'question.asked')
       assert.deepEqual(asked.map(event => event.detail.question.id), [waiting.pending_question.id])
       console.log(choice, canvas.id, turnId, waiting.pending_question.id, budget.remaining_seconds, sent, parameterRequests)
@@ -2808,10 +2832,28 @@ try {
         assert.ok(!history.pending_request && !turn.proposal)
         continue
       }
+      if (partialPreview) {
+        const used = expireAnswer ? 300 : retryAnswer ? 140 : written === 2 ? 100 : 80
+        assert.deepEqual(turn.progress.execution_budget,
+          { limit_seconds: 300, used_seconds: used, remaining_seconds: 300 - used, running: false })
+        assert.equal(turn.operation.settled_requests, expireAnswer ? 4 : retryAnswer ? 8 : written + 4)
+        assert.equal(turn.operation.reserved_requests, 0)
+        assert.equal(turn.error_code, expireAnswer ? 'ASSISTANT_MODEL_TIMEOUT' : undefined)
+        assert.ok(turn.proposal.groups.every(group => group.state === 'pending'))
+        if (retryAnswer) {
+          assert.deepEqual(previewReports.map(item => [item.used, item.remaining]),
+            repeatAnswer ? [[1, 2], [2, 0], [2, 0], [2, 0]] : [[1, 2], [2, 1], [3, 0], [3, 0]])
+          assert.equal(new Set(previewReports.map(item => item.scope)).size, 1)
+          assert.equal(previewReports.at(-1).reason, repeatAnswer ? 'unchanged' : 'limit_reached')
+        }
+        console.log(parameterMode, turn.operation.id, used)
+        assert.ok(!turn.generation && !turn.approval_audit?.length)
+      }
       const beforeApproval = parameterRequests
       const preserved = turn.proposal.groups.find(group => group.title === '构图说明')
       assert.deepEqual(preserved.edits, waiting.pending_question.preview.proposal.groups[0].edits)
       assert.equal(turn.proposal.groups.length, written)
+      if (expireAnswer || retryAnswer) continue
       await proposal.getByText('当前问题', { exact: true }).waitFor()
       assert.ok(await proposal.evaluate(el => el.scrollWidth <= el.clientWidth))
       const write = proposal.getByRole('button', { name: '同意', exact: true })
@@ -2847,7 +2889,8 @@ try {
       await result.getByText('查看详情', { exact: true }).click()
       await result.getByText(/构图说明 · 已写入/).waitFor()
     }
-    if (matrix) console.log('Canvas assistant matrix passed.')
+    if (partialPreview) console.log(parameterMode, 'passed')
+    else if (matrix) console.log('Canvas assistant matrix passed.')
     else console.log(stale ? 'Verified stale parameter answers and independent canvas changes.'
       : 'Verified parameter choice and deferral across both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_DESIGN_ONLY) {

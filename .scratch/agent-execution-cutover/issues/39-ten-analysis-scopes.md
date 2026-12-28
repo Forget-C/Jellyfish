@@ -10,6 +10,10 @@
 
 **规格对照**　C-02
 
-- [ ] 逐一核对 first、update、selection、identity、full、classification、identity_reading、references、story_facts 和 outline 的入口、必要上游、受理依据及实际任务。
-- [ ] 分别核实模型收到的原文、允许的查证、作用对象和最终结果。每项使用正式默认控制，整章通过不代替专项通过。
-- [ ] 改稿、更新和选段操作只作用于获准范围。专项不重开无关上游，已确认内容和未处理范围重读一致，不能受理的组合交代原因。
+- [x] 逐一核对 first、update、selection、identity、full、classification、identity_reading、references、story_facts 和 outline 的入口、必要上游、受理依据及实际任务。
+- [x] 分别核实模型收到的原文、允许的查证、作用对象和最终结果。每项使用正式默认控制，整章通过不代替专项通过。
+- [x] 改稿、更新和选段操作只作用于获准范围。专项不重开无关上游，已确认内容和未处理范围重读一致，不能受理的组合交代原因。
+
+## Comments
+
+[十种范围实收与重读](../evidence/39.md) 已按正式章和草稿分别记录。17 项受控用例通过，新增草稿手工身份直接查指代的回归，强化断言后独立复跑通过。未修改生产逻辑。

@@ -1412,17 +1412,18 @@ function BudgetRetry({ taskId, disabled, onRetry, scene, clue }: { clue?: boolea
   return <>
     <Button size="small" onClick={() => setOpen(true)}>{scene ? uiText("查看本场限额") : uiText("整理达到限额")}</Button>
     <Modal open={open} title={scene ? uiText("本场达到限额") : uiText("整理达到限额")} onCancel={() => setOpen(false)}
-      cancelText={uiText("结束本次处理")} okText={uiText("追加额度并继续")} okButtonProps={{ disabled, hidden: !scene && !allowIncrement }}
-      onOk={() => { setOpen(false); onRetry(allowIncrement ? 1 : undefined) }}>
+      cancelText={uiText("结束本次处理")} okText={uiText("追加额度并继续")} okButtonProps={{ disabled }}
+      footer={allowIncrement ? undefined : <Button onClick={() => setOpen(false)}>{uiText("结束本次处理")}</Button>}
+      onOk={() => { setOpen(false); if (allowIncrement) onRetry(1) }}>
       <p>{uiText(status.reason)}</p>
       {status.issues.length > 0 && <ul>{status.issues.map((item, i) => <li key={i}>{item}</li>)}</ul>}
       {status.pending && <p>{uiText("模型请求结果未核实，重试可能重复计费，请确认后再重试")}</p>}
-      <p>{scene ? uiText("已保留 {{done}} 个镜头，继续处理本场未完成的步骤。", { done: status.done })
+      <p>{scene ? uiText("已保留 {{done}} 个镜头。", { done: status.done })
         : uiText("已完成 {{done}} 批，剩余 {{remaining}} 批", { done: status.done, remaining: status.remaining })}</p>
       {allowIncrement && <p>{uiText("本次整理的请求上限从 {{before}} 次增至 {{after}} 次，其他限额不变，可能产生费用。", {
         before: status.requests, after: status.requests + 1,
       })}</p>}
-      {scene && <p>{uiText("仅继续未完成的范围，最多追加 {{requests}} 次模型请求、{{seconds}} 秒，可能产生费用。", {
+      {scene && <p>{uiText("本场上限为 {{requests}} 次模型请求、{{seconds}} 秒。重试不会增加额度。", {
         requests: status.requests, seconds: status.seconds,
       })}</p>}
     </Modal>

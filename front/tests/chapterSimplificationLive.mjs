@@ -65,6 +65,7 @@ async function saved({ page, read, snapshot, before, submit, origin }) {
   const dialog = page.getByRole('dialog', { name: '精简结果', exact: true })
   for (let i = 0; i < 2; ++i) {
     if (i) await page.reload()
+    await dialog.or(button('精简结果')).first().waitFor()
     if (!await dialog.isVisible()) await button('精简结果').click()
     await dialog.getByText('压缩出场动作。', { exact: true }).waitFor()
     assert.equal(await dialog.getByLabel('精简内容', { exact: true }).inputValue(), '阿旧来，灯亮。')

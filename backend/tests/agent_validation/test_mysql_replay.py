@@ -88,10 +88,11 @@ def test_decision_replay(action):
     exercise(action, race=race)
 
 
-@pytest.mark.parametrize('mode', ['partial', 'opposite'])
+@pytest.mark.parametrize('mode', ['partial', 'opposite', 'reject-first'])
 def test_contested_extension(mode):
     from .test_mysql_budget import submit
     from .test_first_read import call as search
+    from .mysql_decisions import ordered_posts
 
     env = {
            'tighten': '{"task":{"requests":1},"operation":{"requests":1}}'}
@@ -111,17 +112,36 @@ def test_contested_extension(mode):
         grants = pending['increments']
         first = body(pending, increments=grants[:1] if mode == 'partial' else grants)
         other = first if mode == 'partial' else body(pending, 'reject')
-        responses = race(client, first, other)
+        lock = ("SELECT id FROM chapters WHERE id=%s FOR UPDATE", "chapter")
+        before = get(task + '/result')['result']
+        if mode == 'partial':
+            for change in [dict(resource='tools'), dict(amount=grants[0]['amount'] + 1)]:
+                invalid = body(pending, increments=[grants[0] | change])
+                assert client.post(endpoint, json=invalid).status_code == 422
+            assert get(task + '/result')['result'] == before
+        if mode == 'reject-first':
+            responses = ordered_posts(client, lock, endpoint, [other, first])[::-1]
+        else:
+            responses = ordered_posts(client, lock, endpoint, [first, other])
+        assert responses[0].is_success == (mode != 'reject-first')
         assert sorted(r.status_code for r in responses) == ([201, 201] if mode == 'partial' else [201, 409])
         accepted = next(r for r in responses if r.is_success).json()['data']
         assert accepted['task_id'] == key
         if mode == 'partial':
             assert responses[1].json()['data'] == accepted
-            remaining = get(task + '/result')['result']['pending']
+            partial = get(task + '/result')['result']
+            assert len(partial['decisions']) == 1
+            for scope in ('task', 'operation'):
+                limits = before['budget'][scope]['limits']
+                assert limits['requests'] == 1
+                assert partial['budget'][scope]['limits'] == dict(
+                    limits, requests=2 if scope == grants[0]['scope'] else 1)
+            remaining = partial['pending']
             assert remaining['id'] != pending['id'] and remaining['increments'] == grants[1:]
             assert len(receipts) == 1
             assert client.post(endpoint, json=body(pending, 'reject')).status_code == 409
-            repeated, completed = race(client, first, body(remaining, increments=grants[1:]))
+            repeated, completed = ordered_posts(client, lock, endpoint, [
+                first, body(remaining, increments=grants[1:])])
             assert repeated.json()['data'] == accepted
             completed.raise_for_status()
         wait_for(worker, lambda: get(task + '/status')['stage'] == 'finished')

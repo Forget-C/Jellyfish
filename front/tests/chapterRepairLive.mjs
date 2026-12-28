@@ -61,4 +61,17 @@ export async function repair({ api, page, origin, read, snapshot, before }) {
     assert.deepEqual(await result(checkId), original)
     assert.deepEqual(await snapshot(), before)
   }
+  await button('保存').click()
+  const confirm = button('确认保存章节')
+  const success = page.getByText('章节已保存')
+  await confirm.or(success).first().waitFor()
+  if (await confirm.isVisible()) await confirm.click()
+  await success.waitFor()
+  const [saved, history] = await snapshot()
+  assert.equal(saved.raw_text, '  🌙灯亮。\n灯灭。 ')
+  assert.equal(history.length, before[1].length + 1)
+  await page.reload()
+  await raw.waitFor()
+  assert.equal(await raw.inputValue(), saved.raw_text)
+  assert.deepEqual(await result(checkId), original)
 }

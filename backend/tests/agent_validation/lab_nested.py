@@ -88,7 +88,17 @@ def test_nested(change):
         pending = observations[0]['layers']['operation']
         assert pending['reserved']['requests'] == pending['settled']['tools'] == 1
         assert pending['reserved']['output'] == inner['max_tokens'] + (0 if usage else outer['max_tokens'])
-        assert client.get(url + '/snapshot').json()['data']['history']['messages'][-1]['content'] == '雨停。'
+        history = client.get(url + '/snapshot').json()['data']['history']
+        assert history['messages'][-1]['content'] == '雨停。'
+        saved = payload(database, session, 0)['_chat_tool_results']
+        assert list(saved) == ['a']
+        for _ in range(2):
+            ask(client, url, 0, source)
+            assert client.get(url + '/snapshot').json()['data']['history'] == history
+            replay = payload(database, session, 0)
+            assert replay['_chat_tool_results'] == saved
+            assert replay['_execution_progress'] == state
+            assert len(receipts) == 3
 
 
 @pytest.mark.parametrize('field, detail', [

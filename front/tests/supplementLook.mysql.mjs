@@ -81,6 +81,9 @@ try {
     const stale = await page.request.post(url + '/tasks', { data: { ...submit, ...change, request_id: crypto.randomUUID() } })
     assert.equal(stale.status(), 409, await stale.text())
   }
+  assert.deepEqual((await send(controls)).media_calls, [])
+  assert.deepEqual((await send(controls)).calls, [])
+  assert.ok((await send(looks + '?include_pending=true')).every(row => !row.tasks.length))
   const button = name => page.getByRole('button', { name, exact: true })
   page.setDefaultTimeout(15000)
   page.setDefaultNavigationTimeout(90000)
@@ -102,6 +105,7 @@ try {
     await button('预览提示词').click()
     const prompt = await page.getByLabel('最终提示词').inputValue()
     for (const part of [name, '巡夜人', '保留银扣']) assert.ok(prompt.includes(part), prompt)
+    assert.equal((await send(controls)).media_calls.length, index)
     const pending = page.waitForResponse(r => r.url().includes(role.id + '/looks/') && r.url().endsWith('/tasks'))
     await button('生成').last().click()
     const accepted = await pending
@@ -202,6 +206,10 @@ try {
       await loanBox.check()
       await page.getByLabel('本次角色要求').fill('仅本次使用')
     }
+    await button('预览提示词').click()
+    const prompt = await page.getByLabel('最终提示词').inputValue()
+    assert.equal((await send(controls)).media_calls.length, initial ? 2 : 3)
+    assert.equal((await send(looks + '?include_pending=true')).find(row => row.id === work.id).tasks.length, initial ? 1 : 2)
     const receipt = page.waitForResponse(r => r.url().endsWith('/' + work.id + '/tasks'))
     await button('生成').last().click()
     const accepted = await receipt
@@ -209,6 +217,9 @@ try {
     await history.nth(initial ? 1 : 2).waitFor({ timeout: 30000 })
     const input = accepted.request().postDataJSON()
     const { body } = (await send(controls)).media_calls.at(-1)
+    assert.equal(body.prompt, prompt)
+    assert.deepEqual((await send(controls)).calls, [])
+    if (initial) assert.deepEqual(Buffer.from(body.images[2].image_url.split(',')[1], 'base64'), loanFile.buffer)
     const expected = initial ? [green.file_id, blue.file_id, collar.file_id] : [green.file_id]
     assert.deepEqual(input.references.map(item => item.file_id), expected)
     assert.equal(body.images.length, expected.length)

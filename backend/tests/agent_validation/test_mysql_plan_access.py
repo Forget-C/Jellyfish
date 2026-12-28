@@ -1,5 +1,7 @@
 """I-03。受控成员、真实 Worker 与回环实收，正式方案从另一获准会话重读。"""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import json
 import os
 from io import BytesIO
@@ -52,9 +54,14 @@ def test_plan_access(monkeypatch):
         engine = create_async_engine(isolated_mysql_url(os.environ[TARGET_ENV]), poolclass=NullPool)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
 
+        pause, committed, release = Event(), Event(), Event()
+
         async def database():
             async with sessions.begin() as db:
                 yield db
+            if pause.is_set():
+                committed.set()
+                assert release.wait(10)
 
         monkeypatch.setitem(app.dependency_overrides, current_principal, members.current)
         monkeypatch.setitem(app.dependency_overrides, get_permission_policy, lambda: members)
@@ -175,7 +182,26 @@ def test_plan_access(monkeypatch):
         members.operate = {'project'}
         assert data(editor.get(receipt)) == candidate
         assert data(client.get(path)) == initial
-        saved = data(editor.put(path, json=adopt))
+        from .test_mysql_edits import hold_chapter
+        from .lab_mysql_answers import _blocked
+        with ThreadPoolExecutor(1) as pool:
+            with hold_chapter() as gate:
+                pending = pool.submit(editor.put, path, json=adopt)
+                with gate.connection.driver_connection.cursor() as cursor:
+                    _blocked(cursor, 1)
+                members.operate.clear()
+            assert pending.result().status_code == 403
+            assert data(client.get(path)) == initial
+            members.operate.add("project")
+            pause.set()
+            pending = pool.submit(editor.put, path, json=adopt)
+            try:
+                assert committed.wait(10)
+                members.operate.clear()
+                assert data(client.get(path))["shots"][0]["picture"] == shot["picture"]
+            finally:
+                release.set()
+            saved = data(pending.result())
         assert saved['shots'][0]['picture'] == shot['picture']
         assert data(client.get(path)) == saved and len(receipts) == 7
         assert data(client.get(files + file_id))['plan_locations'] == locations

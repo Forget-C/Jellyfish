@@ -1,5 +1,7 @@
 """经实际聊天工具核对归档身份、内层实收及公开回复。"""
 import asyncio
+from contextlib import closing
+import sqlite3
 import subprocess
 from threading import Event
 
@@ -198,3 +200,47 @@ async def test_stream_checks_access_before_publishing_inspection(lab, local_agen
     assert (await client.post(url + '/turns', json=body)).status_code == 202
     assert await read_chat_events(client, url) == events
     assert len(receipts) == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('canvas_client', ['app-handler-file'], indirect=True)
+@pytest.mark.parametrize('remaining, expected', [(None, 3), (200, 1), (300, 2)])
+async def test_final_image_input_limit(lab, local_agent, monkeypatch, remaining, expected):
+    client, url = lab
+    _, receipts, cases, endpoint = local_agent
+    await setup(client, endpoint, image_inputs=True)
+    file_id = await archived_image(client, url, monkeypatch)
+    decision = tool('inspect_artifact', file_id=file_id, question='找出颜色')
+
+    def respond(_request):
+        # 首笔已实收。按首笔输入另留主答额度，200 不够解读，300 能解读但无法再交付反馈。
+        if remaining:
+            path = '$._execution_progress.layers.operation'
+            database = client.canvas_sessions.kw['bind'].sync_engine.url.database
+            with closing(sqlite3.connect(database)) as db:
+                db.execute("UPDATE experiment_messages SET payload=json_set(payload, ?, "
+                           "2 * json_extract(payload, ?) + ?) WHERE role='user'",
+                           (path + '.limits.input', path + '.reserved.input', remaining))
+                db.commit()
+        return decision
+
+    cases.extend([(respond, 'tool_calls'), ('内部色块', 'stop'), ('红色', 'stop')])
+    body = {'request_id': 'look', 'text': '解读上张图'}
+    assert (await client.post(url + '/turns', json=body)).status_code == 202
+    end = await wait_for_chat_event(client, url, 'look', 'turn.failed', 'turn.completed')
+    history = (await client.get(url + '/snapshot')).json()['data']['history']
+    progress = await state(client, url, body)
+    operation = progress['layers']['operation']
+    assert operation['settled']['requests'] == len(receipts) == expected
+    assert operation['settled']['tools'] == 1
+    assert 'data:image/' not in str(receipts[0])
+    if expected >= 2:
+        assert 'data:image/' in str(receipts[1])
+    if remaining:
+        assert end['type'] == 'turn.failed'
+        assert history['messages'][-1]['status'] == 'failed'
+        assert '内部色块' not in str(history)
+    else:
+        assert end['type'] == 'turn.completed'
+        assert receipts[2]['request']['messages'][-1]['content'] == '内部色块'
+        assert history['messages'][-1]['content'] == '红色'

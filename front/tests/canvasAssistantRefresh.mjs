@@ -1,7 +1,9 @@
+import { installReplayFaults } from './chatReplay.mjs'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
 
 export async function verifyCanvasRefresh({ page, panel, open, free, canvasApi, canvasChatApi, readCanvasChat, replyGates, refreshRequests }) {
+  await page.addInitScript(installReplayFaults)
   const text = '流式回归自由'
   const snapshot = () => readCanvasChat(free.id)
   const read = async after => {
@@ -28,10 +30,12 @@ export async function verifyCanvasRefresh({ page, panel, open, free, canvasApi, 
   assert.equal((await snapshot()).pending_request.request_id, receipt.turn_id)
   await panel.getByRole('button', { name: '关闭画布助手' }).click()
   await panel.waitFor({ state: 'hidden' })
-  replyGates.get(text + '-read')()
   await open()
+  await page.waitForFunction(() => window.eventsReady)
+  replyGates.get(text + '-read')()
   await panel.getByText('先看画布。', { exact: true }).waitFor()
   for (let i = 0; i < 80 && !replyGates.has('after-tool'); i++) await delay(50)
+  await page.waitForFunction(() => sessionStorage.getItem('missed-tool.completed'))
   await reload()
   await panel.getByText('先看画布。', { exact: true }).waitFor()
   replyGates.get('after-tool')()
@@ -62,6 +66,7 @@ export async function verifyCanvasRefresh({ page, panel, open, free, canvasApi, 
   assert.equal(saved.turns.length, 1)
   const [turn] = saved.turns
   assert.equal(turn.request_id, receipt.turn_id)
+  assert.ok(turn.reply.includes('小雨'.repeat(11000)))
   assert.equal(turn.tool_calls.filter(call => call.name === 'read_canvas' && call.state === 'completed').length, 1)
   await panel.getByRole('button', { name: '复制正文', exact: true }).last().click()
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), turn.reply)
@@ -72,7 +77,12 @@ export async function verifyCanvasRefresh({ page, panel, open, free, canvasApi, 
   assert.equal(tail.at(-1).cursor, saved.cursor)
   assert.equal(refreshRequests.length, 2)
   assert.ok(refreshRequests[1].messages.some(message => message.tool_call_id === 'stream-context'))
-  console.log('Refresh verified', receipt.cursor, partial.cursor, saved.cursor, refreshRequests.length)
+  const faults = await page.evaluate(() => ({ ...sessionStorage }))
+  assert.equal(Number(faults['missed-turn.completed']), saved.cursor)
+  assert.equal(Number(faults['missed-tool.completed']), all.find(e => e.type === 'tool.completed').cursor)
+  assert.ok(all.some(e => e.type === 'message.updated' && e.cursor === Number(faults.duplicate)))
+  assert.ok(all.every(e => e.turn_id === receipt.turn_id))
+  console.log('Refresh verified', receipt.turn_id, receipt.cursor, partial.cursor, saved.cursor, refreshRequests.length)
 
   for (const [reason, notice] of [['length', '截断'], ['content_filter', '拒绝'], ['disconnect', '连接中断'], ['tool', '连接中断']]) {
     const input = '中断回归' + reason

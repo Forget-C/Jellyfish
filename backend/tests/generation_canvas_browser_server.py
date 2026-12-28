@@ -13,7 +13,7 @@ from app.models.studio import Project
 
 from tests.isolated_mysql import isolated_mysql_url, require_separate_mysql_database
 
-if os.environ.get('CANVAS_ASSISTANT_CONTINUATION_ONLY'):
+if os.environ.get('CANVAS_ASSISTANT_CONTINUATION_ONLY') or os.environ.get('CANVAS_ASSISTANT_PARAMETER_ONLY', '').startswith('partial'):
     from datetime import datetime, timedelta
     from app.services.chat import execution_budget
     from app.services.generation_canvas import assistant_checkpoint

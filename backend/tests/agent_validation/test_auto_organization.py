@@ -85,3 +85,56 @@ def test_failed_scene_alone_does_not_trigger_organization():
         second = accepted['object_task_ids']['b']
         wait_for(worker, lambda: data(client.get('/api/v1/film/tasks/' + second + '/result'))['status'] == 'succeeded')
         assert len(receipts) == 3
+
+
+def test_all_extractions_trigger_one_partitioned_organization():
+    from .test_admission import MODEL
+
+    assert not (BACKEND / '.env').exists()
+    lines = dict(zip('abc', ('红伞落地。', '蓝帽落地。', '绿鞋落地。'), strict=True))
+
+    def extract(request):
+        line = json.loads(request['messages'][-1]['content'])['script_text']
+        prop = dict(kind='prop', name=line[:2], excerpt=line[:5], description='旧物')
+        return [(dict(content=json.dumps(dict(objects=[prop]))), 'stop')]
+
+    replies = [('{"clues":[]}', 'stop')] + [(extract, 'chunks')] * 3 + [(independent, 'stop')] * 3
+    with workload(iter(replies), provider_handler=provider) as (client, _, receipts, launch):
+        client.patch(MODEL, json=dict(capability_profile=dict(max_input_tokens=13600))).raise_for_status()
+        raw = ''.join(line + '风' * 495 for line in lines.values())
+        path, body = prepare(client, raw, width=500)
+        body['targets'] = dict.fromkeys(lines)
+        query = dict(project_id='project')
+
+        def submit():
+            return data(client.post(path + '/object-batch', params=query, json=body))
+
+        def overview():
+            return data(client.get(path + '/cross-scene-objects', params=query))
+
+        accepted = submit()
+        tasks = accepted['object_task_ids']
+        clue, = accepted['clue_tasks']
+        worker = launch()
+        wait_for(worker, lambda: overview()['report'])
+        report = overview()['report']
+        assert submit()['object_task_ids'] == tasks
+        page = data(client.get('/api/v1/film/tasks', params=query))
+        group, = [row for row in page['items'] if row['target_type'] == 'storyboard_organization']
+        assert group['task_id'] == report['id']
+        assert {entry['scene']: entry['task'] for entry in report['entries']} == tasks
+        assert all(entry['reason'] == 'independent' for entry in report['entries'])
+        assert len(receipts) == 7
+        pairs = [batch(row['request']) for row in receipts[4:]]
+        assert sorted(''.join(sorted(item['scene'] for item in pair)) for pair in pairs) == ['ab', 'ac', 'bc']
+        ids = [clue, *tasks.values(), report['id']]
+        outcomes = [data(client.get('/api/v1/film/tasks/' + key + '/result')) for key in ids]
+        print('complete', ids, [len(pair) for pair in pairs])
+        for outcome, count in zip(outcomes, (1, 1, 1, 1, 3), strict=True):
+            assert outcome['status'] == 'succeeded'
+            assert outcome['usage']['plan']['requests'] == 7
+            assert sum(stage['requests'] for stage in outcome['usage']['stages'].values()) == count
+        organization = outcomes[-1]['result']
+        assert organization['sources'] == tasks and not organization['excluded_scenes']
+        assert [set(row['members']) for row in organization['organization_batches']] == [
+            {item['id'] for item in pair} for pair in pairs]

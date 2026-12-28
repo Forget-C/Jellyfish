@@ -12,23 +12,23 @@ FIRST = '兄弟走到桌边站定。'
 SECOND = '两人面对面交谈。'
 
 
-async def seed_looks(database):
+async def seed_props(database):
     from PIL import Image
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-    from app.models.studio import Character, CharacterImage, FileItem
+    from app.models.studio import Prop, PropImage, FileItem
 
     engine = create_async_engine(f'sqlite+aiosqlite:///{database}')
     try:
         async with async_sessionmaker(engine).begin() as db:
-            for age, color in zip(('少年', '老年'), ('red', 'blue')):
+            for name, color in zip(('红伞', '蓝伞'), ('red', 'blue')):
                 image = database.parent / f'{color}.png'
                 Image.new('RGB', (8, 8), color).save(image)
-                db.add(Character(id=color, project_id='project', name='林渡' + age, style='真人都市'))
+                db.add(Prop(tenant_id='default', id=color, project_id='project', name=name))
                 db.add(FileItem(tenant_id='default', owner_user_id='admin', id=color, type='image',
                                 name=image.name, storage_key=image.name, content_type='image/png',
                                 size_bytes=image.stat().st_size))
                 await db.flush()
-                db.add(CharacterImage(character_id=color, file_id=color, is_primary=True))
+                db.add(PropImage(prop_id=color, file_id=color, view_angle='FRONT', is_primary=True))
     finally:
         await engine.dispose()
 
@@ -40,17 +40,18 @@ def test_production_segments(scenario):
     unavailable = scenario == 'retry'
     middle = scenario == 'middle'
     rewrite = scenario == 'rewrite'
-    revised = '镜中老年林渡缓缓抬头。'
+    revised = '蓝伞缓缓展开。'
     reviews = []
+    # 旧角色相册已退出动态选图，用仍支持动态主图的两件道具核对分段引用。
     looks = scenario == 'looks' or middle or rewrite
     drafts = []
     assert not (BACKEND / '.env').exists()
     first, second = (FIRST, SECOND) if legal else ('从零到第六秒，' + FIRST, '随后两人连续交谈四秒。')
     if looks:
-        first, second = '少年林渡走到桌边站定。', '镜中老年林渡抬头。'
+        first, second = '红伞靠在桌边。', '蓝伞展开。'
     lines = [first, second]
     if middle or rewrite:
-        lines.append('少年林渡转身离开。')
+        lines.append('红伞滑落。')
     source = ''.join(lines)
     ids = []
     modes_used = ['subject_reference'] * len(lines) if looks else ['text_to_video', 'first_frame']
@@ -61,16 +62,16 @@ def test_production_segments(scenario):
             if any(m['role'] == 'tool' for m in request['messages']):
                 return '已处理分镜。'
             return [dict(type='function', id='repair', function=dict(name='repair_storyboard_issue',
-                    arguments=json.dumps(dict(issue=0, approach='让老年林渡缓缓抬头。'))))]
+                    arguments=json.dumps(dict(issue=0, approach='让蓝伞缓缓展开。'))))]
         if 'organization_inputs' in inputs:
             state = dict(position='桌边', facing='彼此', held_objects='无', motion='停在原处', sound='保留店内底噪')
             return json.dumps(dict(shots=[dict(id='conversation', segments=[
                 dict(id='arrival', excerpt=first, seconds=5 if legal else 6, ratio='16:9',
                      resolution='720p', mode=modes_used[0], end_state=state),
                 dict(id='dialogue', excerpt=second, seconds=5 if legal else 4, ratio='16:9',
-                     resolution='720p', mode=modes_used[1], start_state=state, cut_reason='站定后开始交谈', **({'end_state': state} if middle or rewrite else {})),
+                     resolution='720p', mode=modes_used[1], start_state=state, cut_reason='展示另一把伞' if looks else '站定后开始交谈', **({'end_state': state} if middle or rewrite else {})),
                 *([dict(id='exit', excerpt=lines[2], seconds=5, ratio='16:9', resolution='720p',
-                        mode=modes_used[2], start_state=state, cut_reason='抬头后离开')] if middle or rewrite else []),
+                        mode=modes_used[2], start_state=state, cut_reason='展开后切回红伞')] if middle or rewrite else []),
             ])]))
         if 'prompt_unit' in inputs:
             return json.dumps(dict(segments=[dict(kind='text', text=revised if 'review_findings' in inputs else inputs['prompt_unit']['excerpt'])],
@@ -79,12 +80,11 @@ def test_production_segments(scenario):
             reviews.append(inputs)
             if rewrite and len(reviews) == 1:
                 return json.dumps(dict(issues=[dict(kind='conflict', shot_ids=['conversation'],
-                    requirements='抬头节奏需要明确', suggestion='修正提示词',
+                    requirements='展开节奏需要明确', suggestion='修正提示词',
                     prompt_unit_ids=[inputs['video_prompts'][1]['card_id']])]))
             return json.dumps(dict(issues=[]))
         if looks and not ids:
-            return json.dumps(dict(objects=[dict(kind='character', name='林渡', excerpt=line, local_group='lin',
-                                                 appearance_kind='age', appearance_name=line[:2])
+            return json.dumps(dict(objects=[dict(kind='prop', name=line[:2], excerpt=line)
                                             for line in (first, second)]))
         drafts.append(source)
         shot = dict(id='conversation', excerpt=source, estimated_seconds=5 * len(lines))
@@ -129,7 +129,7 @@ def test_production_segments(scenario):
         tasks = DIRECTING + '/sequences/' + scene['id'] + '/storyboards'
         if looks:
             from .test_admission import execute
-            asyncio.run(seed_looks(database))
+            asyncio.run(seed_props(database))
             path = tasks.removesuffix('/storyboards') + '/objects'
             worker = launch()
             extraction = execute(client, worker, client.post(path + '/extractions/tasks', json=dict(request_id='looks', model_id='model')))
@@ -180,6 +180,8 @@ def test_production_segments(scenario):
             result = finish(tasks + '/' + task)
             canvas = get(canvas_path)
         if later:
+            assert result['status'] == 'succeeded'
+            design_task = task
             [design] = canvas['document']['storyboard']['shots']
             assert not design['model_card_ids'] and result['production_base_revision'] == canvas['revision']
             offset = len(receipts)
@@ -210,6 +212,9 @@ def test_production_segments(scenario):
                 result = finish(tasks + '/' + task)
             canvas = get(canvas_path)
             assert drafts == [source]
+            assert task != design_task and get(tasks + '/' + design_task)['status'] == 'succeeded'
+            assert get('/api/v1/film/tasks/' + design_task + '/result')['usage']['plan']['requests'] == offset
+            assert len(receipts) - offset == (5 if scenario == 'retry' else 4)
             assert canvas['document']['storyboard']['shots'][0]['shot_id'] == design['shot_id']
         print(task, result['status'], [r['size'] for r in receipts])
         assert receipts and all(r['request']['model'] == 'gpt-4o' for r in receipts)

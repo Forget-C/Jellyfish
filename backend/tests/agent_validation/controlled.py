@@ -355,7 +355,10 @@ def analyze(basis, answer, *, merge_owner=False, prior_answer=None, delivery="st
             assert 'lookup_source' not in system
             assert '分别摘录支持和反驳' not in system
             assert '剩余' in system
-            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress', *extra_tools}
+            # 草稿首次分析带入同文身份时，查证使用身份短编号。
+            methods = {'lookup_source'} if draft_id and request['source_identities'] else {
+                'load_source_method', 'search_source', 'submit_events', 'edit_event', 'event_progress'}
+            assert {tool['function']['name'] for tool in receipt['request']['tools']} == {*methods, *extra_tools}
         if isinstance(staged, str):
             assert payload['raw_text'] == basis.raw_text[:int(staged.split('-')[1])]
         elif staged:

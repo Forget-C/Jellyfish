@@ -63,14 +63,29 @@ def direction_request_limit(inputs):
     return requests * len(inputs['parts']) if inputs.get('split') else requests
 
 
+def _unique_limits(pairs):
+    # 默认 JSON 后值覆盖前值，可能丢失更严的层级或资源。
+    entries = dict(pairs)
+    if len(entries) != len(pairs):
+        raise ValueError('额度声明重复')
+    return entries
+
+
 def source_limits(raw='{}', *, facts_only=False):
     """只受理能收紧现行硬上限的服务端约束，固定在任务快照中。"""
     requests = FACT_REQUEST_LIMIT if facts_only else LIMITS['chapter_analysis'][0]
     defaults = dict(requests=requests, seconds=LIMITS['chapter_analysis'][1],
                     tools=TOOL_LIMIT, corrections=CORRECTION_LIMIT, input=INPUT_LIMIT, output=OUTPUT_LIMIT)
     result = {'task': defaults, 'operation': OPERATION_LIMITS.copy()}
-    for scope, entries in json.loads(raw).items():
+    settings = json.loads(raw, object_pairs_hook=_unique_limits)
+    if not isinstance(settings, dict):
+        raise ValueError('额度声明须为对象')
+    for scope, entries in settings.items():
+        if scope not in result or not isinstance(entries, dict):
+            raise ValueError('额度层级或声明无效')
         for key, value in entries.items():
+            if key not in result[scope]:
+                raise ValueError('未知额度资源')
             if not isinstance(value, int) or isinstance(value, bool) or value < 0:
                 raise ValueError('额度须为非负整数')
             result[scope][key] = min(result[scope][key], value)
@@ -297,9 +312,7 @@ class ChapterBudget(ExecutionBudget):
                 task.target_type != 'directing_sequence' and (task.execution_progress or {}).get('objects_basis')):
             budget.plan_id = budget.operation_root
         budget.is_draft = bool((snapshot.get('task_public_metadata') or {}).get('draft_id'))
-        if snapshot.get('budget_extension'):
-            budget.base_stage = 'additional'
-        elif task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
+        if task.retry_of_task_id or snapshot.get('review_retry_from') or (snapshot.get('chapter_request') or {}).get('retry_task_id'):
             budget.base_stage = 'retry'
         elif snapshot.get('chapter_revision_from') or (task.execution_state or {}).get('resume'):
             budget.base_stage = 'additional'
@@ -370,7 +383,8 @@ class ChapterBudget(ExecutionBudget):
     @property
     def supports_late_usage(self) -> bool:
         """这些入口同时保留逐次调用和两层预占，可在原领取失效后核对迟报。"""
-        return bool(self.source_basis or self.division_input or self.objects_basis)
+        return bool(self.source_basis or self.division_input or self.objects_basis
+                    or (self.kind == "directing_storyboard" and self.shooting_limits and self.source_call))
 
     @property
     def tracks_pending(self) -> bool:
@@ -501,7 +515,7 @@ class ChapterBudget(ExecutionBudget):
             if self.verify:
                 await self.verify()
             previous = deepcopy(self.usage) if self.operation_root else None
-            with self.request([system, *request.messages], tools, previous=previous) as (estimate, options):
+            with self.request([system, *request.messages], tools, previous=previous) as (_, options):
                 if self.persist:
                     try:
                         await self.persist(True)
@@ -511,7 +525,8 @@ class ChapterBudget(ExecutionBudget):
                         raise
                 response = await handler(request.override(system_message=system, model_settings={**request.model_settings, **options}))
             message = next(item for item in response.result if isinstance(item, AIMessage))
-            self.finish_request(message, estimate)
+            # 发送前按最终报文重算了输入占用，结算时只能扣回这笔实际占用。
+            self.finish_request(message, self.estimate)
             self.remember(message)
             if self.persist:
                 await self.persist(False)
@@ -539,19 +554,19 @@ class ChapterBudget(ExecutionBudget):
             text += f'局部修复还可请求 {self.local.requests - self.local.usage["requests"]} 次、执行 {int(self.local.remaining_seconds)} 秒，受任务总剩余额度约束。'
         return message.model_copy(update={'content': f'{message.content}\n{text}'})
 
-    def _reserve_division(self):
-        """补查请求与工具结果复核都必须给最终划分留下一个请求。"""
+    def _check_supplement_request(self):
+        """末次响应可独立保存分类，原文查询则至少需要一次后续推理。"""
         if self.division_input and self.source_spans:
             for scope, limit, used in (('task', self.requests, self.usage),
                                        ('operation', self.operation_limits['requests'], self.operation_used)):
-                if used.get('requests', 0) + 1 >= limit:
-                    raise BudgetExceeded(f'补分析范围 {self.source_spans} 请求次数不足，须为最终划分保留一次请求',
+                if used.get('requests', 0) >= limit:
+                    raise BudgetExceeded(f'补分析范围 {self.source_spans} 请求次数已达上限',
                                          scope, 'requests')
 
     def tool(self):
         """工具调用与触发它的模型请求独立计数。"""
         self.check()
-        self._reserve_division()
+        self._check_supplement_request()
         if self.usage['tools'] >= self.task_limits['tools']:
             raise BudgetExceeded('任务工具次数已达上限', 'task', 'tools')
         self.usage['tools'] += 1
@@ -593,7 +608,7 @@ class ChapterBudget(ExecutionBudget):
             self.review_message = (messages[-1].tool_call_id, messages[-1].content)
         if self.usage['requests'] >= self.requests:
             raise BudgetExceeded('任务模型请求次数已达上限', 'task', 'requests')
-        self._reserve_division()
+        self._check_supplement_request()
         # 不依赖特定模型的分词器。先按 UTF-8 字节预留，收到提供方用量后再结算。
         estimate = sum(len(str(message).encode()) for message in messages) + len(str(tools).encode())
         if self.usage['input'] + estimate > self.task_limits['input']:

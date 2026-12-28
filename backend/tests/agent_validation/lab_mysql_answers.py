@@ -48,7 +48,7 @@ def _application():
 @contextmanager
 def _windows(root, *, application=__name__, worker_module='app.task_worker'):
     # 第二个 API 进程只替换外部身份目录与对象存储。使用与 S02a 相同的隔离库和回环端。
-    env = dict(DATABASE_URL=os.environ[TARGET_ENV], PATH=os.environ['PATH'], HOME=str(root),
+    env = dict(PYTHONPATH=str(BACKEND), DATABASE_URL=os.environ[TARGET_ENV], PATH=os.environ['PATH'], HOME=str(root),
                MCP_ENABLED='false', JELLYFISH_DEV_RUNTIME_DIR=str(root / 'runtime'),
                CANVAS_BROWSER_DATABASE=':memory:', CANVAS_BROWSER_MEDIA_STORAGE=str(root / 'media'),
                **isolated_storage_environment())
@@ -61,6 +61,9 @@ def _windows(root, *, application=__name__, worker_module='app.task_worker'):
         try:
             with httpx.Client(base_url=f'http://127.0.0.1:{sock.getsockname()[1]}', trust_env=False) as client:
                 wait_for(api, lambda: client.get('/health').is_success)
+                if worker_module is None:
+                    yield client
+                    return
                 worker = subprocess.Popen([sys.executable, '-c',
                     'import asyncio; from tests.generation_canvas_browser_server import configure_media_storage; '
                     f'from {worker_module} import main; configure_media_storage(); asyncio.run(main())'],
@@ -135,11 +138,13 @@ def test_answer_races():
                         _late(client, db, session, url, answers, mode, cases)
                         assert len(receipts) == 9
                     print('after', mode, session, len(receipts), flush=True)
-                for mode in ('member', 'file', 'stop', 'reset', 'same', 'different'):
+                for mode in ('member', 'file', 'stop', 'reset', 'same', 'different', 'reverse'):
                     receipts.clear()
                     session, url, answers = _question(client, cases)
+                    if mode == 'reverse':
+                        answers.reverse()
                     _race(client, db, pool, session, url, answers, mode, revoked, cases)
-                    assert len(receipts) == (9 if mode in ('same', 'different') else 7)
+                    assert len(receipts) == (9 if mode in ('same', 'different', 'reverse') else 7)
                     print(mode, session, len(receipts), flush=True)
 
 
@@ -152,7 +157,7 @@ def _download(client, file_id):
 
 
 def _race(client, db, pool, session, url, answers, mode, revoked, cases):
-    double = mode in ('same', 'different')
+    double = mode in ('same', 'different', 'reverse')
     if double:
         cases.extend([(base64.b64encode(_png('green')).decode(), 'image'), ('新版已归档', 'stop')])
     with db.cursor() as cursor:
@@ -167,7 +172,7 @@ def _race(client, db, pool, session, url, answers, mode, revoked, cases):
             first = pool.submit(_answer, client, url, answers[0])
             _blocked(cursor, 2 if mode in ('stop', 'reset') else 1)
             if double:
-                other = pool.submit(_answer, client, url, answers[int(mode == 'different')])
+                other = pool.submit(_answer, client, url, answers[int(mode != 'same')])
                 _blocked(cursor, 2)
             if mode == 'member':
                 revoked.touch()
@@ -206,13 +211,13 @@ def _race(client, db, pool, session, url, answers, mode, revoked, cases):
         return
     tasks = [m for m in history['messages'] if m['role'] == 'task']
     assert len(tasks) == 2 + int(double)
-    assert _download(client, answers[1]['file_id']) == _png('red')
+    assert _download(client, answers[1]['file_id']) == _png('blue' if mode == 'reverse' else 'red')
     if double:
         assert history['tool_calls']['q'][0]['state'] == 'completed'
         assert tasks[-1]['status'] == 'succeeded'
         assert tasks[-1]['payload']['tool_call_id'] == 'revise_artifact'
         assert _download(client, tasks[-1]['media_receipt']['artifacts'][0]['file_id']) == _png('green')
-        assert _download(client, answers[0]['file_id']) == _png('blue')
+        assert _download(client, answers[0]['file_id']) == _png('red' if mode == 'reverse' else 'blue')
 
 
 def _after_answer(client, db, pool, session, url, answers, mode, revoked):

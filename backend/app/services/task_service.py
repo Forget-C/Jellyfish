@@ -43,7 +43,7 @@ from app.services.one_shot_agents import ONE_SHOT_AGENTS
 from app.services.chapters.simplification import freeze_editor
 from app.services.chapters.source_reviews import guard_storyboard, plan_review, reserve_review, save_review
 from app.services.chapters.source_execution import (
-    chapter_entry, duplicate_call, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
+    source_admission, chapter_entry, duplicate_call, finish_source, freeze_preparation, freeze_source, storyboard_entry, note_entry, preparation_key, preparation_limits, reserve_source, settle_late_source, settle_source, source_tool_decision,
     attach_predecessor, consistent_source_usage, track_source, transfer_exploration,
 )
 from app.services.chat.lab_activity import analysis_activity, split_operation, start_analysis
@@ -252,6 +252,11 @@ class TaskService:
                             'storyboard_organization', 'storyboard_draft'}:
             if parent:
                 previous = original
+                if kind == "chapter_analysis":
+                    try:
+                        source_admission(previous, self.db.access.principal)
+                    except ProviderDataError as error:
+                        raise HTTPException(409, "task_retry_basis_unavailable") from error
                 if previous and (previous.error_code == 'chapter_model_changed' or (previous.result or {}).get('model_changed')
                                  or (kind == 'chapter_analysis' and previous.input_snapshot['model_execution_basis']
                                      != snapshot['model_execution_basis'])):
@@ -334,7 +339,7 @@ class TaskService:
         carry_usage = previous and (previous.error_code == 'chapter_request_unknown' or
                                     target_type in ('storyboard_organization', 'storyboard_division') or frozen_snapshot.get('operation_root') or
                                     (previous.execution_state or {}).get('analysis'))
-        if carry_usage and not snapshot.get('budget_extension') and ChapterBudget.applies(row):
+        if carry_usage and ChapterBudget.applies(row):
             # 只有显式追加才获得新额度。重试沿用累计用量，阶段回执仍按任务分列。
             state = previous.execution_state or {}
             usage = {k: v for k, v in state.get('budget_usage', {}).items() if k != 'stages'}
@@ -459,9 +464,6 @@ class TaskService:
         if snapshot.get('await_clues'):
             status = await self.db.scalar(select(Task.status).where(Task.id == snapshot['clue_task']).with_for_update())
             snapshot['await_clues'] = status not in TERMINAL_TASK_STATUSES
-        if source.target_type == 'storyboard_draft':
-            # 原入口以耗尽任务重试表示追加，须在创建关联任务、判断是否继承用量之前确定。
-            snapshot['budget_extension'] = source.error_code == 'chapter_budget_exhausted'
         if source.target_type == 'storyboard_organization':
             if (source.result or {}).get('repair_stop') == 'no_progress':
                 raise HTTPException(409, '整理未取得新依据，请核对后再处理')

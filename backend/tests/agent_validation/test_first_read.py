@@ -33,7 +33,7 @@ def reply(request):
                 if row['role'] == 'tool'}
     if feedback.get('forged') != {'status': '无权访问或参数无效'}:
         return '{}'
-    if feedback.get('foreign') != {'status': '引用无效'}:
+    if feedback.get('foreign') != {'status': '无权访问或参数无效'}:
         return '{}'
     if feedback.get('gap') != {'status': '范围内无匹配', 'matches': []}:
         return '{}'
@@ -55,7 +55,7 @@ def test_search():
     expected = dict(classifications=[
         dict(excerpt=text, category='待定事项', question='缺少已核实的章内身份')
         for text in ('师傅林渡，他命删稿', '师傅阿旧，他关门。')])
-    with analyze(selected(), expected, shared=True, rounds=[(calls, 'tool_calls')], final_reply=reply) as run:
+    with analyze(selected(), expected, shared=True, rounds=[(calls, 'tool_calls')], final_reply=reply, expected_tools=3) as run:
         assert run.result['result']['applied']
         assert run.payload['raw_text'] == '师傅林渡，他命删稿     师傅阿旧，他关门。'
         assert not run.after['source_identities']

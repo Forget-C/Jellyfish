@@ -10,7 +10,7 @@ from time import monotonic, sleep
 import pytest
 from pydantic import TypeAdapter
 
-from tests.simplification_baseline import workload
+from .storyboard_receipts import storyboard_workload
 
 
 def _provider(requests, report):
@@ -57,7 +57,7 @@ def _provider(requests, report):
 
 @contextmanager
 def _turn(report):
-    with workload(report, provider_handler=_provider, isolated_images=True) as (client, database, requests, _):
+    with storyboard_workload(report, provider_handler=_provider, isolated_images=True) as (client, database, requests, _):
         caps = {"tool_calling": {"declaration": "supported"}}
         if isinstance(report, str):
             caps['max_output_tokens'] = 524288
@@ -82,6 +82,9 @@ def _turn(report):
         else:
             pytest.fail(str([item['type'] for item in events]))
         yield client, url, body, events, database, requests
+        path = base + '/generation-canvases/' + canvas['id']
+        assert client.get(path).raise_for_status().json()['data']['document'] == canvas['document']
+        assert not client.get(path + '/runtime').raise_for_status().json()['data']['runs']
 
 
 @pytest.mark.parametrize('case, count', [('before-shot', 2), ('before-review', 3), ('reject-review', 4)])

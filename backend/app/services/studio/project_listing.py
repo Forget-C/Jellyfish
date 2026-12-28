@@ -29,10 +29,14 @@ async def _pending_tasks(db: TenantAsyncSession, project_ids: list[str]):
     """忽略已重试的故障以及已被替换或不再属于当前草稿的分镜任务。"""
     retry = aliased(Task)
     retried = select(retry.id).where(retry.retry_of_task_id == Task.id).exists()
+    task_ids = cast(StoryboardDraft.task_ids, String)
+    if db.get_bind().dialect.name == "mysql":
+        # JSON 转文本沿用连接排序规则，可能与任务表不同。任务 ID 按字符精确匹配。
+        task_ids = task_ids.collate("utf8mb4_bin")
     active = select(StoryboardDraft.id).join(Chapter).where(
         Chapter.project_id == Task.project_id, StoryboardDraft.stage != 'delivered',
         StoryboardDraft.id == Task.target_id,
-        cast(StoryboardDraft.task_ids, String).contains(literal('"') + Task.id + '"'),
+        task_ids.contains(literal('"') + Task.id + '"'),
     ).exists()
     candidates = select(*TARGET_COLUMNS, Task.status).where(
         Task.project_id.in_(project_ids),
