@@ -19,7 +19,8 @@ const placement = process.argv.includes('--placement')
 const progress = process.argv.includes('--progress')
 const oldScript = process.argv.includes('--old-script')
 const increment = oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
-const naming = process.argv.includes('--naming')
+const pairDelete = process.argv.includes('--pair-delete')
+const naming = pairDelete || process.argv.includes('--naming')
 const copyPlan = process.argv.includes('--copy-delivered')
 const partial = copyPlan || naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
@@ -27,6 +28,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(copyPlan ? { prefix: 's09b51-', port: 39751, apiPort: 39851 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
+  ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
@@ -37,7 +39,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
-  env: { ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(pairDelete ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -442,6 +444,72 @@ journey: try {
     await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
     const renamed = await read(canvas)
     assert.equal(renamed.document.display_titles['card:' + adult.id], '雨夜店主')
+    if (pairDelete) {
+      await send(canvas, { request_id: crypto.randomUUID(), expected_revision: renamed.revision,
+        document: { ...renamed.document, cards: [...renamed.document.cards, { ...shot, name: '雨中补拍' }] } }, 'PUT')
+      await send(path + '/canvases/' + trial.id + '/name' + query, { expected_revision: original.revision, name: base.name }, 'PATCH')
+      const other = await read(trialUrl)
+      const pair = await read(canvas)
+      const plan = await read(target)
+      const preview = await read(target + '/discard-preview')
+      assert.equal(preview.canvas.id, first.canvas_id)
+      assert.equal((await page.request.delete(canvas + '&expected_revision=' + pair.revision)).status(), 409)
+      assert.equal((await page.request.delete(path + '/canvases/' + first.canvas_id + query + '&expected_revision=' + pair.revision)).status(), 409)
+      assert.equal((await page.request.delete(target + '?token=' + preview.token)).status(), 409)
+      console.log(id, first, preview)
+      await page.goto(url + '&canvases=' + id)
+      const row = page.getByRole('listitem').filter({ has: page.getByRole('button', { name: '拍摄设计' }) })
+      const dialog = page.getByRole('dialog', { name: '删除整套作品' })
+      const check = async () => {
+        await dialog.getByText(/雨夜店主/).first().waitFor({ timeout: 5000 })
+        const text = await dialog.innerText()
+        for (const label of ['雨夜店主', '雨中补拍', '留存8', '独立补拍', '未交付', file_id.slice(0, 8)]) assert.ok(text.includes(label), text)
+      }
+      await row.getByRole('button', { name: '拍摄设计' }).click({ timeout: 5000 })
+      await click('删除方案与画布')
+      await check()
+      await dialog.getByRole('button', { name: /取\s*消/ }).click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(await read(target), plan)
+      assert.deepEqual(await read(canvas), pair)
+      await send(controls, { subject: ['default', 'admin'], denied_actions: ['delete'] })
+      const remove = token => page.request.delete(target + '?token=' + token + '&canvas_id=' + first.canvas_id)
+      assert.equal((await remove(preview.token)).status(), 403)
+      await send(controls, { subject: ['default', 'admin'] })
+      const uses = await read(file)
+      assert.equal((await remove(preview.token)).status(), 500)
+      assert.deepEqual(await read(target), plan)
+      assert.deepEqual(await read(canvas), pair)
+      assert.deepEqual(await read(file), uses)
+      await send(canvas, { request_id: crypto.randomUUID(), expected_revision: pair.revision,
+        document: { ...pair.document, cards: [...pair.document.cards, { ...shot, id: 'again', name: '新增补拍' }] } }, 'PUT')
+      assert.equal((await remove(preview.token)).status(), 409)
+      assert.deepEqual(await read(target), plan)
+      assert.equal((await read(canvas)).revision, pair.revision + 1)
+      await page.reload()
+      await row.getByRole('button', { name: /更多/ }).click()
+      await page.getByRole('menuitem', { name: '删除画布与方案' }).click()
+      await check()
+      assert.match(await dialog.innerText(), /新增补拍/)
+      const deleted = page.waitForResponse(r => r.url().includes('/shooting-plans/' + batch.id + '?') && r.request().method() === 'DELETE')
+      await click('确认整套删除')
+      assert.ok((await deleted).ok(), await (await deleted).text())
+      await row.waitFor({ state: 'hidden', timeout: 5000 })
+      const fresh = await device()
+      for (const endpoint of [target, canvas]) assert.equal((await fresh.request.get(endpoint)).status(), 404)
+      assert.deepEqual(await read(trialUrl), other)
+      assert.equal((await read(file)).plan_locations.length, 0)
+      assert.equal((await read(file)).canvas_locations.length, 0)
+      await fresh.goto(url + '&canvases=' + id)
+      await fresh.getByRole('link', { name: base.name, exact: true }).waitFor()
+      assert.equal((await read(path + '/canvases' + query)).pagination.total, 1)
+      const summary = await read(path)
+      assert.equal(summary.canvas_count, 1)
+      assert.equal(summary.undelivered_count, 2)
+      await verifyIdle()
+      console.log('成对删除', preview.token, other.id, file_id, before.analysis_calls.length, tasks.items.length)
+      break journey
+    }
     await page.goto(url + '&canvases=' + id)
     await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
       .getByRole('button', { name: '拍摄设计' }).click()

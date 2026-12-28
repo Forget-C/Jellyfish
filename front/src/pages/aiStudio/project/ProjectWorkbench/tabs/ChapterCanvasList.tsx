@@ -10,7 +10,8 @@ import { apiErrorMessage } from '../../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../../uiText'
 
 /** 首次返回按画布身份定位，主动翻页后只按页码读取。 */
-export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds, initialPage, onPage, plans, open, refresh, onRenamed }: {
+export function ChapterCanvasList({ discard, projectId, chapterId, q, onDeleted, draftIds, initialPage, onPage, plans, open, refresh, onRenamed }: {
+  discard: (id: string, canvasId: string) => void
   plans: PlanSummary[]; open: (id: string) => void; refresh: number; onRenamed: () => void
   draftIds: string; initialPage?: number; onPage: (page: number) => void
   q: string; projectId: string; chapterId: string; onDeleted: () => void }) {
@@ -60,7 +61,7 @@ export function ChapterCanvasList({ projectId, chapterId, q, onDeleted, draftIds
                     <Button type="link" size="small" onClick={() => open(plan.id)}>{uiText('拍摄设计')}</Button>
                     <CopyPlan key={plan.revision} chapterId={chapterId} plan={plan} open={open} />
                   </Space>}
-                  <ChapterCanvasActions paired={!!plan} projectId={projectId} chapterId={chapterId} item={item}
+                  <ChapterCanvasActions paired={plan ? () => discard(plan.id, item.id) : undefined} projectId={projectId} chapterId={chapterId} item={item}
                   onChanged={deleted => {
                     if (deleted) onDeleted()
                     else if (plan) onRenamed()

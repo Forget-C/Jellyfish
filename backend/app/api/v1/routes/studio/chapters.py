@@ -932,22 +932,22 @@ async def get_shooting_plan(
 async def preview_plan_discard(
     chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[chapter_sources.PlanDiscardPreview]:
-    """列出未交付内容、编辑、任务和实际引用，不更改方案。"""
+    """核对方案及已配对画布的内容、任务、引用和历史。"""
     chapter = await require_chapter(db, chapter_id, "delete")
     await require_chapter(db, chapter_id, "read")
-    plan, token = await plan_deletion.discard(db, chapter, str(plan_id))
-    return success_response(chapter_sources.PlanDiscardPreview(plan=plan, token=token))
+    return success_response(await plan_deletion.discard(db, chapter, str(plan_id)))
 
 
 @router.delete("/{chapter_id}/shooting-plans/{plan_id}", operation_id="discard_shooting_plan")
 async def discard_shooting_plan(
     chapter_id: str, plan_id: UUID, token: str = Query(pattern="^[a-f0-9]{64}$"),
+    canvas_id: str | None = Query(None, description="成对删除时必须明确确认预览中的画布编号"),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """按预览放弃一个未交付方案。"""
+    """按预览放弃未交付方案或同时删除方案与配对画布。"""
     chapter = await require_chapter(db, chapter_id, "delete", lock=True)
     await require_chapter(db, chapter_id, "read")
-    await plan_deletion.discard(db, chapter, str(plan_id), token)
+    await plan_deletion.discard(db, chapter, str(plan_id), token, canvas_id)
     return empty_response()
 
 
