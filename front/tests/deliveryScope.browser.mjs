@@ -20,10 +20,12 @@ const oldScript = process.argv.includes('--old-script')
 const dual = process.argv.includes('--dual')
 const increment = dual || oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
 const naming = process.argv.includes('--naming')
-const partial = naming || increment || process.argv.includes('--partial')
+const copyPlan = process.argv.includes('--copy-delivered')
+const partial = copyPlan || naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(dual ? { prefix: 's09b55-', port: 39755, apiPort: 39855 } : {}),
+  ...(copyPlan ? { prefix: 's09b51-', port: 39751, apiPort: 39851 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
@@ -39,7 +41,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
-  if (increment || naming || pendingWork || restore || progress || shared) console.log(output)
+  if (copyPlan || increment || naming || pendingWork || restore || shared) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -120,6 +122,7 @@ journey: try {
       ...(scene_id === 's3' ? { look_id: looks[0], variation: '衣服已干', reference_note: '仓库用图', reference_file_id: file_id }
         : { variation: '衣摆与雨幕混在一起' }),
     } })
+    if (copyPlan) await update({ direction: { art: { s3: { text: '仓库暖黄光' } } } })
   }
   for (const n of [1, 3, 5, 8]) {
     const shot_id = crypto.randomUUID()
@@ -142,6 +145,18 @@ journey: try {
       await page.waitForTimeout(150)
     }
     assert.fail(task + ' ' + status)
+  }
+  if (copyPlan) {
+    const { shot_id, approach_id, position } = batch.still_positions[0]
+    batch = await send(target, { ...base, revision: batch.revision, write_prompt: {
+      shot_id, approach_id, position_id: position.position_id, purpose: 'image', text: '原方案专用远景',
+    } }, 'PUT')
+    assert.equal(batch.position_prompts[0].text, '原方案专用远景')
+    candidate = (await send(target + '/direction-tasks', {
+      edit_token: base.edit_token, revision: batch.revision, target: 's3', request_id: crypto.randomUUID(),
+    })).task_id
+    await until(candidate, 'succeeded')
+    assert.ok((await read(target + '/discard-preview')).plan.tasks.some(t => t.id === candidate))
   }
   if (pendingWork) {
     const start = async (scene, options) => (await send(target + '/direction-tasks', {
@@ -881,6 +896,96 @@ journey: try {
     }
     assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
     await page.goto(url + '&canvases=' + id)
+    if (copyPlan) {
+      const sourceUrl = studio + '/generation-canvases/' + receipt.canvas_id + query
+      const sourceDoc = structuredClone(canvas.document)
+      sourceDoc.cards.push({ ...shot, id: 'manual', name: '原画布手动补镜' })
+      await send(sourceUrl, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document: sourceDoc }, 'PUT')
+      const sourceCanvas = await read(sourceUrl)
+      assert.ok(sourceCanvas.document.cards.some(c => c.id === 'manual'))
+      assert.equal(batch.direction.art.s3.text, '仓库暖黄光')
+      assert.ok(!batch.design_reviews.art?.s3)
+      scenes[0].items[0].text = '夜幕降临。'
+      const latest = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
+      const list = url + '&canvases=' + id
+      await page.goto(list)
+      const dialog = page.getByRole('dialog', { name: '复制拍摄方案' })
+      const preview = async (invalid = false) => {
+        await click('复制方案 ' + batch.name)
+        await dialog.getByLabel('改用当前正式剧本另建').check()
+        for (const label of ['专业设计', '制作对象及适用形象', '复用第 2 镜', '复用第 4 镜', /图片及外部位置/])
+          await dialog.getByLabel(label).check()
+        if (invalid) {
+          const changed = dialog.getByLabel('复用第 1 镜')
+          await changed.check()
+          const rejected = page.waitForResponse(r => r.url().includes('/copies?'))
+          await click('核对镜头和素材')
+          assert.equal((await rejected).status(), 409)
+          await dialog.getByText(/请核对目标剧本条目/).waitFor({ timeout: 4000 })
+          await changed.uncheck()
+        }
+        await click('核对镜头和素材')
+        await dialog.getByText('剧本条目和已选素材核对通过').waitFor({ timeout: 5000 })
+      }
+      await preview(true)
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      assert.deepEqual(await read(file), usages)
+      assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+      await preview()
+      const saving = page.waitForResponse(r => r.url().endsWith('/copies'))
+      await click('创建副本')
+      const copy = (await (await saving).json()).data
+      const copiedPath = path + '/shooting-plans/' + copy.id
+      assert.deepEqual(await read(copiedPath), copy)
+      assert.equal(copy.basis_version, latest.basis_version)
+      assert.deepEqual(copy.structured_script, latest.structured_script)
+      assert.equal(copy.direction.art.s3.text, '仓库暖黄光')
+      assert.deepEqual(copy.shots.map(s => s.intent), ['留存3', '留存8'])
+      assert.deepEqual(copy.still_positions, batch.still_positions)
+      assert.ok(!copy.first_delivery && !copy.production_history)
+      assert.deepEqual(copy.adopted_drafts, {})
+      assert.deepEqual((await read(copiedPath + '/discard-preview')).plan.tasks, [])
+      assert.deepEqual(copy.position_prompts ?? [], [])
+      assert.deepEqual((await read(file)).plan_locations.map(r => r.plan_id).sort(), [batch.id, batch.id, copy.id, copy.id].sort())
+      await page.getByLabel('拟交付第 3 场', { exact: true }).check()
+      const firstCopy = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+      await click('交付并打开新画布')
+      const next = (await (await firstCopy).json()).data
+      await page.waitForURL('**/canvases/' + next.canvas_id)
+      assert.equal(new Set([next.canvas_id, receipt.canvas_id, trial.id]).size, 3)
+      const destination = studio + '/generation-canvases/' + next.canvas_id
+      const other = await read(destination + query)
+      assert.equal(other.document.fixed_source.shooting_plan_id, copy.id)
+      assert.ok(other.document.cards.every(row => !sourceCanvas.document.cards.some(c => c.id === row.id)))
+      assert.deepEqual((await read(destination + '/runtime' + query)).runs, [])
+      assert.deepEqual((await read(file)).canvas_locations.map(row => row.canvas_id).sort(), [receipt.canvas_id, next.canvas_id].sort())
+      assert.deepEqual(await read(copiedPath), { ...copy, first_delivery: next })
+      for (const [plan, key, value] of [[copy, next.canvas_id, '缓慢推进'], [batch, receipt.canvas_id, '俯拍']]) {
+        await page.goto(list)
+        const row = page.getByRole('listitem').filter({ has: page.locator('a[href$="/canvases/' + key + '"]') })
+        await row.getByRole('button', { name: '拍摄设计' }).click()
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('s3')
+        await page.getByLabel('本场摄影方向').fill(value)
+        const save = page.waitForResponse(r => r.url().includes('/shooting-plans/' + plan.id) && r.request().method() === 'PUT')
+        await click('采用摄影方向')
+        const response = await save
+        assert.ok(response.ok(), await response.text())
+        await click('返回画布列表')
+      }
+      for (const [endpoint, value] of [[target, '俯拍'], [copiedPath, '缓慢推进']]) {
+        const detail = await read(endpoint)
+        assert.equal(detail.direction.camera.s3.text, value)
+      }
+      assert.deepEqual(await read(destination + query), other)
+      assert.deepEqual(await read(sourceUrl), sourceCanvas)
+      assert.deepEqual(await read(trialUrl), original)
+      console.log(candidate, before.direction_calls.length)
+      console.log(id, batch.id, batch.revision, receipt, copy.id, copy.revision, next, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
+      await verifyIdle()
+      break journey
+    }
     await click(single.name)
     for (const n of [1, 5]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
     if (progress) await delivery.getByLabel('纳入第 3 镜').uncheck()
