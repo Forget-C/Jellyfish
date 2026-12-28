@@ -5,7 +5,7 @@ import re
 
 KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas", "load_canvas_skill", "delegate_canvas_tasks",
                "search_source", "submit_facts", "identity_clues", "preview_canvas_changes", "ask_canvas_question",
-               "simplify_script", "read_tool_result", "inspect_artifact")
+               "simplify_script", "submit_analysis_task", "read_tool_result", "inspect_artifact")
 
 
 def approved_call_id(value):

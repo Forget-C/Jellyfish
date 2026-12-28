@@ -44,6 +44,7 @@ def test_reply_precedes_independent_execution(receiver):
     execution, = [s for s in spans if s.name == 'task.execute']
     submit, = [s for s in spans if s.name == 'tool.request'
                and attributes([s], s.name).get('tool.call.id') == task['payload']['tool_call_id']]
+    assert attributes([submit], submit.name)['tool.name'] == 'submit_analysis_task'
     assert attributes(spans, 'task.execute')['task.id'] == task['task_id']
     assert execution.trace_id == submit.trace_id and execution.parent_span_id == submit.span_id
     replies = [s for s in spans if attributes([s], s.name).get('turn.id') == turn_id]
