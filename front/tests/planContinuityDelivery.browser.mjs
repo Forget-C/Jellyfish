@@ -266,6 +266,22 @@ try {
     assert.equal(applied.document.cards.find(card => card.id === c).narrative_role.text, '留白')
     assert.deepEqual((await read(detail)).first_delivery, receipt)
     assert.equal(await linked.count(), 0)
+    if (!structure && !takeover) {
+      assert.equal(applied.delivery_undo_revision, applied.revision)
+      const modified = structuredClone(applied.document)
+      modified.cards.find(card => card.id === c).narrative_role.text = '另一设备的留白'
+      await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: applied.revision, document: modified }, 'PUT')
+      const latest = await read(canvasPath)
+      const undo = await send(detail + '/undo-delivery?project_id=canvas-project&canvas_id=' + applied.id +
+        '&canvas_revision=' + latest.revision + '&delivery_revision=' + applied.revision, {})
+      assert.deepEqual(undo.restored.sort(), [a, b].sort())
+      const restored = await read(canvasPath)
+      assert.deepEqual(restored.document.fixed_source, partial.document.fixed_source)
+      assert.deepEqual(restored.document.cards, modified.cards)
+      assert.equal(restored.delivery_undo_revision, undefined)
+      assert.deepEqual((await read(detail)).shots, plan.shots)
+      console.log('撤销配套', undo)
+    }
     if (structure) {
       assert.deepEqual(applied.document.edges, ready.document.edges)
       assert.deepEqual(applied.document.cards.map(c => [c.id, c.name]), ready.document.cards.map(c => [c.id, c.name]))

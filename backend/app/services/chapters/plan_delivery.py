@@ -1,4 +1,5 @@
 """在同一章锁和事务内建立首交画布、整稿依据与正式对应。"""
+from dataclasses import dataclass
 from hashlib import sha256
 import re
 from uuid import uuid4
@@ -10,6 +11,7 @@ from sqlalchemy.exc import OperationalError
 from app.core.tenant_access import flush_request, request_initiator
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
+from app.schemas.studio.shooting_plans import PlanRead, PlanShot
 from app.schemas.studio.shooting_plans import DeliveryUndoReceipt, PromptFillReview, PromptFillTarget, PromptFillReceipt, PromptReplaceReceipt
 from app.schemas.studio.shooting_plans import DynamicExpansion, DynamicUpdateReceipt, DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
 from app.models.studio_projects import PlanDeliveryReceipt, ShootingPlan
@@ -809,8 +811,21 @@ def _camera_value(shot, designs, scene_id):
     return shot.technique
 
 
-def _field_values(document, card, basis, shot, plan, key, applied):
+@dataclass
+class _DesignContext:
+    document: CanvasDocument
+    card: ShotDesignCard
+    basis: DeliveredShotBasis
+    shot: PlanShot
+    plan: PlanRead
+    applied: dict[str, str]
+    kept: dict
+
+
+def _field_values(context, key):
     """只允许独立纯文本字段参与取舍，不丢弃引用、来源、共同要求或局部例外。"""
+    card, document, basis = context.card, context.document, context.basis
+    shot, plan, applied = context.shot, context.plan, context.applied
     conflict = HTTPException(409, "设计有局部变化，请重新核对")
     if key == "camera":
         role = "cinematography"
@@ -834,9 +849,10 @@ def _field_values(document, card, basis, shot, plan, key, applied):
     return base, value, field.text, None
 
 
-def _apply_field(document, card, basis, shot, plan, key, applied, choice, kept):
+def _apply_field(context, key, choice):
     """只在采用方案时推进依据。保留与自定义按三方内容单独记忆。"""
-    base, value, actual, source = _field_values(document, card, basis, shot, plan, key, applied)
+    card, applied, kept = context.card, context.applied, context.kept
+    base, value, actual, source = _field_values(context, key)
     if actual == value or base == value:
         return False
     if (actual != base) != bool(choice):
@@ -919,8 +935,8 @@ async def apply_design(db, chapter, plan_id, body):
         applied = dict(plan.applied_designs.get(card_id, {}))
         kept = dict(retained.get(card_id, {}))
         choices = body.choices.get(card_id, {})
-        changed = [key for key in fields if key != "continuity" and _apply_field(
-            document, card, basis, shot, plan, key, applied, choices.get(key), kept)]
+        context = _DesignContext(document, card, basis, shot, plan, applied, kept)
+        changed = [key for key in fields if key != "continuity" and _apply_field(context, key, choices.get(key))]
         if card_id in linked:
             if not basis.initial_continuity:
                 basis.initial_continuity = InitialContinuity(shot=basis.shot, timing=basis.timing)
@@ -941,11 +957,13 @@ async def apply_design(db, chapter, plan_id, body):
     if linked:
         await _check_images(db, chapter, fixed, [(None, shots[history[k].shot_id], cards[k]) for k in linked])
     if changes:
-        command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
-                             document=document.model_dump(mode="json"))
-        canvas = await store.save_scene_application(
-            canvas, command, store.command_digest(command.document), chapter_version=fixed.chapter_version,
-            evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+        before = CanvasDocument.model_validate(canvas.document)
+        canvas = await _save_prompts(store, canvas, document)
+        designs = {key: {field: {"before": _design_value(before, key, field),
+                                 "after": _design_value(canvas.document, key, field)}
+                         for field in fields} for key, fields in changes.items()}
+        row.delivery_snapshot = dict(row.delivery_snapshot, undo={
+            "revision": canvas.revision, "designs": designs, "changes": {}})
     if changes or confirmations:
         row.delivery_snapshot = dict(row.delivery_snapshot, applied_designs=baselines, kept_designs=retained)
         await db.flush()
@@ -1432,6 +1450,52 @@ async def _restore_target(store, chapter, canvas, document, key, change, added):
     return checked.document
 
 
+def _design_value(document, key, field):
+    """按镜头身份记录本次改动字段，不复制整张卡或文档。"""
+    card = next((c for c in document.cards if c.id == key and isinstance(c, ShotDesignCard)), None)
+    basis = document.fixed_source.shot_basis.get(key)
+    if not card or not basis or card.shot_id != str(basis.shot.id):
+        return None
+    if field == "continuity":
+        value = basis.model_dump(mode="json", include={
+            "shot": {"source_ranges", "beats", "staging"}, "timing": True, "initial_continuity": True})
+    elif field == "camera":
+        value = card.design_requirements.get("cinematography")
+    else:
+        value = getattr(card, _DESIGN_FIELDS[field]).model_dump(mode="json")
+    return {"shot": card.shot_id, "value": value}
+
+
+def _restore_designs(document, designs, restored, skipped):
+    """配套声画整组恢复。独立字段只在仍为交付值时撤销，不回滚同卡的其他编辑。"""
+    cards = {c.id: c for c in document.cards}
+    linked = [key for key, fields in designs.items() if "continuity" in fields]
+    safe = all(_design_value(document, key, "continuity") == designs[key]["continuity"]["after"] for key in linked)
+    for key, fields in designs.items():
+        for field, change in fields.items():
+            if (field == "continuity" and not safe) or _design_value(document, key, field) != change["after"]:
+                skipped.append(f"{key} · 镜头设计或配套关系已变化")
+                continue
+            value = change["before"]["value"]
+            card = cards[key]
+            if field == "continuity":
+                basis = document.fixed_source.shot_basis[key]
+                raw = basis.model_dump(mode="json", exclude={"timing", "initial_continuity"})
+                for name in ("source_ranges", "beats", "staging"):
+                    raw["shot"].pop(name, None)
+                raw["shot"].update(value["shot"])
+                document.fixed_source.shot_basis[key] = DeliveredShotBasis.model_validate(dict(value, **raw))
+            elif field == "camera":
+                if value is None:
+                    card.design_requirements.pop("cinematography", None)
+                else:
+                    card.design_requirements["cinematography"] = value
+            else:
+                setattr(card, _DESIGN_FIELDS[field], ReferenceDesignField.model_validate(value))
+            if key not in restored:
+                restored.append(key)
+
+
 async def undo_delivery(db, chapter, plan_id, canvas_id, canvas_revision, delivery_revision):
     """同事务消费对应批次。仅将可恢复卡写为新修订，不改变方案和历史。"""
     row = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
@@ -1444,6 +1508,7 @@ async def undo_delivery(db, chapter, plan_id, canvas_id, canvas_revision, delive
     if canvas.revision != canvas_revision or undo.get("revision") != delivery_revision:
         raise HTTPException(409, "画布或交付批次已变化，请重新核对")
     restored, skipped = [], []
+    _restore_designs(document, undo.get("designs", {}), restored, skipped)
     for key, change in undo["changes"].items():
         try:
             document = await _restore_target(store, chapter, canvas, document, key, change, undo["added"])
