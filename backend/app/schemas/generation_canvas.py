@@ -8,7 +8,7 @@ from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, 
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
-from app.schemas.studio.shooting_plans import ContinuityNote, PlanCarry, PlanRequirements, PlanShot, ShotDesign, VideoPosition
+from app.schemas.studio.shooting_plans import ContinuityNote, PlanCarry, PlanRequirements, PlanShot, ShotDesign, ShotTiming, VideoPosition
 from app.schemas.structured_script import ScriptHeader
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.source_explanations import SourceIdentity, SourceClassification
@@ -930,6 +930,7 @@ class DeliveredShotBasis(BaseModel, extra="forbid"):
     cross_scenes: list[DeliveredSceneRange] = Field(default_factory=list, exclude_if=lambda rows: not rows)
     items: dict[str, str]
     shot: PlanShot
+    timing: ShotTiming | None = Field(None, exclude_if=lambda value: value is None)
     appearances: list[DeliveredAppearance] = Field(default_factory=list, exclude_if=lambda value: not value)
     requirements: PlanRequirements | None = None
     designs: list[ShotDesign]

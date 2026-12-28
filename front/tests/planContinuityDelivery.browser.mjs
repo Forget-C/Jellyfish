@@ -1,0 +1,127 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
+
+const raw = '清晨，工厂空无一人，远处一声汽笛。'
+const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
+  prefix: 's09b-continuity-', port: 37114, apiPort: 38114,
+  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+    CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
+})
+try {
+  console.log(output)
+  const page = await device()
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const url = origin + '/projects/canvas-project?tab=chapters'
+  const click = name => page.getByRole('button', { name, exact: true }).click()
+  const { id } = await enterUnderstanding({ page, url, index: 2, title: '清晨', raw })
+  const path = studio + '/chapters/' + id
+  const tasks = api + '/api/v1/film/tasks'
+  const initialTasks = await send(tasks)
+  await click('剧本')
+  await click('生成剧本')
+  await analyzeChapter(page, { id, api, send }, '授权补查全文身份')
+  const saved = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
+  await click('保存')
+  assert.ok((await saved).ok())
+  const objects = [{ id: 'lin', name: '林渡' }, { id: 'jiu', name: '阿旧' }]
+  const participants = objects.map(row => ({ ...row, object_id: row.id }))
+  const items = [
+    { id: 'line', kind: 'dialogue', text: '等我，别走。', participant_ids: ['lin', 'jiu'],
+      participation: { lin: { roles: ['speaker'] }, jiu: { roles: ['listener'] } } },
+    { id: 'knock', kind: 'action', text: '门外敲三声' },
+    { id: 'turn', kind: 'action', text: '第三声结束才转身，镜外转交眼镜', participant_ids: ['lin', 'jiu'] },
+  ]
+  const scene = { id: 'mill', location: '工厂', participants, items, narrative_form: '交叉叙事', story_time: '昨日回忆' }
+  await send(path, { structured_script: { scenes: [scene], objects: objects.map(row => ({ ...row, origin: 'manual' })) } }, 'PATCH')
+  const detail = path + '/shooting-plans/' + crypto.randomUUID()
+  const edit_token = crypto.randomUUID()
+  const base = { edit_token, name: '三声', basis_version: (await send(path)).basis_version }
+  const placements = [0, 1, 2].map(start => ({ ordinal: start + 1, position: '门外', start, duration: 0.5, replay: false }))
+  let plan = await send(detail, { ...base, revision: 0, direction: { cues: {
+    knock: { count: 3, after: '', placements },
+    turn: { count: 1, after: 'knock', placements: [{ ordinal: 1, position: '门内', start: 2.6, duration: 0.9, replay: false }] },
+  } } }, 'PUT')
+  const save = async payload => { plan = await send(detail, { ...base, revision: plan.revision, ...payload }, 'PUT') }
+  const staging = {
+    players: [{ participant_id: 'lin', alias: '林渡', holding: '受托保管眼镜' },
+      { participant_id: 'jiu', alias: '阿旧', belief: '误以为眼镜归林渡',
+        spans: [{ id: crypto.randomUUID(), action: '转身', start_seconds: 0.6, end_seconds: 1.5 }] }],
+    transfer: { prop: '眼镜', moment: '转身后镜外', giver: 'lin', receiver: 'jiu', from_hand: '右手', to_hand: '左手' },
+    ownership: '眼镜归工程师', audience: '观众知道林渡只负责转交',
+  }
+  for (const [i, picture] of ['林渡开口', '阿旧在第三声结束后转身', '工厂空镜'].entries()) {
+    await save({ add_shot: { id: crypto.randomUUID(), item_ids: [['line', 'knock'], ['line', 'knock', 'turn'], ['line']][i],
+      source_ranges: [{ line: { scope: '开口' }, knock: { scope: '前两声' } },
+        { line: { scope: '继续' }, knock: { scope: '第三声' }, turn: { scope: '第三声结束才转身' } },
+        { line: { scope: '尾音' } }][i],
+      duration: 2, intent: '走廊人物身份暂不揭示', technique: '切', picture,
+      ...(i === 1 && { staging }),
+      beats: [{ kind: 'dialogue', item_id: 'line', first: 2*i+1, last: 2*i+2, start: 0, seconds: 2 },
+        ...(i === 0 ? [{ kind: 'pause', start: 0.5, seconds: 0.5 }] : [])] } })
+  }
+  for (const [i, shot] of plan.shots.slice(0, 2).entries()) {
+    for (const row of plan.shot_designs[shot.id]) {
+      const n = row.content.ordinal
+      if (row.target === 'turn') await save({ apply_design: { shot_id: shot.id, source: row.source,
+        cue_start: 0.6, status: 'here', note: '第三声结束再转身' } })
+      else if ((n === 3) === (i === 1)) await save({ apply_design: { shot_id: shot.id, source: row.source,
+        cue_start: n === 2 ? 1 : 0, status: 'here', note: '第' + n + '声' } })
+    }
+  }
+  await send(detail + '/editor', { edit_token, action: 'release' })
+  await page.goto(url + '&canvases=' + id)
+  await click('三声')
+  await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+  const baseline = await send(tasks)
+  const before = await send(controls)
+  assert.deepEqual(plan.shot_issues ?? [], [])
+  const pending = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+  await click('交付并打开新画布')
+  const response = await pending
+  assert.ok(response.ok(), await response.text())
+  const receipt = (await response.json()).data
+  console.log(id, plan.id, plan.revision, receipt)
+  await page.waitForURL('**/canvases/' + receipt.canvas_id)
+  const { send: read } = storyboardRequests(await device(), controls)
+  const canvas = await read(studio + '/generation-canvases/' + receipt.canvas_id + '?project_id=canvas-project')
+  assert.deepEqual(await read(detail), { ...plan, first_delivery: receipt })
+  const rows = receipt.added.map(row => canvas.document.fixed_source.shot_basis[row.card_id])
+  assert.deepEqual(rows.map(row => row.shot), plan.shots)
+  assert.deepEqual(rows.map(row => row.timing?.lines), [['林渡 · 等我'], ['林渡 · ，别'], ['林渡 · 走。']])
+  assert.equal(canvas.revision, receipt.canvas_revision)
+  assert.deepEqual(rows.map(row => row.designs.filter(d => d.target === 'knock' && d.status === 'here')
+    .map(d => [d.content.ordinal, d.cue_start, d.content.duration])), [[[1, 0, 0.5], [2, 1, 0.5]], [[3, 0, 0.5]], []])
+  assert.deepEqual(rows[0].shot.beats[1], { kind: 'pause', start: 0.5, seconds: 0.5 })
+  const turn = rows[1].designs.find(row => row.target === 'turn')
+  assert.deepEqual([turn.content.after, turn.cue_start, turn.status], ['knock', 0.6, 'here'])
+  assert.equal(rows[1].shot.staging.players[1].spans[0].start_seconds, 0.6)
+  assert.deepEqual(rows.flatMap(row => row.shot.staging?.transfer ?? []), [staging.transfer])
+  assert.deepEqual(rows[1].shot.staging.players.map(p => [p.holding, p.belief]), [['受托保管眼镜', undefined], ['', '误以为眼镜归林渡']])
+  assert.equal(rows[1].shot.staging.ownership, staging.ownership)
+  assert.equal(rows[1].shot.staging.audience, staging.audience)
+  assert.equal(rows[2].shot.picture, '工厂空镜')
+  assert.deepEqual(canvas.document.cards.map(card => card.type).sort(), ['content.basis', 'content.character', 'content.character', 'content.place', ...Array(3).fill('direction.shot')])
+  assert.deepEqual(canvas.document.cards.filter(c => c.type === 'content.character').map(c => c.name).sort(), ['林渡', '阿旧'])
+  for (const name of ['经典深色', '雾蓝微渐变', '雾蓝纯色']) {
+    await page.getByRole('button', { name: '画布配色', exact: true }).press('Enter')
+    await page.getByRole('menuitemradio', { name, exact: true }).click()
+    await page.screenshot({ path: output + '/' + name + '.png' })
+  }
+  await page.getByText('林渡开口', { exact: false }).first().dblclick({ timeout: 8000 })
+  await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 4000 })
+  const visible = page.getByRole('region', { name: '交付依据' })
+  assert.match(await visible.innerText(), /昨日回忆.*交叉叙事.*走廊人物身份暂不揭示.*对白 1–2.*停顿.*林渡 · 等我/s)
+  assert.match(await visible.innerText(), /第 1 次.*门外.*持续秒数 0.5.*镜内起点 0 秒.*第 2 次.*镜内起点 1 秒/s)
+  await visible.getByText('林渡 · 等我', { exact: true }).scrollIntoViewIfNeeded()
+  await page.screenshot({ path: output + '/desktop.png' })
+  await page.setViewportSize({ width: 375, height: 768 })
+  await page.screenshot({ path: output + '/mobile.png' })
+  assert.ok(await visible.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  console.log('准备任务数', initialTasks.items.length, baseline.items.length)
+  console.log('分析、方向、媒体请求数', before.analysis_calls.length, before.direction_calls?.length ?? 0, before.media_calls.length)
+  assert.deepEqual(await read(tasks), baseline)
+  const after = await read(controls)
+  for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'calls']) assert.deepEqual(after[key], before[key])
+} finally { await cleanup() }

@@ -1,3 +1,4 @@
+import { ShotTimingReview } from '../chapter/components/ShotBeats'
 import { DurationReview, VideoPositionReview } from '../VideoPositionReview'
 import type { CanvasDocument, DeliveredShotBasis, PlanRequirements, ShotPlayer } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
@@ -78,9 +79,14 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
         </div>}
       </>}
       {designs.map(row => <p key={row.source}>
-        {scope(row.target)} · {t(parts[row.part])} · {describe(row.content)}
+        {scope(row.target)} · {t(parts[row.part])} · {row.part === 'cues' && row.content.ordinal
+          ? [t('第 {{count}} 次', { count: row.content.ordinal }), row.content.position,
+            t('场首') + ' + ' + row.content.start + t('秒'), t('持续秒数') + ' ' + row.content.duration,
+            row.content.replay && t('重现'), row.content.after && t('等到结束再反应') + ' ' + scope(row.content.after)]
+            .filter(Boolean).join(' · ')
+          : describe(row.content)}
         <br />{row.changed && t('待核对')}{row.status ? t(statuses[row.status]) : t('待安排')} {row.note}
-        {row.cue_start != null && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}
+        {typeof row.cue_start === 'number' && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}
       </p>)}
       {basis.continuity.map(({ edge, observation, action, reason }, i) => <div key={i}>
         {t('连续性')} · {edge.kind} · {edge.subject} · {observation} {action === 'exception' && t('已确认例外')} {reason}
@@ -88,6 +94,7 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
       {basis.carry.map((row, i) => <div key={i}>{t('连续性')} · {row.subject} · {row.explanation}</div>)}
       <strong>{t('本镜安排')}</strong>
       <div>{[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + t('秒')].filter(Boolean).join('\n')}</div>
+      <ShotTimingReview beats={shot.beats} timing={basis.timing} />
       <DurationReview rows={basis.video_positions ?? []} expected={shot.duration} />
       {basis.video_positions?.map(row => <p key={row.position.position_id}><VideoPositionReview row={row} /></p>)}
     </section>
