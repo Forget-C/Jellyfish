@@ -1,3 +1,4 @@
+import { moveCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
@@ -6,16 +7,18 @@ const updateDesign = process.argv.includes('--update-design')
 const resolveDesign = process.argv.includes('--resolve-design')
 const compare = resolveDesign || updateDesign || process.argv.includes('--compare')
 const separate = process.argv.includes('--separate')
-const increment = compare || separate || process.argv.includes('--increment')
+const placement = process.argv.includes('--placement')
+const increment = placement || compare || separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   env: { ...(separate ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
-try {
+journey: try {
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -227,6 +230,14 @@ try {
     if (increment) {
       const canvasPath = studio + '/generation-canvases/' + one.canvas_id + query
       const oldCanvas = await read(canvasPath)
+      const originalUrl = page.url()
+      const box = id => page.locator('article[data-card-id="' + id + '"]').boundingBox({ timeout: 5000 })
+      let previous
+      if (placement) {
+        await box(one.card_id)
+        await moveCanvasCard(page, one.card_id, -1300, 340)
+        previous = await box(one.card_id)
+      }
       const reopen = async () => {
         await page.goto(url + '&canvases=' + id)
         await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: single.name, exact: true }) })
@@ -279,6 +290,20 @@ try {
       assert.deepEqual(await send(singlePath + '/add-shots' + query, replay), second)
       assert.deepEqual(await read(canvasPath), full)
       assert.deepEqual((await read(singlePath)).additions, [second])
+      if (placement) {
+        await page.goto(originalUrl)
+        const added = await box(second.card_id)
+        console.log({ previous, added, second })
+        assert.deepEqual(await box(one.card_id), previous)
+        assert.equal(added.x, previous.x)
+        assert.ok(added.y >= previous.y + previous.height && added.y < previous.y + previous.height + 100)
+        await page.reload()
+        assert.deepEqual(await box(second.card_id), added)
+        assert.deepEqual(await read(canvasPath), full)
+        await verifyIdle()
+        console.log('准备', tasks.items?.length ?? tasks.length, before.analysis_calls.length, before.media_calls.length)
+        break journey
+      }
       await click('返回画布列表')
       await page.getByRole('dialog', { name: '拍摄准备' }).waitFor({ state: 'hidden' })
       await reopen()

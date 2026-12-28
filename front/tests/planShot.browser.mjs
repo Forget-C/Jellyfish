@@ -1,4 +1,4 @@
-import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { moveCanvasCard, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { replay, verifyReplay } from './planReplay.mjs'
 import assert from 'node:assert/strict'
 import { rename } from 'node:fs/promises'
@@ -7,7 +7,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
-const supplement = process.argv.includes('--supplement')
+const placement = process.argv.includes('--placement')
+const supplement = placement || process.argv.includes('--supplement')
 const subjects = process.argv.includes('--deliver-subjects')
 const multi = subjects || process.argv.includes('--deliver-multi')
 const deliverText = process.argv.includes('--deliver-text')
@@ -63,6 +64,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
+  ...(placement ? { port: 37531, apiPort: 38531 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
@@ -1162,16 +1164,75 @@ journey: try {
       const readCanvas = () => read(canvasUrl)
       const positions = canvas => canvas.document.fixed_source.shot_basis[first.card_id].video_positions ?? []
       assert.deepEqual(positions(await readCanvas()), [])
+      const targetUrl = page.url()
+      const box = id => page.locator('article[data-card-id="' + id + '"]').boundingBox({ timeout: 5000 })
+      const view = () => page.locator('.generation-world').evaluate(el => getComputedStyle(el).transform)
+      let initial, anchor, transform
+      if (placement) {
+        const { document, revision } = await readCanvas()
+        document.cards.push(...['a', 'b', 'c', 'd'].map(id => ({ id, type: 'content.text', text: id })),
+          { id: 'draft', type: 'model.text' })
+        document.groups = [{ id: 'notes', name: '草稿', card_ids: ['a', 'b'] },
+          { id: 'pile', kind: 'stack', name: '比较', card_ids: ['c', 'd'] }]
+        document.edges.push({ id: 'manual', source_card: 'a', source_port: 'text', target_card: 'draft', target_port: 'text' })
+        document.input_order = { draft: { text: ['manual'] } }
+        await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: revision, document }, 'PUT')
+        initial = await readCanvas()
+        await page.goto(targetUrl)
+        await box('draft')
+        await moveCanvasCard(page, first.card_id, -1400, 350)
+        anchor = await box(first.card_id)
+        transform = await view()
+      }
       await page.goto(list)
       await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
         .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
       const chosen = page.getByLabel('拟交付第 1 场', { exact: true })
       await chosen.check()
-      await segment(1).uncheck()
+      if (!placement) await segment(1).uncheck()
       const add = page.getByRole('button', { name: '加入原画布' })
       const [second, request] = await deliver(add, 'add-shots')
       const partial = await readCanvas()
       const shot = c => c.document.cards.find(row => row.id === first.card_id)
+      if (placement) {
+        assert.equal(await chosen.isChecked(), true)
+        assert.deepEqual(partial.document.groups, initial.document.groups)
+        assert.deepEqual(partial.document.edges.filter(edge => edge.id === 'manual'), initial.document.edges)
+        for (const edge of partial.document.edges.filter(edge => edge.id !== 'manual')) {
+          const model = partial.document.cards.find(c => c.id === edge.target_card)
+          assert.ok(model.input_bindings.some(input => input.source.card_id === edge.source_card))
+        }
+        for (const card of initial.document.cards.filter(c => c.id !== first.card_id)) {
+          assert.deepEqual(partial.document.cards.find(c => c.id === card.id), card)
+        }
+        const replay = await page.request.post(request.url(), { data: request.postDataJSON() })
+        assert.deepEqual((await replay.json()).data, second)
+        await page.goto(targetUrl)
+        const ids = shot(partial).productions.map(p => p.model_card_id)
+        assert.equal(ids.length, 2)
+        const [a, b] = await Promise.all(ids.map(box))
+        console.log({ anchor, a, b, ids, transform })
+        assert.deepEqual(await box(first.card_id), anchor)
+        assert.equal(await view(), transform)
+        assert.ok(a.x >= anchor.x + anchor.width && a.x < anchor.x + anchor.width + 100)
+        assert.equal(a.y, anchor.y)
+        assert.equal(b.x, a.x)
+        assert.ok(b.y >= a.y + a.height)
+        await page.reload()
+        assert.deepEqual(await Promise.all(ids.map(box)), [a, b])
+        const details = await openCanvasCard(page, first.card_id)
+        const beforeLocate = await view()
+        await details.getByRole('button', { name: /^定位制作卡 / }).first().click({ timeout: 5000 })
+        await page.locator('article[data-card-id="' + ids[0] + '"][data-selected="true"]').waitFor({ timeout: 5000 })
+        await page.getByRole('button', { name: '返回定位处' }).click({ timeout: 4000 })
+        assert.equal(await view(), beforeLocate)
+        assert.deepEqual(await readCanvas(), partial)
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+        const after = await send(controls)
+        for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+        console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+        break journey
+      }
       const original = result.still_positions[0].file_id
       assert.deepEqual(partial.document.fixed_source.shot_basis[first.card_id].still_positions, result.still_positions)
       assert.equal(shot(partial).production_positions[0].external_sources[0].file_id, original)
