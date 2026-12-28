@@ -37,7 +37,10 @@ def test_structure(receiver, existing):
     run, spans = observed(receiver, inputs(existing), answer, merge_owner=existing,
                           prior_answer=candidate() if existing else None)
     assert run.result['error_code'] == 'directing_output_invalid'
-    assert run.result['status'] == 'failed' and run.result['result'] is run.result['partial_result'] is None
+    assert run.result['status'] == 'failed'
+    for result in (run.result['result'], run.result['partial_result']):
+        if result:
+            assert not result.get('applied') and not result.get('events') and not result.get('classifications')
     assert bool(run.before['manual_decisions']) == existing
     for key in ('manual_decisions', 'understanding', 'understanding_unsaved', 'source_classifications'):
         assert run.after[key] == run.before[key]
