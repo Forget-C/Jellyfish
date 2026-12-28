@@ -2,6 +2,7 @@
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
+import re
 from time import monotonic
 
 from langchain.agents.middleware import AgentMiddleware
@@ -130,18 +131,26 @@ def specialist_scope(task_id):
 @contextmanager
 def specialist_call(result, prerequisites, selected):
     """Only the actual specialist invocation owns time, never preparation or replay."""
+    with _operation("canvas.specialist", {"openinference.span.kind": "AGENT"}) as span:
+        if span is not None:
+            with suppress(Exception):
+                span.set_attributes({
+                    "specialist.role": result.role, "specialist.cards": len(result.card_ids),
+                    "specialist.attachments": len(selected), "specialist.prerequisites": len(prerequisites),
+                })
+                if _specialist_index.get() is not None:
+                    span.set_attribute("specialist.index", _specialist_index.get())
+        yield span
+
+
+@contextmanager
+def _operation(name, attributes):
     if _tracer is None:
         yield None
         return
     span = token = None
     with suppress(Exception):
-        span = _tracer.start_span("canvas.specialist", attributes={
-            "openinference.span.kind": "AGENT", "specialist.role": result.role,
-            "specialist.cards": len(result.card_ids), "specialist.attachments": len(selected),
-            "specialist.prerequisites": len(prerequisites),
-        })
-        if _specialist_index.get() is not None:
-            span.set_attribute("specialist.index", _specialist_index.get())
+        span = _tracer.start_span(name, attributes=attributes)
         token = context.attach(trace.set_span_in_context(span))
     try:
         yield span
@@ -246,3 +255,35 @@ def project_lookup(queries, rows):
                 outcomes.append(f"{index}:{kind}:{status if status in allowed else '未知'}")
         if outcomes:
             current.span.set_attribute('project.lookup', ','.join(outcomes))
+
+
+_approval = ContextVar("canvas_approval", default=None)
+
+
+@contextmanager
+def approval_call(source, automatic):
+    """Align verdicts, decisions and receipts by service group order without exporting group IDs."""
+    if not automatic or _tracer is None:
+        yield
+        return
+    attributes = {"openinference.span.kind": "CHAIN"}
+    if re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", source):
+        attributes["turn.id"] = source
+    with _operation("canvas.approval", attributes) as span:
+        records = {}
+        token = _approval.set(records)
+        try:
+            yield
+        finally:
+            _approval.reset(token)
+            with suppress(Exception):
+                for field in ("opinions", "results", "receipts"):
+                    if any(field in row for row in records.values()):
+                        span.set_attribute("approval." + field, [row.get(field, "absent") for row in records.values()])
+
+
+def approval_group(group, **fields):
+    records = _approval.get()
+    if records is not None:
+        with suppress(Exception):
+            records.setdefault(group, {}).update(fields)

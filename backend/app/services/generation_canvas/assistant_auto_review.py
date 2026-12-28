@@ -7,6 +7,7 @@ from langchain.agents.middleware import wrap_model_call
 from langchain_core.messages import HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app import tool_tracing
 from app.core.contracts.model_capabilities import ModelCapabilityProfile
 from app.services.automatic_approval import AutomaticReviewer, AutomaticReviewEvidence, AutomaticReviewVerdict
 from app.models.llm import ModelCategoryKey
@@ -68,6 +69,8 @@ def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_i
         client = build_provider_agent_model(model=model, provider=provider, thinking=False, authorize=authorize,
                                             configure=lambda params: configure_output(params, caps))
         facts = evidence.model_dump(mode='json', exclude={'previous_decisions': {'__all__': {'actor_id'}}})
-        return await _review_with_agent(client, facts)
+        verdict = await _review_with_agent(client, facts)
+        tool_tracing.approval_group(evidence.group_id, opinions=verdict.decision)
+        return verdict
 
     return review

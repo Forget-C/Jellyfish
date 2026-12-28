@@ -381,6 +381,7 @@ class RequestBatch(BatchSpanProcessor):
                 "canvas.prompt_candidates",
                 "tool.output.characters", "tool.feedback.characters", "project.lookup",
                 "specialist.index", "specialist.outcomes",
+                "turn.id", "approval.opinions", "approval.results", "approval.receipts",
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
                 "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
             ) if key in attributes}

@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import tool_tracing
 from app.schemas.canvas_assistant_edit import CanvasAssistantProposalDecision, CanvasAssistantProposalResult
 from app.services.generation_canvas.assistant_conflict_confirmation import approve_conflict_versions, decide_conflict_confirmation
 from app.services.generation_canvas.assistant_lifecycle import require_canvas_conversation
@@ -25,5 +26,6 @@ async def decide_canvas_assistant_proposal(
         raise HTTPException(422, '写入冲突需要独立提交确认批次')
     if body.confirmation_choices is not None:
         return await decide_confirmation_choices(db, project_id, canvas_id, source_id, body)
-    return await decide_proposal_version(db, project_id, canvas_id, source_id, body,
-                                         conversation_generation=conversation_generation)
+    with tool_tracing.approval_call(source_id, body.approval_mode == "automatic"):
+        return await decide_proposal_version(db, project_id, canvas_id, source_id, body,
+                                             conversation_generation=conversation_generation)

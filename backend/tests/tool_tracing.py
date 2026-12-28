@@ -14,7 +14,7 @@ def read(call_id, limit=1):
         'name': 'read_canvas', 'arguments': json.dumps({'limit': limit, 'card_type': 'content.text'})}}], 'tool_calls')
 
 
-async def run_turn(client, config, text='先分析笔记', *, request_id='tool-turn'):
+async def configure_model(client, config):
     async with client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = config.api_key
@@ -22,6 +22,10 @@ async def run_turn(client, config, text='先分析笔记', *, request_id='tool-t
         db.add(Model(id='tool-model', name='tool-model', category='text', provider_id=provider.id,
                      capability_profile={'tool_calling': {'declaration': 'supported'}, 'max_input_tokens': 16000}))
         db.add(ModelSettings(id=1, default_text_model_id='tool-model'))
+
+
+async def run_turn(client, config, text="先分析笔记", *, request_id="tool-turn"):
+    await configure_model(client, config)
     canvas = (await client.post('/canvases', json={'name': '工具依据'})).json()['data']
     draft = dict(canvas['document'], cards=[
         {'id': 'notes', 'type': 'content.text', 'text': 'private-marker' * 1200},
