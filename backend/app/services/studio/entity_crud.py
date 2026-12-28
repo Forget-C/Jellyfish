@@ -200,6 +200,28 @@ def _resource_name(value: object) -> str:
     return name
 
 
+async def suggest_actor_name(
+    db: AsyncSession, name: str, project_id: str | None, exclude_id: str | None,
+) -> dict:
+    """用目标库自身的排序规则逐个核对名称。编辑时排除本人，建议不预留。"""
+    await require_asset_scope(db, project_id, "read")
+    original = _resource_name(name)
+    scope = select(Actor.id).where(Actor.project_id == project_id)
+    if exclude_id is not None:
+        scope = scope.where(Actor.id != exclude_id)
+    conflict_id = await db.scalar(scope.where(Actor.name == original))
+    candidate = original
+    if conflict_id is not None:
+        number = 2
+        while True:
+            suffix = f"（{number}）"
+            candidate = original[:255 - len(suffix)] + suffix
+            if await db.scalar(scope.where(Actor.name == candidate)) is None:
+                break
+            number += 1
+    return {"suggestion": candidate, "conflict_id": conflict_id}
+
+
 async def create_entity(
     db: AsyncSession,
     *,
