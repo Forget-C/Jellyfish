@@ -10,7 +10,7 @@ from app.schemas.studio.shooting_plans import PromptFillReview, PromptFillTarget
 from app.schemas.studio.shooting_plans import DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
-from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
+from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredSharedDesign, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
@@ -346,7 +346,26 @@ def _shot_card(plan, shot, scene, index):
     )
 
 
-def _shot_basis(plan, shot, scene):
+def _shared_designs(plan, shot, fixed):
+    """仅复用方案明确共用且作用范围与内容一致的决定。各镜采用状态及例外单独固定。"""
+    designs = plan.shot_designs.get(str(shot.id), [])
+    refs = {}
+    direction = plan.direction
+    if direction:
+        groups = {("spaces", key): group for group in direction.spaces for key in group.targets}
+        groups.update({("decisions", key): group for group in direction.shared for key in group.targets
+                       if key not in direction.decisions})
+        for row in designs:
+            group = groups.get((row.part, row.target))
+            if group and row.content:
+                shared = DeliveredSharedDesign(part=row.part, targets=sorted(group.targets), content=row.content)
+                if shared not in fixed.shared_designs:
+                    fixed.shared_designs.append(shared)
+                refs[row.source] = fixed.shared_designs.index(shared)
+    return refs, [row.model_copy(update={"content": {}}) if row.source in refs else row for row in designs]
+
+
+def _shot_basis(plan, shot, scene, fixed):
     """保留原决定供对照，只收录实际关联的位置。"""
     involved = _shot_scenes(plan, shot)
     targets = {s.id for s in involved} | set(shot.item_ids)
@@ -355,6 +374,7 @@ def _shot_basis(plan, shot, scene):
     if requirements:
         timings = {k: v for k, v in requirements.timings.items() if not k or k in targets}
         requirements = requirements.model_copy(update={"timings": timings})
+    refs, designs = _shared_designs(plan, shot, fixed)
     return DeliveredShotBasis(
         scene=ScriptHeader(**scene.model_dump(include=set(ScriptHeader.model_fields))),
         scene_number=plan.structured_script.scenes.index(scene) + 1,
@@ -366,7 +386,8 @@ def _shot_basis(plan, shot, scene):
         ) for s in involved] if len(involved) > 1 else [],
         items={item.id: item.text for s in involved for item in s.items if item.id in shot.item_ids},
         shot=shot, timing=plan.shot_timing.get(str(shot.id)), requirements=requirements,
-        designs=plan.shot_designs.get(str(shot.id), []),
+        delivery_batch=len(plan.additions) + 2 if plan.first_delivery else 1,
+        designs=designs, shared_refs=refs,
         continuity=[n for n in direction.continuity if n.edge.target in targets] if direction else [],
         still_positions=[row for row in plan.still_positions if row.shot_id == shot.id],
         video_positions=[row for row in plan.video_positions if row.shot_id == shot.id],
@@ -418,8 +439,8 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     basis = CreativeBasisCard(id=uuid4().hex, text=text, selection_start=0, selection_end=len(text),
                               source_locator=plan.name)
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
-                               shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
+    fixed.shot_basis = {card.id: _shot_basis(plan, shot, scene, fixed) for scene, shot, card in selected}
     descriptions = appearance_cards(fixed, plan, selected)
     await _check_video_sources(db, selected, plan)
     await _check_images(db, chapter, fixed, selected)
@@ -622,7 +643,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     originals = {card.file_id: card for card in document.cards if isinstance(card, ImageContentCard)}
     for scene, shot, card in new:
         document.cards.append(card)
-        fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
+        fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene, fixed)
         additions.append((plan, scene, shot, card))
     records = dict(row.delivery_snapshot.get("video_cards", {}))
     for scope, scene, shot, card in additions:
