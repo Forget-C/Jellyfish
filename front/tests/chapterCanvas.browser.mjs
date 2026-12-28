@@ -202,6 +202,9 @@ try {
   }
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.keyboard.press('Escape')
+  assert.equal(await page.getByRole('link', { name: '项目概览', exact: true }).getAttribute('aria-current'), 'page')
+  await page.getByText('11 张画布', { exact: true }).waitFor()
+  await page.getByRole('link', { name: '章节', exact: true }).click()
   await page.getByRole('cell', { name: '11 张画布' }).waitFor()
   assert.equal(await button('工作台管理').or(button('划分场次')).count(), 0)
   await page.getByRole('row').filter({ hasText: '11 张画布' }).getByRole('button', { name: '画布', exact: true }).click()

@@ -214,6 +214,7 @@ try {
       const observer = await openCanvas()
       await observer.getByRole('button', { name: '取得编辑权' }).waitFor({ timeout: 8000 })
       assert.equal(await holder.getByRole('button', { name: '取得编辑权' }).count(), 0)
+      await Promise.all([holder.close(), observer.close()])
       await page.getByRole('button', { name: '接管方案' }).waitFor({ timeout: 8000 })
       assert.equal(await panel.getByRole('button', { name: '更新画布' }).count(), 0)
       await click('核对并复制输入')
