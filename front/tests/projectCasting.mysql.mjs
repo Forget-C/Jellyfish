@@ -153,9 +153,13 @@ try {
   assert.equal(before.production_objects.flatMap(r => r.uses).find(r => r.participant_id === 'p3').character_id, ids[3])
   await modal.waitFor({ state: 'hidden' })
   await choose(0, 2)
+  const nextWrite = () => page.waitForResponse(r => r.url().endsWith('/role-casting') && r.request().method() === 'PUT')
+  const candidateWrite = nextWrite()
   await button('加入项目候选').click()
-  await modal.getByText(/项目候选.*替身/).first().waitFor()
+  const candidateReceipt = (await (await candidateWrite).json()).data
+  await modal.locator('p').filter({ hasText: /项目候选.*替身/ }).waitFor()
   const pending = await projectView(0)
+  assert.deepEqual({ ...pending, basis: candidateReceipt.basis }, candidateReceipt)
   assert.equal(pending.default_id, ids[0])
   assert.deepEqual(pending.candidates.map(c => c.id), [ids[0], ids[2]])
   await button('设为项目默认').click()
@@ -165,7 +169,7 @@ try {
   await button('取消变更').click()
   assert.deepEqual(await projectView(0), pending)
   await button('设为项目默认').click()
-  const updated = page.waitForResponse(r => r.url() === origin + '/api/v1/studio/projects/canvas-project/role-casting' && r.request().method() === 'PUT')
+  const updated = nextWrite()
   await button('确认设为项目默认').click()
   const receipt = (await (await updated).json()).data
   assert.equal(receipt.default_id, ids[2])
