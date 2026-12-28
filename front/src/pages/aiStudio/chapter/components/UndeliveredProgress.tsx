@@ -187,6 +187,10 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           takes[0].stills.length || takes[0].videos.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
+        {delivery && checked && projectId && !receipt && !!shot.staging?.players?.length && <>
+          {shot.picture && <div>{t('画面')} · {shot.picture}</div>}
+          {shot.staging.audience && <div>{t('观众所知')} · {shot.staging.audience}</div>}
+        </>}
         {delivery && checked && projectId && !receipt && shot.staging?.players?.map(player => {
           const choices = images[shot.id] ?? []
           const selected = (spanId?: string) => choices.find(row =>

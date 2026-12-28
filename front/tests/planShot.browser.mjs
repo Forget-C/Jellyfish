@@ -26,7 +26,8 @@ const stunt = deliverText || supplement || multi || process.argv.includes('--del
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
-const sharedImage = process.argv.includes('--deliver-shared')
+const hiddenFace = process.argv.includes('--deliver-hidden')
+const sharedImage = hiddenFace || process.argv.includes('--deliver-shared')
 const splitImage = process.argv.includes('--deliver-split')
 const overrideImage = process.argv.includes('--deliver-override')
 const portraits = sharedImage || splitImage || overrideImage
@@ -80,6 +81,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
+  ...(hiddenFace ? { port: 37120, apiPort: 38120 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(placement ? { port: 37531, apiPort: 38531 } : {}),
@@ -122,7 +124,7 @@ journey: try {
       ({ id: 'player' + i, object_id: 'lin', name: '林渡', position }))
     scenes[0].items[0] = { id: 'dawn', kind: 'action', text: '林渡递表，另一位林渡接住。', participant_ids: ['player0', 'player1'] }
   }
-  if (images) {
+  if (images || hiddenFace) {
     script.objects.push({ id: 'jiang', name: '江涛', origin: 'manual' })
     scenes[0].participants.push({ id: 'mentioned', name: '江涛', object_id: 'jiang' })
     scenes[0].items[0] = {
@@ -200,6 +202,7 @@ journey: try {
   if (margin) Object.assign(fields, { 创作意图: '完整呈现敲门与转身', 画面: '门前背影', 声音: '第七秒第三声落下', 拍法: '连续跟拍', 预计秒数: '12' })
   if (staging) Object.assign(fields, { 画面: '递接特写', 创作意图: '交代流向', 动作阶段: '接表', 承接要求: '保持桌边站位' })
   if (images) Object.assign(fields, { 画面: '递接特写，青年不露脸', 声音: '把表交给江涛。' })
+  if (hiddenFace) Object.assign(fields, { 画面: '桌左门框遮脸，只露递表的手', 声音: '把表交给江涛。' })
   if (night) Object.assign(fields, { 画面: '夜入工厂，门框遮挡走廊尽头的人', 声音: '三声敲击，第七秒第三声落下', 创作意图: '第三声结束再转身，暂不揭示身份' })
   for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, { exact: true }).fill(value)
   if (staging) {
@@ -214,6 +217,12 @@ journey: try {
         for (const [i, value] of values.entries()) await page.getByLabel(label, { exact: true }).nth(i).fill(value)
       }
     }
+    if (hiddenFace) {
+      await click('安排对白')
+      await page.getByLabel('持续秒数', { exact: true }).fill('3')
+      await page.getByLabel('观众所知').fill('暂不揭示递表者身份')
+      await page.getByLabel('人物认知').last().fill('以为递表者是江涛')
+    }
     await click('记录交接')
     await page.getByLabel('交接物品').fill('怀表')
     await page.getByLabel('交接时点').fill('第二秒')
@@ -223,6 +232,7 @@ journey: try {
     await page.getByLabel('接收用手').fill('左手')
   }
   let image
+  let cast
   let stuntFile
   let sameContent
   if (images || portraits || stunt) {
@@ -232,6 +242,19 @@ journey: try {
     } })
     const uploaded = (await response.json()).data
     image = uploaded.id
+    if (hiddenFace) {
+      const create = (kind, name, extra) => send(studio + '/entities/' + kind, {
+        project_id: 'canvas-project', id: crypto.randomUUID(), name, ...extra,
+      })
+      const actor = await create('actor', '演员甲')
+      const next = await create('actor', '演员乙')
+      const role = await create('character', '林渡', { default_actor_id: actor.id })
+      const gallery = studio + '/entities/actor/' + actor.id + '/images'
+      const add = file_id => send(gallery, { file_id, request_id: crypto.randomUUID(), view_angle: 'FRONT' })
+      const first = await add(image)
+      const second = await add(await uploadStill())
+      cast = { actor, next, role: studio + '/entities/character/' + role.id, gallery, first, second }
+    }
     await page.getByRole('button', { name: '指定本镜图片' }).first().click({ timeout: 5000 })
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
     await page.getByLabel('图片用途').fill('正面体态参考')
@@ -420,6 +443,26 @@ journey: try {
       assert.match(await invalid.text(), /纯说明位置不能绑定项目图片/)
       assert.deepEqual(await read(detail), result)
     }
+    if (hiddenFace) {
+      const { actor, next, role, gallery, first, second } = cast
+      await send(role + '/default-actor', { actor_id: next.id, expected_actor_id: actor.id }, 'PUT')
+      await send(gallery + '/' + second.id, {
+        is_primary: true, expected_choice: { file_id: second.file_id, view_angle: 'FRONT', primary: first.id },
+      }, 'PATCH')
+      assert.equal((await read(role)).default_actor_id, next.id)
+      const sorted = async desc => (await read(gallery + '?order=id&is_desc=' + desc)).items.filter(row => row.file_id)
+      assert.deepEqual((await sorted(false)).map(row => row.file_id), [image, second.file_id])
+      const reversed = await sorted(true)
+      assert.deepEqual(reversed.map(row => row.file_id), [second.file_id, image])
+      assert.equal(reversed.find(row => row.is_primary).file_id, second.file_id)
+      const preview = page.getByRole('region', { name: '交付准备预览' })
+      assert.equal(await preview.getByRole('group', { name: /本次用图/ }).count(), 2)
+      assert.equal(await preview.getByRole('alert').count(), 0)
+      const text = await preview.innerText()
+      for (const value of [fields.画面, '暂不揭示递表者身份', '正面体态参考', image]) assert.ok(text.includes(value), value)
+      cast.snapshot = await read(gallery)
+      cast.chapter = await read(path)
+    }
     if (sharedImage || sources) {
       const fileId = sources ? result.still_positions[0].file_id : image
       const file = studio + '/files/' + fileId
@@ -431,6 +474,16 @@ journey: try {
         const failed = page.waitForResponse(r => r.url().includes('/first-delivery?'))
         await button.click()
         assert.equal((await failed).status(), 409)
+        if (hiddenFace) {
+          await page.getByText('无法核实本项目参考图', { exact: false }).first().waitFor({ timeout: 4000 })
+          const left = page.getByRole('group', { name: /本次用图.*桌左/ })
+          await left.getByRole('button', { name: '指定本镜图片' }).click()
+          const picker = page.getByRole('dialog', { name: '指定本镜图片' })
+          await picker.waitFor({ timeout: 5000 })
+          await picker.getByRole('button', { name: /close|关闭/i }).first().click({ timeout: 4000 })
+          await picker.waitFor({ state: 'hidden', timeout: 5000 })
+          assert.ok((await left.innerText()).includes(image))
+        }
         assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
         assert.deepEqual(await read(detail), result)
         assert.deepEqual((await read(file)).canvas_locations, [])
@@ -440,6 +493,11 @@ journey: try {
       }
     }
     if (sources) await page.getByText('无法核实本项目参考图', { exact: false }).first().waitFor()
+    if (hiddenFace) {
+      await click('取消拟交付')
+      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+      await button.waitFor({ timeout: 5000 })
+    }
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     if (sources) await button.press('Enter')
     else await button.click()
@@ -561,6 +619,19 @@ journey: try {
       await links.click()
       await details.getByText('交付依据', { exact: true }).click({ timeout: 5000 })
       const region = details.getByRole('region', { name: '交付依据' })
+      if (hiddenFace) {
+        const text = await region.innerText()
+        for (const value of [fields.画面, fields.声音, '暂不揭示递表者身份', '以为递表者是江涛', '正面体态参考']) assert.ok(text.includes(value), value)
+        assert.ok(!basis.appearances.some(a => a.name === '江涛' || a.participant_id === 'mentioned'))
+        assert.ok(!canvas.document.cards.some(c => c.name === '江涛'))
+        assert.deepEqual((await read(studio + '/files/' + cast.second.file_id)).canvas_locations, [])
+        assert.deepEqual(await read(cast.gallery), cast.snapshot)
+        assert.equal((await read(cast.role)).default_actor_id, cast.next.id)
+        assert.equal(chapter.raw_text, raw)
+        assert.deepEqual(chapter.structured_script, cast.chapter.structured_script)
+        assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+        console.log('固定选图', image, '新主图', cast.second.file_id, '新演员', cast.next.id)
+      }
       if (portraits) {
         const ids = new Set(players.map(p => p.reference.file_id).filter(Boolean))
         assert.equal(ids.size, splitImage ? 2 : 1)
