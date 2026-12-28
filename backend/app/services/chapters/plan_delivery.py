@@ -17,11 +17,14 @@ def _shot_card(plan, body):
     """只承接已核对的单镜纯文字范围，不能把未接通的制作位置静默丢弃。"""
     script = plan.structured_script
     proof = script.conversion
-    if ((proof and (proof.pending_participants or proof.fact_waits)) or any(edit.pending for edit in script.recipient_edits)
-            or not script.identity_basis or script.identity_basis.status != "confirmed" or len(script.scenes) != 1
-            or script.scenes[0].id != body.scene_id or plan.shooting_order != [body.scene_id]
-            or len(plan.shots) != 1 or plan.shots[0].id != body.shot_id or plan.shot_issues
-            or plan.video_positions or plan.still_positions or plan.alternatives or plan.shots[0].staging):
+    pending = (proof and (proof.pending_participants or proof.fact_waits)) or any(
+        edit.pending for edit in script.recipient_edits)
+    confirmed = script.identity_basis and script.identity_basis.status == "confirmed"
+    one_scene = (len(script.scenes) == 1 and script.scenes[0].id == body.scene_id
+                 and plan.shooting_order == [body.scene_id])
+    one_shot = len(plan.shots) == 1 and plan.shots[0].id == body.shot_id and not plan.shots[0].staging
+    planned = plan.video_positions or plan.still_positions or plan.alternatives
+    if not all((confirmed, one_scene, one_shot)) or pending or plan.shot_issues or planned:
         raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
     shot = plan.shots[0]
     camera = plan.direction and plan.direction.camera.get(body.scene_id)
