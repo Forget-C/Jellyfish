@@ -269,6 +269,7 @@ class Result:
     todos: tuple[Todo, ...] = ()
     pending_calls: tuple[ae.CallRecord, ...] = ()
     deliverable: frozenset[str] = frozenset()
+    continuation: ae.Continuation | None = None
 
 
 def _unsettled(ledger):
@@ -405,7 +406,6 @@ class Actions:
     def recover(self, replay: Replay) -> None:
         """即使图从结束处返回，也必须独立核实原提交中的业务动作。"""
         self.replay = replay
-        self.meter.history = replay.original.exploration
         for step in self._submission.steps:
             action = self._host.actions.get(step)
             if step.task_id or replay.adoption(step) or step.source:
@@ -531,8 +531,9 @@ def _origin_error(flow, context, source, submission, lookup):
 def execute(
     flow: Workflow, context: ae.ExecutionContext, policy: ae.ExecutionPolicy, host: Host,
     *, request_id: str, original: ae.ExecutionCheckpoint | None = None, resume: bool = False,
+    revise_from: str | None = None,
 ) -> Result:
-    """原提交默认只查回。宿主显式请求接续时按已核实事实重入原载体。"""
+    """原提交默认只查回。resume 重入原载体，revise_from 指向改稿前的原提交。"""
     submission = host.submissions.get(request_id)
     replay = host.replays.get(request_id)
     if replay and original is None:
@@ -547,8 +548,17 @@ def execute(
     if ((context.carrier == "request" and context.carrier_id != request_id)
             or not submission or not operation or not submission.matches(flow, context, operation)):
         return Result(replace(accepted, action="reject", reason="submission_mismatch"))
-    current = ae.check_basis(accepted, "read", host.eligibility, host.basis).decision
-    if current.action == "continue" and current.scope != context.scope:
+    if revise_from is not None:
+        if original or resume:
+            return Result(replace(accepted, action="reject", reason="invalid_intent"))
+        return _revise(flow, accepted, submission, operation, host, revise_from)
+    return _open(flow, accepted, submission, operation, host, replay, original, resume)
+
+
+def _open(flow, accepted, submission, operation, host, replay, original, resume):
+    current = (ae.check_eligibility(accepted, "read", host.eligibility) if resume and replay else
+               ae.check_basis(accepted, "read", host.eligibility, host.basis).decision)
+    if current.action == "continue" and current.scope != accepted.context.scope:
         current = replace(current, action="stop", reason="unauthorized_scope")
     if current.action != "continue":
         if current.reason in {"basis_changed", "target_deleted", "human_edit"}:
@@ -558,6 +568,36 @@ def execute(
                           deliverable=kept - current.scope)
         return Result(current, next_actor=host.next_actor)
     return _route(flow, accepted, submission, operation, host, replay, original, resume)
+
+
+def _confirmed_basis(host, prior):
+    if host.basis.receipt and host.basis.receipt not in prior.adoptions:
+        return replace(host, basis=replace(host.basis, receipt=None))
+    return host
+
+
+def _revise(flow, accepted, submission, operation, host, request_id):
+    """按原提交核实历史，改稿时保留完整变化供共享规则重核依赖。"""
+    eligible = ae.check_eligibility(accepted, "start_task", host.eligibility)
+    if eligible.action != "continue":
+        return Result(eligible, next_actor=host.next_actor)
+    replay = host.replays.get(request_id)
+    if not replay or replay.submission != host.submissions.get(request_id):
+        return Result(replace(accepted, action="reject", reason="original_mismatch"))
+    prior = _lookup(flow, accepted, replay.submission, operation, host, replay.original, replay)
+    if prior.decision.action != "lookup":
+        return prior
+    host = _confirmed_basis(host, prior)
+    link = ae.continue_work("revise", replay.original, operation, host.eligibility,
+                            host.basis, target=accepted.context)
+    if link.accepted is None:
+        return replace(prior, decision=link.decision, operation=link.operation, continuation=link)
+    if any(step.object_ref not in link.decision.scope for step in submission.steps):
+        return Result(replace(link.decision, action="stop", reason="unauthorized_scope"))
+    host = replace(host, operations={**host.operations, submission.operation_id: link.operation})
+    result = _run(flow, link.accepted, submission, link.operation, host, continuation=link)
+    return replace(result, continuation=link, adoptions=prior.adoptions,
+                   operation=result.operation or link.operation)
 
 
 def _route(flow, accepted, submission, operation, host, replay, original, resume):
@@ -580,13 +620,14 @@ def _resume(flow, accepted, submission, operation, host, replay):
         return prior
     if original.accepted.context != context:
         return Result(replace(accepted, action="reject", reason="original_mismatch"))
+    host = _confirmed_basis(host, prior)
     link = ae.continue_work("resume", original, operation, host.eligibility, host.basis)
     if link.decision.action != "continue":
-        return replace(prior, decision=link.decision, operation=link.operation)
+        return replace(prior, decision=link.decision, operation=link.operation, continuation=link)
     host = replace(host, operations={**host.operations, submission.operation_id: link.operation})
     work = replace(original.accepted, scope=link.decision.scope, progress=link.decision.progress)
-    result = _run(flow, work, submission, link.operation, host, replay)
-    return replace(result, adoptions=prior.adoptions, tasks=prior.tasks,
+    result = _run(flow, work, submission, link.operation, host, replay, link)
+    return replace(result, adoptions=prior.adoptions, tasks=prior.tasks, continuation=link,
                    operation=result.operation or link.operation, submission=submission)
 
 
@@ -603,13 +644,17 @@ def _lookup(flow, accepted, submission, operation, host, original, replay):
 
 
 def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
-         operation: ae.Operation, host: Host, replay: Replay | None = None) -> Result:
+         operation: ae.Operation, host: Host, replay: Replay | None = None,
+         continuation: ae.Continuation | None = None) -> Result:
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
     actions = Actions(accepted, submission, host) if (
-        replay or host.gaps or host.actions or host.requirements or any(step.source for step in submission.steps)
+        continuation or replay or host.gaps or host.actions or host.requirements
+        or any(step.source for step in submission.steps)
     ) else None
+    if continuation:
+        actions.meter.history = continuation.exploration
     if actions and replay:
         actions.recover(replay)
     feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
