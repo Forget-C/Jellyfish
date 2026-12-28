@@ -70,7 +70,27 @@ class FixedLookPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
     order: int = Field(strict=True, ge=1, le=1)
 
 
+class LookImportSource(BaseModel):
+    """仅记录带入时的出处，实际用图仍逐处核验。"""
+    name: str
+    character_id: str
+    look_id: str
+    look_image_id: str
+
+
+class SharedLookRead(SharedLook):
+    imported_from: LookImportSource | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class BringLook(SharedLook):
+    """与选图一并提交核对结果，创建和复用不可互换。"""
+    create: bool = Field(strict=True)
+    source_name: str
+    source_description: str | None
+
+
 class LookPhotoChoice(BaseModel, extra="forbid"):
+    bring: BringLook | None = None
     scene_id: str
     participant_id: str
     item_id: str

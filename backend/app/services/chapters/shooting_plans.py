@@ -599,7 +599,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         look = body.shared_look.model_dump(mode="json")
         if looks.get(look["id"], look)["object_id"] != look["object_id"]:
             raise HTTPException(422, "不能改变形象所属的制作对象")
-        looks[look["id"]] = look
+        looks[look["id"]] = {**looks.get(look["id"], {}), **look}
     shared = list(looks.values())
     arrangements = None
     if plan:

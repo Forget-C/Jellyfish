@@ -20,6 +20,7 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   const look = await batch('工装', [await add('red'), await add('green'), await add('blue')])
   const other = await batch('晚宴', [await add('yellow')])
   const base = url + '/' + look.id
+  if (process.argv.includes('--bring-look')) await send(base, { description: '蓝色工装', expected: { description: null } }, 'PATCH')
   const [first, second, third] = (await read(url)).find(row => row.id === look.id).images
   await selectImage(send, base, first.id, 'view-default')
   await selectImage(send, base, first.id, 'primary')
@@ -43,6 +44,7 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   const file = studio + '/files/' + second.file_id
   assert.deepEqual((await read(file)).plan_locations, [])
   await capture('selection')
+  if (process.argv.includes('--bring-look')) return (await import('./plan-bring-look.mjs')).checkBringLook({ page, dialog, read, send, target, button, open, capture, controls, before, url, look, second })
   const receipt = page.waitForResponse(r => r.url().endsWith('/' + detail.id) && r.request().method() === 'PUT')
   await dialog.getByRole('button', { name: '保存到本次出镜' }).click()
   const response = await receipt
