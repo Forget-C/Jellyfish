@@ -104,6 +104,11 @@ export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previ
       {!!limits.length && <p>{t('待核对')} · {limits.map(row => row.position).join(' / ')}</p>}
       <p>{fixed ? t('本方案沿用首次交付时固定的剧本和身份依据。要使用当前正式剧本，请返回画布列表另建拍摄方案。')
         : t('确认同步前，方案继续使用留存稿及其身份依据。')}</p>
+      <details>
+        <summary style={{ lineHeight: '40px', cursor: 'pointer' }}>{t('查看当前正式剧本')}</summary>
+        {[...after].map(([key, row]) => row.text.trim() &&
+          <p key={key}><strong>{row.position}</strong> · {row.text}</p>)}
+      </details>
       {changes}
       {children}
     </section>

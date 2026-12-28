@@ -939,9 +939,16 @@ journey: try {
         const changes = await page.getByRole('region', { name: '剧本变化' }).innerText()
         assert.match(changes, /另建.*方案/)
         assert.doesNotMatch(changes, /确认同步/)
+        const editToken = (await openingSingle).request().postDataJSON().edit_token
+        const sync = await page.request.post(singlePath + '/sync', { data: {
+          edit_token: editToken, revision: single.revision, confirm: true,
+          basis_version: single.basis_version, chapter_version: (await read(path)).basis_version,
+        } })
+        assert.equal(sync.status(), 409)
+        assert.match(await sync.text(), /已固定剧本/)
         const missing = await page.request.put(singlePath, { data: {
           name: single.name, basis_version: single.basis_version, revision: single.revision,
-          edit_token: (await openingSingle).request().postDataJSON().edit_token,
+          edit_token: editToken,
           add_shot: { id: crypto.randomUUID(), item_ids: ['new'], intent: '挥手', technique: '平视', picture: '挥手', duration: 4 },
         } })
         assert.equal(missing.status(), 422)
@@ -965,21 +972,23 @@ journey: try {
       await click('取消拟交付')
       assert.deepEqual(await read(canvasPath), oldCanvas)
       await select(1)
-      const editorPath = singlePath + '/editor'
-      const expected = (await (await openingSingle).json()).data.version
-      const otherToken = crypto.randomUUID()
-      assert.ok((await read(editorPath, { edit_token: otherToken, action: 'takeover', expected })).writable)
-      const rejected = page.waitForResponse(r => r.url().includes('/add-shots?'))
-      const location = page.url()
-      await add.click({ timeout: 3000 })
-      assert.equal((await rejected).status(), 409)
-      await delivery.getByText(/方案编辑权已变化/).waitFor({ timeout: 4000 })
-      assert.equal(page.url(), location)
-      assert.deepEqual(await read(canvasPath), oldCanvas)
-      assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
-      await read(editorPath, { edit_token: otherToken, action: 'release' })
-      await reopen()
-      await select(1)
+      if (!oldScript) {
+        const editorPath = singlePath + '/editor'
+        const expected = (await (await openingSingle).json()).data.version
+        const otherToken = crypto.randomUUID()
+        assert.ok((await read(editorPath, { edit_token: otherToken, action: 'takeover', expected })).writable)
+        const rejected = page.waitForResponse(r => r.url().includes('/add-shots?'))
+        const location = page.url()
+        await add.click({ timeout: 3000 })
+        assert.equal((await rejected).status(), 409)
+        await delivery.getByText(/方案编辑权已变化/).waitFor({ timeout: 4000 })
+        assert.equal(page.url(), location)
+        assert.deepEqual(await read(canvasPath), oldCanvas)
+        assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
+        await read(editorPath, { edit_token: otherToken, action: 'release' })
+        await reopen()
+        await select(1)
+      }
       let replay
       const submit = async () => {
         const location = page.url()
@@ -1045,7 +1054,12 @@ journey: try {
         assert.deepEqual(await read(canvasPath), full)
         assert.deepEqual(await read(file), usages)
         await verifyIdle()
-        console.log('换稿', id, empty.id, synced.revision, single.basis_version, current.basis_version,
+        const currentText = page.locator('summary').filter({ hasText: '查看当前正式剧本' })
+        await reopen()
+        await compareScripts().click()
+        await currentText.click({ timeout: 3000 })
+        assert.match(await currentText.locator('..').innerText(), /新掌柜.*快离开。.*敲门 20/s)
+        console.log('换稿', (await saving).request().postDataJSON().request_id, replay.request_id, id, empty.id, synced.revision, single.basis_version, current.basis_version,
           second.card_id, full.revision, file_id, before.analysis_calls.length, before.media_calls.length)
         break journey
       }
