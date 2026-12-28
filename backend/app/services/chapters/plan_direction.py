@@ -2,7 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
-from typing import Literal, get_args
+from typing import Callable, Literal, get_args
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -23,6 +23,8 @@ from app.services.chapters.plan_editor import require_editor
 from app.services.one_shot_agents import PLAN_DIRECTION
 from app.services.one_shot_tasks import create_one_shot_task, find_one_shot_request
 
+
+trace_direction_save: Callable[[str], None] | None = None
 
 Profession = Literal['storyboard', 'direction', 'art', 'camera', 'sound', 'editing', 'performance', 'blocking', 'objects']
 
@@ -909,6 +911,8 @@ async def review_direction(db, task_id, metadata):
 async def check_choice(db, chapter, plan, task_id, direction, exclude_story_change=False):
     """重投已由方案修订去重。新采用须来自本人的有效任务，只允许修改所选位置。"""
     task = await owned_direction_task(db, chapter, plan, task_id)
+    if trace_direction_save:
+        trace_direction_save(task.id)
     snapshot = task.input_snapshot
     meta = snapshot['task_public_metadata']
     scope = DirectionScope.model_validate(snapshot['agent_input'])
