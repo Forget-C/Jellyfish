@@ -331,7 +331,8 @@ class Actions:
                     choices.add(step)
                 else:
                     rejected.append((step, decision.reason))
-            if choices and (len(candidates) > 1 or req.decision):
+            # 整组失效时仍须核实已有选择，不能绕过答复直接降级。
+            if len(candidates) > 1 or req.decision:
                 selected = self._choose(consumer, req, candidates, choices, tuple(rejected))
                 if selected:
                     return selected
@@ -349,6 +350,9 @@ class Actions:
         """声明的问题用成果引用匹配答复。自动问题以固定来源区分同名成果。"""
         key = req.decision
         if key:
+            answer = self._host.answers.get(key)
+            if not choices and (not answer or all(step.result_ref != answer.choice for step in candidates)):
+                return None
             options = {step.result_ref: step for step in choices}
         else:
             options = {dumps(astuple(step), ensure_ascii=False): step for step in candidates}
@@ -359,7 +363,7 @@ class Actions:
             if answer and answer.matches(key, self._submission.basis, question):
                 if options[answer.choice] not in choices:
                     return Dependency(consumer, req.name, "missing", "source_missing", rejected=rejected)
-            elif len(choices) == 1:
+            elif len(choices) < 2:
                 return None
             options = {label: step for label, step in options.items() if step in choices}
             self.questions[key] = replace(question, options=tuple(sorted(options)))
@@ -783,7 +787,8 @@ def _run(run: _Execution, replay: Replay | None = None,
         for step, denied in actions.blocked:
             if replay or step in host.authorized or (step.source and step in submission.steps):
                 updated = operation if calls or operation is not host.operations[submission.operation_id] else None
-                kept = delivery - feedback.retained
+                # 当前核验范围内的独立保留成果已获确认，范围外旧成果另查宿主。
+                kept = delivery - (feedback.retained - host.eligibility.scope)
                 if host.retained_feedback:
                     kept |= _delivery(accepted, host.retained_feedback, risks) - feedback.dependencies
                 for _, blocked in actions.blocked:

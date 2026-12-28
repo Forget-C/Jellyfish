@@ -15,7 +15,7 @@ STEP = c.Step("重送", "乙", "稿")
 FULL = ae.ExecutionFeedback(A | B, deliverable=A | B, agent_ended=True)
 
 
-def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, feedback=FULL, latest=None):
+def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, feedback=FULL, latest=None, prior=True):
     def check(state, runtime: Runtime):
         events.append("核对甲")
         if resend:
@@ -30,7 +30,8 @@ def run(point, op, events, *, resend=False, basis=BASIS, eligibility=CURRENT, fe
                     feedback=lambda _: feedback)
     submission = c.Submission(flow.name, "run", op.key, "op", "v1", (STEP,))
     host = c.Host({"id": submission}, {"op": op}, {}, eligibility, basis, "worker",
-                  retained_feedback=feedback, actions={STEP: c.Action("write", lambda _: events.append("重送") or "saved")},
+                  retained_feedback=feedback if prior else None,
+                  actions={STEP: c.Action("write", lambda _: events.append("重送") or "saved")},
                   authorized=frozenset({STEP}),
                   refresh=lambda _: c.Facts(replace(eligibility, scope=B, edit=True), basis, operation=latest))
     return c.execute(flow, NEXT, point.accepted.policy, host, request_id="id")
@@ -169,3 +170,13 @@ def test_local_switch_excludes_all_unreviewed_objects(event):
     deleted = run(point, op, events, basis=replace(BASIS, deleted=B))
     assert not events and deleted.decision.reason == "target_deleted"
     assert not deleted.deliverable and deleted.operation == op
+
+
+def test_resend_keeps_verified_retained_scope_without_prior_feedback():
+    point, op = start("unknown")
+    events = []
+    partial = ae.ExecutionFeedback(frozenset(), retained=A, deliverable=A)
+    result = run(point, op, events, resend=True, feedback=partial, prior=False)
+    assert events == ["核对甲"] and not result.receipts
+    assert result.decision.reason == "unknown" and result.pending_calls
+    assert result.deliverable == A

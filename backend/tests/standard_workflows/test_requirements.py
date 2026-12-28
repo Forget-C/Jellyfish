@@ -152,3 +152,29 @@ def test_generated_choice_uses_pinned_sources_even_after_reordering():
     assert [d.selected for d in result.dependencies] == [other, other]
     result, received = run((c.Requirement("原文", options),), shared=True, answers={todo.key: answer})
     assert not received and all(d.status == "missing" for d in result.dependencies)
+
+
+@pytest.mark.parametrize("lower_available", [True, False])
+def test_lost_choice_group_cannot_silently_downgrade(lower_available):
+    other = replace(SOURCE, source=replace(PIN, owner="手稿"))
+    lower = replace(SOURCE, source=replace(PIN, owner="摘录"))
+    req = c.Requirement("原文", ((SOURCE, 1), (other, 1), (lower, 2)), fallback="略过")
+    result, _ = run((req,), (SOURCE, other, lower), shared=True)
+    todo, = result.todos
+    answer = c.Answer("decision", todo.key, "v1", todo.gap.evidence, todo.gap.options[0], True)
+    available = (lower,) if lower_available else ()
+    result, received = run((req,), available, shared=True, answers={todo.key: answer})
+    assert not received
+    assert [d.status for d in result.dependencies] == ["missing", "missing"]
+    _, received = run((req,), available, shared=True)
+    assert received == [FIRST, LAST]
+
+
+def test_explicit_choice_in_next_group_survives_empty_first_group():
+    lower = replace(SOURCE, result_ref="摘录", source=replace(PIN, owner="摘录"))
+    req = c.Requirement("原文", ((SOURCE, 1), (lower, 2)), decision="版本")
+    gap = c.Gap("选版本", "两版", "甲", "作者", ("原文", "摘录"), release="确认")
+    answer = c.Answer("decision", "版本", "v1", "两版", "摘录", True)
+    result, received = run((req,), (lower,), gaps={"版本": gap}, answers={"版本": answer})
+    assert received == [FIRST, LAST]
+    assert result.dependencies[0].selected == lower

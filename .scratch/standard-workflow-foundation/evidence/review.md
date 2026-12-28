@@ -33,3 +33,11 @@ check_tests() { "$p" -m pytest --noconftest -q --tb=short "$@"; }
 - 规范 5 固定来源、用途及步骤归入 materials，专业委派归入 consultation，宿主提交和接续留在 carriers。沿用原入口验证。
 - `check_tests "$t" tests/architecture tests/agent_execution` 同版通过 866，流程 349、架构 80、共享规则 437，失败及跳过 0。流程模块 `"$p" -m pylint --persistent=no app/standard_workflows` 为 10/10。git diff --check 通过。
 - 规范 1 与规格 9 由集成主会话在修复后同版核实完整默认回归和全应用 Pylint。本树未执行这两项，不以定向结果代替。未验证真实业务、持久恢复竞争、模型、部署或 Harness。保留历史证据与票据状态。
+
+## 第二轮复核
+
+起点 3d605b9913b6e83691da58ed03778332915b9543，独立工作树 /private/tmp/s02f1-tfix2。沿用上述 backend 命令。
+
+- 规格 4，`check_tests $t/test_cross_carrier.py -k without_prior` 首败返回空集。乙 unknown 阻止重送时，当前资格范围内甲由本轮业务反馈核实并交付，无需预填。资格范围外的原成果仍要求宿主另核，test_revision.py 撤权对照通过。
+- 规格 7，`check_tests $t/test_requirements.py -k lost_choice` 两例首败均误接收首尾两段。原选择整组失效时不得转低优先级或降级，两个消费者零接收。没有有效选择时仍可按原规则降级。另用 `check_tests $t/test_requirements.py -k explicit_choice` 复现首组为空时误拦已明确选定的下一组有效来源，修复后两段均接收。
+- 修复后 `check_tests $t` 353 过，`"$p" -m pylint --persistent=no app/standard_workflows` 10/10，git diff --check 通过。本轮完整默认回归及全应用检查仍由集成主会话核验。
