@@ -228,3 +228,21 @@ def observe_skill(skill, origin):
         if not current:
             with suppress(Exception):
                 span.end()
+
+
+def project_lookup(queries, rows):
+    """只记实际返回的项目查询类别与状态，不携带检索词、候选或出处。"""
+    current = _handler.get()
+    if not current or not current.span.is_recording():
+        return
+    with suppress(Exception):
+        allowed = ('完整', '已提供', '资料未建立', '仍有剩余', '触限', '查询失败', '读取受限',
+                   '范围内无匹配', '无权访问', '引用失效', '批次已确认依据', '超出批次范围')
+        outcomes = []
+        for index, (query, row) in enumerate(zip(queries, rows), 1):
+            if query.project:
+                kind = 'chapter' if query.summary_index or query.chapter_indices else 'project'
+                status = row.get('project', {}).get('status')
+                outcomes.append(f"{index}:{kind}:{status if status in allowed else '未知'}")
+        if outcomes:
+            current.span.set_attribute('project.lookup', ','.join(outcomes))

@@ -46,6 +46,20 @@ def _person_ids(**ids):
             and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value)}
 
 
+def _project_choice(action, *, differences=None, receipt=None, reused=False):
+    """单项决定只接收契约枚举，提交成功与否还需核对 HTTP 状态。"""
+    span = trace.get_current_span()
+    span.set_attribute("project.decision", action)
+    if differences is not None:
+        span.set_attribute("project.differences", differences)
+    if receipt:
+        results = receipt.result["results"]
+        span.set_attributes({
+            "request.id": receipt.request_id, "receipt.reused": reused,
+            "project.groups": len(results), "project.applied": sum(row["applied"] for row in results),
+        })
+
+
 def _person_choice(action, **ids):
     trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
 
@@ -217,7 +231,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.instrumentation_scope.name == "app.tool_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
-                "tool.output.characters", "tool.feedback.characters",
+                "tool.output.characters", "tool.feedback.characters", "project.lookup",
                 "specialist.index", "specialist.outcomes",
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
                 "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
@@ -262,10 +276,15 @@ class RequestBatch(BatchSpanProcessor):
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
-        if not (receipt or person or chapter):
+        project = method == "POST" and "project.decision" in attributes
+        if not (receipt or person or chapter or project):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
+        if project:
+            safe.update({key: attributes[key] for key in (
+                "project.decision", "project.differences", "project.groups", "project.applied",
+            ) if key in attributes})
         if route.endswith(DELIVERY_ROUTES):
             for key in ("delivery.shots", "delivery.omitted", "delivery.positions"):
                 if isinstance(attributes.get(key), int):
@@ -378,6 +397,7 @@ def start_api(app, endpoint):
 
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
+    app.state.trace_project = _project_choice
     app.state.trace_person = _person_choice
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
