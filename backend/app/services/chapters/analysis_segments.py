@@ -213,15 +213,18 @@ def read_source(llm, inputs, prompt, *, forecast=False):
     # 短选段沿用一次遮蔽发送。必须分段时，检查点只列出真正授权的剩余范围。
     if not plan and len(spans) > 1 and len(inputs.authorized) > 1:
         spans = [[a + x, a + y] for a, b in inputs.authorized for x, y in ranges(inputs.raw_text[a:b], capacity)]
+    from app.output_tracing import chapter_read, chapter_review
     if len(spans) == 1:
         payload['raw_text'] = inputs.raw_text[left:right]
         if left:
             payload['segment_start'] = left
         messages = [system, HumanMessage(content=json.dumps(payload, ensure_ascii=False))]
-        return run_source_agent(llm, messages, inputs, left, right)
+        with chapter_read(left, right, budget.source_spans):
+            return run_source_agent(llm, messages, inputs, left, right)
     if not budget.analysis:
         budget.analysis = dict(capacity=capacity, unprocessed=list(spans), verified={'classifications': []})
     combined = AnalysisResult.model_validate(budget.analysis['verified'])
+    reused = len(spans) - len(budget.analysis['unprocessed'])
     for start, end in list(budget.analysis['unprocessed']):
         scoped = segment_input(inputs, start, end)
         start, end = scoped.authorized[0][0], scoped.authorized[-1][1]
@@ -230,7 +233,8 @@ def read_source(llm, inputs, prompt, *, forecast=False):
         segment = SystemMessage(content=prompt + '本次仅覆盖当前段。' + (
             '' if inputs.classification_only else '全章提及序号和证据出现次序均改为本段从 1 开始。'))
         messages = [segment, HumanMessage(content=json.dumps(data, ensure_ascii=False))]
-        part = run_source_agent(llm, messages, scoped, start, end)
+        with chapter_read(start, end, scoped.authorized, reused):
+            part = run_source_agent(llm, messages, scoped, start, end)
         merge_segment(combined, part)
         llm.checkpoint_analysis(combined)
     if inputs.classification_only:
@@ -248,7 +252,8 @@ def read_source(llm, inputs, prompt, *, forecast=False):
     messages = review_messages(review)
     lookup.sent.clear()
     lookup.pending.clear()
-    response = lookup.review(llm, messages)
+    with chapter_review(len(spans), reused):
+        response = lookup.review(llm, messages)
     try:
         if lookup.pending:
             raise ValueError
