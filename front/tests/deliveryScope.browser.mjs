@@ -22,7 +22,8 @@ const compare = resolveDesign || updateDesign || process.argv.includes('--compar
 const separate = process.argv.includes('--separate')
 const placement = process.argv.includes('--placement')
 const progress = process.argv.includes('--progress')
-const oldScript = process.argv.includes('--old-script')
+const firstRace = process.argv.includes('--first-race')
+const oldScript = firstRace || process.argv.includes('--old-script')
 const dual = process.argv.includes('--dual')
 const increment = dual || oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
 const pairDelete = process.argv.includes('--pair-delete')
@@ -36,6 +37,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(copyPlan ? { prefix: 's09b51-', port: 39751, apiPort: 39851 } : {}),
   ...(protectCopy ? { prefix: 's09b53-', port: 39753, apiPort: 39853 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
+  ...(firstRace ? { prefix: 's09b58-', port: 39758, apiPort: 39858 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
@@ -230,10 +232,10 @@ journey: try {
   await send(emptyPath + '/editor', { edit_token: base.edit_token, action: 'release' })
   const singlePath = path + '/shooting-plans/' + crypto.randomUUID()
   let single
-  if (partial) {
-    single = await send(singlePath, { ...base, name: '单镜首交', revision: 0 }, 'PUT')
+  const makeSingle = async (singlePath, name) => {
+    let single = await send(singlePath, { ...base, name, revision: 0 }, 'PUT')
     for (const item of progress ? ['mist', 'a5', 'exit'] : ['mist', 'a5']) {
-      single = await send(singlePath, { ...base, revision: single.revision, name: '单镜首交', add_shot: {
+      single = await send(singlePath, { ...base, revision: single.revision, name, add_shot: {
         id: crypto.randomUUID(), ...(oldScript && item === 'mist' ? {
           item_ids: ['mist', 'line'], source_ranges: { mist: { scope: '薄雾' }, line: { scope: '整句' } },
           beats: [{ kind: 'dialogue', item_id: 'line', first: 1, last: 4, start: 0, seconds: 2 }],
@@ -241,7 +243,9 @@ journey: try {
       } }, 'PUT')
     }
     await send(singlePath + '/editor', { edit_token: base.edit_token, action: 'release' })
+    return single
   }
+  if (partial) single = await makeSingle(singlePath, '单镜首交')
   let before = await read(controls)
   assert.ok(before.analysis_calls.length > 0)
   let usages = await read(file)
@@ -253,6 +257,13 @@ journey: try {
     for (const key of ['calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
   }
   await page.goto(url + '&canvases=' + id)
+  if (firstRace) {
+    const { checkFirstRace } = await import('./firstDeliveryRace.mjs')
+    await checkFirstRace({ device, studio, url: url + '&canvases=' + id, path, query, send, read, makeSingle, scenes, objects, file })
+    await verifyIdle()
+    console.log(id, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
+    break journey
+  }
   if (shared) {
     const { openCanvasCard } = await import('./generationCanvasWorkbench.browser-helpers.mjs')
     const targets = dynamic ? ['yard', 'later', 's7', 's8', 's9'] : ['s5', 's6', 's7']
