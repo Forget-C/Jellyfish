@@ -10,7 +10,8 @@ const sources = process.argv.includes('--deliver-sources')
 const supplement = process.argv.includes('--supplement')
 const subjects = process.argv.includes('--deliver-subjects')
 const multi = subjects || process.argv.includes('--deliver-multi')
-const updateConfig = process.argv.includes('--update-config')
+const resolveConfig = process.argv.includes('--resolve-config')
+const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const deliverText = updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
@@ -62,7 +63,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
-  ...(updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -1310,6 +1311,10 @@ journey: try {
           document.cards.push({ type: 'model.video', id: trial, model_id: 'story-video-model',
             config: { seconds: 5, resolution: '720p', ratio: '16:9' } })
         }
+        if (resolveConfig && snapshot !== canvas) {
+          const links = document.cards.find(c => c.id === receipt.card_id).productions
+          if (!links.some(link => link.model_card_id === trial)) links.push({ ...videoOwners[1], model_card_id: trial })
+        }
         card.config.seconds = seconds
         await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: snapshot.revision, document }, 'PUT')
         return read(canvasUrl)
@@ -1361,6 +1366,48 @@ journey: try {
       const manual = await adjust(first, 6)
       const latest = await propose(5)
       await click('查看设计差异')
+      if (resolveConfig) {
+        const target = page.getByLabel('本次制作目标')
+        await target.waitFor({ timeout: 4000 })
+        assert.equal(await target.inputValue(), '')
+        await target.selectOption(id)
+        const decide = async action => {
+          await page.getByLabel('整卡取舍').selectOption(action)
+          const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
+          await click('确认整卡取舍')
+          const response = await post
+          assert.ok(response.ok(), await response.text())
+          const data = (await response.json()).data
+          console.log(data)
+          return data
+        }
+        const kept = await decide('keep')
+        assert.equal(kept.kept.card_id, id)
+        assert.ok(!kept.applied)
+        assert.deepEqual(await read(canvasUrl), manual)
+        await page.getByText('已保留当前配置', { exact: false }).first().waitFor()
+        await click('收起设计差异')
+        await click('查看设计差异')
+        await page.getByText('已保留当前配置', { exact: false }).first().waitFor()
+        assert.equal(await page.getByLabel('整卡取舍').count(), 0)
+        await click('收起设计差异')
+        const changed = await adjust(manual, 7)
+        await click('查看设计差异')
+        await target.selectOption(id)
+        const adopted = await decide('adopt')
+        assert.deepEqual(adopted.applied.previous, { seconds: '8' })
+        assert.equal(adopted.applied.actual.seconds, '7')
+        const expected = structuredClone(changed.document)
+        model(expected).config.seconds = 5
+        assert.deepEqual((await read(canvasUrl)).document, expected)
+        assert.deepEqual(await read(detail), latest)
+        assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+        const after = await send(controls)
+        for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+        console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length, '使用', locations.length)
+        break journey
+      }
       await page.getByText('画布相关配置已手动调整，请核对').waitFor({ timeout: 5000 })
       assert.equal(await update.count(), 0)
       const denied = async card_id => page.request.post(reviewUrl, { data: {
