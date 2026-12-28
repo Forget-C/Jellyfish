@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
@@ -600,22 +600,58 @@ class ProductionHistory(BaseModel):
 DesignKey = Literal["camera", "intent", "picture", "sound", "duration"]
 
 
+class DesignChoice(BaseModel, extra="forbid"):
+    action: Literal["keep", "adopt", "custom"]
+    text: str | None = Field(None, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def validate_text(self):
+        if (self.action == "custom") != (self.text is not None):
+            raise ValueError("仅自定义取舍需要填写内容")
+        return self
+
+
+class KeptDesign(BaseModel):
+    base: str
+    proposed: str
+    actual: str
+    source: str | None = None
+
+
 class DesignUpdateRequest(BaseModel, extra="forbid"):
-    """仅提交用户勾选的镜卡和字段，值由服务端从锁定的正式方案取。"""
+    """只有明确取舍的冲突可提交，未取舍的普通字段仍须沿用原值。"""
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
     canvas_revision: int = Field(gt=0)
     selected: dict[str, list[DesignKey]] = Field(min_length=1)
+    choices: dict[str, dict[DesignKey, DesignChoice]] = Field(default_factory=dict)
+
+    @field_validator("selected")
+    @classmethod
+    def validate_selected(cls, selected):
+        if any(not keys or len(keys) != len(set(keys)) for keys in selected.values()):
+            raise ValueError("请选择不重复的设计字段")
+        return selected
+
+    @field_validator("choices")
+    @classmethod
+    def validate_choices(cls, choices, info: ValidationInfo):
+        selected = info.data.get("selected", {})
+        if any(not set(keys).issubset(selected.get(card, [])) for card, keys in choices.items()):
+            raise ValueError("取舍必须属于所选字段")
+        return choices
 
 
 class DesignUpdateReceipt(BaseModel):
     canvas_id: str
     canvas_revision: int
     applied: dict[str, list[DesignKey]]
+    kept: dict[str, list[DesignKey]] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 class PlanRead(PlanIdentity):
+    kept_designs: dict[str, dict[str, KeptDesign]] = Field(default_factory=dict, exclude_if=lambda value: not value)
     applied_designs: dict[str, dict[str, str]] = Field(default_factory=dict, exclude_if=lambda value: not value,
                                                        description="按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据")
     renamed_canvas_revision: int | None = Field(None, exclude_if=lambda value: value is None,

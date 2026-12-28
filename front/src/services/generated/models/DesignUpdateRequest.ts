@@ -2,8 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { DesignChoice } from './DesignChoice';
 /**
- * 仅提交用户勾选的镜卡和字段，值由服务端从锁定的正式方案取。
+ * 只有明确取舍的冲突可提交，未取舍的普通字段仍须沿用原值。
  */
 export type DesignUpdateRequest = {
     revision: number;
@@ -11,4 +12,5 @@ export type DesignUpdateRequest = {
     basis_version: string;
     canvas_revision: number;
     selected: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration'>>;
+    choices?: Record<string, Record<string, DesignChoice>>;
 };

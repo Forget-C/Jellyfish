@@ -442,8 +442,8 @@ def _camera_value(shot, designs, scene_id):
     return shot.technique
 
 
-def _apply_field(document, card, basis, shot, plan, key, applied):
-    """只允许画布仍沿用最近应用值的独立字段。相同值不写入，也不推进依据。"""
+def _field_values(document, card, basis, shot, plan, key, applied):
+    """只允许独立纯文本字段参与取舍，不丢弃引用、来源、共同要求或局部例外。"""
     conflict = HTTPException(409, "设计有局部变化，请重新核对")
     if key == "camera":
         role = "cinematography"
@@ -456,24 +456,37 @@ def _apply_field(document, card, basis, shot, plan, key, applied):
                 raise conflict
         base = applied.get(key, _camera_value(basis.shot, basis.designs, basis.scene.id))
         value = _camera_value(shot, plan.shot_designs.get(str(shot.id), []), basis.scene.id)
-        actual = card.design_requirements.get(role)
-        if actual == value or base == value:
-            return False
-        if actual != base:
-            raise conflict
-        card.design_requirements[role] = value
+        source = next((d.source for d in plan.shot_designs.get(str(shot.id), [])
+                       if d.part == "camera" and d.target == basis.scene.id), None)
+        return base, value, card.design_requirements.get(role, ""), source
+    base = applied.get(key, f"{basis.shot.duration:g} 秒" if key == "duration" else getattr(basis.shot, key) or "")
+    value = f"{shot.duration:g} 秒" if key == "duration" else getattr(shot, key) or ""
+    field = getattr(card, _DESIGN_FIELDS[key])
+    if field != ReferenceDesignField(text=field.text, authorship="user" if field.text else "unknown"):
+        raise conflict
+    return base, value, field.text, None
+
+
+def _apply_field(document, card, basis, shot, plan, key, applied, choice, kept):
+    """只在采用方案时推进依据。保留与自定义按三方内容单独记忆。"""
+    base, value, actual, source = _field_values(document, card, basis, shot, plan, key, applied)
+    if actual == value or base == value:
+        return False
+    if (actual != base) != bool(choice):
+        raise HTTPException(409, "请重新核对冲突取舍")
+    target = value
+    if choice and choice.action != "adopt":
+        target = choice.text if choice.action == "custom" else actual
+        kept[key] = dict(base=base, proposed=value, actual=target, source=source)
     else:
-        attr = _DESIGN_FIELDS[key]
-        base = applied.get(key, f"{basis.shot.duration:g} 秒" if key == "duration" else getattr(basis.shot, key) or "")
-        value = f"{shot.duration:g} 秒" if key == "duration" else getattr(shot, key) or ""
-        actual = getattr(card, attr)
-        proposed = ReferenceDesignField(text=value, authorship="user" if value else "unknown")
-        if actual == proposed or base == value:
-            return False
-        if actual != ReferenceDesignField(text=base, authorship="user" if base else "unknown"):
-            raise conflict
-        setattr(card, attr, proposed)
-    applied[key] = value
+        applied[key] = value
+        kept.pop(key, None)
+    if target == actual:
+        return False
+    if key == "camera":
+        card.design_requirements["cinematography"] = target
+    else:
+        setattr(card, _DESIGN_FIELDS[key], ReferenceDesignField(text=target, authorship="user" if target else "unknown"))
     return True
 
 
@@ -493,6 +506,8 @@ async def apply_design(db, chapter, plan_id, body):
     history = {item.card_id: item for batch in [plan.first_delivery, *plan.additions] for item in batch.added or [batch]}
     # detail 读出的字段可能仍引用 ORM 的 JSON。复制后替换，避免后续更新被脏检查漏掉。
     baselines = dict(plan.applied_designs)
+    retained = dict(plan.kept_designs)
+    confirmations = {}
     changes = {}
     for card_id, fields in body.selected.items():
         card = cards.get(card_id)
@@ -505,16 +520,27 @@ async def apply_design(db, chapter, plan_id, body):
                 or basis.shot.source_ranges != shot.source_ranges):
             raise HTTPException(409, "请重新核对镜头与剧本范围")
         applied = dict(plan.applied_designs.get(card_id, {}))
-        changed = [key for key in fields if _apply_field(document, card, basis, shot, plan, key, applied)]
+        kept = dict(retained.get(card_id, {}))
+        choices = body.choices.get(card_id, {})
+        changed = [key for key in fields if _apply_field(
+            document, card, basis, shot, plan, key, applied, choices.get(key), kept)]
+        if kept:
+            retained[card_id] = kept
+        else:
+            retained.pop(card_id, None)
+        if confirmed := [key for key in choices if key in kept]:
+            confirmations[card_id] = confirmed
         if changed:
             changes[card_id] = changed
-            baselines[card_id] = applied
+            if applied:
+                baselines[card_id] = applied
     if changes:
         command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                              document=document.model_dump(mode="json"))
         canvas = await store.save_scene_application(
             canvas, command, store.command_digest(command.document), chapter_version=fixed.chapter_version,
             evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
-        row.delivery_snapshot = dict(row.delivery_snapshot, applied_designs=baselines)
+    if changes or confirmations:
+        row.delivery_snapshot = dict(row.delivery_snapshot, applied_designs=baselines, kept_designs=retained)
         await db.flush()
-    return DesignUpdateReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, applied=changes)
+    return DesignUpdateReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, applied=changes, kept=confirmations)
