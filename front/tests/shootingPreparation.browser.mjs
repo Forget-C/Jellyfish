@@ -240,6 +240,8 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       for (const name of ['创作要求', '导演阐述', '专业设计', '制作对象及适用形象']) {
         await dialog.getByLabel(name).check()
       }
+      await dialog.getByLabel('全部制作对象').check()
+      await button(page, '核对造型与引用').click()
       const response = page.waitForResponse(r => r.url().endsWith('/copies'))
       await button(page, '创建副本').click()
       const copied = await response
@@ -442,6 +444,8 @@ async function verifyPlans({ page, device, send, path, before, listUrl, api }) {
       for (const name of ['创作要求', '导演阐述', '专业设计', '制作对象及适用形象']) {
         await dialog.getByLabel(name).check()
       }
+      await dialog.getByLabel('全部制作对象').check()
+      await button(page, '核对造型与引用').click()
       const response = page.waitForResponse(r => r.url().endsWith('/copies'))
       await button(page, '创建副本').click()
       const copied = await response

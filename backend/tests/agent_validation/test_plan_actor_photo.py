@@ -56,6 +56,15 @@ def test_plan_actor_photo():
         assert [(row['participant_id'], row['item_id'], row['actor_photo']) for row in uses] == [('left', 'watch', photo)]
         location, = data(client.get(path_file))['plan_locations']
         assert location == dict(location, participant_id='left', item_id='watch', scene_id='room', **photo)
+        copy = dict(target_id=str(uuid4()), name='独立选图', revision=saved['revision'],
+                    basis_version=saved['basis_version'], objects=True, object_ids=['script:lin'],
+                    requirements=False, statement=False, designs=False)
+        check = data(client.post(path + '/copies?preview=true', json=copy))
+        assert check['production_objects'] == saved['production_objects']
+        assert data(client.get(path_file))['plan_locations'] == [location]
+        for ids in ([], ['script:lin', 'script:lin'], ['unknown']):
+            assert client.post(path + '/copies', json=dict(copy, object_ids=ids)).status_code == 422
+        assert client.post(path + '/copies', json=dict(copy, objects=False)).status_code == 422
         assert first['is_primary'] and not second['is_primary']
         assert len(receipts) == 1
         image_path = actors + '/a/images/' + str(second['id'])

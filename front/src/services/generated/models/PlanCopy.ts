@@ -16,6 +16,10 @@ export type PlanCopy = {
     designs: boolean;
     objects: boolean;
     /**
+     * 勾选制作对象时仅带入这些对象的安排与适用造型，省略则取全部
+     */
+    object_ids?: (Array<string> | null);
+    /**
      * 按原顺序复用指定正式镜头
      */
     shot_ids?: (Array<string> | null);

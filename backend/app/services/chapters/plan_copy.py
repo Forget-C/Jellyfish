@@ -7,6 +7,7 @@ from app.models.studio_projects import ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead
 from app.schemas.studio.shooting_plans import PlanCopy, PlanDirection, PlanSyncResult
+from app.services.chapters.plan_copy_cast import copy_cast
 from app.services.chapters.plan_sync import map_script
 from app.services.chapters.plan_impact import adopted_basis, design_reviews
 from app.services.chapters.production_objects import enumerate_objects, validate_designs, validate_looks
@@ -17,19 +18,32 @@ from app.services.generation_canvas.model_options import get_video_planning_opti
 from app.services.studio.plan_references import require_plan_image
 
 
-def _objects(source, target, positions):
-    """按实际参与范围核对对象归属和形象。"""
-    target.manual_objects = [row for row in source.manual_objects or [] if row["scene_id"] in positions]
-    target.arrangements = {person: row for person, row in (source.arrangements or {}).items() if person in positions}
-    objects = enumerate_objects(AdoptedScript.model_validate(source.structured_script), target.manual_objects, target.arrangements)
-    included = {obj.id for obj in objects if any(use.scene_id in positions for use in obj.uses)}
+def _objects(source, target, positions, requested):
+    """先按来源的独立参与者划分选择，再用副本实际保留的安排复核形象归属。"""
+    script = AdoptedScript.model_validate(source.structured_script)
+    original = enumerate_objects(script, source.manual_objects, source.arrangements)
+    eligible = {obj.id for obj in original if any(use.scene_id in positions for use in obj.uses)}
+    included = set(requested) if requested else eligible
+    if not included <= eligible or (requested and len(included) != len(requested)):
+        raise HTTPException(422, "请核对拍摄范围内的制作对象")
+    people = {use.participant_id for obj in original if obj.id in included
+              for use in obj.uses if use.scene_id in positions}
+    target.manual_objects = [row for row in source.manual_objects or []
+                             if row["scene_id"] in positions and f"manual:{row['id']}" in included]
+    target.arrangements = {person: row for person, row in (source.arrangements or {}).items() if person in people}
+    objects = enumerate_objects(script, target.manual_objects, target.arrangements)
     looks = [row for row in source.shared_looks or [] if row["object_id"] in included]
-    designs = [row for row in source.object_designs or [] if row["scene_id"] in positions
-               and row.get("choice", {}).get("method") not in ("exclude", "defer")]
+    designs = [row for row in source.object_designs or [] if row["scene_id"] in positions and row["object_id"] in included
+               and (row.get("choice") or {}).get("method") not in ("exclude", "defer")]
+    for row in designs:
+        parent = (row.get("choice") or {}).get("part_of")
+        if (parent and parent not in included) or not included.issuperset(row["members"]):
+            raise HTTPException(422, "请一并选择群体及关联对象")
     validate_designs(objects, designs)
     validate_looks(objects, looks, designs)
     target.shared_looks = looks
     target.object_designs = designs
+    return included
 
 
 def _designs(source, target, positions):
@@ -141,8 +155,9 @@ async def create(db, chapter, source_id: str, body: PlanCopy, *, preview=False) 
     if body.requirements and source.requirements:
         timings = {key: value for key, value in source.requirements.get("timings", {}).items() if not key or key in positions}
         target.requirements = dict(source.requirements, timings=timings)
-    if body.objects:
-        _objects(source, target, positions)
+    if body.object_ids and not body.objects:
+        raise HTTPException(422, "请先勾选制作对象")
+    included = _objects(source, target, positions, body.object_ids) if body.objects else set()
     if source.direction and (body.statement or body.designs):
         direction = PlanDirection.model_validate(_designs(source, target, positions) if body.designs else {})
         direction.statement = source.direction.get("statement", "") if body.statement else ""
@@ -155,6 +170,8 @@ async def create(db, chapter, source_id: str, body: PlanCopy, *, preview=False) 
         mapping, changes = map_script(target, current, PlanSyncResult())
         for field, value in changes.items():
             setattr(target, field, value)
+    if included:
+        await copy_cast(db, chapter, source, target, included, mapping)
     # 只锁定最终仍被引用的文件与场所，随副本在同一事务建立保护。
     for art in (target.direction or {}).get("art", {}).values():
         if art.get("place_id"):

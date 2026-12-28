@@ -38,6 +38,10 @@ export async function checkCrossLook({
   await bring()
   assert.equal(await dialog.getByLabel('复用形象').inputValue(), shared.id)
   const both = await apply()
+  if (process.argv.includes('--copy-look')) return (await import('./plan-look-copy.mjs')).checkCopy({
+    page, read, send, target, button, capture, controls, before, second, third, other, role, studio, writes,
+    both, open, radio, shared, edit_token, dialog, script, buffers,
+  })
   if (original) return (await import('./plan-shared-original.mjs')).checkOriginal({
     page, dialog, read, send, target, capture, controls, before, second, third, role, studio, buffers, writes, both, open, save,
   })
