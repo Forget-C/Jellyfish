@@ -35,3 +35,21 @@
 - Chat 流 2 和 17 个候选原先均只留末项。按完成顺序保留前 16 项，实收一次，用量只计一次。执行边界检查复现 worker_tracing.py:165 未审调用，正常与无 Span 路径合为同一流入口，未修改架构清单或规则。
 - 以 `python -m pytest -q --tb=line --show-capture=no -p no:cacheprovider` 运行 `tests/stream_tracing.py tests/architecture tests/content_limits.py tests/tool_tracing.py tests/delegation_tracing.py tests/lab_tracing.py tests/workflow_tracing.py tests/model_tracing.py tests/output_tracing.py tests/person_tracing.py tests/assistant_tracing.py`，142 通过，1 项旧断言把同轮工具算作模型。按 LLM 类型核对并补原返回与输入对照后，`tests/lab_tracing.py::test_nested_image tests/delegation_background.py tests/test_lab_stream_execution.py` 30 通过。另跑 `tests/test_image_source_assets_api.py` 40 通过，1 跳过，未验证 MySQL 并发。全 app 执行 `python -m pylint --persistent=n app` 得分 10/10。
 - `tests/api_phoenix.py::Reception::test_handoff tests/export_failures.py` 4 通过。本地 Phoenix 6006 收到合成跨进程调用，核对 API、Worker 和模型父子关系，导出异常与恢复对照通过。未重测完整资源基线，未将自动化接收认作人工界面证据。
+
+### 最终回归与独立复核
+
+- 在隔离 backend 执行 `python -m pytest -q --tb=short`。04e802773 的归档副本缺少 Git 元数据，开发入口取不到 Worker 修订号，同版保留 Git 后该文件 10 项通过。随后两轮使用独立本地克隆、临时 HOME、TMPDIR 和测试库，只读依赖、回环网络、无业务环境，预检通过。3d6650171 全量仅执行边界失败，见上方首败。70c30ef7c 全量 3954 项，3674 通过、280 跳过、0 失败、5 警告，1771.79 秒。开发入口与执行边界均通过。协调者另核 app Pylint 10.00/10。跳过项未计通过。
+- 8ec13a3b2 至 70c30ef7c 只补本票记录，随后 a5c16d429 仅改独立验证 `tests/tool_tracing.py`，该文件 4 项通过。并发两轮使用同一工具和 call_1，按轮次核对不同返回、后续模型输入和回环实收，未串轮。此项单独运行，未计入上述全量。两线复核确认末轮五项问题已消除。48 第 2 项仍未通过，保留部分交付。
+
+### a5c16d429 最终版资源复验
+
+全量结束后复查，无其他重载测试，仍有系统进程活动，启动前 CPU 空闲约 57%。在无 .env 的集成 backend 用共享 Python 禁写字节码运行临时测量脚本，退出 0。沿用第 47 票四组样本、独立临时库、API、Worker、回环提供方、默认采样、100 ms 调度、转发至 Phoenix 6006 和输入归一化条件。每列按关闭、正常、不可达排列。业务耗时含样本准备和轮询，RSS 为结束时两进程之和。仅正常组可测代理收到完整报文到 Phoenix 响应，各批均 200，未测 SDK 排队和持久化。
+
+| 样本及每组实收笔数 | 业务 ms | RSS KiB | Worker 停止 ms | API 停止 ms | 开启各批 B / 转发 ms |
+|---|---|---|---|---|---|
+| 精简 1 | 1264、291、290 | 643840、654064、636736 | 447、451、4389 | 182、240、131 | 698/59.9、47272/24.6、48289/14.3 |
+| 长章 3 | 1343、1358、473 | 646800、651120、653808 | 460、447、4134 | 183、184、131 | 759/46.6、426/20.8、3064/18.9 |
+| 两次读取 3 | 325、355、305 | 637424、646304、647664 | 394、451、446 | 235、183、3401 | 1426/22.6、2515/13.8 |
+| 双场 4 | 3287、3421、3475 | 643152、640128、634592 | 703、455、2379 | 229、179、180 | 525/43.5、1293/16.6、2070/15.4、422/17.7、1268/14.2、690/14.0 |
+
+双场红伞/蓝帽阶段分别 19/64、72/24、38/34 ms。各组业务回读通过，精简与工具逐笔摘要相同，长章排除动态预算秒数和已用输入估算，并行排除随机身份、来源摘要及双场到达顺序后输入一致。不可达均有导出失败诊断，未见业务重试。停止返回码 Worker 0、API -15，均未触发 10 秒强杀。精简和长章仍有约一秒波动，与 Worker 空闲轮询周期接近，单次数据不能作因果判断。未再观察到前版长章 478.6 ms 慢批。另将队列和批量限制为 4，代理延迟 600 ms，精简后重放 16 次均返回原任务，仅实收一次，见 Queue full 告警。业务 346 ms，RSS 646768 KiB，Worker/API 停止 1520/128 ms。未查看 UI，未保留原始导出。临时测量脚本已清理。
