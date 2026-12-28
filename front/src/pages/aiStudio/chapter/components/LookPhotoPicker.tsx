@@ -138,7 +138,9 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
                   projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
-              {look.derived_from && <LookSource projectId={projectId} origin={look.derived_from} images={look.images} />}
+              {look.derived_from && <div className="text-sm">
+                <LookSource projectId={projectId} origin={look.derived_from} images={look.images} />
+              </div>}
               {!!cover && <div className="text-sm"><LookPerformers images={look.images} /></div>}
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {look.images.map((row, index) => {
