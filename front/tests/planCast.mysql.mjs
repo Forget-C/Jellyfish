@@ -3,7 +3,9 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35|38)\w*$/)
+const late = process.argv.includes('--late-look')
+if (late) assert.ok(['switch', 'cast', 'select'].includes(process.env.LATE_CASE))
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -16,7 +18,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31212), apiPort: Number(process.env.CAST_PORT || 31212) + 100,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { PORTRAIT_TEST_BILLING: late ? '1' : '0', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 async function run() {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -77,7 +79,10 @@ async function run() {
     scenes: [{
       id: 'home', participants: [{ id: 'young', object_id: 'lin', name: '林渡' }, { id: 'old', name: '老年林渡', identity_id: lin.id, role_id: lin.roles[1].id }],
       items: [{ id: 'return', kind: 'action', text: '林渡回来了。', participant_ids: ['young', 'old'] }],
-    }],
+    }, ...late ? [{
+      id: 'away', participants: [{ id: 'visitor', object_id: 'lin', name: '林渡' }],
+      items: [{ id: 'leave', kind: 'action', text: '林渡转身。', participant_ids: ['visitor'] }],
+    }] : []],
   } }, 'PATCH')
   if (adopted.structured_script.identity_basis.status !== 'confirmed') {
     await send(path, { confirm_script_identities: adopted.structured_script.identity_basis.assignments.map(row => row.key) }, 'PATCH')
@@ -191,10 +196,11 @@ async function run() {
     await modal.waitFor({ state: 'hidden' })
     console.log(JSON.stringify({ plan: receipt.id, revision: receipt.revision, cast: receipt.plan_cast ?? null }))
   }
-  if (process.argv.includes('--append-look')) {
+  if (late || process.argv.includes('--append-look')) {
     const { checkAppend } = await import('./plan-append-look.mjs')
     try {
-      await checkAppend({ page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url })
+      if (late) await cast(first, candidate)
+      await checkAppend({ late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url })
     } catch (error) {
       console.log(await page.locator('body').innerText())
       await page.screenshot({ path: output + '/failed.png' })
@@ -259,7 +265,7 @@ async function run() {
   assert.equal(after.analysis_calls.length, count)
   console.log(JSON.stringify({ project_id, role, photo, usual: usual.id, candidate: candidate.id, twin: twin.id, look: look.id }))
 }
-try { await run() } finally {
+try { await run() } catch (e) { console.error(e); throw e } finally {
   try { console.log(JSON.stringify(await (await fetch(api + '/test/runtime-controls')).json())) }
   finally { await cleanup() }
 }

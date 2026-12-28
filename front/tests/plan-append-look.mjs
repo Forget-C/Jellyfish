@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { assignActor } from './lookConfirmations.mjs'
 import { actorPhotos } from './lookActorPhotos.mjs'
 
-export async function checkAppend({ page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url }) {
+export async function checkAppend({ late, page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url }) {
   const character = studio + '/entities/character/' + role
   await assignActor(send, character, candidate.id)
   const { picture, photo: portrait } = actorPhotos(await device(), studio, send)
@@ -23,7 +23,7 @@ export async function checkAppend({ page, api, studio, read, send, device, outpu
   await page.getByLabel('参考用途').fill('旧工装')
   const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === first.target)
   await button('保存到本次出镜').click()
-  const plan = (await (await saved).json()).data
+  let plan = (await (await saved).json()).data
   await assignActor(send, character, usual.id)
   assert.equal((await read(character)).default_actor_id, usual.id)
   assert.deepEqual(await read(first.target), plan)
@@ -53,12 +53,16 @@ export async function checkAppend({ page, api, studio, read, send, device, outpu
     assert.equal(prompt, rendered.execution_prompt)
     await page.screenshot({ path: output + '/' + target.name + '.png' })
     const pending = page.waitForResponse(r => r.url().endsWith('/' + target.id + '/tasks'))
+    if (late) await send(controls, { media_hold: true })
     await generate.click()
     const response = await pending
     assert.ok(response.ok(), await response.text())
     const input = response.request().postDataJSON()
     const { task_id } = (await response.json()).data
-    await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+    if (late) {
+      const { changeDuringDelivery } = await import('./plan-late-look.mjs')
+      plan = await changeDuringDelivery({ page, api, studio, send, read, plan, controls, count, task_id, first, candidate, usual, portrait, url, open, button, output, prompt })
+    } else await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
     const fresh = await list()
     const look = fresh.find(row => row.id === target.id)
     const result = await read(api + '/api/v1/film/tasks/' + task_id + '/result')
@@ -100,9 +104,35 @@ export async function checkAppend({ page, api, studio, read, send, device, outpu
     if (await claim.isVisible()) await claim.click()
     await open()
     await page.locator('figure img[src*="' + image.file_id + '"]').first().evaluate(img => img.decode())
-    assert.ok(await page.getByRole('radio', { name: /工装.*正面/ }).isChecked())
+    const changed = late && process.env.LATE_CASE === 'select'
+    const selected = changed
+      ? page.locator('figure').filter({ hasText: '多人' }).filter({ hasText: candidate.id }).getByRole('radio')
+      : page.getByRole('radio', { name: /工装.*正面/ })
+    assert.ok(await selected.isChecked())
+    if (late) {
+      await page.screenshot({ path: output + '/returned.png' })
+      assert.equal(basis.character_id, role)
+      const charges = (await send(controls)).image_charges
+      assert.equal(charges.length, count + 1)
+      assert.equal(charges.at(-1).images, 1)
+      const delivery = await send(response.url() + '/' + task_id + '/delivery?file_id=' + image.file_id, {})
+      console.log(JSON.stringify({ delivery, charges }))
+      assert.equal(delivery.file_id, image.file_id)
+      assert.equal(delivery.delivery_status, 'published')
+      const replay = await send(response.url(), input)
+      assert.equal(replay.task_id, task_id)
+      assert.deepEqual(await list(), fresh)
+      assert.deepEqual(await read(first.target), plan)
+      const after = await send(controls)
+      assert.equal(after.media_calls.length, count + 1)
+      assert.deepEqual(after.image_charges, charges)
+      const reread = await read(api + '/api/v1/film/tasks/' + task_id + '/result')
+      assert.deepEqual(reread.usage, result.usage)
+      assert.deepEqual(reread.outputs, result.outputs)
+    }
   }
   await submit(old, photo.file, 'identity', candidate.id, 'LEFT')
+  if (late) return
   const source = label => dialog.getByRole('checkbox', { name: '补图来源 · ' + label })
   await page.setViewportSize({ width: 390, height: 844 })
   await append(mixed.name)
