@@ -168,8 +168,7 @@ class ExecutionRules:
                 continue
             if record.status == "reserved" or record.pending:
                 return replace(current, action="verify", reason=record.status, scope=scope)
-            if (record.ref.call_id in self.ledger.calls and record.status in ("success", "saved", "executed")
-                    and record.ref not in reviewed):
+            if record.ref.call_id in self.ledger.calls and record.needs_review(reviewed):
                 return replace(current, action="verify", reason="received", scope=scope)
         return None
 

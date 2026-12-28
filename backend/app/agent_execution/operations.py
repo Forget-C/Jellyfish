@@ -9,6 +9,7 @@ from .assignment import Assignment
 from .budget import BudgetLayer, ExecutionBudget
 from .calls import CallLedger, CallRef, record_call
 from .eligibility import Eligibility, check_eligibility
+from .work import call_restriction
 
 if TYPE_CHECKING:
     from .extension import BudgetApproval
@@ -220,8 +221,9 @@ def _restriction(work, ref, eligibility, assignment, tool, action, dependencies)
     checked = check_eligibility(work, action, eligibility)
     if checked.action != "continue":
         return checked.reason
-    if work.context.claim_id and ref.owner != work.context.claim_id:
-        return "claim_expired"
+    restriction = call_restriction(work, ref)
+    if restriction:
+        return restriction
     return "dependency" if dependencies else _assignment_restriction(work, ref, assignment, tool)
 
 
