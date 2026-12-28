@@ -139,6 +139,7 @@
   "改用当前正式剧本另建": "Create with the current official script",
   "请先采用正式剧本并确认身份": "Adopt a script and confirm identities first",
   "仅保留能对应的场次与成果，新增场次需另选。原方案仍用旧稿。": "Only matching scenes and decisions carry over. Select new scenes separately. The original plan keeps its script.",
+  "本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。": "This browser has unsaved canvas edits or their save status is unknown. Previews and comparisons use saved content only. Save in the canvas window, then review delivery again.",
   "正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。": "You’re editing the shooting plan. Saving won’t change the current canvas design. Test shots and canvas edits won’t update the plan automatically.",
   "复制拍摄方案": "Copy shooting plan",
   "{{name}} 副本": "{{name}} copy",

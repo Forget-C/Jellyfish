@@ -1,4 +1,4 @@
-import { closeCanvasDetails, moveCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openCardList, closeCanvasDetails, moveCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
@@ -17,11 +17,13 @@ const separate = process.argv.includes('--separate')
 const placement = process.argv.includes('--placement')
 const progress = process.argv.includes('--progress')
 const oldScript = process.argv.includes('--old-script')
-const increment = oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
+const dual = process.argv.includes('--dual')
+const increment = dual || oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
 const naming = process.argv.includes('--naming')
 const partial = naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(dual ? { prefix: 's09b55-', port: 39755, apiPort: 39855 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
@@ -37,7 +39,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
-  if (oldScript || naming || pendingWork || restore || progress || shared) console.log(output)
+  if (increment || naming || pendingWork || restore || progress || shared) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -993,12 +995,14 @@ journey: try {
         const location = page.url()
         await add.click({ timeout: 3000 })
         assert.equal((await rejected).status(), 409)
-        await delivery.getByText(/方案编辑权已变化/).waitFor({ timeout: 4000 })
+        await page.getByRole('alert').filter({ hasText: /方案编辑权已变化/ }).waitFor({ timeout: 4000 })
         assert.equal(page.url(), location)
         assert.deepEqual(await read(canvasPath), oldCanvas)
         assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
         await read(editorPath, { edit_token: otherToken, action: 'release' })
         await reopen()
+        await click('重新核对交付范围')
+        await page.getByText('交付未生效', { exact: true }).waitFor({ state: 'hidden' })
         await select(1)
       }
       let replay
@@ -1115,6 +1119,77 @@ journey: try {
       assert.deepEqual(await read(canvasPath), full)
       if (progress) await counts(3, 1)
       await select(2)
+      if (dual) {
+        const fileBefore = await read(file)
+        const popup = page.waitForEvent('popup')
+        await page.evaluate(() => { window.open('about:blank') })
+        const canvas = await popup
+        canvas.setDefaultTimeout(10000)
+        await canvas.goto(originalUrl)
+        await openCardList(canvas)
+        assert.ok(await add.isEnabled())
+        await canvas.getByRole('button', { name: '文本卡', exact: true }).click()
+        const text = canvas.getByRole('textbox', { name: '文本内容', exact: true })
+        // 只延迟或中断浏览器的原请求，所有正式回执均来自后端。
+        const pending = Promise.withResolvers()
+        const next = Promise.withResolvers()
+        const waitForSave = gate => Promise.race([gate.promise, new Promise((_, reject) => {
+          setTimeout(() => reject(new Error('画布未提交预期的自动保存')), 10000).unref()
+        })])
+        const savePath = target => target.pathname.endsWith('/generation-canvases/' + one.canvas_id)
+        await canvas.route(savePath, route => {
+          if (route.request().method() !== 'PUT') return route.continue()
+          const cards = route.request().postDataJSON().document.cards
+          if (cards.some(c => c.text === '第一版')) pending.resolve(route)
+          else if (cards.some(c => c.text === '第二版')) next.resolve(route)
+          else return route.continue()
+        })
+        await text.fill('第一版')
+        const first = await waitForSave(pending)
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('later')
+        await page.getByLabel('本场摄影方向').fill('逆光跟拍')
+        await text.fill('第二版')
+        const revised = await savePlan('采用摄影方向')
+        assert.equal(revised.revision, designed.revision + 1)
+        await select(2)
+        await click('查看设计差异')
+        const warning = page.getByText(/本机画布有未保存的输入/)
+        await warning.waitFor({ timeout: 4000 })
+        assert.ok(await add.isDisabled())
+        await page.getByRole('region', { name: '设计差异' }).waitFor()
+        await first.continue()
+        const secondSave = await waitForSave(next)
+        const interim = await read(canvasPath)
+        assert.equal(interim.document.cards.at(-1).text, '第一版')
+        assert.equal(await text.inputValue(), '第二版')
+        assert.ok(await warning.isVisible())
+        await secondSave.abort()
+        await canvas.reload()
+        await canvas.getByRole('button', { name: '恢复本地内容' }).waitFor()
+        assert.deepEqual(await read(canvasPath), interim)
+        await canvas.unroute(savePath)
+        await canvas.getByRole('button', { name: '恢复本地内容' }).click()
+        await canvas.getByRole('button', { name: '确认提交原保存请求' }).click()
+        await warning.waitFor({ state: 'hidden', timeout: 10000 })
+        const saved = await read(canvasPath)
+        assert.equal(saved.document.cards.at(-1).text, '第二版')
+        await click('收起设计差异')
+        await click('查看设计差异')
+        await page.getByRole('region', { name: '设计差异' }).waitFor()
+        assert.ok(await add.isEnabled())
+        const receipt = await submit()
+        const applied = await read(canvasPath)
+        assert.equal(applied.revision, saved.revision + 1)
+        assert.deepEqual(applied.document.cards.find(c => c.id === saved.document.cards.at(-1).id), saved.document.cards.at(-1))
+        assert.match(applied.document.cards.find(c => c.id === receipt.card_id).design_requirements.cinematography, /逆光跟拍/)
+        assert.deepEqual(await read(singlePath), { ...revised, additions: [second, receipt] })
+        assert.deepEqual(await read(file), fileBefore)
+        assert.equal((await read(trialUrl)).revision, initial.revision + 1)
+        await verifyIdle()
+        console.log('双窗口', id, single.id, interim.revision, saved.revision, receipt, file_id, before.analysis_calls.length, before.media_calls.length)
+        break journey
+      }
       const third = await submit()
       const final = await read(canvasPath)
       assert.equal(final.document.cards.length, 9)
