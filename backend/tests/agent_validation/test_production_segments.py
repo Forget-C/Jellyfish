@@ -35,6 +35,10 @@ async def seed_props(database):
 
 @pytest.mark.parametrize('scenario', ['legal', 'segment-return-3', 'segment-call-4', 'segment-unrecorded', 'adopted', 'conflict', 'later', 'edited', 'retry', 'looks', 'middle', 'rewrite'])
 def test_production_segments(scenario):
+    production_segments(scenario)
+
+
+def production_segments(scenario, **options):
     legal = scenario != 'conflict'
     later = scenario in ('later', 'edited', 'retry')
     unavailable = scenario == 'retry'
@@ -107,7 +111,7 @@ def test_production_segments(scenario):
 
         return Listener
 
-    with storyboard_workload(reply, provider_handler=observe, isolated_images=looks) as (client, database, receipts, launch):
+    with storyboard_workload(reply, provider_handler=observe, isolated_images=looks, **options) as (client, database, receipts, launch):
         def get(path):
             return client.get(path).raise_for_status().json()['data']
 
@@ -121,7 +125,7 @@ def test_production_segments(scenario):
                  for mode in ('text_to_video', 'first_frame', 'first_last_frames')}
         if looks:
             modes['subject_reference'] = dict(modes['text_to_video'], max_references=1, reference_kinds=['image'])
-        target = post('/api/v1/llm/models', id='target', name='viduq2' if looks else 'viduq2-pro', category='video',
+        target = post('/api/v1/llm/models', id='cd' * 16, name='viduq2' if looks else 'viduq2-pro', category='video',
                       provider_id=provider['id'], capability_profile=dict(video_modes=modes))
         client.patch(CHAPTER, json=dict(raw_text=source, expected_basis_version=get(CHAPTER)['basis_version'])).raise_for_status()
         scene = post(DIRECTING + '/sequences', title='店内', position=0, source_version=get(DIRECTING)['source_version'],
@@ -271,6 +275,8 @@ def test_production_segments(scenario):
             assert [cards[s['model_card_id']]['prompt']['segments'][0]['text']
                     for s in shot['segments']] == ([first, revised, lines[2]] if rewrite else lines), result
             assert [(s['seconds'], s['mode']) for s in shot['segments']] == [(5, mode) for mode in modes_used]
+            if scenario in ('looks', 'rewrite'):
+                return task, writers, shot, cards, reviews, len([u for u in units if 'prompt_unit' in u])
             if scenario == 'legal':
                 base = canvas_path.split('?')[0]
                 for index, segment in enumerate(shot['segments']):

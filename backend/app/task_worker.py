@@ -1602,6 +1602,7 @@ class TaskWorker:
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None, verified=None):
         """Persist each completed unit before proceeding; retry never repeats valid writing."""
+        from app.output_tracing import storyboard_prompt
         from app.services.directing.storyboard_prompt import writing_inputs, input_identity, write_video_prompt, apply_video_prompt
         from app.schemas.generation_canvas import VideoModelCard
         document = CanvasDocument.model_validate(checkpoint['document'])
@@ -1621,6 +1622,7 @@ class TaskWorker:
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
             draft = checkpoint['prompt_drafts'].get(card.id)
+            source = "reused"
             if draft and identities.get(card.id) == input_identity(inputs, draft):
                 apply_video_prompt(card, StoryboardPromptOutput.model_validate(draft), inputs['designs'])
             elif not card.generated_prompt or card.id in identities:
@@ -1640,7 +1642,9 @@ class TaskWorker:
                        for names in hidden.values() for name in names):
                     raise DirectingOutputError('提示词提前揭示后场称呼，请沿用本场称呼及遮挡')
                 apply_video_prompt(card, result, inputs['designs'])
+                source = "generated"
                 checkpoint['prompt_drafts'][card.id] = result.model_dump(mode='json')
+            storyboard_prompt(card, inputs, source)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, checkpoint['prompt_drafts'].get(card.id))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:

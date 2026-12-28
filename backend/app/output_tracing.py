@@ -247,3 +247,28 @@ def design_result(scope, result):
     for key, value in fields.items():
         if value and approved_prose(value) and len(value) <= 2000:
             span.set_attribute('design.' + key, value)
+
+
+def storyboard_prompt(card, inputs, source):
+    """记录进入候选的制作单元。引用沿用绑定次序，省略非系统标识。"""
+    tracer = context.get_value(_TRACER)
+    if tracer is None:
+        return
+    unit = inputs['prompt_unit']
+    segment = unit.get('segment') or {}
+    ids = {'card.id': card.id, 'shot.card_id': (unit.get('shot') or {}).get('card_id'),
+           'segment.id': segment.get('id'), 'production.model_id': card.model_id}
+    attrs = {key: value for key, value in ids.items() if isinstance(value, str) and re.fullmatch('[a-f0-9]{32}', value)}
+    attrs.update({'openinference.span.kind': 'CHAIN', 'prompt.source': source,
+                  'production.references': len(inputs['references'])})
+    bindings = [row['binding_id'] for row in inputs['references'][:32]]
+    if bindings and all(re.fullmatch('[a-f0-9]{32}', key) for key in bindings):
+        attrs['production.bindings'] = ','.join(bindings)
+    if segment.get('mode'):
+        attrs['production.mode'] = segment['mode']
+    if unit.get('segment_number'):
+        attrs['segment.number'] = unit['segment_number']
+    if (seconds := inputs['config'].get('seconds')) and isinstance(seconds, int) and seconds.bit_length() < 63:
+        attrs['production.seconds'] = seconds
+    with tracer.start_as_current_span('storyboard.prompt', attributes=attrs):
+        pass
