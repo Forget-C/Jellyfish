@@ -21,7 +21,7 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
-from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt
+from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
 from app.services.chapters import plan_delivery
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
 from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
@@ -966,6 +966,17 @@ async def deliver_first_shot(
     await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/apply-design", operation_id="apply_plan_design")
+async def apply_plan_design(
+    chapter_id: str, plan_id: UUID, body: DesignUpdateRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[DesignUpdateReceipt]:
+    """按双方修订核对并原位应用已选的无冲突镜头设计。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_design(db, chapter, str(plan_id), body))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/add-shots", operation_id="add_plan_shots")

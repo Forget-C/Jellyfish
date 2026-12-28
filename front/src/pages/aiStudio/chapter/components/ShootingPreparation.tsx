@@ -201,7 +201,9 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       {plan.sync_reviews.map((row, i) => <p key={i}>{row}</p>)}
     </details>}
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
-    {plan?.first_delivery && <PlanDesignComparison key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
+    {plan?.first_delivery && <PlanDesignComparison editToken={ownership.editToken}
+      disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
+      key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
     {plan?.first_delivery && <Button disabled={busy}
       onClick={() => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, plan.first_delivery!.canvas_id), { state: { openCanvasDesign: true } }))}>
       {t('当前画布设计')}

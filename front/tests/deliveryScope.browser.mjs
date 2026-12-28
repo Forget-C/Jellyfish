@@ -2,14 +2,15 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const compare = process.argv.includes('--compare')
+const updateDesign = process.argv.includes('--update-design')
+const compare = updateDesign || process.argv.includes('--compare')
 const separate = process.argv.includes('--separate')
 const increment = compare || separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
-  ...(compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
+  ...(updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   env: { ...(separate ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -17,7 +18,7 @@ try {
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, headers } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
   const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 5000 })
   const { id } = await enterUnderstanding({ page, url, index: 2, title: '清晨', raw: '黑场。' })
@@ -360,11 +361,80 @@ try {
         await page.setViewportSize(viewport)
         const restored = await adjust(exception, '侧面跟拍\n平视')
         await review(restored, ['仅方案改', '仅画布改'])
-        const missing = structuredClone(restored.document)
-        missing.cards = missing.cards.filter(card => card.id !== second.card_id)
-        await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: restored.revision, document: missing }, 'PUT')
-        await review(await read(canvasPath), ['无法核实部分镜头', '仅方案改'])
-        assert.deepEqual(await read(singlePath), revised)
+        if (updateDesign) {
+          const apply = async (before, plan, camera) => {
+            await click('查看设计差异')
+            const panel = page.getByRole('region', { name: '设计差异' })
+            await panel.getByRole('checkbox', { name: /摄影与拍法/ }).check({ timeout: 5000 })
+            const saving = page.waitForResponse(r => r.url().includes('/apply-design') && r.request().method() === 'POST')
+            await click('更新画布')
+            const res = await saving
+            assert.ok(res.ok(), await res.text())
+            const receipt = (await res.json()).data
+            console.log('设计更新', receipt)
+            const expected = structuredClone(before.document)
+            expected.cards.find(card => card.id === third.card_id).design_requirements.cinematography = camera
+            const after = await read(canvasPath)
+            assert.equal(after.revision, before.revision + 1)
+            assert.equal(receipt.canvas_revision, after.revision)
+            assert.deepEqual(receipt.applied, { [third.card_id]: ['camera'] })
+            assert.deepEqual(after.document, expected)
+            const command = res.request().postDataJSON()
+            const obsolete = await page.request.post(res.url(), { data: command, headers: headers() })
+            assert.equal(obsolete.status(), 409)
+            const repeated = await send(res.url(), { ...command, canvas_revision: after.revision })
+            assert.deepEqual(repeated, { ...receipt, applied: {} })
+            assert.deepEqual(await read(canvasPath), after)
+            const latest = await read(singlePath)
+            assert.deepEqual(latest, { ...plan, applied_designs: { [third.card_id]: { camera } } })
+            await panel.getByText('摄影与拍法 · 未改', { exact: true }).last().waitFor()
+            assert.equal(await panel.getByRole('checkbox').count(), 0)
+            await click('收起设计差异')
+            await review(after, ['仅画布改', '车门关上'])
+            return after
+          }
+          const firstUpdate = await apply(restored, revised, '固定机位\n平视')
+          await click('编辑摄影方向')
+          await page.getByLabel('摄影场次').selectOption('later')
+          await page.getByLabel('本场摄影方向').fill('摇摄')
+          const secondUpdate = await apply(firstUpdate, await savePlan('采用摄影方向'), '摇摄\n平视')
+          await page.locator('#plan-shot-' + third.shot_id).getByRole('button', { name: '编辑镜头', exact: true }).click({ timeout: 5000 })
+          await page.getByLabel('创作意图', { exact: true }).fill('交代车内去向')
+          await page.getByLabel('预计秒数', { exact: true }).fill('6')
+          const edited = await savePlan('保存镜头')
+          await click('查看设计差异')
+          const panel = page.getByRole('region', { name: '设计差异' })
+          await panel.getByRole('checkbox', { name: /创作意图/ }).check({ timeout: 5000 })
+          await click('收起设计差异')
+          assert.deepEqual(await read(canvasPath), secondUpdate)
+          await click('查看设计差异')
+          await panel.getByRole('checkbox', { name: /预计时长/ }).check({ timeout: 5000 })
+          assert.equal(await panel.getByRole('checkbox', { name: /创作意图/ }).isChecked(), false)
+          const saved = page.waitForResponse(r => r.url().includes('/apply-design') && r.request().method() === 'POST')
+          await click('更新画布')
+          const result = await saved
+          assert.ok(result.ok(), await result.text())
+          const receipt = (await result.json()).data
+          console.log('仅更新预计时长', receipt)
+          assert.deepEqual(receipt.applied, { [third.card_id]: ['duration'] })
+          const expected = structuredClone(secondUpdate.document)
+          expected.cards.find(card => card.id === third.card_id).estimated_duration.text = '6 秒'
+          const changed = await read(canvasPath)
+          assert.equal(changed.revision, secondUpdate.revision + 1)
+          assert.deepEqual(changed.document, expected)
+          assert.deepEqual(await read(singlePath), { ...edited, applied_designs: {
+            [third.card_id]: { camera: '摇摄\n平视', duration: '6 秒' },
+          } })
+          await panel.getByText(/已更新.*预计时长/).waitFor({ timeout: 5000 })
+          await click('收起设计差异')
+          await review(changed, ['创作意图 · 仅方案改', '画面 · 仅画布改', '车门关上'])
+        } else {
+          const missing = structuredClone(restored.document)
+          missing.cards = missing.cards.filter(card => card.id !== second.card_id)
+          await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: restored.revision, document: missing }, 'PUT')
+          await review(await read(canvasPath), ['无法核实部分镜头', '仅方案改'])
+          assert.deepEqual(await read(singlePath), revised)
+        }
         await verifyIdle()
       }
       let sample = final

@@ -595,7 +595,27 @@ class ProductionHistory(BaseModel):
     position_prompts: list[PositionPromptRead]
 
 
+DesignKey = Literal["camera", "intent", "picture", "sound", "duration"]
+
+
+class DesignUpdateRequest(BaseModel, extra="forbid"):
+    """仅提交用户勾选的镜卡和字段，值由服务端从锁定的正式方案取。"""
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    selected: dict[str, list[DesignKey]] = Field(min_length=1)
+
+
+class DesignUpdateReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    applied: dict[str, list[DesignKey]]
+
+
 class PlanRead(PlanIdentity):
+    applied_designs: dict[str, dict[str, str]] = Field(default_factory=dict, exclude_if=lambda value: not value,
+                                                       description="按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据")
     renamed_canvas_revision: int | None = Field(None, exclude_if=lambda value: value is None,
                                                 description="首交后双方仅改名时可复用的画布修订，仍需核对实际画布")
     additions: list[FirstDeliveryReceipt] = Field(default_factory=list, exclude_if=lambda value: not value,

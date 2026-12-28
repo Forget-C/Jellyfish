@@ -89,6 +89,7 @@ export type { ApiResponse_CommonNeighbors_ } from './models/ApiResponse_CommonNe
 export type { ApiResponse_CrossSceneOverview_ } from './models/ApiResponse_CrossSceneOverview_';
 export type { ApiResponse_CurrentUser_ } from './models/ApiResponse_CurrentUser_';
 export type { ApiResponse_DeletionPreview_ } from './models/ApiResponse_DeletionPreview_';
+export type { ApiResponse_DesignUpdateReceipt_ } from './models/ApiResponse_DesignUpdateReceipt_';
 export type { ApiResponse_dict_ } from './models/ApiResponse_dict_';
 export type { ApiResponse_dict_str__Any__ } from './models/ApiResponse_dict_str__Any__';
 export type { ApiResponse_dict_str__str__ } from './models/ApiResponse_dict_str__str__';
@@ -547,6 +548,8 @@ export type { DesignReferenceIssue } from './models/DesignReferenceIssue';
 export type { DesignScope } from './models/DesignScope';
 export type { DesignTextFieldEdit } from './models/DesignTextFieldEdit';
 export type { DesignTextPayload } from './models/DesignTextPayload';
+export type { DesignUpdateReceipt } from './models/DesignUpdateReceipt';
+export type { DesignUpdateRequest } from './models/DesignUpdateRequest';
 export type { DialogueBeat } from './models/DialogueBeat';
 export type { DirectionRequest } from './models/DirectionRequest';
 export type { DirectQuery } from './models/DirectQuery';

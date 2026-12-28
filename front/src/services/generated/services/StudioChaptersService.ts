@@ -10,6 +10,7 @@ import type { ApiResponse_ChapterRead_ } from '../models/ApiResponse_ChapterRead
 import type { ApiResponse_ChapterRecord_ } from '../models/ApiResponse_ChapterRecord_';
 import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_CrossSceneOverview_';
 import type { ApiResponse_DeletionPreview_ } from '../models/ApiResponse_DeletionPreview_';
+import type { ApiResponse_DesignUpdateReceipt_ } from '../models/ApiResponse_DesignUpdateReceipt_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
@@ -61,6 +62,7 @@ import type { CreateIdentity } from '../models/CreateIdentity';
 import type { CrossSceneAdoption } from '../models/CrossSceneAdoption';
 import type { DeletionChoice } from '../models/DeletionChoice';
 import type { DeliveryRequest } from '../models/DeliveryRequest';
+import type { DesignUpdateRequest } from '../models/DesignUpdateRequest';
 import type { DirectionRequest } from '../models/DirectionRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
@@ -2869,6 +2871,40 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/first-delivery',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Apply Plan Design
+     * 按双方修订核对并原位应用已选的无冲突镜头设计。
+     * @returns ApiResponse_DesignUpdateReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static applyPlanDesign({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: DesignUpdateRequest,
+    }): CancelablePromise<ApiResponse_DesignUpdateReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/apply-design',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
