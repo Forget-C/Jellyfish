@@ -6,7 +6,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
-const deliverVideo = process.argv.includes('--deliver-video')
+const stunt = process.argv.includes('--deliver-stunt')
+const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
 const sharedImage = process.argv.includes('--deliver-shared')
@@ -46,13 +47,13 @@ const uses = process.argv.includes('--uses')
 const video = uses || margin || segments || process.argv.includes('--video')
 const spans = references || process.argv.includes('--spans')
 const images = uses || spans || process.argv.includes('--images')
-const staging = twins || images || process.argv.includes('--staging')
+const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
-  ...(deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
@@ -100,6 +101,7 @@ journey: try {
       participation: { player0: { roles: ['speaker'] }, player1: { roles: ['listener'] }, mentioned: { modes: ['mentioned'] } },
     }
   }
+  if (stunt) scenes[0].items[0].text = '林渡递表，另一位林渡接住。三声敲门后，递表者转身翻窗。'
   if (layouts) scenes[0].items[0].text += '远处汽笛第三声落下，再看向走廊。'.repeat(22) + '对白末尾'
   if (night) scenes[0].items[0].text = '夜入工厂，林渡递表后敲门三声，第三声在第七秒结束，随后转身问“谁在那儿”，门框遮挡走廊尽头的人。'
   await send(path, { structured_script: script }, 'PATCH')
@@ -108,8 +110,8 @@ journey: try {
     const settings = api + '/api/v1/llm/model-settings'
     const { default_text_model_id } = await send(settings)
     if (mixed || deliverVideo) await send(api + '/api/v1/llm/models', {
-      id: 'other-video', name: '第二模型', category: 'video', provider_id: 'story-video-provider',
-      capability_profile: { video_modes: { text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
+      id: 'other-video', name: stunt ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
+      capability_profile: { video_modes: { ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'], max_references: 2, duration_by_resolution: { '720p': [5] } } } : {}), text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
     })
     if (uses || margin || mixed) {
       const input = (ratio, max_references) => ({
@@ -187,7 +189,8 @@ journey: try {
     await page.getByLabel('接收用手').fill('左手')
   }
   let image
-  if (images || portraits) {
+  let stuntFile
+  if (images || portraits || stunt) {
     const response = await page.request.post(studio + '/files/upload', { multipart: {
       file: { name: 'lin.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
     } })
@@ -197,7 +200,7 @@ journey: try {
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
     await page.getByLabel('图片用途').fill('正面体态参考')
     await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
-    if (uses || portraits) {
+    if (uses || portraits || stunt) {
       const second = splitImage ? (await (await page.request.post(studio + '/files/upload', { multipart: {
         file: { name: 'another.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
       } })).json()).data : uploaded
@@ -205,16 +208,19 @@ journey: try {
       await page.getByRole('button', { name: '选用 ' + second.name, exact: true }).click()
       await page.getByLabel('图片用途').last().fill('正面体态参考')
     }
-    if (spans || splitImage) {
+    if (spans || splitImage || stunt) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
       await page.getByLabel('片段动作').fill('翻窗')
-      await page.getByLabel('起始秒').fill('2')
-      await page.getByLabel('结束秒').fill('4')
+      await page.getByLabel('起始秒').fill(stunt ? '7' : '2')
+      await page.getByLabel('结束秒').fill(stunt ? '12' : '4')
       await page.getByText('沿用本镜图片', { exact: false }).waitFor()
       await page.getByLabel('片段替身').fill('替身甲')
       assert.equal(await page.getByText('沿用本镜图片', { exact: false }).count(), 0)
+      if (stunt) stuntFile = (await (await page.request.post(studio + '/files/upload', { multipart: {
+        file: { name: 'window.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+      } })).json()).data
       await click('指定片段图片')
-      await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
+      await page.getByRole('button', { name: '选用 ' + (stuntFile ?? uploaded).name, exact: true }).click({ timeout: 6000 })
       await page.getByLabel('图片用途').nth(1).fill('翻窗背影')
       await page.getByLabel('图片输入顺序').nth(1).fill('1')
     }
@@ -719,9 +725,9 @@ journey: try {
         await page.getByLabel('本镜起始状态').fill('门前举手')
         await page.getByLabel('本镜结束状态').fill('背对门')
         await page.getByLabel('动作与运镜').first().fill('跟拍，敲门三声')
-        await page.getByLabel('动作与运镜').last().fill('保持跟拍，转身')
+        await page.getByLabel('动作与运镜').last().fill(stunt ? '保持跟拍，转身翻窗' : '保持跟拍，转身')
         await page.getByRole('button', { name: '更换本段模型' }).last().click()
-        await click('第二模型')
+        await click(stunt ? 'viduq3-turbo' : '第二模型')
         await page.getByText(/混用模型/).first().waitFor()
       }
       if (follow) {
@@ -752,6 +758,17 @@ journey: try {
     const response = await updated
     assert.ok(response.ok(), await response.text())
     result = (await response.json()).data
+    if (stunt) {
+      const [first, second] = result.video_positions
+      const span = result.shots[0].staging.players[0].spans[0]
+      const input = { file_id: stuntFile.id, role: 'reference', treatment: '原图',
+        sources: [{ participant_id: 'player0', span_id: span.id }] }
+      result = await send(detail, { ...response.request().postDataJSON(), revision: result.revision,
+        plan_video: [first, { ...second, mode: 'reference_images', references: ['image'], image_inputs: [input] }] }, 'PUT')
+      await click('返回画布列表')
+      await click(plan.name)
+      await page.getByLabel('拟交付第 1 场', { exact: true }).waitFor({ timeout: 5000 })
+    }
     if (uses) {
       const shared = { file_id: image, role: 'reference', treatment: '原图',
         sources: [{ participant_id: 'player0' }, { participant_id: 'player1' }] }
@@ -1001,6 +1018,27 @@ journey: try {
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
     await button.waitFor({ timeout: 5000 })
+    if (stunt) {
+      const group = page.getByRole('group', { name: /本次用图.*青年/ })
+      for (const name of ['明确不用图片', '图片待核对']) {
+        await group.getByRole('button', { name }).last().click({ timeout: 5000 })
+        assert.equal(await button.count(), 0)
+        await group.getByRole('button', { name: '撤回本次指定' }).click()
+        await button.waitFor({ timeout: 5000 })
+      }
+      const original = output + '/media/' + stuntFile.id + '.png'
+      await rename(original, original + '.offline')
+      try {
+        const failed = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+        await button.click()
+        assert.equal((await failed).status(), 409)
+        assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
+        assert.deepEqual(await read(detail), result)
+        assert.deepEqual((await read(studio + '/files/' + stuntFile.id)).canvas_locations, [])
+      } finally {
+        await rename(original + '.offline', original)
+      }
+    }
     const included = page.getByLabel(/纳入视频位置 2/)
     await included.uncheck()
     assert.equal(await button.count(), 0)
@@ -1038,7 +1076,12 @@ journey: try {
       assert.equal(model.config.seconds, [8, 5][i])
       assert.equal(model.config.ratio, row.ratio)
       assert.equal(model.config.resolution, row.resolution)
-      assert.deepEqual(model.input_bindings, [])
+      if (stunt && i === 1) {
+        const [binding] = model.input_bindings
+        assert.equal(model.input_bindings.length, 1)
+        assert.equal(binding.input_port, 'reference_image')
+        assert.equal(canvas.document.cards.find(c => c.id === binding.source.card_id).file_id, stuntFile.id)
+      } else assert.deepEqual(model.input_bindings, [])
       assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
@@ -1062,9 +1105,34 @@ journey: try {
     }
     const runtime = await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)
     assert.deepEqual(runtime.runs, [])
-    assert.deepEqual(runtime.current_outputs, {})
-    assert.deepEqual(canvas.document.edges, [])
-    assert.deepEqual(canvas.document.input_order, {})
+    if (stunt) {
+      const { players } = canvas.document.fixed_source.shot_basis[shot.id].shot.staging
+      assert.deepEqual(players, result.shots[0].staging.players)
+      assert.deepEqual(players.map(p => p.reference.file_id), [image, image])
+      const [span] = players[0].spans
+      assert.deepEqual([span.performer, span.action, span.start_seconds, span.end_seconds], ['替身甲', '翻窗', 7, 12])
+      assert.equal(span.reference.file_id, stuntFile.id)
+      const [edge] = canvas.document.edges
+      assert.equal(canvas.document.edges.length, 1)
+      assert.deepEqual(Object.keys(runtime.current_outputs), [edge.source_card])
+      const [originalOutput] = runtime.current_outputs[edge.source_card]
+      assert.equal(originalOutput.file_id, stuntFile.id)
+      assert.equal(originalOutput.result_set_id, null)
+      assert.equal(edge.target_card, shot.productions[1].model_card_id)
+      assert.equal(edge.target_port, 'reference_image')
+      assert.deepEqual(canvas.document.input_order, { [edge.target_card]: { reference_image: [edge.id] } })
+      const file = await read(studio + '/files/' + stuntFile.id)
+      console.log('翻窗', span, edge, file.canvas_locations, file.plan_locations)
+      assert.deepEqual(file.canvas_locations.map(row => row.card_id).sort(), [shot.id, edge.source_card].sort())
+      assert.equal(file.plan_locations.length, 2)
+      assert.ok(file.plan_locations.every(row => row.span_id === span.id && row.participant_id === 'player0'))
+      const original = await read(studio + '/files/' + image)
+      assert.deepEqual(original.canvas_locations.map(row => row.card_id), [shot.id])
+    } else {
+      assert.deepEqual(runtime.current_outputs, {})
+      assert.deepEqual(canvas.document.edges, [])
+      assert.deepEqual(canvas.document.input_order, {})
+    }
     assert.deepEqual((await read(canvasUrl)).document, canvas.document)
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
     const after = await send(controls)
