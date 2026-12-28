@@ -81,8 +81,12 @@ try {
   await open()
   const modal = page.getByRole('dialog').filter({ has: page.getByPlaceholder('搜索制作角色') })
   assert.match(await modal.innerText(), /手动剧本.*护士递水/)
+  const searched = page.waitForResponse(r => new URL(r.url()).searchParams.get('q') === '护')
   await page.getByPlaceholder('搜索制作角色').fill('护')
+  assert.ok((await searched).ok())
   await page.getByText('急诊服', { exact: true }).click()
+  await modal.getByRole('radio').check()
+  assert.ok(await button('本场选用').isEnabled())
   await page.screenshot({ path: output + '/search.png' })
   await modal.getByRole('button', { name: /取.*消/ }).click()
   assert.deepEqual(await read(target), baseline)
@@ -95,6 +99,15 @@ try {
   assert.deepEqual(await read(target), detail)
   const selected = row => row.production_objects.flatMap(o => o.uses).filter(u => u.character_id === role).map(u => u.participant_id)
   assert.deepEqual(selected(detail), ['p1', 'p1'])
+  // 首次选用只允许本场这位参与者新增角色键和当时的名称，不得夹带演员或图片。
+  const expected = structuredClone(baseline)
+  expected.revision++
+  for (const obj of expected.production_objects) for (const use of obj.uses) {
+    if (use.scene_id === 's1' && use.participant_id === 'p1') {
+      Object.assign(use, { character_id: role, character_name: '护士' })
+    }
+  }
+  assert.deepEqual(detail, expected)
   assert.deepEqual((await read(people)).items, [])
   const identity = await send(people, {
     request_id: crypto.randomUUID(), expected_revision: 0,
