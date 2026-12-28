@@ -1,6 +1,7 @@
 import { DurationReview, VideoPositionReview } from '../VideoPositionReview'
-import type { CanvasDocument, DeliveredShotBasis, PlanRequirements } from '../../../services/generated'
+import type { CanvasDocument, DeliveredShotBasis, PlanRequirements, ShotPlayer } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
+import { ReferenceImage } from '../chapter/components/ShootingObjects'
 import { describe, parts, statuses } from '../shotDesignText'
 
 const labels: Record<Exclude<keyof PlanRequirements, 'timings'>, string> = {
@@ -19,6 +20,15 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
     return card && 'name' in card ? card.name : ''
   }
   const { players = [], transfer } = shot.staging ?? {}
+  const picture = (value: ShotPlayer['reference'], fallback?: string) => {
+    if (!value) return fallback || t('尚未选图')
+    if (typeof value === 'string') return t(value === 'none' ? '明确不用图片' : '图片待核对')
+    return <>
+      {[t(value.source === 'scene' ? '已固定本场图片' : '指定图片'), value.purpose,
+        value.input_order && t('输入顺序 {{order}}', { order: value.input_order })].filter(Boolean).join(' · ')}
+      <ReferenceImage key={value.file_id} fileId={value.file_id} />
+    </>
+  }
   const participant = (id: string) => {
     const index = players.findIndex(row => row.participant_id === id)
     const player = players[index]
@@ -42,14 +52,18 @@ export function ShotBasis({ basis, cards }: { basis: DeliveredShotBasis; cards: 
       </div>)}
       {basis.appearances?.map((row, i) => <div key={i}>
         {[row.name, row.look_name || t('默认形象'), row.position, row.state, row.variation,
-          row.reference_note, row.reference_file_id, cardName(row.card_id)].filter(Boolean).join(' · ')}
+          row.reference_note, cardName(row.card_id)].filter(Boolean).join(' · ')}
+        {row.reference_file_id && <ReferenceImage key={row.reference_file_id} fileId={row.reference_file_id} />}
       </div>)}
       {shot.staging && <>
         <div>{[shot.staging.phase, shot.staging.continuity, shot.staging.ownership, shot.staging.audience].filter(Boolean).join(' · ')}</div>
         {players.map(player => <div key={player.participant_id}>
           {[participant(player.participant_id), player.interval, player.gaze, player.action, player.holding, player.belief].filter(Boolean).join(' · ')}
+          <div>{picture(player.reference, basis.appearances?.some(row =>
+            row.participant_id === player.participant_id && row.reference_file_id) ? t('沿用本场图片') : undefined)}</div>
           {player.spans?.map(span => <div key={span.id}>
             {span.start_seconds}–{span.end_seconds}{t('秒')} · {[span.action, span.performer].filter(Boolean).join(' · ')}
+            <div>{picture(span.reference, span.performer ? undefined : t('沿用本镜安排'))}</div>
           </div>)}
         </div>)}
         {transfer && <div>

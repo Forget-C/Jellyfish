@@ -48,6 +48,7 @@ def appearance_cards(fixed, plan, selected, existing=()):
     cards = []
     for scene, shot, card in selected:
         basis = fixed.shot_basis[card.id]
+        players = {p.participant_id: p for p in shot.staging.players} if shot.staging else {}
         for obj, design, use, member in _uses(plan, scene, shot):
             look_id = use.look_id or (design.look_id if design else None)
             key = (obj.id, str(look_id) if look_id else None)
@@ -65,12 +66,16 @@ def appearance_cards(fixed, plan, selected, existing=()):
                 names.add((description.type, description.name.strip()))
                 ids[key] = description.id
                 cards.append(description)
+            player = players.get(use.participant_id)
+            # 已决定的本镜引用（含明确不用或待核对）不能退回本场图片。
+            inherit = design and not (player and player.reference) and not use.review_reason and (
+                not use.look_id or use.look_id == design.look_id)
             basis.appearances.append(DeliveredAppearance(
                 object_id=obj.id, look_id=key[1], look_name=look.name if look else "",
                 card_id=ids[key], item_id=use.item_id, participant_id=use.participant_id,
                 name=member.name if member else obj.name, position=use.position or (member.position if member else ""),
                 state=use.state, variation=design.variation if design else "",
-                reference_file_id=design.reference_file_id if design else None,
-                reference_note=design.reference_note if design else "",
+                reference_file_id=design.reference_file_id if inherit else None,
+                reference_note=design.reference_note if inherit else "",
             ))
     return cards

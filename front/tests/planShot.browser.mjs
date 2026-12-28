@@ -1,6 +1,7 @@
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { replay, verifyReplay } from './planReplay.mjs'
 import assert from 'node:assert/strict'
+import { rename } from 'node:fs/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
@@ -8,7 +9,10 @@ const basisCheck = process.argv.includes('--shot-basis')
 const deliverVideo = process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
-const twins = process.argv.includes('--deliver-twins')
+const sharedImage = process.argv.includes('--deliver-shared')
+const splitImage = process.argv.includes('--deliver-split')
+const portraits = sharedImage || splitImage
+const twins = portraits || process.argv.includes('--deliver-twins')
 const deliver = twins || deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
@@ -48,7 +52,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
-  ...(twins ? { port: 37518, apiPort: 38518 } : {}),
+  ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
@@ -182,7 +186,7 @@ journey: try {
     await page.getByLabel('接收用手').fill('左手')
   }
   let image
-  if (images) {
+  if (images || portraits) {
     const response = await page.request.post(studio + '/files/upload', { multipart: {
       file: { name: 'lin.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
     } })
@@ -192,12 +196,15 @@ journey: try {
     await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
     await page.getByLabel('图片用途').fill('正面体态参考')
     await page.getByLabel('图片输入顺序').fill('2', { timeout: 4000 })
-    if (uses) {
+    if (uses || portraits) {
+      const second = splitImage ? (await (await page.request.post(studio + '/files/upload', { multipart: {
+        file: { name: 'another.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+      } })).json()).data : uploaded
       await page.getByRole('button', { name: '指定本镜图片' }).last().click()
-      await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click()
+      await page.getByRole('button', { name: '选用 ' + second.name, exact: true }).click()
       await page.getByLabel('图片用途').last().fill('正面体态参考')
     }
-    if (spans) {
+    if (spans || splitImage) {
       await page.getByRole('button', { name: '新增动作片段' }).first().click({ timeout: 5000 })
       await page.getByLabel('片段动作').fill('翻窗')
       await page.getByLabel('起始秒').fill('2')
@@ -207,8 +214,8 @@ journey: try {
       assert.equal(await page.getByText('沿用本镜图片', { exact: false }).count(), 0)
       await click('指定片段图片')
       await page.getByRole('button', { name: '选用 ' + uploaded.name, exact: true }).click({ timeout: 6000 })
-      await page.getByLabel('图片用途').last().fill('翻窗背影')
-      await page.getByLabel('图片输入顺序').last().fill('1')
+      await page.getByLabel('图片用途').nth(1).fill('翻窗背影')
+      await page.getByLabel('图片输入顺序').nth(1).fill('1')
     }
     assert.deepEqual((await send(studio + '/files/' + image)).plan_locations, [])
   }
@@ -307,6 +314,24 @@ journey: try {
       assert.equal((await page.request.post(endpoint, { data: { ...body, ...change } })).status(), 409)
     }
     assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
+    if (sharedImage) {
+      const file = studio + '/files/' + image
+      const original = output + '/media/' + image + '.png'
+      const beforeUsage = await read(file)
+      assert.deepEqual(beforeUsage.canvas_locations, [])
+      await rename(original, original + '.offline')
+      try {
+        const failed = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+        await button.click()
+        assert.equal((await failed).status(), 409)
+        assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
+        assert.deepEqual(await read(detail), result)
+        assert.deepEqual((await read(file)).canvas_locations, [])
+        assert.deepEqual((await read(file)).plan_locations, beforeUsage.plan_locations)
+      } finally {
+        await rename(original + '.offline', original)
+      }
+    }
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     await button.click()
     const response = await delivered
@@ -396,9 +421,21 @@ journey: try {
       await links.click()
       await details.getByText('交付依据', { exact: true }).click({ timeout: 5000 })
       const region = details.getByRole('region', { name: '交付依据' })
+      if (portraits) {
+        const ids = new Set(players.map(p => p.reference.file_id))
+        assert.equal(ids.size, sharedImage ? 1 : 2)
+        if (splitImage) assert.equal(players[0].spans[0].reference.file_id, image)
+        for (const file of ids) {
+          const usage = await read(studio + '/files/' + file)
+          console.log(file, usage.plan_locations.length, usage.canvas_locations)
+          assert.equal(usage.plan_locations.length, file === image ? 2 : 1)
+          assert.ok(usage.canvas_locations.some(row => row.canvas_id === canvas.id && row.card_id === card.id))
+        }
+      }
       for (const p of players) {
         const row = region.getByText(p.action, { exact: false })
         const text = await row.innerText({ timeout: 5000 })
+        if (portraits) assert.ok(text.includes(p.reference.file_id))
         for (const value of [p.alias, p.position, p.interval, p.gaze, p.holding]) assert.ok(text.includes(value), value)
       }
       assert.equal(await region.getByText(/第二秒.*怀表.*渡哥.*桌左.*右手.*渡哥.*桌右.*左手/).count(), 1)

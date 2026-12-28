@@ -93,9 +93,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   const selection = included.flatMap(({ shot, takes }) => {
     const scene = plan.structured_script.scenes.find(row => shot.item_ids.every(id => row.items.some(item => item.id === id)))
     const main = takes[0]
-    const references = shot.staging?.players?.some(player =>
-      player.reference || player.spans?.some(span => span.reference))
-    if (!scene || references || takes.length > 1 ||
+    if (!scene || takes.length > 1 ||
       (first && (main.stills.length || main.videos.length) && !delivered.has(shot.id))) return []
     if (main.videos.some(row =>
       !positions.has(positionKey(row)) || !plan.video_models?.[scene.id] || row.mode !== 'text_to_video' ||

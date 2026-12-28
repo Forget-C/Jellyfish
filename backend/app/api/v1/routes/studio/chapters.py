@@ -961,7 +961,7 @@ async def deliver_first_shot(
     chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
     db: TenantAsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
 ) -> ApiResponse[FirstDeliveryReceipt]:
-    """按正式方案的所选镜头创建可编辑画布，支持不含用图指定的逐人调度，主拍法下尚无来源和正文的图片与文生视频位置各建一张生成卡。"""
+    """按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，主拍法下尚无来源和正文的图片与文生视频位置各建一张生成卡。"""
     chapter = await require_chapter(db, chapter_id, "update")
     await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
@@ -973,7 +973,7 @@ async def add_plan_shots(
     chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
     db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
 ) -> ApiResponse[FirstDeliveryReceipt]:
-    """只向首交对应画布加入已选文字镜头及无用图指定的调度，重复镜头沿用原对应。"""
+    """只向首交对应画布加入已选文字镜头及调度和指定参考图，重复镜头沿用原对应。"""
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.add_shots(db, chapter, str(plan_id), body))

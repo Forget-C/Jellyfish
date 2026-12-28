@@ -64,11 +64,7 @@ def _selected(plan, body):
         index, shot = shots.get(row.shot_id, (None, None))
         if not scene or not shot:
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
-        # 只接收文字调度，逐人和片段的用图仍需单独核实文件使用。
-        references = shot.staging and any(
-            player.reference or any(span.reference for span in player.spans)
-            for player in shot.staging.players)
-        if (references or shot.id in planned or _blocked(plan, shot)
+        if (shot.id in planned or _blocked(plan, shot)
                 or not set(shot.item_ids).issubset({item.id for item in scene.items})):
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
         yield scene, shot, _shot_card(plan, shot, scene, index)
@@ -159,6 +155,22 @@ async def _locked_plan(db, chapter, plan_id, body, *, paired):
     return row
 
 
+async def _check_images(db, chapter, fixed, selected):
+    """只核实本次新增镜头的实际引用，既有画布与未选镜头不参与。"""
+    from app.services.generation_canvas.saved_media import shot_reference_ids
+    from app.services.studio.plan_references import require_plan_image
+
+    images = {}
+    for _, shot, card in selected:
+        for file_id in shot_reference_ids(fixed.shot_basis[card.id]):
+            images.setdefault(file_id, []).append(shot.intent)
+    for file_id in sorted(images):
+        try:
+            await require_plan_image(db, chapter, file_id)
+        except HTTPException as error:
+            raise HTTPException(409, "、".join(images[file_id]) + " · " + error.detail) from error
+
+
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
     """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
@@ -176,6 +188,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
                                shot_basis={card.id: _shot_basis(plan, shot, scene) for scene, shot, card in selected},
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
     descriptions = appearance_cards(fixed, plan, selected)
+    await _check_images(db, chapter, fixed, selected)
     store = CanvasStore(db, chapter.project_id)
     canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
@@ -232,6 +245,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
         added.append(AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
+    await _check_images(db, chapter, fixed, new)
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
     result = await store.save_scene_application(
