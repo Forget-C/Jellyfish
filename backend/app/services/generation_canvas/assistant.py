@@ -25,6 +25,7 @@ from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_histor
 from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.execution_budget import ExecutionBudget
 from app.tool_tracing import tool_decision
+from app.turn_context import reply_turn
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import close_unconfirmed_calls
 from app.services.chat.tool_results import largest_tool_result_fragment, present_tool_result
@@ -1301,7 +1302,8 @@ class CanvasAssistant:
                                         and scoped.scope == 'canvas' else ()),
                         read_history=read_history,
                     )
-                    reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
+                    async with reply_turn(command.request_id):
+                        reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
                     if command.confirmation_feedback:
                         interpreted = interpret_confirmation_feedback(reply)
                         feedback_intent, reply = interpreted.intent, interpreted.reply

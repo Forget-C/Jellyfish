@@ -7,7 +7,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
 
-from app.model_inputs import KNOWN_TOOLS, approved_call_id
+from app.model_inputs import KNOWN_TOOLS, approved_call_id, approved_prose
 
 _handler = ContextVar("chat_tool_handler", default=None)
 register_configure_hook(_handler, inheritable=False)
@@ -36,6 +36,8 @@ class ToolCall(BaseCallbackHandler):
         self.span = span
         self.call_id = call_id
         self.outcome = None
+        self.specialists = {}
+        self.reused = set()
 
     def decide(self, outcome):
         self.outcome = outcome
@@ -109,3 +111,62 @@ def tool_decision(outcome):
     if current and outcome in ("rejected", "reused"):
         with suppress(Exception):
             current.decide(outcome)
+
+
+@contextmanager
+def specialist_call(result, prerequisites, selected):
+    """Only the actual specialist invocation owns time, never preparation or replay."""
+    if _tracer is None:
+        yield None
+        return
+    span = token = None
+    with suppress(Exception):
+        span = _tracer.start_span("canvas.specialist", attributes={
+            "openinference.span.kind": "AGENT", "specialist.role": result.role,
+            "specialist.cards": len(result.card_ids), "specialist.attachments": len(selected),
+            "specialist.prerequisites": len(prerequisites),
+        })
+        current = _handler.get()
+        if current and result.id in current.specialists:
+            span.set_attribute("specialist.index", current.specialists[result.id])
+        token = context.attach(trace.set_span_in_context(span))
+    try:
+        yield span
+    except BaseException:
+        with suppress(Exception):
+            span.set_status(trace.StatusCode.ERROR)
+        raise
+    finally:
+        if token is not None:
+            with suppress(Exception):
+                context.detach(token)
+        if span is not None:
+            with suppress(Exception):
+                span.end()
+
+
+def specialist_answer(span, answer):
+    """Project only plain prose from the agent return, before business checks."""
+    if span is not None:
+        with suppress(Exception):
+            content = answer["messages"][-1].content
+            if approved_prose(content):
+                span.set_attribute("output.value", content)
+
+
+def specialist_batch(tasks, completed):
+    """Keep arbitrary model-selected IDs local. Export only position in the tool batch."""
+    current = _handler.get()
+    if current:
+        with suppress(Exception):
+            current.specialists = {item.id: index for index, item in enumerate(tasks)}
+            current.reused = current.specialists.keys() & completed.keys()
+
+
+def specialist_results(results):
+    current = _handler.get()
+    if current:
+        with suppress(Exception):
+            current.span.set_attribute("specialist.outcomes", [
+                "reused" if item.id in current.reused else item.status for item in results
+            ])

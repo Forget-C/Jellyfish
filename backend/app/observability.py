@@ -133,6 +133,8 @@ class RequestBatch(BatchSpanProcessor):
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
                 "tool.output.characters", "tool.feedback.characters",
+                "specialist.index", "specialist.outcomes",
+                "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
             ) if key in attributes}
             self._enqueue(span, span.name, safe)
             return

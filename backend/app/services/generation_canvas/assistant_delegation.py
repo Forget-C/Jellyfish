@@ -8,6 +8,7 @@ from deepagents import create_deep_agent
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import ToolException, tool
 
+from app.tool_tracing import specialist_answer, specialist_batch, specialist_call, specialist_results
 from app.schemas.canvas_assistant_subtasks import CanvasAssistantSubtask, CanvasDelegationBatch
 from app.services.generation_canvas.assistant_auto_review import review_without_tools
 from app.services.generation_canvas.assistant_execution import IncompleteCanvasReply, specialist_id, specialist_plan
@@ -89,13 +90,16 @@ class CanvasDelegation:
             schedule = self._schedule(pending)
             if len(known) > 4:
                 raise ToolException('A turn can use at most four specialist tasks')
+            specialist_batch(tasks, self._completed)
             for wave in schedule:
                 token = specialist_plan.set(self._review_plan(pending))
                 try:
                     await asyncio.gather(*(self._execute(pending[identity]) for identity in wave))
                 finally:
                     specialist_plan.reset(token)
-            return [self.results[item.id] for item in tasks]
+            results = [self.results[item.id] for item in tasks]
+            specialist_results(results)
+            return results
 
     def _media_issue(self, task):
         ids = task.attachment_file_ids
@@ -194,7 +198,9 @@ class CanvasDelegation:
                 message = HumanMessage(content=[{'type': 'text', 'text': payload}, *media] if media else payload)
                 token = specialist_id.set(result.id)
                 try:
-                    answer = await agent.ainvoke({'messages': [message]})
+                    with specialist_call(result, prerequisites, selected) as span:
+                        answer = await agent.ainvoke({'messages': [message]})
+                        specialist_answer(span, answer)
                 finally:
                     specialist_id.reset(token)
             text = answer['messages'][-1].text.strip()
