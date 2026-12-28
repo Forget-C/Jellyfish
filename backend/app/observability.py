@@ -51,6 +51,20 @@ def _script_save(task_id):
     trace.get_current_span().set_attribute("task.id", task_id)
 
 
+def _project_choice(action, *, differences=None, receipt=None, reused=False):
+    """单项决定只接收契约枚举，提交成功与否还需核对 HTTP 状态。"""
+    span = trace.get_current_span()
+    span.set_attribute("project.decision", action)
+    if differences is not None:
+        span.set_attribute("project.differences", differences)
+    if receipt:
+        results = receipt.result["results"]
+        span.set_attributes({
+            "request.id": receipt.request_id, "receipt.reused": reused,
+            "project.groups": len(results), "project.applied": sum(row["applied"] for row in results),
+        })
+
+
 def _person_choice(action, **ids):
     trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
 
@@ -108,7 +122,7 @@ def _identifiers(task, request_id=None):
         attributes["chapter.target"] = task.target_type
     if attributes.get("chapter.target") in ("chapter_analysis", "chapter_draft_analysis"):
         scope = (task.input_snapshot.get("agent_request") or {}).get("scope")
-        if scope in ("classification", "identity_reading", "references"):
+        if scope in ("classification", "identity_reading", "references", "story_facts", "outline"):
             attributes["chapter.scope"] = scope
     if getattr(task, "target_type", None) in PERSON_TARGETS:
         attributes["person.target"] = task.target_type
@@ -142,6 +156,19 @@ def _identifiers(task, request_id=None):
 
 def _traced_task(task):
     return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS
+
+
+def _outline_save(body, formal):
+    """只记录已校验的选用位置和回执摘要来源，提交结果另看 HTTP 状态和章节重读。"""
+    data = {"outline.summary_formal": formal}
+    if body.outline_edit and body.outline_edit.adopt:
+        positions = body.outline_edit.adopt
+        data["outline.adopt_count"] = len(positions)
+        if len(positions) <= 32:
+            data["outline.adopt"] = positions
+    if isinstance(body.request_id, str) and REQUEST_UUID.fullmatch(body.request_id):
+        data["request.id"] = body.request_id
+    trace.get_current_span().set_attributes(data)
 
 
 def trace_delivery(request_id, reused=None, *, found=None, receipt=None):
@@ -221,6 +248,8 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
+                'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
+                'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
                 'script.existing_rules', 'script.model_rules', 'script.direct',
                 'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
@@ -241,7 +270,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.instrumentation_scope.name == "app.tool_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
-                "tool.output.characters", "tool.feedback.characters",
+                "tool.output.characters", "tool.feedback.characters", "project.lookup",
                 "specialist.index", "specialist.outcomes",
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
                 "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
@@ -287,10 +316,20 @@ class RequestBatch(BatchSpanProcessor):
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
         script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
-        if not (receipt or person or chapter or script):
+        project = method == "POST" and "project.decision" in attributes
+        outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes
+        if not (receipt or person or chapter or project or outline or script):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
+        if project:
+            safe.update({key: attributes[key] for key in (
+                "project.decision", "project.differences", "project.groups", "project.applied",
+            ) if key in attributes})
+        if outline:
+            safe.update({key: attributes[key] for key in (
+                "outline.summary_formal", "outline.adopt", "outline.adopt_count",
+            ) if key in attributes})
         if route.endswith(DELIVERY_ROUTES):
             for key in ("delivery.shots", "delivery.omitted", "delivery.positions"):
                 if isinstance(attributes.get(key), int):
@@ -404,7 +443,9 @@ def start_api(app, endpoint):
 
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
+    app.state.trace_project = _project_choice
     app.state.trace_person = _person_choice
+    history.trace_outline_save = _outline_save
     app.state.trace_scene_look = _scene_look
     history.trace_script_save = _script_save
     plan_delivery.trace_delivery = trace_delivery

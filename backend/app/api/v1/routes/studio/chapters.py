@@ -165,12 +165,15 @@ async def project_suggestions(
 
 @router.post("/{chapter_id}/suggestion-decisions", operation_id="decide_suggestion")
 async def decide_suggestion(
+    request: Request,
     chapter_id: str, project_id: str, choice: chapter_updates.SuggestionChoice,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     """处理当前正式建议，仅在主动采用时写入项目事实。"""
     chapter = await _update_scope(db, chapter_id, project_id, chapter_action="read", story_update=True)
     await project_differences.decide(db, chapter, choice)
+    if observe := getattr(request.app.state, "trace_project", None):
+        observe(choice.action)
     return success_response(None)
 
 
@@ -227,12 +230,14 @@ async def _update_scope(db, chapter_id, project_id, *, chapter_action="read", st
 
 @router.post("/{chapter_id}/project-updates", operation_id="publish_chapter_updates")
 async def publish_chapter_updates(
+    request: Request,
     chapter_id: str, project_id: str, body: chapter_updates.ProjectUpdates,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[chapter_updates.UpdateReceipt]:
     """按请求识别原提交，分别确认独立项与依赖组。"""
     chapter = await _update_scope(db, chapter_id, project_id, chapter_action="update", story_update=True)
-    return success_response(await project_updates.receipt(db, chapter, body.request_id, body))
+    observe = getattr(request.app.state, "trace_project", None)
+    return success_response(await project_updates.receipt(db, chapter, body.request_id, body, observe=observe))
 
 
 @router.get("/{chapter_id}/project-updates/{request_id}", operation_id="chapter_update_receipt")
@@ -258,6 +263,7 @@ async def chapter_project_differences(
 
 @router.post("/{chapter_id}/draft-differences", operation_id="chapter_draft_differences")
 async def chapter_draft_differences(
+    request: Request,
     chapter_id: str, body: ChapterUpdate, access: StoryAccess = Depends(story_access),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[chapter_updates.ProjectDifference]]:
@@ -266,7 +272,10 @@ async def chapter_draft_differences(
     if not await allows_chapter(db, chapter, "read") or not await allows_story(db, chapter.project_id, "read"):
         raise HTTPException(403, "无权读取故事资料")
     draft = await history.proposed_content(db, chapter, body, access.readable_project)
-    return success_response(await project_differences.differences(db, chapter, draft=draft))
+    rows = await project_differences.differences(db, chapter, draft=draft)
+    if observe := getattr(request.app.state, "trace_project", None):
+        observe("试算差异", differences=len(rows))
+    return success_response(rows)
 
 
 @router.get("/project-impacts", operation_id="project_chapter_impacts")

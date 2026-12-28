@@ -36,6 +36,7 @@ from app.services.chapters.role_changes import apply_roles, assignment_options, 
 from app.services.chapters.source_lookup import summarize
 
 trace_script_save: Callable[[str], None] | None = None
+trace_outline_save: Callable[..., None] | None = None
 
 
 class ChapterContent(BaseModel):
@@ -1139,7 +1140,10 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         await flush_and_refresh(db, obj)
         return await record_result(db, obj, body)
     await save(db, obj, update, readable_project=readable_project, source_choice=body.source_choice)
-    return await record_result(db, obj, body)
+    result = await record_result(db, obj, body)
+    if trace_outline_save and (body.outline_edit or (result.understanding or {}).get('outline')):
+        trace_outline_save(body, result.summary_from_outline)
+    return result
 
 
 async def delete_chapter(db, chapter_id: str, choice=None):
