@@ -155,9 +155,9 @@ class Actions:
 
 def execute(
     flow: Workflow, context: ae.ExecutionContext, policy: ae.ExecutionPolicy, host: Host,
-    *, request_id: str,
+    *, request_id: str, original: ae.ExecutionCheckpoint | None = None,
 ) -> Result:
-    """查回原提交，使用当前载体执行确定性核对。"""
+    """宿主提供原检查点时仅查回，否则使用当前载体执行确定性核对。"""
     accepted = ae.admit(context, policy)
     if accepted.action != "request":
         return Result(accepted)
@@ -171,12 +171,22 @@ def execute(
         current = replace(current, action="stop", reason="unauthorized_scope")
     if current.action != "continue":
         return Result(current, next_actor=host.next_actor)
+    if original is not None:
+        if not submission.matches(flow, original.accepted.context, operation):
+            return Result(replace(accepted, action="reject", reason="original_mismatch"))
+        prior = ae.continue_work("lookup", original, operation, host.eligibility, host.basis)
+        return Result(prior.decision, submission, operation)
+    return _run(flow, accepted, submission, operation, host)
+
+
+def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
+         operation: ae.Operation, host: Host) -> Result:
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
     rules = ae.ExecutionRules(accepted, operation.ledger(accepted))
     actions = Actions(accepted, submission, host) if host.actions else None
-    feedback = _evaluate(flow, context, actions or submission)
+    feedback = _evaluate(flow, accepted.context, actions or submission)
     decision = rules.decide(host.eligibility, host.basis, feedback).decision
     if actions:
         # 未获准的扩围不影响候选目标，原授权内的必要步骤受阻则不能宣告完成。
@@ -202,3 +212,31 @@ def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | No
             return None
         tasks.append(task)
     return tuple(tasks)
+
+
+@dataclass(frozen=True)
+class RestrictedEntry:
+    """可信宿主为本次操作绑定唯一流程及提交，工具调用者仅提供动作。"""
+
+    flow: Workflow
+    context: ae.ExecutionContext
+    policy: ae.ExecutionPolicy
+    host: Host
+    request_id: str
+    visible: bool = False
+    original: ae.ExecutionCheckpoint | None = None
+
+    def call(self, payload: object) -> Result:
+        """与直接调用共用提交、资格及动作检查。"""
+        if self.visible is not True:
+            return self._reject("not_exposed")
+        if payload == {"action": "lookup"}:
+            if self.original is None:
+                return self._reject("original_missing")
+        elif payload != {"action": "submit"}:
+            return self._reject("unsupported_action")
+        return execute(self.flow, self.context, self.policy, self.host,
+                       request_id=self.request_id, original=self.original)
+
+    def _reject(self, reason: str) -> Result:
+        return Result(ae.ExecutionDecision(self.context, self.policy, "reject", reason, frozenset()))
