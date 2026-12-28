@@ -50,6 +50,23 @@ def _person_choice(action, **ids):
     trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
 
 
+def _scene_look(view, choice):
+    """只记录已回读的主选位置，批量更新不逐图展开。"""
+    if not choice.photo:
+        return
+    target = choice.scene_id, choice.participant_id, choice.item_id
+    for obj in view.production_objects:
+        for use in obj.uses:
+            if (use.scene_id, use.participant_id, use.item_id) == target and use.look_photo == choice.photo:
+                photo = use.look_photo
+                _person_choice("scene_look", plan_id=str(view.id), scene_id=use.scene_id,
+                               participant_id=use.participant_id, item_id=use.item_id,
+                               character_id=photo.character_id, look_id=photo.look_id,
+                               image_id=photo.look_image_id, file_id=photo.file_id,
+                               actor_id=use.look_actor.id if use.look_actor else None)
+                return
+
+
 def person_references(task, snapshot):
     """按实际图片输入顺序记录文件与用途，不读取传输内容。"""
     if task.target_type not in PERSON_TARGETS or not snapshot.media:
@@ -289,6 +306,7 @@ class RequestBatch(BatchSpanProcessor):
         return {key: attributes[key] for key in (
             "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
+            "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
             "person.look_id", "person.character_id", "person.source_image_id", "person.image_id", "person.source_look_id",
         ) if key in attributes}
 
@@ -374,6 +392,7 @@ def start_api(app, endpoint):
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
     app.state.trace_person = _person_choice
+    app.state.trace_scene_look = _scene_look
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision
