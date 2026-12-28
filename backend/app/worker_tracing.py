@@ -1,4 +1,4 @@
-"""Observe text adapter calls and existing synchronous callbacks without serializing messages."""
+"""Observe text adapter calls and existing synchronous callbacks."""
 
 from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
@@ -13,8 +13,29 @@ from opentelemetry import context, trace
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 
+from app.model_inputs import adapted_inputs, approved_prose, framework_inputs
+
 _handler = ContextVar("worker_model_handler", default=None)
 _active = ContextVar("provider_model_active", default=False)
+
+
+def _render(prompt, variables):
+    handler = _handler.get()
+    if handler is None:
+        return prompt.format(**variables)
+    with handler.tracer.start_as_current_span(
+        "prompt.render", attributes={"openinference.span.kind": "PROMPT"}, record_exception=False,
+    ) as span:
+        rendered = prompt.format(**variables)
+        if span.is_recording():
+            span.set_attribute("llm.prompt_template.template", prompt.template)
+            source = variables.get("script_text")
+            if approved_prose(source) and approved_prose(rendered):
+                span.set_attribute("llm.prompt_template.variables", json.dumps({"script_text": source}, ensure_ascii=False))
+                span.set_attribute("output.value", rendered)
+            else:
+                span.set_attribute("input.omitted", True)
+        return rendered
 
 
 def _model(span, key, value):
@@ -27,6 +48,7 @@ def _model(span, key, value):
 
 def _observe(span, *, body=None, response=None, result=None):
     if body is not None:
+        adapted_inputs(span, body)
         _model(span, "llm.model_name", body.get("model"))
         params = {"stream": body["stream"] is True}
         for key in ("temperature", "top_p", "max_tokens", "max_completion_tokens", "max_output_tokens", "n"):
@@ -77,6 +99,8 @@ class ModelCalls(BaseCallbackHandler):
 
     def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
         span = self.tracer.start_span("model.invoke", attributes={"openinference.span.kind": "LLM"})
+        if span.is_recording():
+            framework_inputs(span, messages)
         self.calls[run_id] = span, context.attach(trace.set_span_in_context(span))
 
     def on_llm_end(self, response, *, run_id, **kwargs):
@@ -124,6 +148,9 @@ def execute_thread(provider, function, *args):
 def install_hooks(provider):
     from app.core.integrations.openai.chat import OpenAIConnection
 
+    from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
+
+    ScriptSimplifierAgent.observe_render = staticmethod(_render)
     OpenAIConnection.observe_call = staticmethod(partial(observe_call, provider.get_tracer(__name__)))
     register_configure_hook(_handler, inheritable=True)
     ThreadingInstrumentor().instrument()
