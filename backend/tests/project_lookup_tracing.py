@@ -33,7 +33,8 @@ def test_cross_chapter(receiver):
             project_id='project', raw_text='林先生来了。', draft_id=str(uuid4()),
             scope='identity_reading', request_id=str(uuid4()))))
         assert task['status'] == 'succeeded', task['error']
-        first, second = list(receipts)
+        assert len(receipts) == 2
+        first, second = receipts[0], receipts[1]
         assert '林渡' not in json.dumps(first, ensure_ascii=False)
         assert '未授权原文' not in json.dumps(second, ensure_ascii=False)
         answer = second['request']['messages'][-1]
