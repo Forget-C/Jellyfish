@@ -47,10 +47,12 @@ def _item(message):
                 function = call.get("function")
                 if not isinstance(function, dict) or function.get("name") not in KNOWN_TOOLS:
                     break
-                if call.get("type") != "function" or function.get("arguments") != "{}":
+                if call.get("type") != "function":
                     break
-                safe_calls.append({"id": call["id"], "type": "function",
-                                   "function": {"name": function["name"], "arguments": "{}"}})
+                declaration = {"name": function["name"]}
+                if function.get("arguments") == "{}":
+                    declaration["arguments"] = "{}"
+                safe_calls.append({"id": call["id"], "type": "function", "function": declaration})
             else:
                 item["tool_calls"] = safe_calls
         key = "content"

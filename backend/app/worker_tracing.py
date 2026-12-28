@@ -148,8 +148,10 @@ def execute_thread(provider, function, *args):
 def install_hooks(provider):
     from app.core.integrations.openai.chat import OpenAIConnection
 
+    from app.tool_tracing import install
     from app.chains.agents.script_simplifier_agent import ScriptSimplifierAgent
 
+    install(provider)
     ScriptSimplifierAgent.observe_render = staticmethod(_render)
     OpenAIConnection.observe_call = staticmethod(partial(observe_call, provider.get_tracer(__name__)))
     register_configure_hook(_handler, inheritable=True)
