@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict'
+import { appendFileSync } from 'node:fs'
+
+export async function checkBringLook({ page, dialog, read, send, target, button, open, capture, controls, before, url, look, second }) {
+  const enable = () => dialog.getByLabel('带入方案形象').check()
+  const submit = dialog.getByRole('button', { name: '保存到本次出镜' })
+  const use = plan => plan.production_objects.flatMap(row => row.uses).find(row => row.item_id === 'i1' && row.participant_id === 'p1')
+  let request
+  const save = async (action = submit) => {
+    const receipt = page.waitForResponse(r => r.url().endsWith(new URL(target).pathname) && r.request().method() === 'PUT')
+    await action.click()
+    const response = await receipt
+    assert.ok(response.ok(), await response.text())
+    request = response.request()
+    const saved = (await response.json()).data
+    const reread = await read(target)
+    appendFileSync(process.env.JELLYFISH_BROWSER_OUTPUT + '/receipts.jsonl', JSON.stringify({ saved, reread }) + '\n')
+    assert.deepEqual(reread, saved)
+    await dialog.waitFor({ state: 'hidden' })
+    return saved
+  }
+  await enable()
+  assert.equal(await dialog.getByLabel('形象名称').inputValue(), '工装')
+  assert.equal(await dialog.getByLabel('共同描述').inputValue(), '蓝色工装')
+  await dialog.getByLabel('共同描述').scrollIntoViewIfNeeded()
+  await capture('create')
+  const first = await save()
+  const [shared] = first.shared_looks
+  assert.equal(use(first).look_id, shared.id)
+  assert.equal(use(first).look_photo.look_image_id, second.id)
+  assert.equal(shared.imported_from.look_image_id, second.id)
+  const body = request.postDataJSON()
+  for (const [patch, expected] of [[{ object_id: 'invalid' }, 422], [{ create: true }, 409], [{ source_name: '过期' }, 409]]) {
+    const result = await page.request.put(target, {
+      headers: { 'X-Storyboard-Window': request.headers()['x-storyboard-window'] },
+      data: { ...body, revision: first.revision, look_photo: { ...body.look_photo,
+        bring: { ...body.look_photo.bring, create: false, ...patch } } },
+    })
+    assert.equal(result.status(), expected, await result.text())
+    assert.deepEqual(await read(target), first)
+  }
+  await button('返回画布列表').click()
+  await button(first.name).click()
+  await page.getByText(new RegExp('带入来源.*' + second.id)).first().waitFor()
+  await button('护士 · 编辑工装').click()
+  await page.getByLabel('共同描述').fill('人工保留')
+  const edited = await save(button('保存形象'))
+  assert.deepEqual(edited.shared_looks[0].imported_from, shared.imported_from)
+  await open()
+  await enable()
+  assert.equal(await dialog.getByLabel('复用形象').inputValue(), shared.id)
+  await dialog.getByLabel(/采用套别描述/).check()
+  await dialog.getByRole('button', { name: /取.*消/ }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await read(target), edited)
+  await open()
+  await dialog.getByRole('radio', { name: /工装.*右侧.*#3/ }).check()
+  await enable()
+  const kept = await save()
+  assert.deepEqual(kept.shared_looks, edited.shared_looks)
+  assert.notEqual(use(kept).look_photo.look_image_id, second.id)
+  assert.equal((await read(url)).find(row => row.id === look.id).description, '蓝色工装')
+  await button(/选用定妆照.*#1 护士/).nth(1).click()
+  await dialog.getByRole('radio', { name: /晚宴/ }).check()
+  await dialog.getByLabel('参考用途').fill('晚宴立绘')
+  await enable()
+  const both = await save()
+  assert.deepEqual(both.shared_looks, kept.shared_looks)
+  assert.deepEqual(use(both), use(kept))
+  const other = plan => plan.production_objects.flatMap(row => row.uses).find(row => row.item_id === 'i2' && row.participant_id === 'p1')
+  assert.equal(other(both).look_id, shared.id)
+  assert.equal(other(both).look_photo_name, '晚宴')
+  await button('护士 · 新建形象').click()
+  await page.getByLabel('形象名称').fill('便服')
+  await page.getByLabel('共同描述').fill('白衣')
+  const multiple = await save(button('保存形象'))
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open()
+  await enable()
+  assert.ok(await submit.isDisabled())
+  await dialog.getByLabel('复用形象').selectOption(shared.id)
+  await dialog.getByLabel(/采用套别描述/).check()
+  assert.match(await dialog.innerText(), /修改共享文字.*第 1 场 · 2 · 护士/)
+  await capture('compare')
+  const adopted = await save()
+  assert.equal(adopted.shared_looks.length, 2)
+  assert.equal(adopted.shared_looks[0].description, '蓝色工装')
+  assert.deepEqual(adopted.shared_looks[1], multiple.shared_looks[1])
+  assert.equal(use(adopted).look_id, shared.id)
+  assert.deepEqual(other(adopted), other(both))
+  await send(url + '/' + look.id, { description: '项目改稿', expected: { description: '蓝色工装' } }, 'PATCH')
+  assert.deepEqual((await read(target)).shared_looks, adopted.shared_looks)
+  const after = await send(controls)
+  for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
+  console.log({ id: first.id, shared, after })
+}

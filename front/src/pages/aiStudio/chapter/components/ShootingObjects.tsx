@@ -168,8 +168,17 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
           detail?.roles?.includes('speaker') && item.attributes?.performance,
           use.manual_mode && t(modes[use.manual_mode]), item?.text,
           actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, visual(use) && designHere?.variation].filter(Boolean).join(' · ')}
+          {actual?.imported_from && <small> · {t('带入来源')} · {actual.imported_from.name} · {actual.imported_from.look_image_id}</small>}
           {plan && member && use.item_id && ((use.character_id && visual(use)) || use.look_photo_unavailable) &&
             <LookPhotoPicker key={JSON.stringify(['look', plan.id, plan.revision, scene.id, member.id, use.item_id])}
+              context={{ objectId: obj.id, candidates: looks, positions: id => obj.uses.filter(other => other !== use && visual(other) &&
+                (other.look_id ?? plan.object_designs?.find(d => d.object_id === obj.id && d.scene_id === other.scene_id)?.look_id) === id)
+                .map(other => {
+                  const n = script.scenes.findIndex(s => s.id === other.scene_id)
+                  const scene = script.scenes[n]
+                  return [sceneLabel(n), scene.items.findIndex(item => item.id === other.item_id) + 1,
+                    scene.participants?.find(p => p.id === other.participant_id)?.name].filter(Boolean).join(' · ')
+                }) }}
               projectId={projectId} actor={use.character_id ? plan.plan_cast?.[use.character_id] : undefined}
               place={place} use={use} visual={visual(use)} disabled={locked || planChanged} save={saveLookPhoto} />}
           {plan && member && use.item_id && visual(use) && <DirectActorPhotoPicker
@@ -241,7 +250,7 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
         <Button size="small" disabled={busy || !!look} aria-label={obj.name + ' · ' + t('新建形象')}
           onClick={() => setLook({ object_id: obj.id, id: crypto.randomUUID(), name: '', description: '' })}>{t('新建形象')}</Button>
         {looks.map(row => <Button key={row.id} size="small" disabled={busy || !!look}
-          aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook(row)}>{row.name}</Button>)}
+          aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook({ id: row.id, object_id: row.object_id, name: row.name, description: row.description })}>{row.name}</Button>)}
       </Space>}
       {look?.object_id === obj.id && <Space direction="vertical" style={{ display: 'flex' }}>
         <label>{t('形象名称')}<Input value={look.name} disabled={busy} maxLength={128}

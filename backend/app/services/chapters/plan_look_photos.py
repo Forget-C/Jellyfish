@@ -32,12 +32,42 @@ async def _source(db, chapter, photo, saving):
             raise HTTPException(403, "无法保存方案")
     else:
         await verify_image_storage(db.access.storage, file, "定妆照")
-    return look.name
+    return look
+
+
+def _bring_look(plan, object_id, change, source):
+    """选图和本次形象共用一次修订。保留原有局部安排，复用时只允许采用已核对的项目字段。"""
+    edit = change.bring
+    key = str(edit.id)
+    looks = {row["id"]: row for row in plan.shared_looks or []}
+    current = looks.get(key)
+    if edit.object_id != object_id or (current and current["object_id"] != object_id):
+        raise HTTPException(422, "请选择当前制作对象的形象")
+    if edit.create != (current is None):
+        raise HTTPException(409, "请重新核对方案形象")
+    if (source.name, source.description) != (edit.source_name, edit.source_description):
+        raise HTTPException(409, "套别资料已改变，请重新核对")
+    if current and (edit.name not in (current["name"], source.name)
+                    or edit.description not in (current["description"], source.description)):
+        raise HTTPException(422, "请选择保留原文或采用套别资料")
+    if not current or (current["name"], current["description"]) != (edit.name, edit.description):
+        origin = dict(name=source.name, character_id=source.character_id, look_id=source.id,
+                      look_image_id=change.photo.look_image_id)
+        looks[key] = dict(id=key, object_id=object_id, name=edit.name, description=edit.description,
+                          imported_from=origin)
+        plan.shared_looks = list(looks.values())
+    entries = plan.arrangements or {}
+    entry = entries.get(change.participant_id, {})
+    uses = entry.get("uses", {})
+    local = {**uses.get(change.item_id, {}), "look_id": key}
+    plan.arrangements = {**entries, change.participant_id: {**entry, "uses": {**uses, change.item_id: local}}}
 
 
 async def choose_look_photo(db, chapter, plan, change):
     """只替换一个参与位置。来源失效仍可解除。"""
-    target = change.model_dump(exclude={"photo"})
+    if change.bring and not change.photo:
+        raise HTTPException(422, "带入形象须选定套内图片")
+    target = change.model_dump(exclude={"photo", "bring"})
     saved = plan.design_data or {}
     rows = [row for row in saved.get("_look_photos", []) if any(row[k] != v for k, v in target.items())]
     script = AdoptedScript.model_validate(plan.structured_script)
@@ -56,7 +86,9 @@ async def choose_look_photo(db, chapter, plan, change):
                         or use.scene_id not in plan.shooting_order or method in ("exclude", "defer")
                         or pending_items(plan.structured_script).intersection(target.values())):
                     raise HTTPException(422, "请核对出镜位置与制作角色")
-                await _source(db, chapter, change.photo, True)
+                source = await _source(db, chapter, change.photo, True)
+                if change.bring:
+                    _bring_look(plan, obj.id, change, source)
                 rows.append(dict(target, object_id=obj.id, **change.photo.model_dump()))
             plan.design_data = dict(saved, _look_photos=rows)
             return
@@ -83,7 +115,7 @@ async def show_photos(db, chapter, plan, view):
                                    look_image_id=row["look_image_id"], file_id=row["file_id"],
                                    purpose=row["purpose"], order=row["order"])
             try:
-                use.look_photo_name = await _source(db, chapter, photo, False)
+                use.look_photo_name = (await _source(db, chapter, photo, False)).name
                 use.look_photo = photo
             except HTTPException as exc:
                 if exc.status_code not in (403, 404, 409, 410, 422):
