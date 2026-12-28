@@ -352,8 +352,11 @@ def read_outline(llm, inputs):
     # 主句仍有效时，已撤回的旁白不能继续作为模型的输入。
     visible = [dict(row, accounts=[a for a in row['accounts'] if not a.get('needs_review')])
                if row.get('accounts') else row for row in events]
-    reply = ask(dict(questions=questions, identities=identities, events=visible, relations=relations,
-                     suggestion=inputs.suggestion, **scope, **outline_context(inputs, identities)))
+    from app.output_tracing import outline_inputs
+    payload = dict(questions=questions, identities=identities, events=visible, relations=relations,
+                   suggestion=inputs.suggestion, **scope, **outline_context(inputs, identities))
+    outline_inputs(payload)
+    reply = ask(payload)
     try:
         contract = ItemUpdate if scope and not scope['update']['summary'] else Overview
         overview = TypeAdapter(contract | Incomplete).validate_python(parse_candidate(reply))

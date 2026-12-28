@@ -64,6 +64,23 @@ def _person_choice(action, **ids):
     trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
 
 
+def _scene_look(view, choice):
+    """只记录已回读的主选位置，批量更新不逐图展开。"""
+    if not choice.photo:
+        return
+    target = choice.scene_id, choice.participant_id, choice.item_id
+    for obj in view.production_objects:
+        for use in obj.uses:
+            if (use.scene_id, use.participant_id, use.item_id) == target and use.look_photo == choice.photo:
+                photo = use.look_photo
+                _person_choice("scene_look", plan_id=str(view.id), scene_id=use.scene_id,
+                               participant_id=use.participant_id, item_id=use.item_id,
+                               character_id=photo.character_id, look_id=photo.look_id,
+                               image_id=photo.look_image_id, file_id=photo.file_id,
+                               actor_id=use.look_actor.id if use.look_actor else None)
+                return
+
+
 def person_references(task, snapshot):
     """按实际图片输入顺序记录文件与用途，不读取传输内容。"""
     if task.target_type not in PERSON_TARGETS or not snapshot.media:
@@ -100,7 +117,7 @@ def _identifiers(task, request_id=None):
         attributes["chapter.target"] = task.target_type
     if attributes.get("chapter.target") in ("chapter_analysis", "chapter_draft_analysis"):
         scope = (task.input_snapshot.get("agent_request") or {}).get("scope")
-        if scope in ("classification", "identity_reading", "references"):
+        if scope in ("classification", "identity_reading", "references", "story_facts", "outline"):
             attributes["chapter.scope"] = scope
     if getattr(task, "target_type", None) in PERSON_TARGETS:
         attributes["person.target"] = task.target_type
@@ -134,6 +151,19 @@ def _identifiers(task, request_id=None):
 
 def _traced_task(task):
     return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS
+
+
+def _outline_save(body, formal):
+    """只记录已校验的选用位置和回执摘要来源，提交结果另看 HTTP 状态和章节重读。"""
+    data = {"outline.summary_formal": formal}
+    if body.outline_edit and body.outline_edit.adopt:
+        positions = body.outline_edit.adopt
+        data["outline.adopt_count"] = len(positions)
+        if len(positions) <= 32:
+            data["outline.adopt"] = positions
+    if isinstance(body.request_id, str) and REQUEST_UUID.fullmatch(body.request_id):
+        data["request.id"] = body.request_id
+    trace.get_current_span().set_attributes(data)
 
 
 def trace_delivery(request_id, reused=None, *, found=None, receipt=None):
@@ -213,6 +243,8 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
+                'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
+                'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
                 'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
@@ -277,13 +309,18 @@ class RequestBatch(BatchSpanProcessor):
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
         project = method == "POST" and "project.decision" in attributes
-        if not (receipt or person or chapter or project):
+        outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes
+        if not (receipt or person or chapter or project or outline):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
         if project:
             safe.update({key: attributes[key] for key in (
                 "project.decision", "project.differences", "project.groups", "project.applied",
+            ) if key in attributes})
+        if outline:
+            safe.update({key: attributes[key] for key in (
+                "outline.summary_formal", "outline.adopt", "outline.adopt_count",
             ) if key in attributes})
         if route.endswith(DELIVERY_ROUTES):
             for key in ("delivery.shots", "delivery.omitted", "delivery.positions"):
@@ -313,6 +350,7 @@ class RequestBatch(BatchSpanProcessor):
             "chapter.scope",
             "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
+            "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
             "person.look_id", "person.character_id", "person.source_image_id", "person.image_id", "person.source_look_id",
         ) if key in attributes}
 
@@ -389,7 +427,7 @@ def start_worker(worker, endpoint):
 def start_api(app, endpoint):
     """Install once after the reload supervisor has forked."""
     from app.services import task_service
-    from app.services.chapters import plan_delivery
+    from app.services.chapters import history, plan_delivery
 
     if getattr(app.state, "tracing", None):
         return
@@ -399,6 +437,8 @@ def start_api(app, endpoint):
     install_hooks(app.state.tracing)
     app.state.trace_project = _project_choice
     app.state.trace_person = _person_choice
+    history.trace_outline_save = _outline_save
+    app.state.trace_scene_look = _scene_look
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision

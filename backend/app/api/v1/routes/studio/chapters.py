@@ -1147,7 +1147,7 @@ async def sync_shooting_plan(
 
 @router.put("/{chapter_id}/shooting-plans/{plan_id}", operation_id="save_shooting_plan")
 async def save_shooting_plan(
-    chapter_id: str, plan_id: UUID, body: PlanSave, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+    request: Request, chapter_id: str, plan_id: UUID, body: PlanSave, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[PlanRead]:
     """同次创建始终使用相同的方案编号。"""
     # 首次创建时尚无方案行可锁。已有方案只需共享章锁稳定剧本，各自独占方案行。
@@ -1157,6 +1157,8 @@ async def save_shooting_plan(
     view = shooting_plans.detail(plan)
     await show_cast(db, chapter, plan, view)
     await show_photos(db, chapter, plan, view)
+    if body.look_photo and (observe := getattr(request.app.state, "trace_scene_look", None)):
+        observe(view, body.look_photo)
     return success_response(view)
 
 
