@@ -73,6 +73,9 @@ export async function checkSourceExit({
     await page.getByText('本方案演员 · ' + selected.name + ' · ' + selected.id, { exact: true }).waitFor()
   }
   await reopen(one)
+  const claim = button('接管方案')
+  await claim.or(button('方案选角').and(page.locator('button:enabled'))).first().waitFor()
+  if (await claim.isVisible()) await claim.click()
   await button('方案选角').click()
   const modal = page.getByRole('dialog', { name: '选择本项目演员' })
   await modal.getByRole('radio', { name: new RegExp(two.id) }).check()
