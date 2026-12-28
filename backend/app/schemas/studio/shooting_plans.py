@@ -621,6 +621,38 @@ class KeptDesign(BaseModel):
     source: str | None = None
 
 
+class PromptFillRequest(BaseModel, extra="forbid"):
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    card_id: str = Field(min_length=1, max_length=64)
+    position_id: str = Field(min_length=1)
+
+
+class PromptFillReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    card_id: str
+    position_id: str
+
+
+class PromptFillTarget(BaseModel):
+    shot_card_id: str
+    card_id: str
+    position_id: str
+    text: str
+    references: list[PositionPromptImage]
+    blocked: str | None
+
+
+class PromptFillReview(BaseModel):
+    revision: int
+    canvas_id: str
+    canvas_revision: int
+    targets: list[PromptFillTarget]
+
+
 class VideoConfigChange(BaseModel):
     """一张生成卡本次涉及的配置整体，缺少可靠对应时只显示原因。"""
     shot_card_id: str

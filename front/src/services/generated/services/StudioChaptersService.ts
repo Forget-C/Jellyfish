@@ -38,6 +38,8 @@ import type { ApiResponse_PlanDiscardPreview_ } from '../models/ApiResponse_Plan
 import type { ApiResponse_PlanEditorRead_ } from '../models/ApiResponse_PlanEditorRead_';
 import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
 import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSyncResult_';
+import type { ApiResponse_PromptFillReceipt_ } from '../models/ApiResponse_PromptFillReceipt_';
+import type { ApiResponse_PromptFillReview_ } from '../models/ApiResponse_PromptFillReview_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
@@ -82,6 +84,7 @@ import type { PlanEditorRequest } from '../models/PlanEditorRequest';
 import type { PlanSave } from '../models/PlanSave';
 import type { PlanSync } from '../models/PlanSync';
 import type { ProjectUpdates } from '../models/ProjectUpdates';
+import type { PromptFillRequest } from '../models/PromptFillRequest';
 import type { SceneContextEdit } from '../models/SceneContextEdit';
 import type { SourceAnalysisRequest } from '../models/SourceAnalysisRequest';
 import type { StopGeneration } from '../models/StopGeneration';
@@ -2874,6 +2877,70 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/first-delivery',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Review Prompt
+     * 列出已采用正文和对应空白生成卡。
+     * @returns ApiResponse_PromptFillReview_ Successful Response
+     * @throws ApiError
+     */
+    public static reviewPrompt({
+        chapterId,
+        planId,
+        projectId,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_PromptFillReview_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/fill-prompt',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Apply Prompt
+     * 核对双方修订和实际引用，仅填入指定空白生成卡。
+     * @returns ApiResponse_PromptFillReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static applyPrompt({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: PromptFillRequest,
+    }): CancelablePromise<ApiResponse_PromptFillReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/fill-prompt',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,

@@ -17,7 +17,8 @@ const detachSegments = process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
 const resolveConfig = resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
-const deliverText = updateConfig || process.argv.includes('--deliver-text')
+const fillPrompt = process.argv.includes('--fill-prompt')
+const deliverText = fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
@@ -73,7 +74,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
-  ...(resegment ? { port: 37546, apiPort: 38546 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -284,6 +285,7 @@ journey: try {
   const intent = page.getByLabel('创作意图', { exact: true })
   if (resume) await continueEditing(page.getByRole('button', { name: '保存镜头', exact: true }), intent, '续编镜头')
   else await click('保存镜头')
+  let fillLater
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
   if (design || basisCheck) {
@@ -891,20 +893,32 @@ journey: try {
         const references = [{ ...ref, participant_id: 'player0', span_id: span.id }]
         const write = (row, text, refs = []) => save({ write_prompt: { shot_id, approach_id: shot_id,
           position_id: row.position.position_id, purpose: row.position.purpose, text, references: refs } })
-        await assert.rejects(write(first, '越界', references), /422.*本位置/)
-        result = await write(first, '临时代号 R' + 'a'.repeat(32))
-        const stale = await page.request.post(detail + '/first-delivery' + query, { data: {
-          shot_id, scene_id: 'mill', revision: result.revision, basis_version: result.basis_version, edit_token: edit.edit_token,
-        } })
-        assert.equal(stale.status(), 409, await stale.text())
-        assert.match(await stale.text(), /未解析的素材代号/)
-        assert.equal((await send(path + '/canvases' + query)).pagination.total, 0)
-        const player = result.shots[0].staging.players[0]
-        const face = { ...player.reference, participant_id: player.participant_id }
-        delete face.input_order
-        result = await write(result.still_positions[0], '晨光落在厂房', [face])
-        result = await write(first, '敲三声后停住')
-        result = await write(second, '转身翻窗', references)
+        if (fillPrompt) {
+          console.log(output)
+          fillLater = async token => {
+            edit.edit_token = token
+            const player = result.shots[0].staging.players[0]
+            const face = { ...player.reference, participant_id: player.participant_id }
+            delete face.input_order
+            result = await write(result.still_positions[0], '晨光落在厂房', [face])
+            result = await write(second, '转身翻窗', references)
+          }
+        } else {
+          await assert.rejects(write(first, '越界', references), /422.*本位置/)
+          result = await write(first, '临时代号 R' + 'a'.repeat(32))
+          const stale = await page.request.post(detail + '/first-delivery' + query, { data: {
+            shot_id, scene_id: 'mill', revision: result.revision, basis_version: result.basis_version, edit_token: edit.edit_token,
+          } })
+          assert.equal(stale.status(), 409, await stale.text())
+          assert.match(await stale.text(), /未解析的素材代号/)
+          assert.equal((await send(path + '/canvases' + query)).pagination.total, 0)
+          const player = result.shots[0].staging.players[0]
+          const face = { ...player.reference, participant_id: player.participant_id }
+          delete face.input_order
+          result = await write(result.still_positions[0], '晨光落在厂房', [face])
+          result = await write(first, '敲三声后停住')
+          result = await write(second, '转身翻窗', references)
+        }
       }
       await click('返回画布列表')
       await click(plan.name)
@@ -1373,7 +1387,7 @@ journey: try {
     assert.equal(shot.shot_id, result.shots[0].id)
     assert.match(shot.design_requirements.cinematography, /连续跟拍/)
     const videoOwners = shot.productions.filter(p => p.role === 'segment')
-    if (deliverText) {
+    if (deliverText && !fillPrompt) {
       for (const prompt of result.position_prompts) {
         const owner = shot.productions.find(p => p.position_id === prompt.position_id)
         const model = canvas.document.cards.find(c => c.id === owner.model_card_id)
@@ -1381,6 +1395,103 @@ journey: try {
         assert.deepEqual(model.prompt.segments.slice(1).map(s => s.binding_id), model.input_bindings.map(b => b.id))
         console.log(owner, model.prompt)
       }
+    }
+    if (fillPrompt) {
+      await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      const canvasPage = page.url()
+      await page.goto(list)
+      const editing = page.waitForResponse(r => r.url().endsWith(plan.id + '/editor') && r.request().postDataJSON().action === 'open')
+      await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+        .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      await fillLater((await editing).request().postDataJSON().edit_token)
+      const post = async text => {
+        const response = page.waitForResponse(r => r.url().includes('/fill-prompt?') && r.request().method() === 'POST')
+        await page.getByRole('article').filter({ hasText: text }).getByRole('button', { name: '补入正文' }).click({ timeout: 5000 })
+        return response
+      }
+      const trial = crypto.randomUUID()
+      const initial = structuredClone(canvas.document)
+      const still = shot.productions.find(p => p.position_id === 'opening')
+      initial.cards.push({ type: 'model.image', id: trial })
+      initial.cards.find(c => c.id === shot.id).productions.push({ ...still, model_card_id: trial })
+      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document: initial }, 'PUT')
+      console.log(result.id, result.revision, trial)
+      await click('查看设计差异')
+      const fill = page.getByRole('button', { name: '补入正文', exact: true })
+      await fill.first().waitFor({ timeout: 5000 })
+      assert.equal(await fill.count(), 3)
+      const before = await read(canvasUrl)
+      const edited = structuredClone(before.document)
+      edited.cards.find(c => c.id === trial).prompt.segments.push({ kind: 'text', id: crypto.randomUUID(), text: '手写晨光' })
+      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: before.revision, document: edited }, 'PUT')
+      const manual = await read(canvasUrl)
+      const stale = await post(trial)
+      assert.equal(stale.status(), 409)
+      const comparison = page.getByRole('region', { name: '补入正文' })
+      await comparison.getByText(/手写晨光/).waitFor({ timeout: 5000 })
+      await comparison.getByText(/晨光落在厂房/).waitFor({ timeout: 5000 })
+      assert.deepEqual(await read(canvasUrl), manual)
+      assert.deepEqual(await read(detail), result)
+      await click('收起设计差异')
+      await click('查看设计差异')
+      await fill.first().waitFor({ timeout: 5000 })
+      assert.equal(await fill.count(), 2)
+      let saved = manual
+      const model = (snapshot, card) => snapshot.document.cards.find(c => c.id === card)
+      let request
+      for (const text of ['晨光落在厂房', '转身翻窗']) {
+        const res = await post(text)
+        assert.ok(res.ok(), await res.text())
+        request = res.request()
+        const applied = (await res.json()).data
+        console.log(applied)
+        const next = await read(canvasUrl)
+        assert.equal(next.revision, saved.revision + 1)
+        assert.equal(applied.canvas_revision, next.revision)
+        const card = model(next, applied.card_id)
+        assert.equal(card.prompt.segments[0].text, text)
+        assert.deepEqual(card.prompt.segments.slice(1).map(s => s.binding_id), card.input_bindings.map(b => b.id))
+        const file = model(next, card.input_bindings[0].source.card_id).file_id
+        assert.equal(file, text === '转身翻窗' ? stuntFile.id : image)
+        const locations = (await read(studio + '/files/' + file)).canvas_locations
+        const kind = text === '转身翻窗' ? 'ordinary_reference' : 'adopted_input'
+        assert.ok(locations.some(use => use.card_id === card.id && use.kind === kind))
+        assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+        console.log(file, locations.length)
+        for (const old of saved.document.cards) if (old.id !== card.id) assert.deepEqual(model(next, old.id), old)
+        saved = next
+      }
+      await other.goto(canvasPage)
+      for (const [id, text] of [[still.model_card_id, '晨光落在厂房'], [request.postDataJSON().card_id, '转身翻窗']]) {
+        const details = await openCanvasCard(other, id)
+        await details.getByText(text, { exact: false }).first().waitFor({ timeout: 5000 })
+        await closeCanvasDetails(other)
+      }
+      await other.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor({ timeout: 5000 })
+      await other.goto(list)
+      saved = await read(canvasUrl)
+      await click('收起设计差异')
+      const document = structuredClone(saved.document)
+      const target = model({ document }, request.postDataJSON().card_id)
+      target.prompt.segments = []
+      const unlinked = model({ document }, still.model_card_id)
+      unlinked.prompt.segments = []
+      unlinked.input_bindings = []
+      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document }, 'PUT')
+      const cleared = await read(canvasUrl)
+      await click('查看设计差异')
+      await page.getByText('正文已主动清空，请核对').waitFor({ timeout: 5000 })
+      await page.getByText('已解除输入引用，请核对').waitFor({ timeout: 5000 })
+      assert.equal(await fill.count(), 0)
+      const denied = await page.request.post(request.url(), { data: { ...request.postDataJSON(), canvas_revision: cleared.revision } })
+      assert.equal(denied.status(), 409)
+      assert.deepEqual(await read(canvasUrl), cleared)
+      assert.deepEqual(await read(detail), result)
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+      const after = await send(controls)
+      for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+      console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+      break journey
     }
     if (updateConfig) {
       console.log(output)
@@ -2255,7 +2366,7 @@ journey: try {
           assert.deepEqual(restored[key], result[key])
         }
         assert.equal(restored.position_prompts.length, result.position_prompts.length)
-        for (const prompt of result.position_prompts) {
+        for (const prompt of result.position_prompts ?? []) {
           assert.deepEqual(restored.position_prompts.find(p => p.position_id === prompt.position_id), prompt)
         }
         assert.equal(await field.inputValue(), originalText)
@@ -2438,7 +2549,7 @@ journey: try {
     }
     const partial = await saveBatch()
     const imageId = result.still_positions[0].position.position_id
-    for (const prompt of result.position_prompts) {
+    for (const prompt of result.position_prompts ?? []) {
       assert.deepEqual(partial.position_prompts.find(p => p.position_id === prompt.position_id),
         prompt.position_id === imageId ? { ...prompt, text: '桌左青年，柔光' } : prompt)
     }

@@ -1,4 +1,9 @@
 {
+  "补入正文": "Fill prompt",
+  "已补入正文": "Prompt added",
+  "空白生成卡": "Empty generation card",
+  "正文已主动清空，请核对": "Prompt cleared manually. Review before continuing.",
+  "已解除输入引用，请核对": "Input unlinked. Review before continuing.",
   "保留原卡，整组加入新镜设计": "Keep original cards and add all new shot designs",
   "拆合核对": "Review splits and merges",
   "候选连线": "Candidate connection",
