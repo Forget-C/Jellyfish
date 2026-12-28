@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing
+from contextlib import ExitStack, aclosing
 from copy import copy
 from dataclasses import dataclass
 from functools import partial
@@ -325,11 +325,6 @@ class TaskWorker:
         executor.sessions = access.sessions()
         if claim.poll:
             await executor._poll(claim.task_id)
-        elif self.tracing:
-            from app.observability import execute_task
-            task = await executor._load(claim.task_id)
-            if task is not None:
-                await execute_task(self.tracing, task, executor._execute)
         else:
             await executor._execute(claim.task_id)
 
@@ -374,12 +369,16 @@ class TaskWorker:
     async def _execute(self, task_id: str) -> None:
         """本地执行一次；图片同步结果收取，远端 ID 持久化后释放提交名额。"""
         token = None
+        tracing = ExitStack() if self.tracing else None
         usage_token = active_editor_usage.set(None)
         try:
             async with asyncio.timeout(self.limits.execution_seconds):
                 task = await self._load(task_id)
                 if task is None:
                     return
+                if tracing:
+                    from app.observability import task_execution
+                    tracing.enter_context(task_execution(self.tracing, task))
                 if task.kind == "chapter_analysis" or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
@@ -555,6 +554,8 @@ class TaskWorker:
             if token is not None:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
+            if tracing:
+                tracing.close()
 
     async def _recover_simplification(self, task: Task) -> None:
         access = await verify_execution(self, task)
@@ -2134,7 +2135,7 @@ class TaskWorker:
                     raise DirectingOutputError('任务已取消，停止结构纠错')
             args = {**args, 'structure_checkpoint': checkpoint}
         work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
-        if self.tracing and task.kind == "script_simplify":
+        if self.tracing and task.kind in ("script_simplify", "chapter_analysis"):
             from app.worker_tracing import execute_thread
             work = (execute_thread, self.tracing, *work)
         future = asyncio.wrap_future(self.text_pool.submit(*work))

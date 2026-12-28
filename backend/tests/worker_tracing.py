@@ -12,7 +12,7 @@ from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
 
-from app.observability import execute_task, instrument_worker
+from app.observability import instrument_worker, task_execution
 from app.worker_tracing import execute_thread
 
 
@@ -38,7 +38,8 @@ async def test_thread_isolation(request):
             await asyncio.wrap_future(work)
 
         task = SimpleNamespace(id=number, kind="script_simplify", input_snapshot={})
-        await execute_task(provider, task, execute)
+        with task_execution(provider, task):
+            await execute(task.id)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = await asyncio.gather(run(1), run(2), return_exceptions=True)
