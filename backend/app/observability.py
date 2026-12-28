@@ -77,6 +77,8 @@ class RequestBatch(BatchSpanProcessor):
             return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
+                "model.protocol", "llm.model_name", "llm.invocation_parameters",
+                "gen_ai.response.model", "gen_ai.response.finish_reasons",
                 "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
                 "llm.token_count.total", "llm.token_count.prompt_details.cache_read",
             ) if key in attributes}
@@ -185,7 +187,10 @@ def start_api(app, endpoint):
 
     if getattr(app.state, "tracing", None):
         return
+    from app.worker_tracing import install_hooks
+
     app.state.tracing = instrument_api(app, _exporter(endpoint))
+    install_hooks(app.state.tracing)
     task_service.trace_receipt = trace_receipt
     # Starlette has already built the stack to dispatch the lifespan event.
     app.middleware_stack = app.build_middleware_stack()
