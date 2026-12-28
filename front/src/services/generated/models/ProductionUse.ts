@@ -5,10 +5,13 @@
 import type { FixedActorPhoto } from './FixedActorPhoto';
 import type { FixedLookPhoto } from './FixedLookPhoto';
 import type { LocalCastRead } from './LocalCastRead';
+import type { LookActorRead } from './LookActorRead';
 export type ProductionUse = {
     scene_cast?: (LocalCastRead | null);
     action_cast?: (LocalCastRead | null);
     look_photo?: (FixedLookPhoto | null);
+    look_actor?: (LookActorRead | null);
+    look_retained?: boolean;
     look_photo_name?: (string | null);
     look_photo_unavailable?: boolean;
     actor_photo?: (FixedActorPhoto | null);

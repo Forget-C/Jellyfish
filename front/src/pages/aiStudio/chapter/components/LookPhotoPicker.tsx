@@ -4,6 +4,7 @@ import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoi
 import { useUiText } from '../../../../uiText'
 import { SceneLookGeneration } from './SceneLookGeneration'
 import { SceneLookEditor, SceneLookUpload } from './SceneLookEditor'
+import { LookPerformers } from '../../assets/components/LookPerformers'
 import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
@@ -27,6 +28,15 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
   const current = use.look_photo
   const characterId = use.character_id
   const image = looks?.flatMap(row => row.images).find(row => row.id === selected)
+  const local = use.action_cast ?? use.scene_cast
+  const cast = local
+    ? local.status === 'valid' && local.actor_id ? { id: local.actor_id, name: local.actor_name ?? '' } : undefined
+    : actor
+  const source = looks?.find(row => row.id === image?.look_id)
+  const retained = use.look_retained && current && image?.id === current.look_image_id &&
+    image.file_id === current.file_id && image.actual_actor?.id === use.look_actor?.id
+  const retain = !retained && cast && image?.actual_actor && cast.id !== image.actual_actor.id
+    ? { actual_actor_id: image.actual_actor.id, cast_actor_id: cast.id } : undefined
   const title = t('选用定妆照') + ' · ' + place
   const browse = () => {
     setPurpose(current?.purpose ?? '')
@@ -48,28 +58,43 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
   }
   const submit = async (photo: LookPhotoChoice['photo']) => {
     if (!use.participant_id || !use.item_id) return
-    if (await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id, photo })) setOpen(false)
+    if (await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id, photo, retain: photo ? retain : undefined })) setOpen(false)
     else setError(t('保存未确认，请核对正式稿'))
   }
   return <>
     {current && <Space wrap>
       <Image width={48} alt={use.look_photo_name ?? ''} src={buildFileDownloadUrl(current.file_id)} />
       {use.look_photo_name} · {current.purpose}
+      {use.look_actor ? t('实际演员 · {{name}}', { name: use.look_actor.name }) : t('实际演员未记录')}
+      {cast && use.look_actor && cast.id !== use.look_actor.id &&
+        <Tag color={use.look_retained ? 'default' : 'warning'}>{t(use.look_retained ? '已保留此图' : '选角差异')}</Tag>}
     </Space>}
     {use.look_photo_unavailable && <span>{t('定妆照无法核实，请重新选择')}</span>}
     <Button type="link" size="small" disabled={disabled} aria-label={title} onClick={browse}>{t('选用定妆照')}</Button>
     <Modal open={open} destroyOnHidden centered title={title} onCancel={() => setOpen(false)}
       styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
-      footer={<Space wrap>
+      footer={<>
+        {retain && source && cast && <Alert type="warning" className="mb-2 text-left"
+          message={t('选角差异')} description={<div className="break-all">
+            <div>{t('定妆时')} · {image?.actual_actor?.name} · {retain.actual_actor_id}</div>
+            <div>{t('本次出镜演员')} · {cast.name} · {cast.id}</div>
+            <Space wrap>
+              <Button disabled={disabled} onClick={() => setSelected(undefined)}>{t('重新选图')}</Button>
+              <SceneLookGeneration projectId={projectId} look={source} actor={cast} remake
+                disabled={disabled} refresh={refresh} />
+            </Space>
+          </div>} />}
+        <Space wrap>
         <Button className="min-h-9" onClick={() => setOpen(false)}>{t('取消')}</Button>
         {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled} onClick={() => void submit(null)}>{t('解除引用')}</Button>}
         <Button className="min-h-9" type="primary" disabled={disabled || !image || !purpose.trim()} onClick={() => {
           if (characterId && image) void submit({ character_id: characterId, look_id: image.look_id,
             look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: 1 })
-        }}>{t('保存到本次出镜')}</Button>
-      </Space>}>
+        }}>{t(retain ? '保留此图用于当前选角' : '保存到本次出镜')}</Button>
+      </Space></>}>
       <Space direction="vertical" className="w-full">
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
+        {retained && <Tag>{t('已保留此图')}</Tag>}
         {error && <Alert type="error" message={error} />}
         {!looks && !error && visual && characterId && <Spin />}
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
@@ -87,15 +112,19 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
                   projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
+              {!!cover && <div className="text-sm"><LookPerformers images={look.images} /></div>}
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {look.images.map((row, index) => {
                   const label = [look.name, t(angleLabels[row.view_angle]), '#' + (index + 1),
                     row.is_primary && t('主图'), row.is_view_default && t('视角默认'),
                     !row.is_primary && !row.is_view_default && t('备选图')].filter(Boolean).join(' · ')
-                  return <Space key={row.id} direction="vertical">
+                  return <figure key={row.id} className="m-0 min-w-0 break-all text-sm">
                     <Image width={108} alt={label} src={buildFileDownloadUrl(row.file_id)} />
                     <Radio value={row.id}>{label}</Radio>
-                  </Space>
+                    <figcaption>{row.actual_actor
+                      ? t('实际演员 · {{name}}', { name: row.actual_actor.name }) + ' · ' + row.actual_actor.id
+                      : t('实际演员未记录')}</figcaption>
+                  </figure>
                 })}
               </div>
             </section>

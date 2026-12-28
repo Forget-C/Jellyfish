@@ -1,11 +1,12 @@
 """出镜位置的套内选图。当前主图、角度和常用套均不参与解析。"""
 from fastapi import HTTPException
 
+from app.core.contracts.asset_prompts import LookActorRead
+from app.models.studio_assets import Actor
 from app.models.character_looks import CharacterLook, CharacterLookImage
-from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.production_objects import FixedLookPhoto
 from app.services.chapters.plan_actor_photos import show_photos as show_actor_photos, visual_position
-from app.services.chapters.production_objects import enumerate_objects
+from app.services.chapters.local_cast import show_cast
 from app.services.chapters.scene_character import pending_items
 from app.services.studio.character_looks import require_character, verify_image_storage
 from app.services.studio.files import require_available_file
@@ -32,22 +33,58 @@ async def _source(db, chapter, photo, saving):
             raise HTTPException(403, "无法保存方案")
     else:
         await verify_image_storage(db.access.storage, file, "定妆照")
-    return look.name
+    return look.name, LookActorRead.model_validate(image.actual_actor) if image.actual_actor else None
+
+
+def _difference(view, use, actual):
+    """按动作、本场、方案逐层取明确决定。失效或明确空选不回退。"""
+    local = use.action_cast or use.scene_cast
+    if local:
+        current = local.actor_id if local.status == "valid" else None
+    else:
+        actor = view.plan_cast.get(use.character_id)
+        current = actor.id if actor else None
+    if actual and current and actual.id != current:
+        return {"actual_actor_id": actual.id, "cast_actor_id": current}
+    return None
+
+
+async def _retention(db, chapter, view, use, actual, retain):
+    if not retain:
+        return None
+    if _difference(view, use, actual) != retain.model_dump():
+        raise HTTPException(409, "选角差异已变化，请重新核对")
+    actor = await db.get(Actor, retain.cast_actor_id, with_for_update=True, populate_existing=True)
+    if not actor or actor.id != retain.cast_actor_id or actor.project_id != chapter.project_id:
+        raise HTTPException(409, "选角已失效，请重新核对")
+    return retain.model_dump()
 
 
 async def choose_look_photo(db, chapter, plan, change):
     """只替换一个参与位置。来源失效仍可解除。"""
-    target = change.model_dump(exclude={"photo"})
+    from app.services.chapters.shooting_plans import detail
+    if change.retain and not change.photo:
+        raise HTTPException(422, "请选择要保留的定妆照")
+    target = change.model_dump(exclude={"photo", "retain"})
     saved = plan.design_data or {}
-    rows = [row for row in saved.get("_look_photos", []) if any(row[k] != v for k, v in target.items())]
-    script = AdoptedScript.model_validate(plan.structured_script)
+    rows = []
+    previous = {}
+    for entry in saved.get("_look_photos", []):
+        if all(entry[k] == v for k, v in target.items()):
+            previous = entry
+        else:
+            rows.append(entry)
+    view = detail(plan)
+    if change.retain:
+        await show_cast(db, chapter, plan, view)
+    script = view.structured_script
     items = {item.id: item for scene in script.scenes for item in scene.items}
-    for obj in enumerate_objects(script, plan.manual_objects, plan.arrangements):
+    for obj in view.production_objects:
         for use in obj.uses:
             if any(getattr(use, k) != v for k, v in target.items()):
                 continue
             if change.photo:
-                role = (plan.arrangements or {}).get(use.participant_id, {}).get("character_id")
+                role = use.character_id
                 method = next(((row.get("choice") or {}).get("method") for row in plan.object_designs or []
                                if row["scene_id"] == use.scene_id and row["object_id"] == obj.id), None)
                 if role != change.photo.character_id:
@@ -56,8 +93,17 @@ async def choose_look_photo(db, chapter, plan, change):
                         or use.scene_id not in plan.shooting_order or method in ("exclude", "defer")
                         or pending_items(plan.structured_script).intersection(target.values())):
                     raise HTTPException(422, "请核对出镜位置与制作角色")
-                await _source(db, chapter, change.photo, True)
-                rows.append(dict(target, object_id=obj.id, **change.photo.model_dump()))
+                _, actual = await _source(db, chapter, change.photo, True)
+                keep = await _retention(db, chapter, view, use, actual, change.retain)
+                row = dict(target, object_id=obj.id, **change.photo.model_dump())
+                # 用途可编辑。只有同一套内成员、原件和人选对才沿用确认。
+                same = all(previous.get(k) == row[k] for k in ("character_id", "look_id", "look_image_id", "file_id"))
+                retained = previous.get("retained", []) if same else []
+                if keep and keep not in retained:
+                    retained = [*retained, keep]
+                if retained:
+                    row["retained"] = retained
+                rows.append(row)
             plan.design_data = dict(saved, _look_photos=rows)
             return
     raise HTTPException(422, "请选择本方案已列入的参与位置")
@@ -83,7 +129,8 @@ async def show_photos(db, chapter, plan, view):
                                    look_image_id=row["look_image_id"], file_id=row["file_id"],
                                    purpose=row["purpose"], order=row["order"])
             try:
-                use.look_photo_name = await _source(db, chapter, photo, False)
+                use.look_photo_name, use.look_actor = await _source(db, chapter, photo, False)
+                use.look_retained = _difference(view, use, use.look_actor) in row.get("retained", [])
                 use.look_photo = photo
             except HTTPException as exc:
                 if exc.status_code not in (403, 404, 409, 410, 422):
