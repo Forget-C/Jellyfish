@@ -15,6 +15,14 @@ from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import SpanContext, Status
 
 PERSON_TARGETS = ("appearance_candidate", "library_appearance_candidate", "actor_portrait", "character_look_image_slot")
+REQUEST_UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+PLAN_ROUTE = "/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/"
+RECEIPT_ROUTES = (PLAN_ROUTE + "increment-receipts/{request_id}", PLAN_ROUTE + "delivery-receipts/{request_id}")
+DELIVERY_ROUTES = tuple(
+    PLAN_ROUTE + action for action in (
+        "first-delivery", "add-shots", "apply-design", "apply-dynamic", "video-config", "fill-prompt", "replace-prompts",
+    )
+)
 IDEA_ROUTE = "/text/idea/tasks"
 CHAPTER_TARGETS = (
     "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis",
@@ -101,13 +109,30 @@ def _identifiers(task, request_id=None):
     # Only expose the editor's UUID form, never arbitrary caller-provided text.
     if request_id is None:
         request_id = task.input_snapshot.get("retry_request_id") or task.input_snapshot.get("agent_request_id")
-    if isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
+    if isinstance(request_id, str) and REQUEST_UUID.fullmatch(request_id):
         attributes["request.id"] = request_id
     return attributes
 
 
 def _traced_task(task):
     return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS
+
+
+def trace_delivery(request_id, reused=None, *, found=None, receipt=None):
+    """仅标记回执来源，事务仍可能回滚。"""
+    span = trace.get_current_span()
+    if request_id and REQUEST_UUID.fullmatch(str(request_id)):
+        span.set_attribute("request.id", str(request_id))
+    if getattr(receipt, "added", None):
+        span.set_attributes({
+            "delivery.shots": len(receipt.added),
+            "delivery.omitted": len(receipt.omitted),
+            "delivery.positions": sum(len(item.position_ids or ()) for item in receipt.added),
+        })
+    if reused is not None:
+        span.set_attribute("receipt.reused", reused)
+    if found is not None:
+        span.set_attribute("receipt.found", found)
 
 
 def trace_receipt(task, reused):
@@ -166,7 +191,6 @@ class RequestBatch(BatchSpanProcessor):
 
     def on_end(self, span):
         attributes = span.attributes
-        route = attributes.get("http.route", "")
         method = attributes.get("http.request.method", attributes.get("http.method"))
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             safe = self._identifiers(attributes)
@@ -224,17 +248,26 @@ class RequestBatch(BatchSpanProcessor):
                 self._http_status(attributes, safe)
                 self._enqueue(span, method, safe)
             return
-        self._request(span, route, method, attributes)
+        self._api_request(span, method)
 
-    def _request(self, span, route, method, attributes):
+    def _api_request(self, span, method):
+        attributes = span.attributes
+        route = attributes.get("http.route", "")
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
+        receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
+        allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
-        chapter = method == "POST" and (cancel or route.endswith(
-            (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE)))
-        if not (person or chapter):
+        chapter = method == "POST" and (cancel or route.endswith(allowed))
+        if not (receipt or person or chapter):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
+        if route.endswith(DELIVERY_ROUTES):
+            for key in ("delivery.shots", "delivery.omitted", "delivery.positions"):
+                if isinstance(attributes.get(key), int):
+                    safe[key] = attributes[key]
+        if receipt and isinstance(attributes.get("receipt.found"), bool):
+            safe["receipt.found"] = attributes["receipt.found"]
         if isinstance(attributes.get("receipt.reused"), bool):
             safe["receipt.reused"] = attributes["receipt.reused"]
         self._http_status(attributes, safe)
@@ -332,6 +365,7 @@ def start_worker(worker, endpoint):
 def start_api(app, endpoint):
     """Install once after the reload supervisor has forked."""
     from app.services import task_service
+    from app.services.chapters import plan_delivery
 
     if getattr(app.state, "tracing", None):
         return
@@ -340,6 +374,7 @@ def start_api(app, endpoint):
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
     app.state.trace_person = _person_choice
+    plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision
     task_service.trace_cancel = trace_cancel
