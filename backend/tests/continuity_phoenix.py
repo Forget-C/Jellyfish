@@ -9,6 +9,8 @@ from uuid import uuid4
 
 import httpx
 
+from tests.agent_validation.controlled import CHAPTER, provider
+from tests.agent_validation.handover import candidate, inputs, passage
 from tests.api_phoenix import HOST, ENDPOINT
 from tests.simplification_baseline import TEXT, RESULT, wait_for, workload
 
@@ -45,34 +47,139 @@ class Continuity(unittest.TestCase):
                             for s in spans))
         return job
 
-    def test_resume_budget(self):
-        path = "/api/v1/studio/chapters/drafts/analysis/tasks"
-        with workload("failure", ENDPOINT, ENDPOINT) as (client, database, requests, launch):
-            jobs = []
-            for used in (2, 3):
-                trace = uuid4().hex
-                body = dict(request_id=str(uuid4()), project_id="project", draft_id=str(uuid4()), raw_text=TEXT)
-                task = submit(client, path, body, trace)["task_id"]
-                jobs.append((trace, task, body["request_id"]))
-                # Simulate a committed, safe checkpoint from a previous Worker in this disposable DB.
-                state = dict(request_state="ready", budget_usage={"requests": used}, used_seconds=10)
-                with closing(sqlite3.connect(database)) as db, db:
-                    updated = db.execute(
-                        "UPDATE tasks SET status='running', stage='submitting', worker_instance_id='previous', "
-                        "storyboard_interaction=? WHERE id=? AND status='queued'",
-                        (json.dumps(state), task),
-                    )
-                    self.assertEqual(updated.rowcount, 1)
+    def test_cancel(self):
+        first, cancel = uuid4().hex, uuid4().hex
+        with workload("success", ENDPOINT, ENDPOINT) as (client, _, requests, _):
+            task = submit(client, ROUTE, dict(request_id=str(uuid4()), script_text=TEXT), first)["task_id"]
+            receipt = submit(client, f"/api/v1/film/tasks/{task}/cancel", dict(reason="撤回授权"), cancel)
+            self.assertTrue(receipt["effective_immediately"])
+            self.assertEqual(receipt["status"], "cancelled")
+            self.assertFalse(requests)
+        api, = [s for s in received() if s["context"]["trace_id"] == cancel and "http.route" in s["attributes"]]
+        self.assertEqual(api["attributes"].get("task.id"), task)
+        self.assertNotIn("撤回授权", json.dumps(api, ensure_ascii=False))
+
+    def test_reanalysis(self):
+        traces = [uuid4().hex, uuid4().hex]
+        attempts = []
+        with workload(iter([(None, 429)] * 2), ENDPOINT, ENDPOINT, provider_handler=provider) as (
+                client, _, receipts, launch):
+            version = client.get(CHAPTER).json()["data"]["basis_version"]
+            client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, expected_basis_version=version)).raise_for_status()
             worker = launch()
-            for (_, task, _), code in zip(jobs, ("submission_failed", "chapter_budget_exhausted"), strict=True):
+            for trace in traces:
+                body = dict(request_id=str(uuid4()))
+                if attempts:
+                    body["followup"] = dict(task_id=attempts[0][1], intent="reanalyze_with_new_budget")
+                task = submit(client, CHAPTER + "/analysis/tasks", body, trace)["task_id"]
                 output = result(client, worker, task)
-                self.assertEqual(output["task_id"], task)
-                self.assertEqual(output["error_code"], code)
-            self.assertEqual(len(requests), 1)
-            self.assertIn("模型请求 2/3", json.dumps(requests, ensure_ascii=False))
+                self.assertEqual(output["status"], "failed")
+                self.assertEqual(output["result"]["budget"]["operation"]["used"]["requests"], 1)
+                attempts.append((trace, task, body["request_id"]))
+            self.assertNotEqual(attempts[0][1], attempts[1][1])
+            self.assertEqual([r["http"] for r in receipts], [429, 429])
         spans = received()
-        for job in jobs:
-            self.check_execution(spans, *job)
+        for attempt in attempts:
+            job = self.check_execution(spans, *attempt)
+            self.assertEqual(job["attributes"]["operation.id"], attempt[1])
+            self.assertNotIn("task.retry_of_id", job["attributes"])
+
+    def test_answer(self):
+        self.check_decision(extend=False)
+
+    def test_confirm_extension(self):
+        self.check_decision(extend=True)
+
+    def check_decision(self, *, extend):
+        first, follow, replay = [uuid4().hex for _ in range(3)]
+        args = dict(excerpt="林渡", question="此处指谁？", dependency="participant")
+
+        def call(key, name, data):
+            function = dict(name=name, arguments=json.dumps(data))
+            return [dict(type="function", id=key, function=function)], "tool_calls"
+
+        rounds = [call("submit", "submit_events", dict(request="events", body=candidate(), final=False)),
+                  call("ask", "ask_creator", args), ('{"done":true}', "stop")]
+        options = dict(ENDPOINT)
+        if extend:
+            rounds = [call("ask", "load_source_method", {}), (json.dumps(candidate(), ensure_ascii=False), "stop")]
+            options["tighten"] = '{"operation":{"requests":1}}'
+        count = len(rounds) - 1
+        with workload(iter(rounds), ENDPOINT, options, provider_handler=provider) as (client, _, receipts, launch):
+            version = client.get(CHAPTER).json()["data"]["basis_version"]
+            client.patch(CHAPTER, json=dict(raw_text=inputs().raw_text, expected_basis_version=version)).raise_for_status()
+            path = CHAPTER + "/analysis/tasks"
+            task = submit(client, path, dict(request_id=str(uuid4()), interactive=True), first)["task_id"]
+            worker = launch()
+            route = "/api/v1/film/tasks/" + task
+            wait_for(worker, lambda: client.get(route + "/status").json()["data"]["stage"] in ("awaiting_source_answer", "finished"))
+            status = client.get(route + "/result").json()["data"]
+            self.assertIsNone(status.get("error_code"))
+            pending = status["result"]["pending"]
+            self.assertEqual(len(receipts), count)
+            choice = dict(action="extend", amount=1) if extend else dict(action="answer", answer="林渡本人")
+            decision = dict(task_id=task, question_id=pending["id"], **choice)
+            body = dict(request_id=str(uuid4()), decision=decision)
+            accepted = submit(client, path, body, follow)
+            self.assertEqual(accepted["task_id"], task)
+            self.assertEqual(submit(client, path, body, replay), accepted)
+            self.assertEqual(result(client, worker, task)["status"], "succeeded")
+            self.assertEqual(len(receipts), count + 1)
+        spans = received()
+
+        def segment(trace):
+            return [s for s in spans if s["context"]["trace_id"] == trace]
+
+        before, = [s for s in segment(first) if s["name"] == "task.execute"]
+        api, = [s for s in segment(follow) if "http.route" in s["attributes"]]
+        self.assertEqual(api["attributes"].get("task.id"), task)
+        self.assertEqual(api["attributes"].get("request.id"), body["request_id"])
+        self.assertLessEqual(before["end_time"], api["start_time"])
+        after, = [s for s in segment(follow) if s["name"] == "task.execute"]
+        self.assertEqual(after["parent_id"], api["context"]["span_id"])
+        self.assertEqual(after["attributes"]["task.id"], task)
+        self.assertIs(api["attributes"]["receipt.reused"], False)
+        repeated, = [s for s in segment(replay) if "http.route" in s["attributes"]]
+        self.assertIs(repeated["attributes"]["receipt.reused"], True)
+        self.assertFalse(any(s["name"] == "task.execute" or s.get("span_kind") == "LLM" for s in segment(replay)))
+
+    def test_resume_draft(self):
+        trace = uuid4().hex
+        body = dict(request_id=str(uuid4()), project_id="project", draft_id=str(uuid4()), raw_text="风停了。")
+        reply = json.dumps(dict(classifications=[passage(body["raw_text"], "风停了")]))
+        options = dict(ENDPOINT, tighten='{"operation":{"requests":1}}')
+        with workload(iter([(reply, "stop")]), ENDPOINT, options, provider_handler=provider) as (
+                client, _, requests, launch):
+            task = submit(client, "/api/v1/studio/chapters/drafts/analysis/tasks", body, trace)["task_id"]
+            self.assertEqual(launch(interrupt="return-1").wait(timeout=45), 81)
+            self.assertEqual(len(requests), 1)
+            output = result(client, launch(), task)
+            self.assertEqual(output["status"], "succeeded")
+            self.assertEqual(output["result"]["draft_id"], body["draft_id"])
+            self.assertEqual(output["result"]["budget"]["operation"]["used"]["requests"], 1)
+            self.assertEqual(len(requests), 1)
+        self.check_execution(received(), trace, task, body["request_id"])
+
+    def test_resume_budget(self):
+        trace, replay = uuid4().hex, uuid4().hex
+        body = dict(chapter_id="chapter", request_id=str(uuid4()), script_text=TEXT)
+        with workload("success", ENDPOINT, ENDPOINT) as (client, database, requests, launch):
+            task = submit(client, ROUTE, body, trace)["task_id"]
+            # Force zero remaining calls after the first response in this disposable DB.
+            with closing(sqlite3.connect(database)) as db, db:
+                db.execute("UPDATE tasks SET input_snapshot=json_set(input_snapshot, '$.execution_policy.requests', 1) "
+                           "WHERE id=?", (task,))
+            self.assertEqual(launch(interrupt="simplification-received").wait(timeout=40), 81)
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(submit(client, ROUTE, body, replay)["task_id"], task)
+            output = result(client, launch(), task)
+            self.assertEqual(output["result"], RESULT)
+            self.assertEqual(output["usage"]["stages"]["script_simplify"]["requests"], 1)
+            self.assertEqual(len(requests), 1)
+        spans = received()
+        job = self.check_execution(spans, trace, task, body["request_id"])
+        self.assertFalse(any(s["context"]["trace_id"] in (trace, replay) and s["start_time"] >= job["start_time"]
+                             and s.get("span_kind") == "LLM" for s in spans))
 
     def test_interleaved(self):
         barrier = Barrier(2, timeout=10)
@@ -93,10 +200,10 @@ class Continuity(unittest.TestCase):
             self.assertEqual(submit(client, ROUTE, bodies[0], traces[2])["task_id"], first)
             worker = launch()
             self.assertEqual(result(client, worker, first)["result"], RESULT)
-            self.assertEqual(result(client, worker, second)["error_code"], "submission_failed")
+            self.assertEqual(result(client, worker, second)["error_code"], "provider_failed")
             last = submit(client, ROUTE, bodies[2], "invalid")["task_id"]
             self.assertEqual(result(client, worker, last)["result"], RESULT)
-            self.assertEqual(len(requests), 4)
+            self.assertEqual(len(requests), 3)
             self.assertFalse(barrier.broken)
         spans = received()
         jobs = [self.check_execution(spans, trace, task, body["request_id"])
@@ -133,7 +240,7 @@ class Continuity(unittest.TestCase):
             replacement = launch()
             failed = result(client, replacement, original)
             self.assertEqual(failed["task_id"], original)
-            self.assertEqual(failed["error_code"], "execution_interrupted")
+            self.assertEqual(failed["error_code"], "dispatch_unknown")
             self.assertEqual(result(client, replacement, task)["result"], RESULT)
             self.assertEqual(len(requests), 2)
             self.assertIn("下一项", json.dumps(requests[1], ensure_ascii=False))
@@ -167,11 +274,13 @@ class Continuity(unittest.TestCase):
             rows = [s for s in spans if s["context"]["trace_id"] == replay_trace]
             api, = [s["attributes"] for s in rows if "http.route" in s["attributes"]]
             self.assertEqual(api.get("task.id"), task)
+            self.assertIs(api.get("receipt.reused"), True)
             self.assertEqual(api.get("request.id"), request)
             self.assertFalse(any("task.id" in s["attributes"] and "http.route" not in s["attributes"]
                                  for s in rows))
         self.check_execution(spans, a, origin, body["request_id"])
-        self.check_execution(spans, c, child, retry["request_id"])
+        job = self.check_execution(spans, c, child, retry["request_id"])
+        self.assertEqual(job["attributes"].get("task.retry_of_id"), origin)
 
 
 if __name__ == "__main__":

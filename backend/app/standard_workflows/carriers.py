@@ -46,6 +46,8 @@ def _observed(kind):
                 result = function(*args, **kwargs)
                 facts["action"] = result.decision.action
                 facts["reason"] = result.decision.reason
+                if kind == "decision":
+                    facts["capacity"] = result.decision.capacity
                 return result
         return invoke
     return decorate
@@ -829,7 +831,7 @@ def _lookup(run, original, replay):
 
 def _run(run: _Execution, replay: Replay | None = None,
          continuation: ae.Continuation | None = None) -> Result:
-    flow, accepted, submission, operation, host = run.flow, run.accepted, run.submission, run.operation, run.host
+    flow, accepted, submission, host = run.flow, run.accepted, run.submission, run.host
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
@@ -842,6 +844,13 @@ def _run(run: _Execution, replay: Replay | None = None,
     if replay and host.eligibility.scope != context.scope:
         context = replace(context, scope=host.eligibility.scope, authorized_scope=host.eligibility.scope)
     feedback = _evaluate(flow, context, actions, key=submission.key, source=host.handoff)
+    return _conclude(run, replay, tasks, actions, feedback)
+
+
+@_observed("decision")
+def _conclude(run, replay, tasks, actions, feedback):
+    """按实际反馈、回执和受阻步骤确定本次执行的交付范围。"""
+    accepted, submission, host = run.accepted, run.submission, run.host
     dependencies = tuple(actions.dependencies)
     waiting: dict[str, set[Step]] = {}
     for dep in dependencies:

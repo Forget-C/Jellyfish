@@ -3,11 +3,11 @@
 import json
 import re
 
-KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas")
+KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas", "search_source", "submit_facts")
 
 
 def approved_call_id(value):
-    return isinstance(value, str) and bool(re.fullmatch(r"call_[0-9]{1,16}", value))
+    return isinstance(value, str) and (value in KNOWN_TOOLS or bool(re.fullmatch(r"call_[0-9]{1,16}", value)))
 
 
 def approved_prose(value):

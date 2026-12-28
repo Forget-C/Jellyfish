@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+import re
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
@@ -51,7 +52,13 @@ class WorkflowCalls(BaseCallbackHandler):
             span.set_status(trace.StatusCode.ERROR)
             return
         action = facts["action"]
-        if kind == "restricted":
+        if kind == "decision":
+            if facts["reason"] in {"goal_met", "no_progress", "protected", "exhausted", "verify",
+                                    "received", "unresolved"}:
+                span.set_attribute("workflow.reason", facts["reason"])
+            if facts.get("capacity"):
+                _limits(span, facts["capacity"])
+        elif kind == "restricted":
             entry = action if action in ("lookup", "reject") else "submit"
             if facts["reason"] == "recursive_workflow":
                 entry = "recursive_workflow"
@@ -114,3 +121,23 @@ def observe(provider, nodes):
     finally:
         call_observer.reset(calls)
         _handler.reset(token)
+
+
+def _limits(span, capacity):
+    """只读本次裁决已有的限制和必要预留，不导出委派对象。"""
+    limits, planned = [], []
+    for (layer, unit), check in capacity.checks.items():
+        if layer not in {"task", "operation", "model"} and not re.fullmatch(r"delegation:[0-9]{1,3}", layer):
+            continue
+        if unit not in {
+            "requests", "tools", "corrections", "input", "output", "seconds",
+        }:
+            continue
+        if check.reason in {"verify", "protected", "exhausted"}:
+            limits.append(f"{layer}.{unit}.{check.reason}")
+        if check.planned:
+            planned.append(f"{layer}.{unit}={check.planned}")
+    if limits:
+        span.set_attribute("workflow.limits", sorted(limits))
+    if planned:
+        span.set_attribute("workflow.planned", sorted(planned))
