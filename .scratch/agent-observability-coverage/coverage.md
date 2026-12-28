@@ -68,6 +68,18 @@ python -m pytest -q tests/model_tracing.py tests/usage_tracing.py tests/takeover
 - 拍摄方案按摄影任务查 `design.status`，从复核任务的 `design.coordinated_from` 回到受阻任务。分开看要求、建议和协调方法，再用各自任务号对照 PUT 状态与方案重读。
 - 无实收样本留待验。受限正文、非安全编号及超限列表按各票规则省略。若业务已发生而记录缺失，先查当前入口与导出白名单，再用独立接收端对照采样、进程退出和导出故障，无法区分时保留未知。公共缺失交 S01b，专业差异交功能票。未合入的新编排见下表，不能沿用旧入口结论。
 
+## 集成版入口复核
+
+[41](issues/41-version-scope.md) 在 `afd15f49a` 核对上述七类入口和十一类业务。相对 40 验证的 `04e802773` 只改交接文档。修复后以 `03064320e` 为后续代码版本，沿用上表的适用证据与限制。下列差异均在 chapters 路由，沿 API 的 HTTP 模板查同链 task.execute，再按任务号对照公开回执。批量请求不能按最后一项任务号检索。
+
+| 入口与归属 | 差异与证据 |
+| --- | --- |
+| P1、3 start_chapter_batch、retry_chapter_batch | 补收 analysis-batches 及其 retry。两章暂停一章再换 Worker 恢复，四次实收，两个任务均可回到受理请求。retry 走同一草稿任务，独立重试请求尚未实收验证 |
+| P3 extract_storyboard_objects、organize_storyboard_objects、retry_storyboard_object_organization | 补收 objects、object-organization 及其 retry。单场线索为空仍提取，两个任务共用提交。手动整理中间批 HTTP 400，重试只发送失败成员，子任务关联重试请求 |
+| P3 generate_chapter_storyboard | 补收 generate。两场受理、一场阻塞、一场未选，四次模型实收，两个任务关联生成请求。重放返回原任务。答复与复核不由该样本证明 |
+
+后续更换采集、过滤或任一宿主后，按 41 的独立命令重跑受影响样本，记录新提交与差异。42～48 各按原票补验，49 汇总。下节的功能交接点继续适用。
+
 ## 增量功能交接
 
 在 `a2b7add37` 核对入口。仅由实际改变执行边界的功能票记录差异，其他票引用同一行。公共传播、采集限制与重复回调归 S01b，业务独有的结果和停因随功能补充。只改按钮文案或布局无需跟进。精简成功链路沿用 P1、P2 和 01 的用量证据，无需再包一层。剧本场界答复是否解除特定分段阻塞则需 S02f.3 对照已有校验结果，公共调用成功不足以判断。
