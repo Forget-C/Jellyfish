@@ -26,6 +26,35 @@ class Material:
 
     source: Source
     load: Callable[[], str]
+    kind: str = "source"
+    origin: ae.ExecutionContext | None = None
+    adoption: ae.AdoptionReceipt | None = None
+
+    def rejection(self, purpose: str) -> str | None:
+        """业务按固定来源查回原载体及回执。复用不构成本操作的新采用。"""
+        if self.kind == purpose and purpose in {"source", "check", "progress", "execution_receipt", "todo"}:
+            return None
+        if self.kind == "candidate" and purpose == "collaboration":
+            return None
+        if self.kind not in {"candidate", "formal"} or purpose != "formal":
+            return "purpose_mismatch"
+        origin, receipt = self.origin, self.adoption
+        if not origin or not isinstance(receipt, ae.AdoptionReceipt):
+            return "adoption_required"
+        if (receipt.scope != self.source.object_ref or receipt.scope not in origin.scope
+                or self.source.basis != origin.basis or not receipt.matches(origin, self.source.revision)):
+            return "adoption_required"
+        return None
+
+
+@dataclass(frozen=True)
+class MaterialUse:
+    """本次实际读取的原始资料及获准用途。"""
+
+    source: Source
+    kind: str
+    purpose: str
+    adoption: ae.AdoptionReceipt | None
 
 
 @dataclass(frozen=True)
@@ -37,6 +66,7 @@ class Step:
     result_ref: str
     task_id: str | None = None
     source: Source | None = None
+    purpose: str = "source"
 
 
 @dataclass(frozen=True)
@@ -117,6 +147,7 @@ class Result:
     blocked: tuple[tuple[Step, ae.ExecutionDecision], ...] = ()
     reused: tuple[Source, ...] = ()
     advice: tuple[tuple[Step, Advice], ...] = ()
+    uses: tuple[MaterialUse, ...] = ()
 
 
 class Actions:
@@ -126,10 +157,15 @@ class Actions:
         self._accepted = accepted
         self._submission = submission
         self._host = host
-        self.reused: list[Source] = []
+        self.uses: list[MaterialUse] = []
         self.receipts: list[str] = []
         self.advice: list[tuple[Step, Advice]] = []
         self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
+
+    @property
+    def reused(self) -> tuple[Source, ...]:
+        """保留按读取顺序返回的来源。"""
+        return tuple(use.source for use in self.uses)
 
     def read(self, step: Step) -> str | None:
         """从宿主按原提交固定的来源读取该步骤所需正文。"""
@@ -148,9 +184,10 @@ class Actions:
             reason = "coverage_mismatch"
         elif material.source != pin or pin.object_ref != step.object_ref:
             reason = "source_changed"
-        else:
+        elif not (reason := material.rejection(step.purpose)):
             content = material.load()
-            self.reused.append(pin)
+            self.uses.append(MaterialUse(pin, material.kind, step.purpose,
+                                         material.adoption if step.purpose == "formal" else None))
             return content
         self.blocked.append((step, replace(self._accepted, action="stop", reason=reason)))
         return None
@@ -243,11 +280,12 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
             if step in host.authorized or (step.source and step in submission.steps):
                 return Result(denied, next_actor=host.next_actor, receipts=tuple(actions.receipts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
-                              blocked=tuple(actions.blocked), reused=tuple(actions.reused))
+                              blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses))
     done = decision.outcome and decision.outcome.goal_met
     return Result(decision, submission, operation, None if done else host.next_actor, tasks,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
-                  tuple(actions.reused) if actions else (), tuple(actions.advice) if actions else ())
+                  actions.reused if actions else (), tuple(actions.advice) if actions else (),
+                  tuple(actions.uses) if actions else ())
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
