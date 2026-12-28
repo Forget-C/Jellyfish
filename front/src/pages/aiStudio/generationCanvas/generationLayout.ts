@@ -163,8 +163,8 @@ export function placeDeliveryAdditions(document: CanvasDocument, positions: Reco
       occupied.push({ ...position, ...sizes[id] })
     }
   }
-  const previous = shots.filter(shot => retained[shot.id]).at(-1)
-  let anchor = previous?.id ?? source
+  let anchor = source
+  for (const shot of shots) if (retained[shot.id]) anchor = shot.id
   for (const shot of shots) {
     if (pending.has(shot.id)) {
       place({ x: next[anchor].x, y: next[anchor].y + sizes[anchor].height + 48 }, [shot.id])

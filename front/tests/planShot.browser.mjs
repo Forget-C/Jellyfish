@@ -1170,7 +1170,7 @@ journey: try {
       const targetUrl = page.url()
       const box = id => page.locator('article[data-card-id="' + id + '"]').boundingBox({ timeout: 5000 })
       const view = () => page.locator('.generation-world').evaluate(el => getComputedStyle(el).transform)
-      let initial, anchor, transform
+      let initial, anchor, transform, blocker
       if (placement) {
         const { document, revision } = await readCanvas()
         document.cards.push(...['a', 'b', 'c', 'd'].map(id => ({ id, type: 'content.text', text: id })),
@@ -1185,6 +1185,10 @@ journey: try {
         await box('draft')
         await moveCanvasCard(page, first.card_id, -1400, 350)
         anchor = await box(first.card_id)
+        await moveCanvasCard(page, 'draft', anchor.x + 408, anchor.y + 380)
+        await click('缩小')
+        anchor = await box(first.card_id)
+        blocker = await box('draft')
         transform = await view()
       }
       await page.goto(list)
@@ -1208,17 +1212,23 @@ journey: try {
         for (const card of initial.document.cards.filter(c => c.id !== first.card_id)) {
           assert.deepEqual(partial.document.cards.find(c => c.id === card.id), card)
         }
+        const fileUrl = studio + '/files/' + stuntFile.id
+        const usage = (await read(fileUrl)).canvas_locations
+        assert.equal(usage.length, 3)
         const replay = await page.request.post(request.url(), { data: request.postDataJSON() })
         assert.deepEqual((await replay.json()).data, second)
         await page.goto(targetUrl)
         const ids = shot(partial).productions.map(p => p.model_card_id)
         assert.equal(ids.length, 2)
         const [a, b] = await Promise.all(ids.map(box))
-        console.log({ anchor, a, b, ids, transform })
+        console.log({ anchor, blocker, a, b, ids, transform })
         assert.deepEqual(await box(first.card_id), anchor)
         assert.equal(await view(), transform)
         assert.ok(a.x >= anchor.x + anchor.width && a.x < anchor.x + anchor.width + 100)
         assert.equal(a.y, anchor.y)
+        assert.deepEqual(await box('draft'), blocker)
+        assert.ok(a.y + a.height <= blocker.y)
+        assert.ok(b.y >= blocker.y + blocker.height)
         assert.equal(b.x, a.x)
         assert.ok(b.y >= a.y + a.height)
         await page.reload()
@@ -1227,9 +1237,14 @@ journey: try {
         const beforeLocate = await view()
         await details.getByRole('button', { name: /^定位制作卡 / }).first().click({ timeout: 5000 })
         await page.locator('article[data-card-id="' + ids[0] + '"][data-selected="true"]').waitFor({ timeout: 5000 })
+        if (await details.isVisible()) await closeCanvasDetails(page)
+        assert.notEqual(await view(), beforeLocate)
         await page.getByRole('button', { name: '返回定位处' }).click({ timeout: 4000 })
         assert.equal(await view(), beforeLocate)
         assert.deepEqual(await readCanvas(), partial)
+        assert.deepEqual((await read(fileUrl)).canvas_locations, usage)
+        assert.deepEqual((await read(detail)).additions, [second])
+        console.log('文件', stuntFile.id, usage.length)
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
         const after = await send(controls)
         for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
