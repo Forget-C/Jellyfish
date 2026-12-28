@@ -1,3 +1,4 @@
+import { DeliveryRecovery } from './DeliveryRecovery'
 import { imagePurpose } from './stillPurpose'
 import { useState } from 'react'
 import { Alert, Button } from 'antd'
@@ -47,6 +48,7 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
     }
   }
   return <>
+    {paired && <DeliveryRecovery key={paired.canvas_id + existing.length} plan={plan} selection={selection} projectId={projectId} disabled={disabled || sending} />}
     {paired && selection.map(row => {
       const item = existing.find(entry => entry.shot_id === row.shot_id)
       return item && <Button key={item.card_id} onClick={() => open(paired.canvas_id, item.card_id)}>
