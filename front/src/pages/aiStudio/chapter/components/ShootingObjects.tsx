@@ -178,6 +178,7 @@ export function ShootingObjects({ saveCast, saveCharacter, planChanged, projectI
                   return [sceneLabel(n), scene.items.findIndex(item => item.id === other.item_id) + 1,
                     scene.participants?.find(p => p.id === other.participant_id)?.name].filter(Boolean).join(' · ')
                 }) }}
+              projectId={projectId} actor={use.character_id ? plan.plan_cast?.[use.character_id] : undefined}
               place={place} use={use} visual={visual(use)} disabled={locked || planChanged} save={saveLookPhoto} />}
           {plan && member && use.item_id && visual(use) && <DirectActorPhotoPicker
             key={JSON.stringify([plan.id, plan.revision, scene.id, member.id, use.item_id])}

@@ -3,7 +3,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t12\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -18,7 +18,7 @@ const { api, studio, origin, device, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31212), apiPort: Number(process.env.CAST_PORT || 31212) + 100,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
-try {
+async function run() {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(30000)
   const controls = api + '/test/runtime-controls'
@@ -192,6 +192,17 @@ try {
     console.log(JSON.stringify({ plan: receipt.id, revision: receipt.revision, cast: receipt.plan_cast ?? null }))
   }
   await cast(first, candidate)
+  if (process.argv.includes('--generate-look')) {
+    const { checkGeneration } = await import('./plan-generate-look.mjs')
+    try {
+      await checkGeneration({ page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls })
+    } catch (error) {
+      console.log(await page.locator('body').innerText())
+      await page.screenshot({ path: output + '/failed.png' })
+      throw error
+    }
+    return
+  }
   const reject = async (patch, status) => {
     const response = await page.request.put(first.target, { headers: headers(), data: {
       ...first.request, revision: first.plan.revision,
@@ -236,4 +247,8 @@ try {
   assert.deepEqual(after.calls, received.calls)
   assert.equal(after.analysis_calls.length, count)
   console.log(JSON.stringify({ project_id, role, photo, usual: usual.id, candidate: candidate.id, twin: twin.id, look: look.id }))
-} finally { await cleanup() }
+}
+try { await run() } finally {
+  try { console.log(JSON.stringify(await (await fetch(api + '/test/runtime-controls')).json())) }
+  finally { await cleanup() }
+}
