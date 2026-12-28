@@ -509,7 +509,7 @@ journey: try {
         const row = listing.getByRole('listitem').filter({ has: page.getByRole('link', { name: single.name, exact: true }) })
         await row.getByRole('button', { name: '拍摄设计' }).waitFor()
         assert.equal(await listing.getByRole('listitem').count(), 3)
-        assert.ok((await row.innerText()).includes(`共 20 场 · 已完成分镜 ${done} 场 · 已加入画布 ${added} 场`))
+        await row.getByText(`共 20 场 · 已完成分镜 ${done} 场 · 已加入画布 ${added} 场`).waitFor({ timeout: 6000 })
         await page.getByRole('region', { name: '尚未交付' }).getByRole('button', { name: empty.name, exact: true }).waitFor()
         await counts(done, added)
       }
@@ -643,6 +643,7 @@ journey: try {
         await click('返回画布列表')
         await checkListing(3, 3)
         await click(empty.name)
+        await page.getByRole('dialog', { name: '拍摄准备' }).waitFor()
         await click('返回画布列表')
         await page.goto(url + '&canvases=' + id)
         await checkListing(3, 3)
