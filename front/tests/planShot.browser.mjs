@@ -7,7 +7,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
-const stunt = process.argv.includes('--deliver-stunt')
+const supplement = process.argv.includes('--supplement')
+const stunt = supplement || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -54,7 +55,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
-  ...(stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(supplement ? { port: 37529, apiPort: 38529 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -331,7 +332,7 @@ journey: try {
     if (deliverImages) {
       const position = page.getByLabel('纳入图片位置 1', { exact: true })
       await position.uncheck()
-      assert.equal(await button.count(), 0)
+      assert.equal(await button.count(), 1)
       await position.check()
       console.log('图片位置', result.still_positions.map(row => row.position.position_id),
         '准备后任务', tasks.items?.length ?? tasks.length, '受控请求', before.direction_calls?.length ?? 0, before.analysis_calls.length, before.media_calls.length)
@@ -1076,6 +1077,63 @@ journey: try {
     await page.getByLabel('拟交付第 1 场', { exact: true }).check()
     const button = page.getByRole('button', { name: '交付并打开新画布', exact: true })
     await button.waitFor({ timeout: 5000 })
+    if (supplement) {
+      const segment = n => page.getByLabel(new RegExp('纳入视频位置 ' + n))
+      await segment(1).uncheck()
+      await segment(2).uncheck()
+      await button.waitFor({ timeout: 3000 })
+      const deliver = async (action, route) => {
+        const response = page.waitForResponse(r => r.url().includes('/' + route + '?'))
+        await action.click()
+        const saved = await response
+        assert.ok(saved.ok(), await saved.text())
+        const receipt = (await saved.json()).data
+        console.log(receipt)
+        return [receipt, saved.request()]
+      }
+      const [first] = await deliver(button, 'first-delivery')
+      await page.waitForURL('**/canvases/' + first.canvas_id)
+      const canvasUrl = studio + '/generation-canvases/' + first.canvas_id + query
+      const readCanvas = () => read(canvasUrl)
+      const positions = canvas => canvas.document.fixed_source.shot_basis[first.card_id].video_positions ?? []
+      assert.deepEqual(positions(await readCanvas()), [])
+      await page.goto(list)
+      await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+        .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      const chosen = page.getByLabel('拟交付第 1 场', { exact: true })
+      await chosen.check()
+      await segment(1).uncheck()
+      const add = page.getByRole('button', { name: '加入原画布' })
+      const [second, request] = await deliver(add, 'add-shots')
+      const partial = await readCanvas()
+      assert.deepEqual(positions(partial), [result.video_positions[1]])
+      assert.equal(partial.document.cards.filter(c => c.type === 'model.video').length, 1)
+      assert.equal(await chosen.isChecked(), true)
+      await add.waitFor({ state: 'hidden' })
+      const fileUrl = studio + '/files/' + stuntFile.id
+      const file = await read(fileUrl)
+      assert.equal(file.canvas_locations.length, 3)
+      const retry = await page.request.post(request.url(), { data: request.postDataJSON() })
+      assert.deepEqual((await retry.json()).data, second)
+      assert.deepEqual(await readCanvas(), partial)
+      await segment(1).check()
+      const [third] = await deliver(add, 'add-shots')
+      const full = await readCanvas()
+      assert.deepEqual(positions(full), [...result.video_positions].reverse())
+      assert.deepEqual(full.document.cards.filter(c => c.type === 'direction.shot').map(c => c.id), [first.card_id])
+      const models = c => c.document.cards.filter(row => row.type === 'model.video')
+      assert.equal(models(full).length, 2)
+      assert.deepEqual(models(full).find(c => c.id === models(partial)[0].id), models(partial)[0])
+      assert.deepEqual((await read(fileUrl)).canvas_locations, file.canvas_locations)
+      assert.deepEqual((await read(detail)).additions, [second, third])
+      await page.getByRole('button', { name: /打开对应镜头/ }).click()
+      await page.waitForURL(u => u.href.includes(first.card_id))
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+      const after = await send(controls)
+      for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+      console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length, file.id)
+      break journey
+    }
     if (stunt) {
       const group = page.getByRole('group', { name: /本次用图.*青年/ })
       for (const name of ['明确不用图片', '图片待核对']) {
@@ -1109,7 +1167,7 @@ journey: try {
     }
     const included = page.getByLabel(/纳入视频位置 2/)
     await included.uncheck()
-    assert.equal(await button.count(), 0)
+    assert.equal(await button.count(), 1)
     await included.check()
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     await button.click()

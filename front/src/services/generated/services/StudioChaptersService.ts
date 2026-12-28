@@ -2921,7 +2921,7 @@ export class StudioChaptersService {
     }
     /**
      * Add Plan Shots
-     * 只向首交对应画布加入已选文字镜头及调度和指定参考图，重复镜头沿用原对应。
+     * 向首交画布加入所选镜头或补入主拍法指定位置，复用已有镜头和来源。
      * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
      * @throws ApiError
      */
