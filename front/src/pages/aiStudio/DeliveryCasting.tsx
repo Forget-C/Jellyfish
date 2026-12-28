@@ -1,10 +1,27 @@
-import type { DeliveredCasting, PlanRead, ProductionUse } from '../../services/generated'
+import type { DeliveredCasting, DeliveryImageChoice, PlanShot, PlanRead, ProductionUse } from '../../services/generated'
 import { useUiText } from '../../uiText'
+
+/** 按交付回执覆盖副本，保留原方案和未指定的片段。 */
+export function deliveredShot(shot: PlanShot, choices?: DeliveryImageChoice[]) {
+  if (!choices?.length) return shot
+  const copy = structuredClone(shot)
+  for (const choice of choices) {
+    const player = copy.staging?.players?.find(row => row.participant_id === choice.participant_id)
+    const slot = choice.span_id ? player?.spans?.find(row => row.id === choice.span_id) : player
+    if (slot) slot.reference = choice.reference
+  }
+  return copy
+}
+
+export function invalidCast(plan: PlanRead, use: ProductionUse) {
+  const local = use.action_cast ?? use.scene_cast
+  return local ? local.status !== 'valid' : !!use.character_id && !!plan.plan_cast?.[use.character_id]?.unavailable
+}
 
 export function deliveryCasting(plan: PlanRead, use: ProductionUse, explicit: boolean): DeliveredCasting | undefined {
   const local = use.action_cast ?? use.scene_cast
   const character = local?.character_id ?? use.character_id
-  if (!character) return
+  if (!character || invalidCast(plan, use)) return
   const actor = plan.plan_cast?.[character]
   const photo = !explicit && use.look_photo || null
   return {

@@ -47,6 +47,8 @@ def _casting(plan, use, player):
     if local and local.status != "valid":
         raise HTTPException(409, "请核对本次出镜选角")
     actor = plan.plan_cast.get(use.character_id)
+    if not local and actor and actor.unavailable:
+        raise HTTPException(409, "请重新核对方案选角")
     explicit = player and player.reference
     if not explicit and (use.look_photo_unavailable or (use.look_photo and use.review_reason)):
         raise HTTPException(409, "请重新核实套内图片")
@@ -63,6 +65,18 @@ def _casting(plan, use, player):
     )
 
 
+def _references(plan, design, use, player):
+    """首交和增量使用同一条继承规则，明确不用也属于已作决定。"""
+    casting = _casting(plan, use, player)
+    if casting and casting.photo:
+        return casting, casting.photo.file_id, casting.photo.purpose
+    if (player and player.reference) or (casting and casting.omitted):
+        return casting, None, ""
+    if design and not use.review_reason and (not use.look_id or use.look_id == design.look_id):
+        return casting, design.reference_file_id, design.reference_note
+    return casting, None, ""
+
+
 def updated_appearances(plan, basis, shot):
     """已交付位置只能按原对象和剧本位置更新，不猜测新形象对应。"""
     players = {p.participant_id: p for p in shot.staging.players} if shot.staging else {}
@@ -76,21 +90,14 @@ def updated_appearances(plan, basis, shot):
             rows.append(row)
             continue
         design, use = entry
-        casting = _casting(plan, use, players.get(use.participant_id))
-        if casting == row.casting:
+        casting, file_id, note = _references(plan, design, use, players.get(use.participant_id))
+        if (casting, file_id, note) == (row.casting, row.reference_file_id, row.reference_note):
             rows.append(row)
             continue
         look = use.look_id or (design.look_id if design else None)
         if row.look_id != (str(look) if look else None):
             raise HTTPException(409, "请核对本镜采用的对象形象")
-        updated = row.model_copy(update={"casting": casting})
-        if casting and casting.photo:
-            updated.reference_file_id = casting.photo.file_id
-            updated.reference_note = casting.photo.purpose
-        elif (row.casting and row.casting.photo) or (casting and casting.omitted):
-            updated.reference_file_id = None
-            updated.reference_note = ""
-        rows.append(updated)
+        rows.append(row.model_copy(update=dict(casting=casting, reference_file_id=file_id, reference_note=note)))
     return rows
 
 
@@ -116,21 +123,15 @@ def appearance_cards(fixed, plan, selected, existing=()):
                 ids[key] = description.id
                 cards.append((key, description))
             player = players.get(use.participant_id)
-            # 已决定的本镜引用（含明确不用或待核对）不能退回本场图片。
-            inherit = design and not (player and player.reference) and not use.review_reason and (
-                not use.look_id or use.look_id == design.look_id)
-            casting = _casting(plan, use, player)
-            photo = casting.photo if casting else None
-            if casting and casting.omitted:
-                inherit = False
+            casting, file_id, note = _references(plan, design, use, player)
             basis.appearances.append(DeliveredAppearance(
                 casting=casting,
                 object_id=obj.id, look_id=key[1], look_name=look.name if look else "",
                 card_id=ids[key], item_id=use.item_id, participant_id=use.participant_id,
                 name=member.name if member else obj.name, position=use.position or (member.position if member else ""),
                 state=use.state, variation=design.variation if design else "",
-                reference_file_id=photo.file_id if photo else design.reference_file_id if inherit else None,
-                reference_note=photo.purpose if photo else design.reference_note if inherit else "",
+                reference_file_id=file_id,
+                reference_note=note,
             ))
     # 收齐本批与历史实际对应后，只给新卡消歧，保留画布已有名称。
     counts = Counter(object_id for object_id, _ in ids)

@@ -1558,7 +1558,7 @@ journey: try {
       const preview = async (invalid = false) => {
         await click('复制方案 ' + batch.name)
         await dialog.getByLabel('改用当前正式剧本另建').check()
-        for (const label of ['专业设计', '制作对象及适用形象', '复用第 2 镜', '复用第 4 镜', /图片及外部位置/])
+        for (const label of ['专业设计', '制作对象及适用形象', '全部制作对象', '复用第 2 镜', '复用第 4 镜', /图片及外部位置/])
           await dialog.getByLabel(label).check()
         if (invalid) {
           const changed = dialog.getByLabel('复用第 1 镜')
@@ -2249,6 +2249,19 @@ journey: try {
           await adjust(exception, '手持')
           await changeDirection('摇摄')
           await click('查看设计差异')
+          // 另一窗口保存使版本变化。冲突后的首次重读断网，再次核对仍应保留未变项的输入。
+          await camera.getByLabel('冲突取舍').selectOption('custom')
+          await camera.getByLabel('自定义内容').fill('缓慢摇摄')
+          await adjust(await read(canvasPath), '手持')
+          const failedRead = url => url.pathname === new URL(canvasPath).pathname
+          await page.route(failedRead, route => route.abort(), { times: 1 })
+          const conflict = page.waitForResponse(r => r.url().includes('/apply-design') && r.request().method() === 'POST')
+          await click('更新画布')
+          assert.equal((await conflict).status(), 409)
+          await page.getByText('读取失败，请重新查看设计差异').waitFor({ timeout: 5000 })
+          await click('查看设计差异')
+          await camera.getByLabel('自定义内容').waitFor({ timeout: 5000 })
+          assert.equal(await camera.getByLabel('自定义内容').inputValue(), '缓慢摇摄')
           await commit('custom', '缓慢摇摄', '缓慢摇摄')
           assert.equal((await read(singlePath)).applied_designs, undefined)
           await click('查看设计差异')

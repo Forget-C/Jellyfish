@@ -1,5 +1,5 @@
-import { CastingLine, deliveryCasting } from '../../DeliveryCasting'
-import type { DeliveredCasting } from '../../../../services/generated'
+import { CastingLine, deliveredShot, deliveryCasting, invalidCast } from '../../DeliveryCasting'
+import type { DeliveredAppearance } from '../../../../services/generated'
 import { deliveryItems } from './deliveryItems'
 import { ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
@@ -8,7 +8,7 @@ import type { Deliver } from './useDeliveryRequest'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { SegmentReview, type SegmentDecision } from './SegmentReview'
 import { StructureReview } from './StructureReview'
-import { useEffect, useState, type MutableRefObject } from 'react'
+import { useEffect, useRef, useState, type MutableRefObject } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { ApiError, StudioChaptersService, StudioGenerationCanvasesService,
@@ -85,15 +85,21 @@ function scope(shot: PlanShot, items: Map<string, string>) {
     shot.source_ranges?.[id]?.scope, shot.source_ranges?.[id]?.handoff].filter(Boolean).join(' · ')).join('\n')
 }
 
-type Arrangement = { casting: (DeliveredCasting | undefined)[]; shot: PlanShot; timing?: ShotTiming | null }
+type Arrangement = { invalid?: boolean; appearances: DeliveredAppearance[]; shot: PlanShot; timing?: ShotTiming | null }
 
-function arrangement({ shot, timing, casting }: Arrangement) {
-  return JSON.stringify([shot.beats, timing, shot.staging, shot.source_ranges, casting])
+function arrangement({ shot, timing, appearances, invalid }: Arrangement) {
+  const references = appearances.map(row => [row.casting, row.reference_file_id, row.reference_note])
+  return JSON.stringify([shot.beats, timing, shot.staging, shot.source_ranges, references, !!invalid])
 }
 
-function ArrangementPreview({ value: { shot, timing, casting }, plan }: { value: Arrangement; plan: PlanRead }) {
+function ArrangementPreview({ value: { shot, timing, appearances, invalid }, plan }: { value: Arrangement; plan: PlanRead }) {
+  const t = useUiText()
   return <>
-    {casting.map((value, i) => value && <CastingLine key={i} value={value} />)}
+    {invalid && <p>{t('选角失效，请重新选择')}</p>}
+    {appearances.map((row, i) => <div key={i} style={{ overflowWrap: 'anywhere' }}>
+      {row.casting && <CastingLine value={row.casting} />}
+      {row.reference_file_id && !row.casting?.photo && [row.name, row.reference_note, row.reference_file_id].filter(Boolean).join(' · ')}
+    </div>)}
     <ShotTimingReview beats={shot.beats} timing={timing} />
     {shot.item_ids.map(id => <div key={id}>{describe(shot.source_ranges?.[id])}</div>)}
     <ShotStagingFields plan={plan} shot={shot} />
@@ -127,7 +133,8 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       return true
     }).map(item => {
       const basis = fixed.shot_basis?.[item.card_id]
-      const shot = plan.shots?.find(row => row.id === item.shot_id)
+      const source = plan.shots?.find(row => row.id === item.shot_id)
+      const shot = source && deliveredShot(source, 'image_choices' in item ? item.image_choices : undefined)
       const card = doc.cards?.find((row): row is ShotDesignCard => row.type === 'direction.shot' && row.id === item.card_id)
       const location = { id: item.card_id, revision: batch.revision, name: card?.name || item.shot_id }
       if (!basis || basis.shot.id !== item.shot_id || basis.scene.id !== item.scene_id ||
@@ -137,12 +144,20 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       const applied = plan.applied_designs?.[item.card_id]
       const old = basis.shot
       const appearances = basis.appearances ?? []
-      const casting = appearances.map(row => {
+      let invalid = false
+      const proposedUses = appearances.map(row => {
         const use = plan.production_objects?.find(obj => obj.id === row.object_id)?.uses.find(position =>
-          position.item_id === row.item_id && position.participant_id === row.participant_id)
+          (position.item_id ?? null) === row.item_id && (position.participant_id ?? null) === row.participant_id)
+        if (!use || (use.item_id && !shot.item_ids.includes(use.item_id))) return row
+        const design = plan.object_designs?.find(d => d.scene_id === use.scene_id && d.object_id === row.object_id)
+        if (design?.choice?.method === 'exclude' || design?.choice?.method === 'defer') return row
         const player = shot.staging?.players?.find(p => p.participant_id === row.participant_id)
-        const local = 'image_choices' in item && item.image_choices?.some(choice => choice.participant_id === row.participant_id && !choice.span_id)
-        return use ? deliveryCasting(plan, use, !!local || !!player?.reference) : row.casting ?? undefined
+        if (invalidCast(plan, use)) invalid = true
+        const casting = deliveryCasting(plan, use, !!player?.reference)
+        const inherit = !player?.reference && !casting?.omitted && !use.review_reason && (!use.look_id || use.look_id === design?.look_id)
+        return { ...row, casting,
+          reference_file_id: casting?.photo?.file_id ?? (inherit ? design?.reference_file_id ?? null : null),
+          reference_note: casting?.photo?.purpose ?? (inherit ? design?.reference_note ?? '' : '') }
       })
       const previous = basis.designs.find(row => row.part === 'camera' && row.target === item.scene_id)
       const current = plan.shot_designs?.[shot.id]?.find(row => row.part === 'camera' && row.target === item.scene_id)
@@ -172,8 +187,8 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         (field.text ? field.authorship === 'user' : !field.authorship || field.authorship === 'unknown') &&
         !field.source_locator && (!field.purpose || field.purpose === 'design'))
       const props = [old.staging, shot.staging].flatMap(stage => stage?.transfer ? ['prop:' + stage.transfer.prop] : [])
-      return { ...location, scene: basis.scene_number, before: { casting: appearances.map(row => row.casting ?? undefined), shot: old, timing: basis.timing },
-        after: { casting, shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props],
+      return { ...location, scene: basis.scene_number, before: { appearances, shot: old, timing: basis.timing },
+        after: { invalid, appearances: proposedUses, shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props],
         rows: [
         row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
@@ -308,7 +323,9 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
   const selectedPrompts = Object.values(replacements)
   const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
   const [previous, setPrevious] = useState<Record<string, { before: string; after: string }>>({})
+  const retryBasis = useRef<Snapshot | undefined>(undefined)
   const load = async (stale?: Snapshot) => {
+    retryBasis.current = stale
     if (!stale) setResult('loading')
     try {
       const [latest, canvas] = await Promise.all([
@@ -356,6 +373,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
       setReplacements(valid)
       setChoices(retained)
       setSelected(checked)
+      retryBasis.current = undefined
       setResult(next)
     } catch {
       setResult('failed')
@@ -530,7 +548,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
       action={<Button disabled={!pendingIdValue} onClick={verify}>{t('核实原增量结果')}</Button>} />}
     {verified && <p role="status">{verified}</p>}
     {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
-      : <Button disabled={result === 'loading'} onClick={() => load()}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
+      : <Button disabled={result === 'loading'} onClick={() => load(result === 'failed' ? retryBasis.current : undefined)}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
       <DynamicReview projectId={projectId} plan={data.plan} canvas={data.canvas} disabled={disabled || saving || !!count || !!selectedPrompts.length}
@@ -645,7 +663,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
         {batch.some(item => item.before.shot.duration !== item.after.shot.duration || item.after.timing?.issues?.length ||
           JSON.stringify(item.before.shot.item_ids) !== JSON.stringify(item.after.shot.item_ids))
           ? <p>{t('请先核对配套镜头的剧本范围与时长')}</p>
-          : !disabled && <Checkbox checked={chosen(batch[0].id)} disabled={saving || !!selectedPrompts.length} onChange={event => {
+          : !disabled && <Checkbox checked={chosen(batch[0].id)} disabled={saving || !!selectedPrompts.length || batch.some(item => item.after.invalid)} onChange={event => {
           const next = { ...selected }
           for (const { id } of batch) {
             const keys = next[id] ?? []

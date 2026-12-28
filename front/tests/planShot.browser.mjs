@@ -763,6 +763,13 @@ async function run(layout, index) {
     assert.doesNotMatch(await scope.innerText(), /拟新增 1 镜/)
     assert.equal(await button.count(), 0)
     await click('取消拟交付')
+    if (overrideImage) {
+      await click('查看设计差异')
+      const panel = page.getByRole('region', { name: '设计差异' })
+      await panel.waitFor()
+      assert.equal(await panel.getByRole('checkbox', { name: '一起采用配套声画' }).count(), 0)
+      await click('收起设计差异')
+    }
     let currentRevision = canvas.revision
     if (pairedEntry) {
       const name = '空厂长镜'

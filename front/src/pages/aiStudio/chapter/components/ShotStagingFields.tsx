@@ -1,4 +1,4 @@
-import { CastingLine, deliveryCasting } from '../../DeliveryCasting'
+import { CastingLine, deliveryCasting, invalidCast } from '../../DeliveryCasting'
 import { Button, Input, Modal, Space } from 'antd'
 import type { ActionSpan, PlanRead, PlanShot, ShotPlayer, ShotStaging, ShotTransfer } from '../../../../services/generated'
 import { useState } from 'react'
@@ -156,6 +156,7 @@ export function PlayerReference({ projectId, plan, shot, player, span, set, deli
   const number = span ? `${playerNumber}.${(player.spans ?? []).findIndex(row => row.id === span.id) + 1}` : playerNumber
   const title = t(span ? '指定片段图片' : '指定本镜图片')
   return <>
+    {delivery && !span && matches.some(({ use }) => invalidCast(plan, use)) && <p>{t('选角失效，请重新选择')}</p>}
     {casting.map((row, i) => <div key={i}>
       <CastingLine value={row} />
       {row.photo && <ReferenceImage fileId={row.photo.file_id} />}

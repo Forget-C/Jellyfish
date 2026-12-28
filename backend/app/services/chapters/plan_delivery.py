@@ -922,21 +922,32 @@ def _check_continuity(plan, fixed, history, shots, selected):
         if not basis or not shot:
             continue
         old = basis.shot
-        timing = plan.shot_timing.get(str(shot.id))
-        if (old.source_ranges, old.beats, old.staging, basis.timing) == (
-                shot.source_ranges, shot.beats, shot.staging, timing) and (
-                    key not in selected or updated_appearances(plan, basis, shot) == basis.appearances):
-            continue
         links[key] = set(old.item_ids + shot.item_ids)
         for stage in (old.staging, shot.staging):
             if stage and stage.transfer:
                 links[key].add(("prop", stage.transfer.prop))
+    covered = set().union(*(links.get(key, set()) for key in selected))
+    changed = set()
+    for key, values in links.items():
+        if key not in selected and not covered.intersection(values):
+            continue
+        basis = fixed.shot_basis[key]
+        old = basis.shot
+        item = history[key]
+        shot = shots[item.shot_id]
+        if key not in selected:
+            shot = _with_choices(plan, shot, getattr(item, "image_choices", None))
+        timing = plan.shot_timing.get(str(shot.id))
+        if (old.source_ranges, old.beats, old.staging, basis.timing) == (
+                shot.source_ranges, shot.beats, shot.staging, timing) and (
+                    updated_appearances(plan, basis, shot) == basis.appearances):
+            continue
+        changed.add(key)
         if key in selected and (_blocked(plan, shot) or (timing and timing.issues) or old.duration != shot.duration):
             raise HTTPException(409, "请先核对配套镜头的时长与冲突")
-    if not selected.issubset(links):
+    if not selected.issubset(changed):
         raise HTTPException(409, "请重新核对声画安排")
-    covered = set().union(*(links[key] for key in selected))
-    if any(covered.intersection(values) for key, values in links.items() if key not in selected):
+    if changed - selected:
         raise HTTPException(409, "请一起采用关联镜头的对白、说话人与动作交接")
 
 
@@ -961,7 +972,7 @@ async def apply_design(db, chapter, plan_id, body):
         for key in linked:
             item = history.get(key)
             if item and item.shot_id in shots:
-                shots[item.shot_id] = _with_choices(plan, shots[item.shot_id], item.image_choices)
+                shots[item.shot_id] = _with_choices(plan, shots[item.shot_id], getattr(item, "image_choices", None))
     _check_continuity(plan, fixed, history, shots, linked)
     # detail 读出的字段可能仍引用 ORM 的 JSON。复制后替换，避免后续更新被脏检查漏掉。
     baselines = dict(plan.applied_designs)
@@ -1519,7 +1530,8 @@ def _design_value(document, key, field):
         return None
     if field == "continuity":
         value = basis.model_dump(mode="json", include={
-            "shot": {"source_ranges", "beats", "staging"}, "timing": True, "initial_continuity": True})
+            "shot": {"source_ranges", "beats", "staging"}, "timing": True, "initial_continuity": True,
+            "appearances": True})
     elif field == "camera":
         value = card.design_requirements.get("cinematography")
     else:
@@ -1527,26 +1539,60 @@ def _design_value(document, key, field):
     return {"shot": card.shot_id, "value": value}
 
 
-def _restore_designs(document, designs, restored, skipped):
+def _previous_basis(basis, value):
+    raw = basis.model_dump(mode="json", exclude={"timing", "initial_continuity"})
+    for name in ("source_ranges", "beats", "staging"):
+        raw["shot"].pop(name, None)
+    raw["shot"].update(value["shot"])
+    if "appearances" in value:
+        raw.pop("appearances", None)
+    return DeliveredShotBasis.model_validate(dict(value, **raw))
+
+
+async def _restore_continuity(db, chapter, document, linked, cards):
+    """先核对整组的当前值和原件。任何一处失效都不写半组。"""
+    fixed = document.fixed_source
+    previous = {}
+    for key, change in linked.items():
+        current = _design_value(document, key, "continuity")
+        expected = change["after"]
+        if current and "appearances" not in expected["value"]:
+            # 旧批次未记录选角，不能用它覆盖现有选角。
+            current["value"].pop("appearances", None)
+        if current != expected:
+            return "镜头设计或配套关系已变化"
+        previous[key] = _previous_basis(fixed.shot_basis[key], change["before"]["value"])
+    try:
+        await _check_images(db, chapter, fixed.model_copy(update={"shot_basis": previous}),
+                            [(None, basis.shot, cards[key]) for key, basis in previous.items()])
+    except HTTPException as error:
+        if error.status_code != 409:
+            raise
+        return error.detail
+    fixed.shot_basis.update(previous)
+    return None
+
+
+async def _restore_designs(db, chapter, document, designs, restored, skipped):
     """配套声画整组恢复。独立字段只在仍为交付值时撤销，不回滚同卡的其他编辑。"""
     cards = {c.id: c for c in document.cards}
-    linked = [key for key, fields in designs.items() if "continuity" in fields]
-    safe = all(_design_value(document, key, "continuity") == designs[key]["continuity"]["after"] for key in linked)
+    linked = {key: fields["continuity"] for key, fields in designs.items() if "continuity" in fields}
+    if linked:
+        reason = await _restore_continuity(db, chapter, document, linked, cards)
+        if reason:
+            skipped.extend(f"{key} · {reason}" for key in linked)
+        else:
+            restored.extend(linked)
     for key, fields in designs.items():
         for field, change in fields.items():
-            if (field == "continuity" and not safe) or _design_value(document, key, field) != change["after"]:
+            if field == "continuity":
+                continue
+            if _design_value(document, key, field) != change["after"]:
                 skipped.append(f"{key} · 镜头设计或配套关系已变化")
                 continue
             value = change["before"]["value"]
             card = cards[key]
-            if field == "continuity":
-                basis = document.fixed_source.shot_basis[key]
-                raw = basis.model_dump(mode="json", exclude={"timing", "initial_continuity"})
-                for name in ("source_ranges", "beats", "staging"):
-                    raw["shot"].pop(name, None)
-                raw["shot"].update(value["shot"])
-                document.fixed_source.shot_basis[key] = DeliveredShotBasis.model_validate(dict(value, **raw))
-            elif field == "camera":
+            if field == "camera":
                 if value is None:
                     card.design_requirements.pop("cinematography", None)
                 else:
@@ -1598,7 +1644,7 @@ async def undo_delivery(db, chapter, plan_id, canvas_id, canvas_revision, delive
     restored, skipped = [], []
     if dynamic := undo.get("dynamic"):
         await _restore_dynamic(store, canvas, document, dynamic, restored, skipped)
-    _restore_designs(document, undo.get("designs", {}), restored, skipped)
+    await _restore_designs(db, chapter, document, undo.get("designs", {}), restored, skipped)
     for key, change in undo["changes"].items():
         try:
             document = await _restore_target(store, chapter, canvas, document, key, change, undo["added"])
