@@ -5,7 +5,9 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const retry = process.argv.includes('--retry')
 const rollback = process.argv.includes('--rollback')
-const lost = rollback || process.argv.includes('--lost-receipt')
+const permissions = process.argv.includes('--permissions')
+const checkState = rollback || permissions
+const lost = checkState || process.argv.includes('--lost-receipt')
 const recover = lost || process.argv.includes('--recover')
 const settled = process.argv.includes('--settled')
 const inflight = settled || process.argv.includes('--inflight')
@@ -53,6 +55,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(withdraw ? { prefix: 's09b49-', port: 39749, apiPort: 39849 } : {}),
   ...(recover ? { prefix: 's09b60-', port: 39760, apiPort: 39860 } : {}),
   ...(rollback ? { prefix: 's09b61-', port: 39761, apiPort: 39861 } : {}),
+  ...(permissions ? { prefix: 's09b62-', port: 39762, apiPort: 39862 } : {}),
   ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
@@ -122,7 +125,7 @@ journey: try {
   const file_id = (await upload.json()).data.id
   const file = studio + '/files/' + file_id
   let extraImage, extraId
-  if (rollback) {
+  if (checkState) {
     extraImage = await page.evaluate(() => {
       const canvas = document.createElement('canvas')
       canvas.width = 128
@@ -172,7 +175,7 @@ journey: try {
       id: shot_id, item_ids: [scenes[n - 1].items[0].id], intent: '留存' + n, technique: '平视',
       picture: '场景' + n, duration: 4, ...(!partial && !restore && n === 5 ? { limit_seconds: 2 } : {}),
     } }, 'PUT')
-    if (n === 8 || (rollback && n === 1)) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
+    if (n === 8 || (checkState && n === 1)) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
       ...(intent === '近景' ? { file_id: n === 1 ? extraId : file_id } : {}),
     } }, 'PUT')
@@ -864,25 +867,29 @@ journey: try {
         const excluded = page.getByLabel('纳入第 3 镜', { exact: true })
         await excluded.uncheck({ timeout: 5000 })
         const pattern = '**/' + endpoint + '?*'
-        const plan = rollback && await read(target)
+        const plan = checkState && await read(target)
         const extraFile = studio + '/files/' + extraId
-        const usageBefore = rollback && await read(file)
-        const extraBefore = rollback && await read(extraFile)
+        const usageBefore = checkState && await read(file)
+        const extraBefore = checkState && await read(extraFile)
         const list = path + '/canvases' + query
-        const count = rollback && (await read(list)).pagination.total
+        const count = checkState && (await read(list)).pagination.total
         const old = plan && plan.first_delivery && studio + '/generation-canvases/' + plan.first_delivery.canvas_id + query
         const previous = old && await read(old)
-        for (const stage of rollback ? ['pair', 'canvas', 'usage', 'receipt'] : ['revision']) {
-          if (rollback) await send(controls, { delivery_fault: stage })
+        const stages = permissions ? [scene === 8 ? 'create' : 'update', 'read']
+          : rollback ? ['pair', 'canvas', 'usage', 'receipt'] : ['revision']
+        for (const stage of stages) {
+          if (permissions) await send(controls, { subject: ['default', 'admin'], denied_actions: [stage] })
+          else if (rollback) await send(controls, { delivery_fault: stage })
           else await page.route(pattern, route => route.continue({ postData: JSON.stringify({
             ...route.request().postDataJSON(), revision: batch.revision + 100,
           }) }), { times: 1 })
           const rejected = page.waitForResponse(pattern)
           await click(action)
           const response = await rejected
-          assert.equal(response.status(), 409, stage + ' ' + await response.text())
+          if (permissions) await send(controls, { subject: ['default', 'admin'], denied_actions: [] })
+          assert.equal(response.status(), permissions ? 403 : 409, stage + ' ' + await response.text())
           await page.getByText('交付未生效', { exact: true }).waitFor({ timeout: 5000 })
-          if (rollback) {
+          if (checkState) {
             const request = response.request().postDataJSON().request_id
             assert.equal((await read(controls)).delivery_fault, undefined)
             assert.equal(await read(target + '/delivery-receipts/' + request + query), null)
@@ -936,7 +943,7 @@ journey: try {
         const saved = await read(canvas + query)
         const formal = await read(target)
         const usage = await read(file)
-        if (rollback) {
+        if (checkState) {
           assert.deepEqual(receipt.added.map(row => row.scene_id), [scene === 8 ? 's8' : 'yard'])
           assert.equal(receipt.canvas_revision, scene === 8 ? 1 : 2)
           assert.equal(usage.canvas_locations.length, 1)
@@ -952,7 +959,7 @@ journey: try {
         assert.equal(await excluded.isChecked({ timeout: 5000 }), false)
         const lookup = target + '/delivery-receipts/' + req.postDataJSON().request_id + query
         assert.deepEqual(await read(lookup), receipt)
-        assert.equal(await read(lookup.replace(batch.id, empty.id)), null)
+        if (!permissions) assert.equal(await read(lookup.replace(batch.id, empty.id)), null)
         await click('核实原交付')
         await page.getByRole('button', { name: '定位已交付镜头' }).first().waitFor({ timeout: 5000 })
         assert.deepEqual(await read(canvas + query), saved)
@@ -965,8 +972,8 @@ journey: try {
         await page.waitForURL('**/canvases/' + receipt.canvas_id + '?card=' + receipt.card_id)
         if (scene === 8) await reopen()
       }
-      assert.equal(writes, rollback ? 10 : 4)
-      if (rollback) {
+      assert.equal(writes, permissions ? 6 : rollback ? 10 : 4)
+      if (checkState) {
         const fresh = await device()
         assert.deepEqual(await (await fresh.request.get(studio + '/files/' + extraId + '/download')).body(), Buffer.from(extraImage, 'base64'))
         assert.deepEqual(await (await fresh.request.get(file + '/download')).body(), Buffer.from(image, 'base64'))
