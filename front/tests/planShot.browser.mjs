@@ -2709,6 +2709,22 @@ async function run(layout, index) {
       const stillSources = still?.input_bindings.map(b => b.source.card_id) ?? []
       if (deliverText) {
         assert.equal(still.input_bindings[0].input_port, 'image')
+        // 接收方按实际制作位置重读持久化展开值，不提交预检或运行。
+        for (const [card, text, files] of [
+          [still, '晨光落在厂房[media:1]', [image]],
+          [front, '敲三声后停住', []],
+          [canvas.document.cards.find(c => c.id === edge.target_card), '转身翻窗[@1]', [stuntFile.id]],
+        ]) {
+          const compiled = await read(studio + '/generation-canvases/' + canvas.id + '/cards/' + card.id + '/compile' + query)
+          console.log('交接输入', card.id, card.model_id, card.config, compiled.text, compiled.media.map(item => item.file_id), compiled.diagnostics)
+          assert.equal(compiled.revision, canvas.revision)
+          if (card === still) {
+            assert.equal(compiled.can_run, false)
+            assert.ok(compiled.diagnostics.some(issue => issue.code === 'MODEL_REQUIRED'))
+          }
+          assert.equal(compiled.text, text)
+          assert.deepEqual(compiled.media.map(item => item.file_id), files)
+        }
         assert.equal(runtime.current_outputs[stillSources[0]][0].file_id, image)
       }
       assert.deepEqual(Object.keys(runtime.current_outputs).sort(), [...sources, ...stillSources, ...ordered.map(e => e.source_card)].sort())
