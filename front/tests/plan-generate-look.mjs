@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { actorPhotos } from './lookActorPhotos.mjs'
 
-export async function checkGeneration({ replay, stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls }) {
+export async function checkGeneration({ recover, replay, stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls }) {
   const { photo, bytes } = actorPhotos(await device(), studio, send)
   const main = await photo(usual, 'purple', 'FRONT')
   const side = await photo(candidate, 'orange', 'LEFT')
@@ -73,6 +73,11 @@ export async function checkGeneration({ replay, stop, url, project_id, page, api
   await button('应用参考').click()
   await button('前移 2').click()
   await page.getByLabel('本次附加要求').fill('蓝色背景')
+  if (recover) {
+    const { checkOutputs } = await import('./plan-recover-outputs.mjs')
+    return checkOutputs({ page, api, studio, read, send, output, button, first, looks, controls, empty,
+      generate, project, open, uploaded, before, dialog })
+  }
   const preview = page.waitForResponse(r => r.url().endsWith('/generation-prompts/assets/draft/render'))
   await button('预览提示词').click()
   await prompt.waitFor()

@@ -4,7 +4,8 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|36|37|38|40|42|43|44|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|36|37|38|39|40|42|43|44|55)\w*$/)
+const recover = process.argv.includes('--recover-outputs')
 const stop = process.argv.includes('--stop-look')
 const late = process.argv.includes('--late-look')
 if (late) assert.ok(['switch', 'cast', 'select', 'takeover', 'member'].includes(process.env.LATE_CASE))
@@ -20,7 +21,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31212), apiPort: Number(process.env.CAST_PORT || 31212) + 100,
-  env: { PORTRAIT_TEST_BILLING: late || stop || process.argv.includes('--replay') ? '1' : '0', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { ...recover && { RECORD_IMAGE_DIGEST: '1', LOOK_ANGLE_FIXTURE: '1' }, PORTRAIT_TEST_BILLING: recover || late || stop || process.argv.includes('--replay') ? '1' : '0', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 const { device, tasks, log } = recordLookTrace(newDevice, output, process.argv.includes('--trace'))
 async function run() {
@@ -240,10 +241,10 @@ async function run() {
     const { checkSourceRemake } = await import('./plan-source-remake.mjs')
     return checkSourceRemake({ page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url, actors: [candidate, twin] })
   }
-  if (stop || process.argv.includes('--generate-look')) {
+  if (recover || stop || process.argv.includes('--generate-look')) {
     const { checkGeneration } = await import('./plan-generate-look.mjs')
     try {
-      await checkGeneration({ replay, stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls })
+      await checkGeneration({ recover, replay, stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls })
     } catch (error) {
       console.log(await page.locator('body').innerText())
       await page.screenshot({ path: output + '/failed.png' })
