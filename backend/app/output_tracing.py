@@ -1,0 +1,66 @@
+"""开发观测只读取本次执行已有校验和事务结果。"""
+from contextlib import contextmanager
+from typing import get_args
+
+from pydantic import ValidationError
+from pydantic_core import ErrorType
+from opentelemetry import context, trace
+
+_TRACER = context.create_key(__name__)
+
+
+@contextmanager
+def observe(provider):
+    """通过 OTel 上下文传至执行线程，不改变全局 TracerProvider。"""
+    token = context.attach(context.set_value(_TRACER, provider.get_tracer(__name__)))
+    try:
+        yield
+    finally:
+        context.detach(token)
+
+
+@contextmanager
+def validation(schema, *, fields=()):
+    """schema 只传固定契约名。解析和结构检查合并执行时只计一次耗时。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer:
+        yield
+        return
+    with tracer.start_as_current_span(
+        'output.validate', attributes={'openinference.span.kind': 'CHAIN', 'output.schema': schema},
+        record_exception=False, set_status_on_exception=False,
+    ) as span:
+        try:
+            yield
+        except ValidationError as error:
+            if span.is_recording():
+                span.set_attribute('output.outcome', 'rejected')
+                span.set_attribute('output.errors', error.error_count())
+                # 自定义错误可能无法安全解包。不得替换业务异常或导出输入和动态键。
+                try:
+                    first = error.errors(include_url=False, include_context=False, include_input=False)[0]
+                    if first['type'] in get_args(ErrorType):
+                        span.set_attribute('output.reason', first['type'])
+                    path = []
+                    for part in first['loc'][:12]:
+                        if not isinstance(part, int) and part not in fields:
+                            break
+                        path.append(str(part))
+                    if path:
+                        span.set_attribute('output.location', '.'.join(path))
+                except Exception:  # pylint: disable=broad-exception-caught
+                    pass
+            raise
+        span.set_attribute('output.outcome', 'valid')
+
+
+def adoption(applied):
+    """事务提交后在当前任务记录采用结果，避免为未调用的交付补造耗时。"""
+    if context.get_value(_TRACER) and isinstance(applied, bool):
+        trace.get_current_span().set_attribute('output.adoption', 'applied' if applied else 'not_applied')
+
+
+def adoption_blocked(reason):
+    """仅在现有拒绝分支记录固定原因码，提交结果单独记录。"""
+    if context.get_value(_TRACER):
+        trace.get_current_span().set_attribute('output.adoption_reason', reason)

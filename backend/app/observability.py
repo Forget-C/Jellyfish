@@ -1,6 +1,6 @@
 """Optional development tracing, loaded only by serving processes."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager
 import logging
 import re
 
@@ -55,17 +55,21 @@ def trace_receipt(task, reused):
         task.input_snapshot["_traceparent"] = carrier["traceparent"]
 
 
+@contextmanager
 def task_execution(provider, task):
     """Scope the consumer to this job, never the scheduler or another job."""
     if not _traced_task(task):
-        return nullcontext()
+        yield
+        return
     value = task.input_snapshot.get("_traceparent")
     carrier = {"traceparent": value} if isinstance(value, str) and len(value) == 55 else {}
     parent = TraceContextTextMapPropagator().extract(carrier, context=Context())
-    return provider.get_tracer(__name__).start_as_current_span(
+    from app.output_tracing import observe
+    with observe(provider), provider.get_tracer(__name__).start_as_current_span(
         "task.execute", context=parent, kind=trace.SpanKind.CONSUMER,
         attributes=_identifiers(task), record_exception=False, set_status_on_exception=False,
-    )
+    ):
+        yield
 
 
 class RequestBatch(BatchSpanProcessor):
@@ -76,7 +80,18 @@ class RequestBatch(BatchSpanProcessor):
         route = attributes.get("http.route", "")
         method = attributes.get("http.request.method", attributes.get("http.method"))
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
-            self._enqueue(span, span.name, self._identifiers(attributes))
+            safe = self._identifiers(attributes)
+            safe.update({key: attributes[key] for key in (
+                'output.adoption', 'output.adoption_reason',
+            ) if key in attributes})
+            self._enqueue(span, span.name, safe)
+            return
+        if span.instrumentation_scope.name == "app.output_tracing":
+            safe = {key: attributes[key] for key in (
+                "openinference.span.kind", "output.schema", "output.outcome",
+                "output.errors", "output.location", "output.reason",
+            ) if key in attributes}
+            self._enqueue(span, span.name, safe)
             return
         if span.instrumentation_scope.name == "app.tool_tracing":
             safe = {key: attributes[key] for key in (
@@ -95,6 +110,9 @@ class RequestBatch(BatchSpanProcessor):
             return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
+                "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
+                *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
+                "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted",
                 "model.protocol", "llm.model_name", "llm.invocation_parameters",
                 "gen_ai.response.model", "gen_ai.response.finish_reasons",
                 "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",

@@ -1,5 +1,4 @@
 """Observe chat tool requests outside policy and projection middleware."""
-import re
 from contextlib import suppress
 from contextvars import ContextVar
 
@@ -7,6 +6,8 @@ from langchain.agents.middleware import wrap_tool_call
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
+
+from app.model_inputs import KNOWN_TOOLS, approved_call_id
 
 _handler = ContextVar("chat_tool_handler", default=None)
 register_configure_hook(_handler, inheritable=False)
@@ -61,9 +62,9 @@ async def trace_chat_tool(request, handler):
     try:
         with suppress(Exception):
             parent = context.attach(trace.set_span_in_context(span))
-            if re.fullmatch(r"call_[0-9]{1,16}", call["id"]):
+            if approved_call_id(call["id"]):
                 span.set_attribute("tool.call.id", call["id"])
-            if call["name"] == "read_canvas":
+            if call["name"] in KNOWN_TOOLS:
                 span.set_attribute("tool.name", call["name"])
         response = await handler(request)
         with suppress(Exception):
