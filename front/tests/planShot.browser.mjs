@@ -2975,6 +2975,27 @@ async function run(layout, index) {
       assert.deepEqual(await read(url), canvas)
       assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
       assert.deepEqual((await read(detail)).first_delivery, receipt)
+      const edit_token = crypto.randomUUID()
+      const opened = await send(detail + '/editor', { action: 'open', edit_token })
+      if (!opened.writable) assert.ok((await send(detail + '/editor', { action: 'takeover', expected: opened.version, edit_token })).writable)
+      const row = alt.positions[0]
+      const { position_id, purpose } = row.position
+      const card_id = shot.productions.find(p => p.position_id === position_id).model_card_id
+      const text = '备选专用的上摇镜头'
+      const currentPlan = await read(detail)
+      const written = await send(detail, { edit_token, name: currentPlan.name, revision: currentPlan.revision,
+        basis_version: currentPlan.basis_version, write_prompt: { shot_id: row.shot_id, approach_id: row.approach_id,
+          position_id, purpose, text } }, 'PUT')
+      const endpoint = detail + '/fill-prompt' + query
+      const targets = (await read(endpoint)).targets
+      assert.deepEqual(targets.map(t => t.card_id), [card_id])
+      const filled = await send(endpoint, { edit_token, revision: written.revision, basis_version: written.basis_version,
+        canvas_revision: canvas.revision, card_id, position_id })
+      const updated = await read(url)
+      assert.equal(updated.revision, filled.canvas_revision)
+      assert.equal(updated.document.cards.find(c => c.id === card_id).prompt.segments[0].text, text)
+      assert.deepEqual(updated.document.cards.filter(c => c.id !== card_id), canvas.document.cards.filter(c => c.id !== card_id))
+      console.log('备选正文', filled)
       assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
       const after = await send(controls)
       for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])

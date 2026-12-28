@@ -11,7 +11,7 @@ _OUTPUTS = ("seconds", "resolution", "ratio", "audio")
 
 
 def record_cards(records, shot, videos):
-    """只登记本轮实际创建的主片段卡，补交不能把既有尝试卡当成原卡。"""
+    """只登记本轮实际创建的片段卡，补交不能把既有尝试卡当成原卡。"""
     new = {card.id for card in videos}
     for link in shot.productions:
         if link.role == "segment" and link.model_card_id in new:
@@ -61,7 +61,7 @@ def _candidates(shot, original, key, cards):
         return [], "缺少可靠的生成卡交付依据，请核对"
     candidates = [link.model_card_id for link in shot.productions if link.role == "segment"
                   and link.position_id == original.position.position_id and isinstance(cards.get(link.model_card_id), VideoModelCard)]
-    if shot.shot_id != str(original.shot_id) or key not in candidates:
+    if shot.shot_id != str(original.shot_id) or key not in candidates or not owns_position(shot, original):
         return [], "原生成卡的制作归属已变化，请核对"
     return candidates, None
 
@@ -94,16 +94,28 @@ def _image_swap(original, proposal, record, card, cards):
     return _references(refs), retained
 
 
+def video_positions(plan):
+    """只读取正式的主拍法和备选，保留各自稳定拍法号。"""
+    return [*plan.video_positions, *(row for alt in plan.alternatives for row in alt.positions)]
+
+
+def owns_position(owner, row):
+    """画布转移了拍法的制作位置不能继续接受旧拍法的更新。"""
+    positions = owner.production_positions if row.approach_id == row.shot_id else next(
+        (a.production_positions for a in owner.alternatives if a.alternative_id == str(row.approach_id)), [])
+    return any(p.position_id == row.position.position_id and p.purpose == row.position.purpose for p in positions)
+
+
 def changes(document, plan, records):
     """按位置列出仍有制作归属的目标。未自动配置过的试验卡只能显式整组采用。"""
     cards = {card.id: card for card in document.cards}
-    targets = {(r.shot_id, r.position.position_id): r for r in plan.video_positions if r.approach_id == r.shot_id}
+    targets = {(r.shot_id, r.approach_id, r.position.position_id): r for r in video_positions(plan)}
     owners = {(record["shot"], record["position"]): key for key, record in records.items()}
     for shot_id, basis in document.fixed_source.shot_basis.items():
         for original in basis.video_positions:
             position = original.position.position_id
-            proposal = targets.get((original.shot_id, position))
-            if not proposal or original.approach_id != original.shot_id or not same_segment(original, proposal):
+            proposal = targets.get((original.shot_id, original.approach_id, position))
+            if not proposal or not same_segment(original, proposal):
                 continue
             key = owners.get((shot_id, position))
             record = records.get(key, {})

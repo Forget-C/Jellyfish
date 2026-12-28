@@ -78,8 +78,7 @@ def _position_ids(plan, shot_id):
 
 def _scope(plan, body, *, paired=False):
     """仅取明确选择的位置。旧首交默认全选，旧补镜请求不得隐式添加位置。"""
-    plan = plan.model_copy(update={"video_positions": [
-        *plan.video_positions, *(row for alt in plan.alternatives for row in alt.positions)]})
+    plan = plan.model_copy(update={"video_positions": plan_video_config.video_positions(plan)})
     selected = set()
     for item in [body, *body.additional]:
         available = _position_ids(plan, item.shot_id)
@@ -1185,11 +1184,13 @@ def _prompt_targets(document, plan, snapshot):
             card = cards.get(link.model_card_id)
             if not isinstance(card, (ImageModelCard, VideoModelCard)):
                 continue
-            rows = plan.video_positions if isinstance(card, VideoModelCard) else plan.still_positions
+            rows = plan_video_config.video_positions(plan) if isinstance(card, VideoModelCard) else plan.still_positions
             matches = [r for r in rows if r.shot_id == shot_id and r.position.position_id == link.position_id]
             if len(matches) != 1:
                 continue
             row = matches[0]
+            if isinstance(card, VideoModelCard) and not plan_video_config.owns_position(owner, row):
+                continue
             original = basis.video_positions if isinstance(card, VideoModelCard) else basis.still_positions
             if not any(r.approach_id == row.approach_id and r.position.position_id == link.position_id
                        and r.position.purpose == row.position.purpose
