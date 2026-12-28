@@ -27,3 +27,4 @@
 - 保护提交 1c1b88e41 后合入 6418993a4，保留拆合与重新分段的画布修订、归属选择和共享设计。隔离导出后仅 FirstDeliveryRequest 增加操作号。复跑上述 --retry（库尾 a57c73d337，操作 bcb8dc52、359ca14b，画布 f766feef，文件 88362898）与 --structure（库尾 59879c6ba3，操作 5d8a1f15，画布 85e3eeba）均通过。
 - `bash /private/tmp/s09b59.sh front/tests/planShot.browser.mjs --detach-segments` 通过，37546/38546，库尾 3758ed6dbc。制备合成色块选片样本任务 1→2、受控媒体及视频各 0→1。解除原归属操作 a6c6b23c，方案 b1791bfe 修订 10，画布 6eb94b82 修订 3→4。重放得同回执，改成保留归属被拒绝，独立会话核对旧卡、选片、验收连线、运行 fa3dceaf、文件 05c479ce 的两处使用和原件字节不变。交付与重放任务及各受控请求均无增量。
 - 复跑 `uv run --offline --frozen pytest -q tests/test_tenant_requests.py tests/test_generation_canvas_saved_media.py tests/test_generation_canvas_shot_productions.py tests/test_canvas_access.py tests/directing/test_plan_video.py` 通过 54、跳过 4。
+- b4f49d19f 合入后静态复验 typecheck、变更 TS/TSX 的 ESLint 与 Pylint（10.00）通过。再合入 07 的 c51065bc6，保留待处理工作和重放两组开关。复跑 --retry（库尾 8eb89325dc，首交 36f33608，补交 cfd11d5d，画布 db3bed6a，文件 1af8b417）和 typecheck 通过。

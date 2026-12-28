@@ -1619,6 +1619,7 @@
   "引用到场次": "Reference in scene",
   "主动排除此段": "Exclude this passage",
   "本批未纳入": "Outside this batch",
+  "只交付正式镜头。候选、待答和在途任务留在方案，可在设计进度中继续处理。任务完成后不会自动加入画布。": "Only approved shots are delivered. Review candidates, open questions and ongoing tasks in Design progress. Completed tasks are never added to the canvas automatically.",
   "本批未选": "Not selected for this batch",
   "主动排除": "Intentionally excluded",
   "身份摘要": "Identity summary",

@@ -5,6 +5,7 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const retry = process.argv.includes('--retry')
 const restore = retry || process.argv.includes('--restore')
+const pendingWork = process.argv.includes('--pending-work')
 const shared = process.argv.includes('--shared')
 const updateDesign = process.argv.includes('--update-design')
 const resolveDesign = process.argv.includes('--resolve-design')
@@ -16,6 +17,7 @@ const increment = progress || placement || compare || separate || process.argv.i
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
@@ -27,7 +29,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
-  if (restore || progress || shared) console.log(output)
+  if (pendingWork || restore || progress || shared) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -43,7 +45,7 @@ journey: try {
   await click('保存')
   assert.ok((await saved).ok())
   const scenes = [
-    { id: 'yard', location: '空院', items: [{ id: 'mist', kind: 'action', text: '清晨，薄雾漫过空院。' }] },
+    { id: 'yard', location: '空院', items: [{ id: pendingWork ? 'dawn' : 'mist', kind: 'action', text: '清晨，薄雾漫过空院。' }] },
     { id: 'later', items: [{ id: 'end', kind: 'action', text: '车门打开。' }] },
     ...Array.from({ length: 18 }, (_, i) => ({
       id: 's' + (i + 3), location: '仓库' + (i + 3),
@@ -117,6 +119,33 @@ journey: try {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
       ...(intent === '近景' ? { file_id } : {}),
     } }, 'PUT')
+  }
+  let candidate, correction, waiting, running
+  const result = task => read(api + '/api/v1/film/tasks/' + task + '/result')
+  const until = async (task, status) => {
+    for (let i = 0; i < 100; i++) {
+      const row = await result(task)
+      if (row.status === status) return row
+      assert.notEqual(row.status, 'failed', row.error)
+      await page.waitForTimeout(150)
+    }
+    assert.fail(task + ' ' + status)
+  }
+  if (pendingWork) {
+    const start = async (scene, options) => (await send(target + '/direction-tasks', {
+      edit_token: base.edit_token, revision: batch.revision, storyboard: true, target: scene,
+      request_id: crypto.randomUUID(), ...options,
+    })).task_id
+    candidate = await start('yard')
+    await until(candidate, 'succeeded')
+    correction = await start('yard', { shot_review: {
+      focus: 'sound', shot_id: batch.shots[0].id, correction: '漏掉汽笛尾声',
+    } })
+    await until(correction, 'succeeded')
+    waiting = await start('s6', { wait_for_scene: 'later' })
+    await send(controls, { report_mode: 'hold-scope' })
+    running = await start('s7')
+    await until(running, 'running')
   }
   await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
   const emptyPath = path + '/shooting-plans/' + crypto.randomUUID()
@@ -259,6 +288,79 @@ journey: try {
   for (const n of [1, 3]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
   await page.getByLabel('仅查阅第 2 场', { exact: true }).check()
   const delivery = page.getByRole('region', { name: '交付准备预览' })
+  if (pendingWork) {
+    await page.getByLabel('拟交付第 5 场', { exact: true }).check()
+    const preview = await delivery.innerText()
+    assert.match(preview, /拟新增 1 镜/)
+    assert.match(preview, /只交付正式镜头.*候选.*设计进度/)
+    const draft = await result(candidate)
+    const pendingChoice = await result(correction)
+    const wait = await result(waiting)
+    assert.equal(wait.stage, 'waiting_plan_storyboard')
+    assert.equal(draft.result.shots[0].picture, '晨光下空厂')
+    const active = await result(running)
+    assert.equal(active.status, 'running')
+    before = await read(controls)
+    const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await click('交付并打开新画布')
+    const response = await delivered
+    assert.ok(response.ok(), await response.text())
+    const receipt = (await response.json()).data
+    assert.deepEqual(receipt.added.map(row => row.scene_id), ['yard'])
+    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', '本批未选'])
+    await page.waitForURL('**/canvases/' + receipt.canvas_id)
+    const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
+    const canvas = await read(canvasPath)
+    assert.deepEqual(canvas.document.cards.filter(c => c.type === 'direction.shot').map(c => c.id), [receipt.added[0].card_id])
+    assert.match(JSON.stringify(canvas.document), /场景1/)
+    assert.doesNotMatch(JSON.stringify(canvas.document), /晨光下空厂|汽笛渐弱|场景5|留存8/)
+    const held = await result(running)
+    assert.equal(held.status, 'running')
+    assert.deepEqual(held.metadata, active.metadata)
+    assert.equal(held.usage.plan.requests, active.usage.plan.requests)
+    assert.deepEqual((await read(controls)).direction_calls, before.direction_calls)
+    await send(controls, { report_mode: '' })
+    const late = await until(running, 'succeeded')
+    assert.equal(late.metadata.target, 's7')
+    await page.goto(url + '&canvases=' + id)
+    await page.getByRole('button', { name: '任务中心', exact: true }).press('Enter')
+    await page.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).press('Enter')
+    await page.getByRole('dialog', { name: '任务历史' })
+      .locator('[data-row-key="' + running + '"]').filter({ hasText: '生成分镜草案' })
+      .getByText('查看', { exact: true }).click({ timeout: 5000 })
+    const panel = page.getByRole('region', { name: '设计进度' })
+    await panel.locator('article:focus').filter({ hasText: running.slice(0, 8) }).waitFor({ timeout: 5000 })
+    await panel.getByRole('button', { name: '撤销等待授权' }).waitFor({ timeout: 5000 })
+    assert.match(await panel.locator('article').filter({ hasText: candidate.slice(0, 8) }).innerText({ timeout: 5000 }), /待审/)
+    // 方案累计用量随原任务继续执行增长，逐任务核对原执行阶段和答复。
+    for (const previous of [draft, pendingChoice, wait]) {
+      const current = await result(previous.task_id)
+      for (const key of ['stage', 'status', 'metadata', 'result']) assert.deepEqual(current[key], previous[key])
+      assert.deepEqual(current.usage?.stages, previous.usage?.stages)
+      if (previous.usage) assert.deepEqual(current.usage.plan, late.usage.plan)
+    }
+    assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+    assert.deepEqual(await read(canvasPath), canvas)
+    const after = await read(controls)
+    assert.equal(before.direction_calls.length, 7)
+    assert.equal(after.direction_calls.length, 9)
+    assert.equal(late.usage.plan.requests, after.direction_calls.length)
+    for (const key of ['analysis_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], before[key])
+    const taskIds = rows => rows.items.map(row => row.task_id).sort()
+    assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
+    assert.deepEqual(await read(trialUrl), original)
+    assert.deepEqual(await read(file), usages)
+    console.log(receipt, file_id, candidate, correction, waiting, running, draft.usage.plan, late.usage.plan,
+      tasks.items.length, before.analysis_calls.length, before.media_calls.length, before.direction_calls.length, after.direction_calls.length)
+    await panel.getByLabel('取舍原因').fill('等待声场核对', { timeout: 5000 })
+    await panel.getByRole('button', { name: '暂缓修正' }).click({ timeout: 5000 })
+    await panel.getByText('已暂缓 · 等待声场核对').waitFor({ timeout: 5000 })
+    assert.equal((await result(correction)).metadata.choice.action, 'defer')
+    assert.deepEqual((await read(target)).shots, batch.shots)
+    assert.deepEqual(await read(canvasPath), canvas)
+    assert.deepEqual((await read(controls)).direction_calls, after.direction_calls)
+    break journey
+  }
   if (restore) {
     const select = (n, enabled = true) => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).setChecked(enabled)
     await select(1, false)
