@@ -26,6 +26,10 @@ export type PlanRead = {
     name: string;
     revision: number;
     /**
+     * 按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据
+     */
+    applied_designs?: Record<string, Record<string, string>>;
+    /**
      * 首交后双方仅改名时可复用的画布修订，仍需核对实际画布
      */
     renamed_canvas_revision?: (number | null);

@@ -4,7 +4,8 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.core.contracts.generation_canvas import InputBinding, OutputIdentity
+from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
+from app.schemas.studio.shooting_plans import DesignUpdateReceipt
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
@@ -351,3 +352,91 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         batch.model_dump(mode="json") for batch in [*plan.additions, receipt]]}
     await db.flush()
     return receipt
+
+
+_DESIGN_FIELDS = {"intent": "narrative_role", "picture": "visible_result", "sound": "sound", "duration": "estimated_duration"}
+
+
+def _camera_value(shot, designs, scene_id):
+    decision = next((d for d in designs if d.part == "camera" and d.target == scene_id), None)
+    if decision and decision.status in (None, "here") and decision.content.get("text"):
+        return f"{decision.content['text']}\n{shot.technique}"
+    return shot.technique
+
+
+def _apply_field(document, card, basis, shot, plan, key, applied):
+    """只允许画布仍沿用最近应用值的独立字段。相同值不写入，也不推进依据。"""
+    conflict = HTTPException(409, "设计有局部变化，请重新核对")
+    if key == "camera":
+        role = "cinematography"
+        board = document.storyboard
+        if role in card.design_exceptions or role in document.design_requirements:
+            raise conflict
+        if board:
+            mapped = next((s.shot_id for s in board.shots if s.card_id == card.id), card.shot_id)
+            if any(mapped in scene.shot_ids and role in scene.design_requirements for scene in board.scenes):
+                raise conflict
+        base = applied.get(key, _camera_value(basis.shot, basis.designs, basis.scene.id))
+        value = _camera_value(shot, plan.shot_designs.get(str(shot.id), []), basis.scene.id)
+        actual = card.design_requirements.get(role)
+        if actual == value or base == value:
+            return False
+        if actual != base:
+            raise conflict
+        card.design_requirements[role] = value
+    else:
+        attr = _DESIGN_FIELDS[key]
+        base = applied.get(key, f"{basis.shot.duration:g} 秒" if key == "duration" else getattr(basis.shot, key) or "")
+        value = f"{shot.duration:g} 秒" if key == "duration" else getattr(shot, key) or ""
+        actual = getattr(card, attr)
+        proposed = ReferenceDesignField(text=value, authorship="user" if value else "unknown")
+        if actual == proposed or base == value:
+            return False
+        if actual != ReferenceDesignField(text=base, authorship="user" if base else "unknown"):
+            raise conflict
+        setattr(card, attr, proposed)
+    applied[key] = value
+    return True
+
+
+async def apply_design(db, chapter, plan_id, body):
+    """按卡号和正式对应复验选择，在同一事务内写画布与逐项依据，保留原始交付快照。"""
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
+    document = CanvasDocument.model_validate(canvas.document)
+    fixed = document.fixed_source
+    if (canvas.revision != body.canvas_revision or not fixed or fixed.shooting_plan_id != plan_id
+            or fixed.chapter_id != chapter.id):
+        raise HTTPException(409, "画布已变化，请重新核对")
+    cards = {c.id: c for c in document.cards if isinstance(c, ShotDesignCard)}
+    shots = {s.id: s for s in plan.shots}
+    history = {item.card_id: item for batch in [plan.first_delivery, *plan.additions] for item in batch.added or [batch]}
+    # detail 读出的字段可能仍引用 ORM 的 JSON。复制后替换，避免后续更新被脏检查漏掉。
+    baselines = dict(plan.applied_designs)
+    changes = {}
+    for card_id, fields in body.selected.items():
+        card = cards.get(card_id)
+        basis = fixed.shot_basis.get(card_id)
+        item = history.get(card_id)
+        shot = shots.get(item.shot_id) if item else None
+        if (not card or not basis or not shot or card.shot_id != str(shot.id) or basis.shot.id != shot.id):
+            raise HTTPException(409, "请核对原画布与方案差异")
+        if (basis.scene.id != item.scene_id or basis.shot.item_ids != shot.item_ids
+                or basis.shot.source_ranges != shot.source_ranges):
+            raise HTTPException(409, "请重新核对镜头与剧本范围")
+        applied = dict(plan.applied_designs.get(card_id, {}))
+        changed = [key for key in fields if _apply_field(document, card, basis, shot, plan, key, applied)]
+        if changed:
+            changes[card_id] = changed
+            baselines[card_id] = applied
+    if changes:
+        command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
+                             document=document.model_dump(mode="json"))
+        canvas = await store.save_scene_application(
+            canvas, command, store.command_digest(command.document), chapter_version=fixed.chapter_version,
+            evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+        row.delivery_snapshot = dict(row.delivery_snapshot, applied_designs=baselines)
+        await db.flush()
+    return DesignUpdateReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, applied=changes)

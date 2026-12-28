@@ -1,11 +1,14 @@
 import { useState } from 'react'
-import { Alert, Button } from 'antd'
+import { TextComparison } from '../../../../components/TextComparison'
+import { Alert, Button, Checkbox } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService,
-  type CanvasRead, type PlanRead, type PlanShot, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
+  type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { effective } from '../../generationCanvas/CanvasDesign'
 
 type Translate = ReturnType<typeof useUiText>
+type Selected = DesignUpdateRequest['selected']
+type Key = Selected[string][number]
 type Snapshot = { plan: PlanRead; canvas: CanvasRead }
 
 function fieldValue(field: ReferenceDesignField | undefined, t: Translate) {
@@ -40,7 +43,8 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       if (!basis || basis.shot.id !== item.shot_id || basis.scene.id !== item.scene_id ||
           !shot || card?.shot_id !== shot.id) return location
 
-      // 首交与补镜各自固定加入时的值。后续原位更新须按字段替换比较基线，保留首次依据。
+      // 首交与补镜各自固定加入时的值。已更新的字段按最近一次实际应用值核对。
+      const applied = plan.applied_designs?.[item.card_id]
       const old = basis.shot
       const previous = basis.designs.find(row => row.part === 'camera' && row.target === item.scene_id)
       const current = plan.shot_designs?.[shot.id]?.find(row => row.part === 'camera' && row.target === item.scene_id)
@@ -51,30 +55,38 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       const live = cameraLayers
         .map(([name, value]) => name === t('本镜安排') ? value : name + ' · ' + value).join('\n')
       const moved = scope(old, items) !== scope(shot, items) || JSON.stringify(old.item_ids) !== JSON.stringify(shot.item_ids)
-      const row = (label: string, base: string, next: string, actual: string, changed = false, local = false) => {
+      const row = (key: Key | undefined, label: string, initial: string, next: string, actual: string, changed = false, local = false) => {
+        const base = (key && applied?.[key]) ?? initial
         const samePlan = base === next && !changed
         const reason = samePlan
           ? !local && actual === base ? '' : t('仅画布改，保留画布调整')
           : !local && actual === base ? t('仅方案改，画布仍沿用原值')
             : !local && actual === next && !changed ? t('双方相同，无需重复写入') : t('双方不同，需要核对')
-        return { label, base, next, actual, reason }
+        return { label, base, next, actual, reason, initial,
+          update: !moved && !local && !changed && !samePlan && actual === base ? key : undefined }
       }
       return { ...location, scene: basis.scene_number, rows: [
-        row(t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
+        row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
-        row(t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t)),
-        row(t('画面'), old.picture ?? '', shot.picture ?? '', fieldValue(card.visible_result, t)),
-        row(t('声音'), old.sound ?? '', shot.sound ?? '', fieldValue(card.sound, t)),
-        row(t('预计时长'), old.duration + ' 秒', shot.duration + ' 秒', fieldValue(card.estimated_duration, t)),
-        ...(moved ? [row(t('剧本范围'), scope(old, items), scope(shot, items), scope(old, items), true)] : []),
+        row('intent', t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t)),
+        row('picture', t('画面'), old.picture ?? '', shot.picture ?? '', fieldValue(card.visible_result, t)),
+        row('sound', t('声音'), old.sound ?? '', shot.sound ?? '', fieldValue(card.sound, t)),
+        row('duration', t('预计时长'), old.duration + ' 秒', shot.duration + ' 秒', fieldValue(card.estimated_duration, t)),
+        ...(moved ? [row(undefined, t('剧本范围'), scope(old, items), scope(shot, items), scope(old, items), true)] : []),
       ] }
     }))
 }
 
-export function PlanDesignComparison({ plan, projectId }: { plan: PlanRead; projectId: string }) {
+export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
+  plan: PlanRead; projectId: string; editToken: string; disabled: boolean
+}) {
   const t = useUiText()
   const [result, setResult] = useState<Snapshot | 'loading' | 'failed'>()
+  const [selected, setSelected] = useState<Selected>({})
+  const [saving, setSaving] = useState(false)
+  const [feedback, setFeedback] = useState('')
   const load = async () => {
+    setSelected({})
     setResult('loading')
     try {
       const [latest, canvas] = await Promise.all([
@@ -88,8 +100,30 @@ export function PlanDesignComparison({ plan, projectId }: { plan: PlanRead; proj
   }
   const data = typeof result === 'object' && result
   const groups = data ? comparisons(data, t) : []
+  const count = Object.values(selected).flat().length
+  const submit = async () => {
+    if (!data || !count || saving || disabled) return
+    setSaving(true)
+    setFeedback('')
+    try {
+      const { data: receipt } = await StudioChaptersService.applyPlanDesign({
+        chapterId: plan.chapter_id, projectId, planId: plan.id,
+        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+          canvas_revision: data.canvas.revision, selected },
+      })
+      if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
+      const labels = groups.flatMap(group => 'rows' in group ? group.rows.flatMap(row =>
+        row.update && receipt.applied[group.id]?.includes(row.update) ? [group.name + ' · ' + row.label] : []) : [])
+      setFeedback(labels.length ? t('已更新') + ' · ' + labels.join('、') : t('没有差异'))
+      await load()
+    } catch {
+      setFeedback(t('未能确认更新结果，请重新查看设计差异'))
+    } finally {
+      setSaving(false)
+    }
+  }
   return <>
-    {data ? <Button onClick={() => setResult(undefined)}>{t('收起设计差异')}</Button>
+    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback('') }}>{t('收起设计差异')}</Button>
       : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
@@ -103,14 +137,23 @@ export function PlanDesignComparison({ plan, projectId }: { plan: PlanRead; proj
           <span> · {t('第 {{count}} 场', { count: group.scene })}</span>
           {group.rows.map(row => <details key={row.label} open={!!row.reason}>
             <summary>{row.label} · {row.reason || t('未改')}</summary>
-            <div style={{ whiteSpace: 'pre-wrap' }}>
-              {t('上次实际应用')} · {row.base || t('空')}<br />
-              {t('当前方案')} · {row.next || t('空')}<br />
-              {t('当前画布')} · {row.actual || t('空')}
-            </div>
+            {row.initial !== row.base && <p style={{ whiteSpace: 'pre-wrap' }}>{t('加入时')} · {row.initial || t('空')}</p>}
+            <TextComparison compact title={row.label} beforeLabel={t('上次实际应用')} afterLabel={t('当前方案')}
+              state={{ before: row.base, after: row.next }} />
+            <p style={{ whiteSpace: 'pre-wrap' }}>{t('当前画布')} · {row.actual || t('空')}</p>
+            {row.update && <Checkbox disabled={disabled || saving} checked={selected[group.id]?.includes(row.update) ?? false}
+              onChange={event => {
+                const key = row.update!
+                const fields = selected[group.id] ?? []
+                const next = { ...selected, [group.id]: event.target.checked ? [...fields, key] : fields.filter(k => k !== key) }
+                if (!next[group.id].length) delete next[group.id]
+                setSelected(next)
+              }}>{t('采用方案')} · {group.name} · {row.label}</Checkbox>}
           </details>)}
         </> : <p>{t('无法核实')}</p>}
       </article>)}
+      {!!count && <Button disabled={disabled} loading={saving} onClick={submit}>{t('更新画布')}</Button>}
+      {feedback && <p role="status">{feedback}</p>}
     </section>}
   </>
 }
