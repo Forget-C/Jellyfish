@@ -355,7 +355,7 @@ async def submit_analysis(db, chapter_id, body: SourceAnalysisRequest, *, clue_p
     if body.decision:
         if any((body.suggestion, body.scope != 'first', body.spans, body.basis_version, body.interactive, body.followup)):
             raise HTTPException(422, '答复不能改变授权范围')
-        return await TaskService(db).answer_source(chapter, body.decision)
+        return await TaskService(db).answer_source(chapter, body.decision, request_id=body.request_id)
     request = dict(operation=SOURCE_ANALYSIS, target_type='chapter_analysis', target_id=chapter.id,
                    request_id=body.request_id, request_payload=_analysis_request(body))
     if prior := await find_one_shot_request(db, **request):

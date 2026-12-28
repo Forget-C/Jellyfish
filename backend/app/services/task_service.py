@@ -75,6 +75,8 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+trace_cancel: Callable[[Task], None] | None = None
+trace_decision: Callable[[Task, str, bool, bool], None] | None = None
 trace_receipt: Callable[[Task, bool], None] | None = None
 
 
@@ -966,7 +968,7 @@ class TaskService:
                 await self.finish(row.id, result=result, error_code='source_invalidated',
                                   error='原文分析依据已变更，请按最新依据重新核对')
 
-    async def answer_source(self, chapter: Chapter, command: SourceDecision) -> TaskCreatedRead:
+    async def answer_source(self, chapter: Chapter, command: SourceDecision, *, request_id: str) -> TaskCreatedRead:
         """章节锁与任务锁内重验依据和事项，拒绝后不可再接续。"""
         from app.services.chapters.analysis import matches_analysis_basis
 
@@ -988,6 +990,8 @@ class TaskService:
                         receipt.status = TaskStatus.succeeded
                     if previous['item'].get('partial'):
                         receipt.status = TaskStatus.running
+                    if trace_decision:
+                        trace_decision(row, request_id, True, False)
                     return receipt
                 raise HTTPException(409, '事项已失效')
         if (row.stage != AWAITING_SOURCE or row.status != TaskStatus.running
@@ -1022,6 +1026,8 @@ class TaskService:
             row.result = dict(row.result, pending=pending, decisions=decisions, budget=report)
             receipt.status = TaskStatus.running
             self._publish_status(row)
+            if trace_decision:
+                trace_decision(row, request_id, False, False)
             await self.db.flush()
             return receipt
         candidate = state.get('source_delivery')
@@ -1050,6 +1056,8 @@ class TaskService:
             row.started_at = None
             row.deadline_at = utcnow() + timedelta(days=1)
             self._publish_status(row)
+        if trace_decision:
+            trace_decision(row, request_id, False, row.status == TaskStatus.queued)
         await self.db.flush()
         return receipt
 
@@ -1261,6 +1269,8 @@ class TaskService:
         if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
             raise HTTPException(404, "Task not found")
         await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
+        if trace_cancel:
+            trace_cancel(row)
         if row.status in TERMINAL_TASK_STATUSES:
             return row
         # 接管或恢复可清空 started_at 重新排队。持任务行锁读取最新领取事件，避免误停已启动工作。

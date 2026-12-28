@@ -17,6 +17,7 @@ from opentelemetry.trace import SpanContext, Status
 ROUTE = "/text/simplification/tasks"
 ANALYSIS_ROUTE = "/studio/chapters/drafts/analysis/tasks"
 CHAPTER_ROUTE = "/studio/chapters/{chapter_id}/analysis/tasks"
+CANCEL_ROUTE = "/film/tasks/{task_id}/cancel"
 RETRY_ROUTE = "/studio/chapters/{chapter_id}/simplification/tasks/{task_id}/retry"
 
 
@@ -26,13 +27,17 @@ def _identity(context):
     return SpanContext(context.trace_id, context.span_id, context.is_remote, context.trace_flags)
 
 
-def _identifiers(task):
+def _identifiers(task, request_id=None):
     attributes = {"task.id": task.id, "operation.name": task.kind}
+    previous = vars(task).get("retry_of_task_id")
+    if isinstance(previous, str) and re.fullmatch(r"[a-f0-9]{32}", previous):
+        attributes["task.retry_of_id"] = previous
     operation = task.input_snapshot.get("operation_root")
     if isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
         attributes["operation.id"] = operation
     # Only expose the editor's UUID form, never arbitrary caller-provided text.
-    request_id = task.input_snapshot.get("retry_request_id") or task.input_snapshot.get("agent_request_id")
+    if request_id is None:
+        request_id = task.input_snapshot.get("retry_request_id") or task.input_snapshot.get("agent_request_id")
     if isinstance(request_id, str) and re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", request_id):
         attributes["request.id"] = request_id
     return attributes
@@ -46,13 +51,34 @@ def trace_receipt(task, reused):
     """Annotate replay requests without replacing the original execution parent."""
     if not _traced_task(task):
         return
-    trace.get_current_span().set_attributes(_identifiers(task))
+    trace.get_current_span().set_attributes({**_identifiers(task), "receipt.reused": reused})
     if reused:
         return
     carrier = {}
     TraceContextTextMapPropagator().inject(carrier)
     if "traceparent" in carrier:
         task.input_snapshot["_traceparent"] = carrier["traceparent"]
+
+
+def trace_cancel(task):
+    """Correlate authorized cancellations without collecting the reason."""
+    if _traced_task(task):
+        trace.get_current_span().set_attributes(_identifiers(task, ""))
+
+
+def trace_decision(task, request_id, replay, queued):
+    """Only an accepted continuation supplies the next execution parent."""
+    trace.get_current_span().set_attributes({
+        **_identifiers(task, request_id), "receipt.reused": replay,
+    })
+    if queued:
+        carrier = {}
+        TraceContextTextMapPropagator().inject(carrier)
+        snapshot = dict(task.input_snapshot)
+        snapshot.pop("_traceparent", None)
+        if "traceparent" in carrier:
+            snapshot["_traceparent"] = carrier["traceparent"]
+        task.input_snapshot = snapshot
 
 
 @contextmanager
@@ -127,10 +153,13 @@ class RequestBatch(BatchSpanProcessor):
                 self._http_status(attributes, safe)
                 self._enqueue(span, method, safe)
             return
-        if not route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE)) or method != "POST":
+        cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
+        if method != "POST" or not (cancel or route.endswith((ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE))):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
+        if isinstance(attributes.get("receipt.reused"), bool):
+            safe["receipt.reused"] = attributes["receipt.reused"]
         self._http_status(attributes, safe)
         for event in span.events:
             if event.name == "exception":
@@ -147,7 +176,7 @@ class RequestBatch(BatchSpanProcessor):
 
     @staticmethod
     def _identifiers(attributes):
-        return {key: attributes[key] for key in ("task.id", "operation.id", "operation.name", "request.id") if key in attributes}
+        return {key: attributes[key] for key in ("task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id") if key in attributes}
 
     def _enqueue(self, span, name, safe):
         super().on_end(ReadableSpan(
@@ -228,6 +257,8 @@ def start_api(app, endpoint):
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
     task_service.trace_receipt = trace_receipt
+    task_service.trace_decision = trace_decision
+    task_service.trace_cancel = trace_cancel
     # Starlette has already built the stack to dispatch the lifespan event.
     app.middleware_stack = app.build_middleware_stack()
 

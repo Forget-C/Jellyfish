@@ -1,8 +1,8 @@
 """Observe chat tool requests outside policy and projection middleware."""
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 
-from langchain.agents.middleware import wrap_tool_call
+from langchain.agents.middleware import AgentMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.tracers.context import register_configure_hook
 from opentelemetry import context, trace
@@ -48,14 +48,15 @@ class ToolCall(BaseCallbackHandler):
             _output(self.span, output, "tool.output")
 
 
-@wrap_tool_call
-async def trace_chat_tool(request, handler):
+@contextmanager
+def _observe_tool(request):
     call = request.tool_call
     span = None
     with suppress(Exception):
         span = _tracer.start_span("tool.request", attributes={"openinference.span.kind": "CHAIN"})
     if span is None:
-        return await handler(request)
+        yield None
+        return
     current = ToolCall(span, call.get("id"))
     token = _handler.set(current)
     parent = None
@@ -66,12 +67,7 @@ async def trace_chat_tool(request, handler):
                 span.set_attribute("tool.call.id", call["id"])
             if call["name"] in KNOWN_TOOLS:
                 span.set_attribute("tool.name", call["name"])
-        response = await handler(request)
-        with suppress(Exception):
-            if current.outcome is None and getattr(response, "status", None) == "error":
-                current.decide("failed")
-            _output(span, response, "tool.feedback")
-        return response
+        yield current
     finally:
         _handler.reset(token)
         if parent is not None:
@@ -81,9 +77,30 @@ async def trace_chat_tool(request, handler):
             span.end()
 
 
+def _feedback(current, response):
+    if current is not None:
+        with suppress(Exception):
+            if current.outcome is None and getattr(response, "status", None) == "error":
+                current.decide("failed")
+            _output(current.span, response, "tool.feedback")
+    return response
+
+
+class TraceChatTool(AgentMiddleware):
+    """Preserve each host's synchronous or asynchronous execution mode."""
+
+    def wrap_tool_call(self, request, handler):
+        with _observe_tool(request) as current:
+            return _feedback(current, handler(request))
+
+    async def awrap_tool_call(self, request, handler):
+        with _observe_tool(request) as current:
+            return _feedback(current, await handler(request))
+
+
 def observe_tools(layers):
     if _tracer is not None:
-        layers.append(trace_chat_tool)
+        layers.append(TraceChatTool())
 
 
 def tool_decision(outcome):
