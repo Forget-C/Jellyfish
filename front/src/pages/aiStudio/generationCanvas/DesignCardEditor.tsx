@@ -75,7 +75,9 @@ export function DesignCardEditor({ card: raw, projectId, documentPending, savedR
       <div>
         <WorkbenchButton onClick={() => openDesign?.(card.id)}>{uiText('当前画布设计')}</WorkbenchButton>
         {fixed?.shooting_plan_id && <WorkbenchButton variant="quiet" disabled={documentPending}
-          onClick={() => navigate(chapterLocation(projectId, fixed.chapter_id) + '&prepare=' + fixed.shooting_plan_id)}>
+          onClick={() => navigate(chapterLocation(projectId, fixed.chapter_id) + '&prepare=' + fixed.shooting_plan_id, {
+            state: { returnPlan: fixed.shooting_plan_id, designFocus: { part: 'shot', target: basis.shot.id }, sourceCard: card.id },
+          })}>
           {uiText('继续完善拍摄方案')}
         </WorkbenchButton>}
       </div>

@@ -27,7 +27,7 @@ function read(key: string): Attempt | undefined {
 
 /** 本机只记原操作号和交付选择，不存编辑凭据。空回执不能解除待核实状态。 */
 export function useDeliveryRequest(owner: string | null, plan: PlanRead | undefined, projectId: string, editToken: string,
-  record: (receipt: FirstDeliveryReceipt) => void, open: (id: string, card: string) => void) {
+  record: (receipt: FirstDeliveryReceipt) => void, open: (id: string, card: string, shot: string) => void) {
   const t = useUiText()
   const key = 'delivery:' + owner
   const restore = useCallback(() => {
@@ -119,7 +119,7 @@ export function useDeliveryRequest(owner: string | null, plan: PlanRead | undefi
         const positions = [...plan?.still_positions ?? [], ...plan?.video_positions ?? [],
           ...plan?.alternatives?.flatMap(group => group.positions) ?? []]
         return <p key={row.card_id}>
-          <Button onClick={() => open(receipt.canvas_id, row.card_id)}>{t('定位已交付镜头')}</Button>
+          <Button onClick={() => open(receipt.canvas_id, row.card_id, row.shot_id)}>{t('定位已交付镜头')}</Button>
           {' · '}{plan?.shots?.find(shot => shot.id === row.shot_id)?.intent ?? row.shot_id}
           {'position_ids' in row && row.position_ids?.map(id => ' · ' + (positions.find(item =>
             item.shot_id === row.shot_id && item.position.position_id === id)?.position.intent ?? id))}

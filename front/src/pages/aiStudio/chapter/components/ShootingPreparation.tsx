@@ -127,14 +127,22 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const navigate = useNavigate()
   const { state } = useLocation()
   const returning: DesignFocus | undefined = !directionTask && state?.returnPlan === initial?.id ? state?.designFocus : undefined
-  const valid = !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
+  const fromCard = returning?.part === 'shot' && initial?.first_delivery && state?.sourceCard
+  const valid = returning?.part === 'shot' ? initial?.shots?.some(shot => shot.id === returning.target)
+    : !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
     scene.items.some(item => item.id === returning.target) || scene.participants?.some(person => person.id === returning.target)))
   const [focus, setFocus] = useState<DesignFocus | undefined>(valid ? returning : undefined)
   const last = useRef<DesignFocus>()
   const [draftTask, setDraftTask] = useState<string>()
-  const [work, setWork] = useState<string[]>([])
-  const openDelivered = (id: string, card?: string) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
-    (card ? '?' + new URLSearchParams({ card }) : '')))
+  // 仅在从同一版方案的定位操作返回时恢复范围，不复用任何提交凭据。
+  const restored = initial && state?.returnPlan === initial.id && state?.scope?.revision === initial.revision ? state.scope : undefined
+  const restoreScenes = (ids: string[] = []) => shootingOrder.filter(id => ids.includes(id))
+  const [work, setWork] = useState<string[]>(() => restoreScenes(restored?.work))
+  const openDelivered = (id: string, card?: string, shot?: string) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
+    (card ? '?' + new URLSearchParams({ card }) : ''), card && plan && shot ? {
+      state: { planOrigin: { id: plan.id, canvasId: id, scope: { revision: plan.revision, work, delivery },
+        designFocus: { part: 'shot', target: shot } } },
+    } : undefined))
   const canvasId = plan?.first_delivery?.canvas_id
   const canvasPending = useSyncExternalStore(subscribeCanvasDraft, () => {
     if (!canvasId) return false
@@ -145,7 +153,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     } catch { return true }
   })
   const request = useDeliveryRequest(key, plan, chapter.project_id, ownership.editToken, recordAddition, openDelivered)
-  const [delivery, setDelivery] = useState<string[]>(request.scenes)
+  const [delivery, setDelivery] = useState<string[]>(() => restored ? restoreScenes(restored.delivery) : request.scenes)
   const changeOrder = (order: string[]) => {
     setWork(ids => ids.filter(id => order.includes(id)))
     setDelivery(ids => ids.filter(id => order.includes(id)))
@@ -201,6 +209,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     footer={<Space wrap>
       {discard && plan?.first_delivery && <Button danger disabled={busy || risk || changed || reviewing || editingDirection || request.blocked || !ownership.writable}
         onClick={() => leave(() => { close(); discard(plan.id, plan.first_delivery!.canvas_id) })}>{t('删除方案与画布')}</Button>}
+      {fromCard && <Button disabled={busy} onClick={() => leave(() => navigate(-1))}>{t('返回画布')}</Button>}
       {edit && <Button disabled={busy} onClick={() => leave(close)}>{t('返回画布列表')}</Button>}
       <Button disabled={busy} onClick={() => leave(() => edit ? edit(missing ? 'story' : 'script', plan?.id, last.current) : close())}>
         {missing ? t('前往故事理解补齐身份') : edit && !ready ? t('前往剧本') : t('返回剧本')}
