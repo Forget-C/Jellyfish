@@ -46,6 +46,11 @@ def _person_ids(**ids):
             and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value)}
 
 
+def _script_save(task_id):
+    """仅关联已核实归属的候选。采用结果另看请求状态和正式章。"""
+    trace.get_current_span().set_attribute("task.id", task_id)
+
+
 def _person_choice(action, **ids):
     trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
 
@@ -217,6 +222,8 @@ class RequestBatch(BatchSpanProcessor):
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                'script.existing_rules', 'script.model_rules', 'script.direct',
+                'script.coverage_rejected', 'script.repaired', 'script.boundary_wait',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
                 'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
@@ -279,7 +286,8 @@ class RequestBatch(BatchSpanProcessor):
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
-        if not (receipt or person or chapter):
+        script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
+        if not (receipt or person or chapter or script):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -388,7 +396,7 @@ def start_worker(worker, endpoint):
 def start_api(app, endpoint):
     """Install once after the reload supervisor has forked."""
     from app.services import task_service
-    from app.services.chapters import plan_delivery
+    from app.services.chapters import history, plan_delivery
 
     if getattr(app.state, "tracing", None):
         return
@@ -398,6 +406,7 @@ def start_api(app, endpoint):
     install_hooks(app.state.tracing)
     app.state.trace_person = _person_choice
     app.state.trace_scene_look = _scene_look
+    history.trace_script_save = _script_save
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision
