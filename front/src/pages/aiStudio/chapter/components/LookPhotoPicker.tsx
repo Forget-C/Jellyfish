@@ -1,3 +1,4 @@
+import { useDialogTrigger } from '../../hooks/useDialogTrigger'
 import { LookPhotoBasis } from './LookPhotoBasis'
 import { SelectiveLookUpdate } from './SelectiveLookUpdate'
 import { BorrowPicker, type BorrowDraft } from '../../assets/components/BorrowLook'
@@ -17,6 +18,7 @@ import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
 function revealError(element: HTMLDivElement | null) {
+  element?.focus({ preventScroll: true })
   element?.scrollIntoView({ block: 'nearest' })
 }
 
@@ -48,6 +50,8 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
   const [loan, setLoan] = useState<BorrowDraft>()
   const [basis, setBasis] = useState(false)
   const [reviewing, setReviewing] = useState(false)
+  const basisTrigger = useDialogTrigger(basis)
+  const reviewTrigger = useDialogTrigger(reviewing)
   const [deriving, setDeriving] = useState(false)
   const [savingLook, setSavingLook] = useState(false)
   const { restored, failed, persist } = usePlanDraft<PhotoDraft>(draftKey, validDraft)
@@ -232,7 +236,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
         <Space wrap>
         <Button className="min-h-9" disabled={saving} onClick={() => void close()}>{t('取消')}</Button>
         {source && image && <Button disabled={blocked || pending || savingLook || !!bring}
-          onClick={() => setReviewing(true)}>{t('跨场统一更新')}</Button>}
+          ref={reviewTrigger} onClick={() => setReviewing(true)}>{t('跨场统一更新')}</Button>}
         {!current && !use.look_photo_unavailable && visual && looks && <Button className="min-h-9"
           disabled={disabled || stale || pending || !!selected} onClick={() => void submit(null, !use.no_look_photo)}>
           {t(use.no_look_photo ? '解除不用决定' : '本次不用定妆照')}
@@ -258,7 +262,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
         {!current && !use.look_photo_unavailable && visual && !selected && looks &&
           <Tag>{t(use.no_look_photo ? '已明确不用定妆照' : '尚未指定定妆照')}</Tag>}
         {current && looks && <>
-          <Button onClick={() => setBasis(true)}>{t('查看选图依据')}</Button>
+          <Button ref={basisTrigger} onClick={() => setBasis(true)}>{t('查看选图依据')}</Button>
           {basis && <LookPhotoBasis key={current.look_image_id} projectId={projectId} place={place}
             photo={current} close={() => setBasis(false)} />}
         </>}
@@ -273,9 +277,9 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
             <div className="break-all">{[t('方案已保存'), current?.purpose, current?.look_image_id, previous?.name, previous?.description].filter(Boolean).join(' · ')}</div>
             {stale && <Button disabled={!image || mismatch || disabled} onClick={() => edit({ revision })}>{t('已核对正式稿，继续编辑')}</Button>}
           </>} />}
-        {looks && mismatch && <Alert type="warning" message={t('所选成员已失效，请为本次出镜重新选图')} />}
+        {looks && mismatch && <div tabIndex={-1} ref={revealError}><Alert type="warning" message={t('所选成员已失效，请为本次出镜重新选图')} /></div>}
         {retained && <Tag>{t('已保留此图')}</Tag>}
-        {error && <div ref={revealError}><Alert type="error" message={error}
+        {error && <div tabIndex={-1} ref={revealError}><Alert type="error" message={error}
           action={characterId && visual && <Button onClick={() => void refresh()}>{t('重新核实套内图片')}</Button>} /></div>}
         {!looks && !error && visual && characterId && <Spin />}
         {characterId && visual && !restricted && <Button disabled={disabled || pending || savingLook || saving}

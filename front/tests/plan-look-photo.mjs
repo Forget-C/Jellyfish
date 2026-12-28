@@ -28,6 +28,10 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   await send(url + '/preferred', { look_id: look.id, expected_look_id: null }, 'PUT')
   const before = await send(controls)
   page.setDefaultTimeout(5000)
+  if (process.argv.includes('--interaction')) {
+    const { checkInteraction } = await import('./plan-interaction.mjs')
+    return checkInteraction({ page, read, send, target, button, studio, output, role, second, third, base, controls, before })
+  }
   const open = () => button(/选用定妆照.*#1 护士/).first().click()
   await open()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })

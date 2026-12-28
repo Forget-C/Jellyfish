@@ -1,3 +1,4 @@
+import { useDialogTrigger } from '../../hooks/useDialogTrigger'
 import { Alert, Button, Image, Input, Modal, Pagination, Radio, Space, Spin, Tag } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioEntitiesService, type LocalCast, type LocalCastRead, type PlanActor, type PlanCast, type PlanRead, type ProductionUse } from '../../../../services/generated'
@@ -27,13 +28,15 @@ function castLabel(t: ReturnType<typeof useUiText>, row: LocalCastRead) {
 export function PlanCastPicker(props: Props) {
   const t = useUiText()
   const [open, setOpen] = useState<'plan' | 'local'>()
+  const planTrigger = useDialogTrigger(open === 'plan')
+  const localTrigger = useDialogTrigger(open === 'local')
   const current = props.plan.plan_cast?.[props.characterId]
   return <>
     {current && <span>{t('本方案演员')} · {label(current)}</span>}
-    <Button type="link" size="small" disabled={props.disabled} onClick={() => setOpen('plan')}>{t('方案选角')}</Button>
+    <Button type="link" size="small" disabled={props.disabled} ref={planTrigger} onClick={() => setOpen('plan')}>{t('方案选角')}</Button>
     {props.use.scene_cast && <span>{t('本场选角')} · {castLabel(t, props.use.scene_cast)}</span>}
     {props.use.action_cast && <span>{t('本次动作选角')} · {castLabel(t, props.use.action_cast)}</span>}
-    <Button type="link" size="small" disabled={props.disabled} onClick={() => setOpen('local')}>{t('本场与动作选角')}</Button>
+    <Button type="link" size="small" disabled={props.disabled} ref={localTrigger} onClick={() => setOpen('local')}>{t('本场与动作选角')}</Button>
     {open && <CastDialog {...props} local={open === 'local'} close={() => setOpen(undefined)} />}
   </>
 }
