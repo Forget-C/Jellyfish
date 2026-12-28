@@ -62,7 +62,7 @@ try {
 
 const backend = new URL('../../backend/', import.meta.url)
 migrate(backend, 'upgrade', 'head')
-assert.match(migrate(backend, 'current'), /^c05b12000001 /)
+assert.match(migrate(backend, 'current'), /^c05b12000002 /)
 const next = await start(true)
 try {
   const { send, controls, page, studio } = next

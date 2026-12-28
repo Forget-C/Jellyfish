@@ -276,12 +276,11 @@ async def create_entity(
         await require_asset_scope(db, link_project_id, "create")
     if entity_type_norm in {"actor", "character"}:
         data["name"] = _resource_name(data["name"])
-    if entity_type_norm != "actor" or link_project_id is None:
-        duplicate = await db.scalar(select(spec.model.id).where(
-            spec.model.name == data["name"], spec.model.project_id == link_project_id,
-        ))
-        if duplicate is not None:
-            raise HTTPException(status_code=409, detail="当前范围内已存在同名对象")
+    duplicate = await db.scalar(select(spec.model.id).where(
+        spec.model.name == data["name"], spec.model.project_id == link_project_id,
+    ))
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="当前范围内已存在同名对象")
     exists = await db.get(spec.model, data["id"])
     if exists is not None:
         raise HTTPException(status_code=400, detail=entity_already_exists(spec.model.__name__))
