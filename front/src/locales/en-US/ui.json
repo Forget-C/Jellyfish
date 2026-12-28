@@ -707,6 +707,7 @@
   "暂无档案照": "No profile photos",
   "为「{{character}}」选角，当前默认演员为「{{current}}」。": "Casting “{{character}}”. Current actor: {{current}}.",
   "取消选角仍保留已导入的项目演员。": "Canceling casting keeps the imported project actor.",
+  "项目已有同名演员，导入将新建独立副本。": "This project already has actors with this name. Importing will create a separate copy.",
   "目标已有同名演员，请修改副本名称。": "An actor with this name already exists at the destination. Rename the copy.",
   "原选档案照已失效，请核对剩余选择。未选照片时，确认后将不带照片。": "Some selected photos are no longer available. Review your selection. If you select none, the copy will have no photos.",
   "有效档案照 {{count}} 张": "Available photos: {{count}}",
