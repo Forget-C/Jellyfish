@@ -518,7 +518,7 @@ class DeliveryImageChoice(BaseModel, extra="forbid"):
 
 class DeliverySelection(BaseModel, extra="forbid"):
     position_ids: list[str] | None = Field(None, exclude_if=lambda ids: ids is None,
-                                           description="本镜主拍法位置。首交省略为全部，补交需明确指定，空列表仅交设计。回执仅记录实际加入的位置。")
+                                           description="本镜制作位置。备选须整组加入，且主拍法对应位置已存在或同时加入。首交省略为全部，补交需明确指定，空列表仅交设计。回执仅记录实际加入的位置。")
     image_choices: list[DeliveryImageChoice] = Field(default_factory=list, exclude_if=lambda v: not v)
     scene_id: str
     other_scene_ids: list[str] = Field(default_factory=list, exclude_if=lambda ids: not ids,
