@@ -4,7 +4,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const retry = process.argv.includes('--retry')
-const lost = process.argv.includes('--lost-receipt')
+const rollback = process.argv.includes('--rollback')
+const lost = rollback || process.argv.includes('--lost-receipt')
 const recover = lost || process.argv.includes('--recover')
 const settled = process.argv.includes('--settled')
 const inflight = settled || process.argv.includes('--inflight')
@@ -47,12 +48,13 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(shrink ? { prefix: 's09b48-', port: 39748, apiPort: 39848 } : {}),
   ...(withdraw ? { prefix: 's09b49-', port: 39749, apiPort: 39849 } : {}),
   ...(recover ? { prefix: 's09b60-', port: 39760, apiPort: 39860 } : {}),
+  ...(rollback ? { prefix: 's09b61-', port: 39761, apiPort: 39861 } : {}),
   ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
-  env: { ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -115,6 +117,21 @@ journey: try {
   assert.ok(upload.ok(), await upload.text())
   const file_id = (await upload.json()).data.id
   const file = studio + '/files/' + file_id
+  let extraImage, extraId
+  if (rollback) {
+    extraImage = await page.evaluate(() => {
+      const canvas = document.createElement('canvas')
+      canvas.width = 128
+      return canvas.toDataURL().split(',')[1]
+    })
+    const extra = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', file: { name: 'yard.png', mimeType: 'image/png', buffer: Buffer.from(extraImage, 'base64') },
+    } })
+    assert.ok(extra.ok(), await extra.text())
+    extraId = (await extra.json()).data.id
+    assert.notEqual(extraId, file_id)
+    console.log('补交原图', extraId)
+  }
   const library = crypto.randomUUID()
   if (protectCopy) {
     await send(studio + '/projects', { id: library, name: '共享图库', style: '真人都市' })
@@ -151,9 +168,9 @@ journey: try {
       id: shot_id, item_ids: [scenes[n - 1].items[0].id], intent: '留存' + n, technique: '平视',
       picture: '场景' + n, duration: 4, ...(!partial && !restore && n === 5 ? { limit_seconds: 2 } : {}),
     } }, 'PUT')
-    if (n === 8) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
+    if (n === 8 || (rollback && n === 1)) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
-      ...(intent === '近景' ? { file_id } : {}),
+      ...(intent === '近景' ? { file_id: n === 1 ? extraId : file_id } : {}),
     } }, 'PUT')
   }
   if (mixedFirst) {
@@ -826,17 +843,43 @@ journey: try {
         const excluded = page.getByLabel('纳入第 3 镜', { exact: true })
         await excluded.uncheck({ timeout: 5000 })
         const pattern = '**/' + endpoint + '?*'
-        await page.route(pattern, route => route.continue({ postData: JSON.stringify({
-          ...route.request().postDataJSON(), revision: batch.revision + 100,
-        }) }), { times: 1 })
-        await click(action)
-        await page.getByText('交付未生效', { exact: true }).waitFor({ timeout: 5000 })
-        await reopen(scene !== 8)
-        await click('重新核对交付范围')
-        assert.ok(await page.getByLabel('拟交付第 5 场', { exact: true }).isChecked({ timeout: 3000 }))
-        assert.equal(await excluded.isChecked(), false)
-        await select(scene)
-        await page.getByText('本窗口正在编辑', { exact: true }).waitFor({ timeout: 5000 })
+        const plan = rollback && await read(target)
+        const extraFile = studio + '/files/' + extraId
+        const usageBefore = rollback && await read(file)
+        const extraBefore = rollback && await read(extraFile)
+        const list = path + '/canvases' + query
+        const count = rollback && (await read(list)).pagination.total
+        const old = plan && plan.first_delivery && studio + '/generation-canvases/' + plan.first_delivery.canvas_id + query
+        const previous = old && await read(old)
+        for (const stage of rollback ? ['pair', 'canvas', 'usage', 'receipt'] : ['revision']) {
+          if (rollback) await send(controls, { delivery_fault: stage })
+          else await page.route(pattern, route => route.continue({ postData: JSON.stringify({
+            ...route.request().postDataJSON(), revision: batch.revision + 100,
+          }) }), { times: 1 })
+          const rejected = page.waitForResponse(pattern)
+          await click(action)
+          const response = await rejected
+          assert.equal(response.status(), 409, stage + ' ' + await response.text())
+          await page.getByText('交付未生效', { exact: true }).waitFor({ timeout: 5000 })
+          if (rollback) {
+            const request = response.request().postDataJSON().request_id
+            assert.equal((await read(controls)).delivery_fault, undefined)
+            assert.equal(await read(target + '/delivery-receipts/' + request + query), null)
+            assert.deepEqual(await read(target), plan)
+            assert.deepEqual(await read(file), usageBefore)
+            assert.deepEqual(await read(extraFile), extraBefore)
+            assert.equal((await read(list)).pagination.total, count)
+            if (old) assert.deepEqual(await read(old), previous)
+            await verifyIdle()
+            console.log(endpoint, stage, request, count)
+          }
+          await reopen(scene !== 8)
+          await click('重新核对交付范围')
+          assert.ok(await page.getByLabel('拟交付第 5 场', { exact: true }).isChecked({ timeout: 3000 }))
+          assert.equal(await excluded.isChecked(), false)
+          await select(scene)
+          await page.getByText('本窗口正在编辑', { exact: true }).waitFor({ timeout: 5000 })
+        }
         const interrupted = page.waitForEvent('requestfailed', req => req.url().includes('/' + endpoint + '?'))
         let receipt
         await page.route(pattern, async route => {
@@ -872,6 +915,18 @@ journey: try {
         const saved = await read(canvas + query)
         const formal = await read(target)
         const usage = await read(file)
+        if (rollback) {
+          assert.deepEqual(receipt.added.map(row => row.scene_id), [scene === 8 ? 's8' : 'yard'])
+          assert.equal(receipt.canvas_revision, scene === 8 ? 1 : 2)
+          assert.equal(usage.canvas_locations.length, 1)
+          assert.equal((await read(extraFile)).canvas_locations.length, previous ? 1 : 0)
+          if (previous) {
+            assert.deepEqual(usage, usageBefore)
+            assert.deepEqual(formal.first_delivery, plan.first_delivery)
+            assert.equal(formal.additions.length, 1)
+            for (const card of previous.document.cards) assert.deepEqual(saved.document.cards.find(c => c.id === card.id), card)
+          }
+        }
         await reopen()
         assert.equal(await excluded.isChecked({ timeout: 5000 }), false)
         const lookup = target + '/delivery-receipts/' + req.postDataJSON().request_id + query
@@ -889,7 +944,12 @@ journey: try {
         await page.waitForURL('**/canvases/' + receipt.canvas_id + '?card=' + receipt.card_id)
         if (scene === 8) await reopen()
       }
-      assert.equal(writes, 4)
+      assert.equal(writes, rollback ? 10 : 4)
+      if (rollback) {
+        const fresh = await device()
+        assert.deepEqual(await (await fresh.request.get(studio + '/files/' + extraId + '/download')).body(), Buffer.from(extraImage, 'base64'))
+        assert.deepEqual(await (await fresh.request.get(file + '/download')).body(), Buffer.from(image, 'base64'))
+      }
       break journey
     }
     const duplicate = suffix => page.waitForRequest(r => r.url().includes(suffix)).then(

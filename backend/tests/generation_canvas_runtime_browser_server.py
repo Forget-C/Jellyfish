@@ -1655,6 +1655,8 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if 'delivery_fault' in body:
+        control['delivery_fault'] = body['delivery_fault']
     if portrait_fixture and os.getenv('CANVAS_BROWSER_MEDIA_STORAGE') and body.get('cleanup_files'):
         # 仅在本地媒体适配器启用时推进一轮真实删除，区分删除登记与字节清理。
         from app.services.file_cleanup import FileCleaner
@@ -2166,6 +2168,20 @@ async def lifespan(_app):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
     from app.models.task import Task
+
+    if database_url and os.getenv('CANVAS_BROWSER_DELIVERY_FAILURE') == '1':
+        from sqlalchemy.exc import OperationalError
+
+        # 单次故障发生在本轮真实 SQL 执行后、提交前，交由业务事务负责回滚。
+        writes = {'pair': 'UPDATE shooting_plans SET', 'canvas': 'UPDATE generation_canvases SET',
+                  'usage': 'INSERT INTO file_usages ', 'receipt': 'INSERT INTO plan_delivery_receipts '}
+
+        @event.listens_for(engine.sync_engine, 'after_cursor_execute')
+        def interrupt_delivery(_conn, _cursor, statement, _params, _context, _many):
+            stage = control.get('delivery_fault')
+            if stage in writes and statement.startswith(writes[stage]):
+                control.pop('delivery_fault')
+                raise OperationalError(statement, None, Exception(1213, 'controlled delivery deadlock'))
 
     if os.getenv('CANVAS_BROWSER_ROLLBACK_PLAN') == '1':
         from app.models.studio_projects import ShootingPlan
