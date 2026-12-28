@@ -2,7 +2,7 @@ import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|15|52|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:14|15|44|52|55)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{

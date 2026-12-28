@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { actorPhotos } from './lookActorPhotos.mjs'
 
-export async function checkGeneration({ stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls }) {
+export async function checkGeneration({ replay, stop, url, project_id, page, api, studio, read, send, device, project, output, button, first, role, usual, candidate, looks, controls }) {
   const { photo, bytes } = actorPhotos(await device(), studio, send)
   const main = await photo(usual, 'purple', 'FRONT')
   const side = await photo(candidate, 'orange', 'LEFT')
@@ -10,9 +10,20 @@ export async function checkGeneration({ stop, url, project_id, page, api, studio
   await open()
   await button('新建定妆照').click()
   await page.getByLabel('套名').fill('深海')
-  const created = page.waitForResponse(r => r.url().endsWith('/looks/prepare'))
-  await button('保存待制作套').click()
-  const empty = (await (await created).json()).data
+  let empty, preparation
+  if (replay) {
+    const saved = await replay.lose(button('保存待制作套'), /\/looks\/prepare$/, data => ({ ...data, name: '改名' }))
+    preparation = saved
+    empty = saved.receipt
+    assert.deepEqual((await read(looks + '?include_pending=true')).filter(row => row.name === '深海'), [empty])
+    await replay.reopen(first.plan, 'empty')
+    await open()
+    await button('生成新造型').waitFor()
+  } else {
+    const created = page.waitForResponse(r => r.url().endsWith('/looks/prepare'))
+    await button('保存待制作套').click()
+    empty = (await (await created).json()).data
+  }
   await button('生成新造型').click({ timeout: 5000 })
   page.setDefaultTimeout(9000)
   const dialog = page.locator('.asset-generation-dialog')
@@ -80,12 +91,20 @@ export async function checkGeneration({ stop, url, project_id, page, api, studio
     return checkStops({ page, api, studio, read, send, output, button, first, looks, controls,
       preview: (await preview).request().postDataJSON(), empty, submit, final, project_id, url, open, rendered, main, uploaded })
   }
-  const response = await submit()
-  assert.ok(response.ok(), await response.text())
-  const input = response.request().postDataJSON()
-  const receipt = (await response.json()).data
+  let input, receipt
+  if (replay) {
+    const recovered = await replay.generate({ generate, controls, first, api, looks, send, before })
+    if (!recovered) return
+    input = recovered.data
+    receipt = recovered.receipt
+  } else {
+    const response = await submit()
+    assert.ok(response.ok(), await response.text())
+    input = response.request().postDataJSON()
+    receipt = (await response.json()).data
+    await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
+  }
   console.log(JSON.stringify({ old, final, input, receipt }))
-  await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
   const fresh = await read(looks + '?include_pending=true')
   const look = fresh.find(row => row.id === empty.id)
   const result = await read(api + '/api/v1/film/tasks/' + receipt.task_id + '/result')
@@ -139,6 +158,7 @@ export async function checkGeneration({ stop, url, project_id, page, api, studio
   await open()
   await page.getByRole('radio', { name: /深海/ }).check()
   await page.getByLabel('参考用途').fill('海报造型')
+  if (replay) return replay.apply({ first, studio, image, controls, send, before, preparation, looks })
   const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === first.target)
   await button('保留此图用于当前选角').click()
   const plan = (await (await saved).json()).data
