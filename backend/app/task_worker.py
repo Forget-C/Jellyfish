@@ -2014,6 +2014,9 @@ class TaskWorker:
         async with access.session() as db:
             await TaskService(db).finish(task.id, result=result, deliver=require_check_inputs)
             await db.commit()
+        if self.tracing and category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
+            from app.output_tracing import canvas_review
+            canvas_review(results)
 
     async def _canvas_reference_check(self, task: Task, observation: dict):
         """Read only the associated image and report whether any pixels were supplied."""

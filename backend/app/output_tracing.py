@@ -218,3 +218,9 @@ def script_step(step):
     """仅标记实际进入的转换或校验分支，同一任务可有多种处理。"""
     if span := context.get_value(_EXECUTION):
         span.set_attribute('script.' + step, True)
+
+
+def canvas_review(results):
+    """只标记解析出的建议，不推断用户采用。"""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute("canvas.suggestion", any(item.suggestion for item in results.values()))

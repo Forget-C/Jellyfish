@@ -115,6 +115,30 @@ def media_references(task, snapshot):
         trace.get_current_span().set_attribute("person.references", items)
 
 
+def _canvas_save(previous, document, revision):
+    """按实际保存差异记录选片、历史另存和提示词修改，不推断修改原因。"""
+    from app.services.generation_canvas.shot_selections import selected_positions
+    from app.schemas.generation_canvas import MediaContentCard, ModelCard
+
+    prior = {key: item.selection for key, item in selected_positions(previous)}
+    known = {card.id: card for card in previous.cards}
+    selected = [(pick.card_id, pick.run_id, pick.file_id) for key, item in selected_positions(document)
+                if (pick := item.selection) != prior.get(key) and pick.run_id]
+    history = [(card.id, card.origin.run_id, card.file_id) for card in document.cards
+               if card.id not in known and isinstance(card, MediaContentCard) and card.origin]
+    data = {}
+    changed = [card.id for card in document.cards if isinstance(card, ModelCard)
+               and isinstance(known.get(card.id), ModelCard) and card.prompt != known[card.id].prompt]
+    if 0 < len(changed) <= 32 and all(map(_safe_id, changed)):
+        data["canvas.prompt_changed"] = changed
+    for name, rows in (("canvas.selected", selected), ("canvas.history", history)):
+        if rows and len(rows) <= 32 and all(_safe_id(value) for row in rows for value in row):
+            data[name] = [":".join(row) for row in rows]
+    if data and _safe_id(document.id):
+        trace.get_current_span().set_attributes({**data, "canvas.action": "save", "canvas.id": document.id,
+                                                 "canvas.revision": revision})
+
+
 def _canvas_images(refs):
     """保留整个有序参考列表，无法安全表示时不截断或跳项。"""
     if not refs or len(refs) > 32 or any(not _safe_id(item.file_id) for item in refs):
@@ -143,6 +167,17 @@ def _prompt_candidates(groups):
 
 def _canvas_preview(canvas_id, compiled):
     trace.get_current_span().set_attributes(_canvas_input(canvas_id, compiled, "precheck", compiled.prompt_basis_status))
+
+
+def _canvas_review(provider, report, product):
+    """每个视觉验收任务独立关联实际材料与报告，批量提交也不覆盖。"""
+    data = {"canvas.action": "review"}
+    for key, value in (("canvas.card_id", report.basis.target_card_id), ("canvas.check_id", report.check_card_id),
+                       ("canvas.report_id", report.id), ("canvas.file_id", product.file_id)):
+        if _safe_id(value):
+            data[key] = value
+    return provider.get_tracer(__name__).start_as_current_span(
+        "canvas.review", attributes=data, record_exception=False, set_status_on_exception=False)
 
 
 def _canvas_submission(provider, node, basis, selection_card):
@@ -201,6 +236,8 @@ def _identifiers(task, request_id=None):
 
 
 def _traced_task(task):
+    if task.kind == "canvas_check":
+        return task.input_snapshot.get("check_category") in ("product_visual", "product_video")
     return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
 
 
@@ -291,7 +328,7 @@ class RequestBatch(BatchSpanProcessor):
     def on_end(self, span):
         attributes = span.attributes
         method = attributes.get("http.request.method", attributes.get("http.method"))
-        submission = span.name == "canvas.submit" and span.instrumentation_scope.name == __name__
+        submission = span.name in ("canvas.submit", "canvas.review") and span.instrumentation_scope.name == __name__
         if submission or (span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute"):
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
@@ -405,6 +442,8 @@ class RequestBatch(BatchSpanProcessor):
     @staticmethod
     def _identifiers(attributes):
         return {key: attributes[key] for key in (
+            "canvas.check_id", "canvas.report_id", "canvas.file_id", "canvas.suggestion",
+            "canvas.selected", "canvas.history", "canvas.revision", "canvas.prompt_changed",
             "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
             "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
@@ -494,7 +533,9 @@ def start_api(app, endpoint):
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
     from functools import partial
-    from app.services.generation_canvas import planning_tools, runtime
+    from app.services.generation_canvas import planning_tools, post_checks, runtime, store
+    post_checks.trace_review = partial(_canvas_review, app.state.tracing)
+    store.trace_canvas_save = _canvas_save
     planning_tools.trace_prompt_preview = _prompt_candidates
     runtime.trace_submission = partial(_canvas_submission, app.state.tracing)
     app.state.trace_canvas_preview = _canvas_preview
