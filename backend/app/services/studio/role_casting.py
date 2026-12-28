@@ -34,7 +34,14 @@ async def linked_role(graph, chapter, script, member):
     stages = state.get('story_roles', {}).get(owner, local).get('roles', [])
     if not stages and not assigned['roles'] and not person.roles and not member.get('role_id'):
         return person, None, match
-    stage_id = member.get('role_id') or (stages[0]['id'] if len(stages) == 1 else None)
+    if not member.get('role_id') and (len(stages) != 1 or stages != assigned['roles']):
+        return None
+    stage_id = member.get('role_id') or stages[0]['id']
+    return _linked_stage(person, match, stage_id, stages, assigned, options)
+
+
+def _linked_stage(person, match, stage_id, stages, assigned, options):
+    """阶段原文、归属及项目决定均须能从正式对应回查。"""
     stage = next((r for r in stages if r['id'] == stage_id), None)
     link = next((r for r in match.get('role_matches', []) if r['role_id'] == stage_id), None)
     if not stage or stage not in assigned['roles'] or not link or link.get('needs_review'):

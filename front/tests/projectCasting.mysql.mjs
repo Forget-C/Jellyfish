@@ -15,7 +15,7 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '双胞胎姐姐' }, { unit: 4, excerpt: '阿蓝', name: '阿蓝', attributes: { kind: 'person' }, reason: '双胞胎妹妹' }]
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's05b-role-', port: 31209, apiPort: 31309,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { STORY_ACCESS_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 try {
   const page = await device()
@@ -68,6 +68,7 @@ try {
     ['青年翻窗', lin, lin.roles[0], '青年跃出'],
     ['姐姐', green, null, '阿青把信交给双胞胎妹妹阿蓝'],
     ['妹妹', blue, null, '阿蓝接信'],
+    ['转身', lin, null, '林渡转身'],
   ]
   const script = { scenes: scenes.map(([name, person, role, text], i) => ({
     id: 's' + i, participants: [{ id: 'p' + i, name, identity_id: person.id, role_id: role?.id }],
@@ -101,6 +102,7 @@ try {
   assert.deepEqual(view.candidates, [])
   assert.equal(view.default_id, null)
   assert.equal(await read(casting + '/resolve', scope(3)), null)
+  await assert.rejects(read(casting + '/resolve', scope(5)), /422.*请先核对本场参与者和制作取舍/)
   const projectView = i => read(casting + '/' + person.id + '?role_id=' + person.roles[i].id)
   const save = async (i, k, action) => {
     const before = await read(casting + '/resolve', scope(i))
@@ -165,7 +167,13 @@ try {
   await button('设为项目默认').click()
   assert.match(await modal.innerText(), /林渡.*青年/)
   assert.match(await modal.innerText(), /常规.*→.*替身/)
-  await page.screenshot({ path: output + '/preview.png' })
+  await button('确认设为项目默认').waitFor()
+  await modal.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)))
+  await page.screenshot({ path: output + '/preview.png', animations: 'disabled' })
+  await send(controls, { denied_story_project: 'canvas-project' })
+  await assert.rejects(send(casting, { ...scope(0), character_id: ids[2], character_name: roles[2],
+    action: 'default', basis: candidateReceipt.basis }, 'PUT'), /403/)
+  await send(controls, { denied_story_project: null })
   await button('取消变更').click()
   assert.deepEqual(await projectView(0), pending)
   await button('设为项目默认').click()
