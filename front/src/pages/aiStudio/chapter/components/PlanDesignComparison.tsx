@@ -1,3 +1,4 @@
+import { useDeliveryRequest } from './useDeliveryRequest'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { StructureReview } from './StructureReview'
 import { useState } from 'react'
@@ -168,6 +169,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
   plan: PlanRead; projectId: string; editToken: string; disabled: boolean
 }) {
   const t = useUiText()
+  const deliveryRequest = useDeliveryRequest(plan, editToken)
   const [result, setResult] = useState<Snapshot | 'loading' | 'failed'>()
   const [selected, setSelected] = useState<Selected>({})
   const [choices, setChoices] = useState<Choices>({})
@@ -241,8 +243,8 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
     try {
       const { data: receipt } = await StudioChaptersService.addPlanShots({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
-          reviewed_canvas_revision: data.canvas.revision, ...first, additional },
+        requestBody: deliveryRequest({ revision: data.plan.revision, basis_version: data.plan.basis_version,
+          reviewed_canvas_revision: data.canvas.revision, ...first, additional }),
       })
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error(t('请重新打开方案核对交付结果'))
       recordAddition(receipt)

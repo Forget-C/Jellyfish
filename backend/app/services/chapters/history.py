@@ -20,7 +20,7 @@ from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.core.tenant_access import flush_request, request_initiator
 from app.models.task import Task
 from app.services.chapters.analysis_scope import automatic_classification, gaps, withdrawal_conflict
-from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, Project, ShootingPlan
+from app.models.studio_projects import Chapter, ChapterHistory, ChapterSaveReceipt, PlanDeliveryReceipt, Project, ShootingPlan
 from app.schemas.studio.projects import ChapterRead, ChapterUpdate
 from app.schemas.structured_script import ScriptGuidance, AdoptedScript
 from app.services.common import (create_and_refresh, ensure_not_exists, entity_already_exists, entity_not_found,
@@ -931,7 +931,7 @@ async def remove_chapter(db, chapter):
     from app.services.studio.task_retirement import retire_chapter_tasks
     await delete_delivered_canvases(db, chapter)
     await retire_chapter_tasks(db, chapter)
-    for child in (ShootingPlan, ChapterSaveReceipt, ChapterHistory):
+    for child in (PlanDeliveryReceipt, ShootingPlan, ChapterSaveReceipt, ChapterHistory):
         await db.execute(delete(child).where(child.chapter_id == chapter.id)
                          .execution_options(synchronize_session=False))
     await db.delete(chapter)

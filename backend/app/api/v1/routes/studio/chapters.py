@@ -1010,7 +1010,7 @@ async def add_plan_shots(
     """向首交画布加入所选镜头或补入主拍法指定位置，复用已有镜头和来源。"""
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
-    return success_response(await plan_delivery.add_shots(db, chapter, str(plan_id), body))
+    return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body, paired=True))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/sync", operation_id="sync_shooting_plan")

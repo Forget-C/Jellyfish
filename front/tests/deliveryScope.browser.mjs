@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const restore = process.argv.includes('--restore')
+const retry = process.argv.includes('--retry')
+const restore = retry || process.argv.includes('--restore')
 const updateDesign = process.argv.includes('--update-design')
 const resolveDesign = process.argv.includes('--resolve-design')
 const compare = resolveDesign || updateDesign || process.argv.includes('--compare')
@@ -14,6 +15,7 @@ const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
+  ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
@@ -149,10 +151,18 @@ journey: try {
     await select(1, false)
     await select(3, false)
     await select(8)
+    const duplicate = suffix => page.waitForRequest(r => r.url().includes(suffix)).then(
+      req => page.request.post(req.url(), { headers: headers(), data: req.postDataJSON() }))
+    const doubleFirst = retry && duplicate('/first-delivery?')
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     await click('交付并打开新画布')
     const firstResponse = await delivered
     const receipt = (await firstResponse.json()).data
+    if (retry) {
+      assert.ok(firstResponse.ok())
+      assert.deepEqual((await (await doubleFirst).json()).data, receipt)
+      assert.ok(firstResponse.request().postDataJSON().request_id)
+    }
     const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
     const canvas = () => read(canvasPath)
     const shot = doc => doc.cards.find(c => c.id === receipt.card_id)
@@ -184,17 +194,54 @@ journey: try {
     await delivery.getByText(/镜头已移除/).waitFor({ timeout: 5000 })
     await click('保留现状')
     await select(1)
+    const doubleAdd = retry && duplicate('/add-shots?')
     const added = page.waitForResponse(r => r.url().includes('/add-shots?'))
     await click('加入原画布')
     assert.ok((await added).ok())
     const supplemented = await canvas()
     assert.ok(!shot(supplemented.document))
     assert.deepEqual(supplemented.document.cards.filter(c => c.type === 'model.image'), [model])
+    if (retry) {
+      const second = (await (await added).json()).data
+      assert.deepEqual((await (await doubleAdd).json()).data, second)
+      assert.equal(supplemented.revision, 3)
+      const usage = await read(file)
+      assert.equal(usage.canvas_locations.filter(row => row.canvas_id === receipt.canvas_id).length, 1)
+      const formal = await read(target)
+      assert.deepEqual(formal.additions, [second])
+      assert.deepEqual(formal.first_delivery, receipt)
+      const untouched = await read(emptyPath)
+      for (const [response, expected] of [[firstResponse, receipt], [await added, second]]) {
+        const body = response.request().postDataJSON()
+        assert.ok(body.request_id)
+        const endpoint = response.url()
+        assert.deepEqual(await send(endpoint, body), expected)
+        for (const [url, data] of [[endpoint, { ...body, scene_id: 's5' }],
+          [endpoint, { ...body, revision: body.revision + 1 }],
+          [endpoint, { ...body, basis_version: '0'.repeat(64) }],
+          [endpoint.replace(batch.id, empty.id), body],
+          [response === firstResponse ? (await added).url() : firstResponse.url(), body]]) {
+          const denied = await page.request.post(url, { data, headers: headers() })
+          assert.equal(denied.status(), 409)
+          assert.match(await denied.text(), /交付操作/)
+        }
+        console.log(body.request_id, expected)
+      }
+      assert.deepEqual(await canvas(), supplemented)
+      assert.deepEqual(await read(target), formal)
+      assert.deepEqual(await read(emptyPath), untouched)
+      assert.deepEqual(await read(file), usage)
+      assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
+      await verifyIdle()
+      console.log(file_id, usage.canvas_locations, tasks.items.length, before.analysis_calls.length, model.id)
+      break journey
+    }
     await select(1, false)
     const replay = async () => {
       const before = await canvas()
+      assert.deepEqual(await send(firstResponse.url(), firstResponse.request().postDataJSON()), receipt)
       const result = await send(target + '/add-shots' + query, {
-        ...firstResponse.request().postDataJSON(), edit_token: (await opened).postDataJSON().edit_token,
+        ...firstResponse.request().postDataJSON(), request_id: crypto.randomUUID(), edit_token: (await opened).postDataJSON().edit_token,
       })
       assert.equal(result.card_id, receipt.card_id)
       assert.deepEqual(await canvas(), before)

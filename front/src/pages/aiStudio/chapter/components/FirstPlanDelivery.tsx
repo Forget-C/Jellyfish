@@ -1,3 +1,4 @@
+import { useDeliveryRequest } from './useDeliveryRequest'
 import { structureGroups } from './structureGroups'
 import { DeliveryRecovery } from './DeliveryRecovery'
 import { imagePurpose } from './stillPurpose'
@@ -16,6 +17,7 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
   const t = useUiText()
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
+  const deliveryRequest = useDeliveryRequest(plan, editToken)
   const paired = plan.first_delivery
   const existing = (paired ? [paired, ...(plan.additions ?? [])] : []).flatMap(batch =>
     batch.added?.length ? batch.added : [batch])
@@ -37,10 +39,10 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
     setError('')
     try {
       const deliver = paired ? StudioChaptersService.addPlanShots : StudioChaptersService.deliverFirstShot
+      const selection = { revision: plan.revision, basis_version: plan.basis_version, ...first, additional }
       const { data } = await deliver({
         chapterId: plan.chapter_id, projectId, planId: plan.id,
-        requestBody: { edit_token: editToken, revision: plan.revision, basis_version: plan.basis_version,
-          ...first, additional },
+        requestBody: deliveryRequest(selection),
       })
       if (!data) throw new Error(t('请重新打开方案核对交付结果'))
       if (paired) recordAddition(data)

@@ -528,6 +528,7 @@ class DeliverySelection(BaseModel, extra="forbid"):
 
 class FirstDeliveryRequest(DeliverySelection):
     """仅提交所见范围与依据，镜头和剧本都从正式方案取。"""
+    request_id: UUID | None = Field(None, description="本次交付操作号。相同主体和内容重试只返回原回执，省略时不记录操作号。")
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)

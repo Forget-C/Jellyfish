@@ -4,10 +4,13 @@ import re
 from uuid import uuid4
 
 from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.core.tenant_access import flush_request, request_initiator
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
 from app.schemas.studio.shooting_plans import DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
-from app.models.studio_projects import ShootingPlan
+from app.models.studio_projects import PlanDeliveryReceipt, ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
@@ -396,7 +399,32 @@ async def _check_images(db, chapter, fixed, selected):
             raise HTTPException(409, "、".join(images[file_id]) + " · " + error.detail) from error
 
 
-async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
+async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, paired=False) -> FirstDeliveryReceipt:
+    """先持章锁核实原操作。重放只返回历史结果，新的写入仍需持有编辑权并核对正式版本。"""
+    operation = add_shots if paired else _first_delivery
+    if not body.request_id:
+        return await operation(db, chapter, plan_id, body)
+    user = request_initiator(db)
+    digest = CanvasStore.command_digest({
+        "chapter": chapter.id, "plan": plan_id, "paired": paired,
+        "selection": body.model_dump(mode="json", exclude={"edit_token", "request_id"}),
+    })
+    key = str(body.request_id)
+    prior = await db.scalar(select(PlanDeliveryReceipt).where(
+        PlanDeliveryReceipt.request_id == key).with_for_update())
+    conflict = HTTPException(409, "交付操作与原提交不符，请重新核对")
+    if prior:
+        if prior.initiator_user_id != user or prior.fingerprint != digest:
+            raise conflict
+        return FirstDeliveryReceipt.model_validate(prior.result)
+    result = await operation(db, chapter, plan_id, body)
+    await flush_request(db, PlanDeliveryReceipt(
+        chapter_id=chapter.id, request_id=key, initiator_user_id=user,
+        fingerprint=digest, result=result.model_dump(mode="json")), conflict)
+    return result
+
+
+async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
     """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     original = detail(row)

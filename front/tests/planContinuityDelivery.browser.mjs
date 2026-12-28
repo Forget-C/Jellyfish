@@ -267,7 +267,15 @@ try {
       const added = await saving
       assert.ok(added.ok(), await added.text())
       const result = (await added.json()).data
-      console.log('整组新增', result)
+      const operation = added.request().postDataJSON()
+      assert.ok(operation.request_id)
+      assert.deepEqual(await send(added.url(), operation), result)
+      const changed = await page.request.post(added.url(), {
+        headers: headers(), data: { ...operation, reviewed_canvas_revision: result.canvas_revision },
+      })
+      assert.equal(changed.status(), 409)
+      assert.match(await changed.text(), /交付操作/)
+      console.log('整组新增', operation.request_id, result)
       const updated = await read(canvasPath)
       assert.equal(updated.revision, applied.revision + 1)
       assert.equal(result.canvas_revision, updated.revision)

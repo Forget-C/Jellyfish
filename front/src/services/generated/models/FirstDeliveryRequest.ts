@@ -19,6 +19,10 @@ export type FirstDeliveryRequest = {
      */
     other_scene_ids?: Array<string>;
     shot_id: string;
+    /**
+     * 本次交付操作号。相同主体和内容重试只返回原回执，省略时不记录操作号。
+     */
+    request_id?: (string | null);
     revision: number;
     edit_token: string;
     basis_version: string;
