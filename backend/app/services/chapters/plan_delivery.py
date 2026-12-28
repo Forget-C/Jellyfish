@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from functools import wraps
 from hashlib import sha256
 import re
+from typing import Callable
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -37,6 +38,9 @@ from app.services.chapters import plan_video_config
 from app.services.directing.storyboard_save import StoryboardSaveEvidence
 from app.services.generation_canvas.document_save import fixed_source_state
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
+
+
+trace_delivery: Callable[..., None] | None = None
 
 
 def _board_ready(plan, source):
@@ -513,13 +517,19 @@ async def _receipt(db, chapter_id, plan_id, request_id):
 
 async def receipt_for(db, chapter_id, plan_id, request_id):
     result = await _receipt(db, chapter_id, plan_id, request_id)
-    return FirstDeliveryReceipt.model_validate(result) if result and "increment" not in result else None
+    receipt = FirstDeliveryReceipt.model_validate(result) if result and "increment" not in result else None
+    if trace_delivery:
+        trace_delivery(request_id, found=receipt is not None)
+    return receipt
 
 
 async def increment_receipt(db, chapter_id, plan_id, request_id):
     """核实原增量结果，不以当前修订推断先前是否生效。"""
     result = await _receipt(db, chapter_id, plan_id, request_id)
-    return result.get("increment") if result else None
+    receipt = result.get("increment") if result else None
+    if trace_delivery:
+        trace_delivery(request_id, found=receipt is not None)
+    return receipt
 
 
 async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest, *, paired=False) -> FirstDeliveryReceipt:
@@ -550,7 +560,12 @@ def _increment(action, receipt_type):
 
 async def _record_once(db, chapter, plan_id, body, operation, scope, receipt_type):
     if not body.request_id:
-        return await operation(db, chapter, plan_id, body)
+        result = await operation(db, chapter, plan_id, body)
+        if trace_delivery:
+            trace_delivery(None, receipt=result)
+        return result
+    if trace_delivery:
+        trace_delivery(body.request_id)
     user = request_initiator(db)
     digest = CanvasStore.command_digest({
         "chapter": chapter.id, "plan": plan_id, **scope,
@@ -563,7 +578,10 @@ async def _record_once(db, chapter, plan_id, body, operation, scope, receipt_typ
     if prior:
         if prior.initiator_user_id != user or prior.fingerprint != digest:
             raise conflict
-        return receipt_type.model_validate(prior.result.get("increment", prior.result))
+        replay = receipt_type.model_validate(prior.result.get("increment", prior.result))
+        if trace_delivery:
+            trace_delivery(body.request_id, True, receipt=replay)
+        return replay
     result = await operation(db, chapter, plan_id, body)
     saved = result.model_dump(mode="json")
     if "action" in scope:
@@ -571,6 +589,8 @@ async def _record_once(db, chapter, plan_id, body, operation, scope, receipt_typ
     await flush_request(db, PlanDeliveryReceipt(
         chapter_id=chapter.id, request_id=key, initiator_user_id=user,
         fingerprint=digest, result=saved), conflict)
+    if trace_delivery:
+        trace_delivery(body.request_id, False, receipt=result)
     return result
 
 
