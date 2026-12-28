@@ -25,6 +25,7 @@ DELIVERY_ROUTES = tuple(
 )
 IDEA_ROUTE = "/text/idea/tasks"
 CHAPTER_TARGETS = (
+    "storyboard_objects", "storyboard_clues", "storyboard_organization",
     "storyboard_division", "directing_chapter",
     "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis", "shooting_direction",
 )
@@ -230,6 +231,11 @@ def _identifiers(task, request_id=None):
         view = task.input_snapshot.get("candidate_view") or {}
         if isinstance(view, dict):
             attributes.update(_person_ids(batch_id=view.get("batch_id"), creation_id=view.get("creation_id")))
+    if attributes.get("chapter.target") == "storyboard_objects":
+        inputs = task.input_snapshot.get("agent_input")
+        scene = inputs.get("sequence_id") if isinstance(inputs, dict) else None
+        if _safe_id(scene):
+            attributes["chapter.scene_id"] = scene
     if attributes.get("chapter.target") == "shooting_direction":
         source = (task.input_snapshot.get("agent_request") or {}).get("coordinate_from")
         if isinstance(source, str) and re.fullmatch(r"[a-f0-9]{32}", source):
@@ -287,7 +293,9 @@ def trace_receipt(task, reused):
     """Annotate replay requests without replacing the original execution parent."""
     if not _traced_task(task):
         return
-    trace.get_current_span().set_attributes({**_identifiers(task), "receipt.reused": reused})
+    # 同批会创建多项任务，不能用最后一项覆盖整次提交的身份。
+    if getattr(task, "target_type", None) not in ("storyboard_objects", "storyboard_clues", "storyboard_organization"):
+        trace.get_current_span().set_attributes({**_identifiers(task), "receipt.reused": reused})
     if reused:
         return
     carrier = {}
@@ -368,6 +376,7 @@ class RequestBatch(BatchSpanProcessor):
                 "openinference.span.kind", "output.schema", "output.outcome",
                 "storyboard.change", "storyboard.before", "storyboard.after",
                 "output.errors", "output.location", "output.reason", "input.value", "output.value",
+                "organization.before", "organization.after", "organization.reused", "organization.independent",
                 "card.id", "shot.card_id", "segment.id", "production.model_id", "production.seconds",
                 "production.references", "production.bindings", "production.mode", "segment.number", "prompt.source",
                 "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
@@ -423,6 +432,7 @@ class RequestBatch(BatchSpanProcessor):
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, PLAN_ROUTE + "direction-tasks", *DELIVERY_ROUTES,
                    "/storyboards", "/storyboards/{task_id}/retry",
+                   "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-batch",
                    "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/analysis",
                    "/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks")
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
@@ -474,7 +484,7 @@ class RequestBatch(BatchSpanProcessor):
             "canvas.check_id", "canvas.report_id", "canvas.file_id", "canvas.suggestion",
             "canvas.selected", "canvas.history", "canvas.revision", "canvas.prompt_changed",
             "storyboard.action", "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
-            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
+            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "chapter.scene_id", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
             "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
             "person.look_id", "person.character_id", "person.source_image_id", "person.image_id", "person.source_look_id",

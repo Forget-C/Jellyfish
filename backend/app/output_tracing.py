@@ -339,3 +339,19 @@ def division_generation():
             raise
         else:
             span.set_attribute('division.outcome', 'returned')
+
+
+@contextmanager
+def organization_stage(name, result):
+    """只读取本次整理已有报告总数。正式应用仍以事务提交后的重读为准。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer:
+        yield
+        return
+    with tracer.start_as_current_span(name, attributes={'openinference.span.kind': 'CHAIN'},
+                                      record_exception=False, set_status_on_exception=False) as span:
+        yield
+        report = result.get('report', {})
+        for key in ('before', 'after', 'reused', 'independent'):
+            if isinstance(report.get(key), int):
+                span.set_attribute('organization.' + key, report[key])
