@@ -1,3 +1,4 @@
+import { SceneCharacterMapping } from './SceneCharacterMapping'
 import { Alert, Button, Input, Modal, Pagination, Radio, Space, Spin } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioEntitiesService, type PlanRead, type ProductionUse, type SceneCharacter, type ScriptItem_Output } from '../../../../services/generated'
@@ -58,6 +59,7 @@ export function SceneCharacterPicker({ projectId, place, plan, use, participant,
       okText={t('本场选用')} confirmLoading={saving} onOk={submit} okButtonProps={{ disabled: disabled || !!blocked || !selected }}>
       <p>{plan.name} · {t(script.origin === 'manual' ? '手动剧本' : '转换剧本')} · {item?.text || use.position}</p>
       {links?.map((link, index) => <blockquote key={index}>{link.start}–{link.end} · {link.excerpt}</blockquote>)}
+      <SceneCharacterMapping plan={plan} use={use} selected={selected} projectId={projectId} />
       {use.character_name && <p>{t('本场制作角色 · {{name}}', { name: use.character_name })}</p>}
       <p>{t('仅用于本场该参与者的全部动作，不指定演员或图片。')}</p>
       <Input allowClear aria-label={t('搜索制作角色')} placeholder={t('搜索制作角色')} value={query} disabled={saving}

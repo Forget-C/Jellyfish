@@ -19,6 +19,7 @@ export type { ActorImageParametersRead } from './models/ActorImageParametersRead
 export type { ActorImageRead } from './models/ActorImageRead';
 export type { ActorLibraryReceipt } from './models/ActorLibraryReceipt';
 export type { ActorLibraryUpdate } from './models/ActorLibraryUpdate';
+export type { ActorPhotoChoice } from './models/ActorPhotoChoice';
 export type { ActorPhotoRemoval } from './models/ActorPhotoRemoval';
 export type { ActorUpdate } from './models/ActorUpdate';
 export type { AddCanvasCardTarget } from './models/AddCanvasCardTarget';
@@ -616,6 +617,7 @@ export type { FileUpdate } from './models/FileUpdate';
 export type { FileUsageRead } from './models/FileUsageRead';
 export type { FileUsageWrite } from './models/FileUsageWrite';
 export type { FirstFrameCard } from './models/FirstFrameCard';
+export type { FixedActorPhoto } from './models/FixedActorPhoto';
 export type { FollowStillBridge } from './models/FollowStillBridge';
 export type { GeneratedVideoPrompt } from './models/GeneratedVideoPrompt';
 export type { GenerateLook } from './models/GenerateLook';

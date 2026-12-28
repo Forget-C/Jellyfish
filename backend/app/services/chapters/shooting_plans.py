@@ -569,7 +569,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     shot_actions = (body.write_prompt, body.plan_alternative, body.choose_alternative, body.corrections, body.plan_still, body.plan_video, body.adopt_structure, body.adopt_draft, body.merge_shots, body.split_shot, body.apply_design, body.add_shot, body.edit_shot, body.move_shot, body.delete_shot)
     if (body.shot_position and not (body.add_shot or body.move_shot)) or (body.move_shot and not body.shot_position):
         raise HTTPException(422, "请为插入或移动指定呈现镜号")
-    actions = (*shot_actions, body.object_review, body.direction, body.add_object, body.plan_cast, body.scene_character, body.arrangement, body.object_design, body.object_decision, body.shared_look)
+    actions = (*shot_actions, body.actor_photo, body.object_review, body.direction, body.add_object, body.plan_cast, body.scene_character, body.arrangement, body.object_design, body.object_decision, body.shared_look)
     if sum(bool(value) for value in actions) > 1:
         raise HTTPException(422, "请分别保存镜头、导演决定、制作对象、参与安排、用途与制作取舍")
     choice = body.video_selection
@@ -584,6 +584,8 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
     plan = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if any(shot_actions) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再添加镜头")
+    if body.actor_photo and (not plan or not body.revision):
+        raise HTTPException(422, "请先保存拍摄方案")
     if (body.scene_character or body.plan_cast) and (not plan or not body.revision):
         raise HTTPException(422, "请先保存方案再选用制作角色")
     if body.object_review and not plan:
@@ -629,7 +631,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         same_content = same_choice and body.name == plan.name and same_order and same_direction and same_requirements
         same_arrangements = arrangements is None or arrangements == plan.arrangements
         same_design = designs == (plan.object_designs or []) and shared == (plan.shared_looks or [])
-        if (any(shot_actions) or body.plan_cast or body.scene_character) and not same_content:
+        if (any(shot_actions) or body.actor_photo or body.plan_cast or body.scene_character) and not same_content:
             raise HTTPException(409, "请先保存方案变化")
         if body.adopt_draft and (record := (plan.design_data or {}).get("_adopted_drafts", {}).get(body.adopt_draft)):
             if not record.get("batch") and record["revision"] == body.revision == plan.revision - 1:
@@ -668,7 +670,7 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             position = body.shot_position or len(plan.shots)
             if position and position <= len(plan.shots) and plan.shots[position - 1] == body.add_shot.model_dump(mode="json"):
                 return plan
-        unchanged = not any((*shot_actions, body.plan_cast, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
+        unchanged = not any((*shot_actions, body.actor_photo, body.plan_cast, body.object_review, body.add_object)) and same_design and same_content and same_arrangements
         if replay or (unchanged and body.revision + 1 == plan.revision):
             return plan
         if plan.revision != body.revision:
@@ -676,6 +678,11 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
         before = {(shot["id"], pid, span_id): _image_binding(ref) for shot, pid, span_id, ref in player_images(plan.shots)}
         if body.plan_cast:
             await cast_actor(db, chapter.project_id, plan, body.plan_cast)
+            require_editor(db, plan, body.edit_token)
+        elif body.actor_photo:
+            from app.services.chapters.plan_actor_photos import choose_photo
+            await choose_photo(db, chapter, plan, body.actor_photo)
+            require_editor(db, plan, body.edit_token)
         elif body.apply_design:
             for index, row in enumerate(plan.shots):
                 if (row["id"] == str(body.apply_design.shot_id) and body.apply_design.technique

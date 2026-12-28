@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ActorPhotoChoice } from './ActorPhotoChoice';
 import type { AlternativeChoice } from './AlternativeChoice';
 import type { ApplyDesign } from './ApplyDesign';
 import type { CorrectionChoice } from './CorrectionChoice';
@@ -24,6 +25,7 @@ import type { StillPosition } from './StillPosition';
 import type { VideoAlternative } from './VideoAlternative';
 import type { VideoPosition } from './VideoPosition';
 export type PlanSave = {
+    actor_photo?: (ActorPhotoChoice | null);
     write_prompt?: (PositionPrompt | null);
     corrections?: (CorrectionChoice | null);
     /**
