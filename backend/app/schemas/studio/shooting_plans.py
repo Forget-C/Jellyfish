@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ActorPhotoChoice, LookPhotoChoice, ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
-                                                  ParticipantArrangement, ProductionObject, SceneCharacter, SharedLook)
+                                                  ParticipantArrangement, ProductionObject, SceneCharacter, SharedLook, SharedLookRead)
 from app.schemas.studio.projects import ProjectRequirements
 from app.schemas.studio.shot_content import FixedImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
@@ -592,7 +592,7 @@ class PlanRead(PlanIdentity):
     chapter_id: str
     basis_version: str
     structured_script: AdoptedScript
-    shared_looks: list[SharedLook] | None = None
+    shared_looks: list[SharedLookRead] | None = None
     object_designs: list[ObjectDesignRead] | None = None
     object_reviews: list[ReviewedProposal] = Field(default_factory=list)
     production_objects: list[ProductionObject] = Field(default_factory=list)

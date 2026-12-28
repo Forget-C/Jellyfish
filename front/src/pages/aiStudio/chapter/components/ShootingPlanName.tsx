@@ -187,10 +187,14 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       if (addition && !data.production_objects?.some(obj => obj.source === 'manual' && obj.source_id === addition.id)) {
         throw new Error(t('保存失败'))
       }
+      const brought = lookPhoto?.bring
+      if (brought && (data.revision !== revision + 1 || !data.shared_looks?.some(row =>
+        row.id === brought.id && row.object_id === brought.object_id && row.name === brought.name.trim() &&
+        row.description === brought.description.trim()))) throw new Error(t('保存失败'))
       if (lookPhoto && !data.production_objects?.some(obj => obj.uses.some(use =>
         use.scene_id === lookPhoto.scene_id && use.item_id === lookPhoto.item_id &&
-        use.participant_id === lookPhoto.participant_id && !use.look_photo_unavailable &&
         (!lookPhoto.retain || (use.look_retained && use.look_actor?.id === lookPhoto.retain.actual_actor_id)) &&
+        use.participant_id === lookPhoto.participant_id && (!brought || use.look_id === brought.id) && !use.look_photo_unavailable &&
         use.look_photo?.character_id === lookPhoto.photo?.character_id && use.look_photo?.look_id === lookPhoto.photo?.look_id &&
         use.look_photo?.look_image_id === lookPhoto.photo?.look_image_id && use.look_photo?.file_id === lookPhoto.photo?.file_id &&
         use.look_photo?.purpose === lookPhoto.photo?.purpose && use.look_photo?.order === lookPhoto.photo?.order))) {

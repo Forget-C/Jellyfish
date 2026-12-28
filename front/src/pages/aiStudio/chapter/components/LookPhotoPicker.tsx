@@ -1,3 +1,4 @@
+import { BringPlanLook, type LookContext } from './BringPlanLook'
 import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'antd'
 import { useState } from 'react'
 import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type PlanActor, type ProductionUse } from '../../../../services/generated'
@@ -9,12 +10,13 @@ import { angleLabels } from '../../assets/components/ResourceReferencePage'
 import { buildFileDownloadUrl } from '../../assets/utils'
 
 /** 仅显式勾选的成员参与保存，推荐信息只供浏览。 */
-export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled, save }: {
-  projectId: string; actor?: PlanActor
+export function LookPhotoPicker({ context, projectId, actor, place, use, visual, disabled, save }: {
+  context: LookContext; projectId: string; actor?: PlanActor
   place: string; use: ProductionUse; visual: boolean; disabled: boolean
   save: (choice: LookPhotoChoice) => Promise<boolean>
 }) {
   const t = useUiText()
+  const [bring, setBring] = useState<LookPhotoChoice['bring']>()
   const [open, setOpen] = useState(false)
   const [looks, setLooks] = useState<CharacterLookRead[]>()
   const [selected, setSelected] = useState<string>()
@@ -37,8 +39,11 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
     image.file_id === current.file_id && image.actual_actor?.id === use.look_actor?.id
   const retain = !retained && cast && image?.actual_actor && cast.id !== image.actual_actor.id
     ? { actual_actor_id: image.actual_actor.id, cast_actor_id: cast.id } : undefined
+  const incomplete = bring === null || (bring && (!bring.name.trim() || !bring.description.trim() ||
+    bring.name.length > 128 || bring.description.length > 2000))
   const title = t('选用定妆照') + ' · ' + place
   const browse = () => {
+    setBring(undefined)
     setPurpose(current?.purpose ?? '')
     setSelected(current?.look_image_id)
     setOpen(true)
@@ -58,7 +63,7 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
   }
   const submit = async (photo: LookPhotoChoice['photo']) => {
     if (!use.participant_id || !use.item_id) return
-    if (await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id, photo, retain: photo ? retain : undefined })) setOpen(false)
+    if (await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id, photo, retain: photo ? retain : undefined, bring: photo ? bring : undefined })) setOpen(false)
     else setError(t('保存未确认，请核对正式稿'))
   }
   return <>
@@ -79,7 +84,7 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
             <div>{t('定妆时')} · {image?.actual_actor?.name} · {retain.actual_actor_id}</div>
             <div>{t('本次出镜演员')} · {cast.name} · {cast.id}</div>
             <Space wrap>
-              <Button disabled={disabled} onClick={() => setSelected(undefined)}>{t('重新选图')}</Button>
+              <Button disabled={disabled} onClick={() => { setSelected(undefined); setBring(undefined) }}>{t('重新选图')}</Button>
               <SceneLookGeneration projectId={projectId} look={source} actor={cast} remake
                 disabled={disabled} refresh={refresh} />
             </Space>
@@ -87,7 +92,7 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
         <Space wrap>
         <Button className="min-h-9" onClick={() => setOpen(false)}>{t('取消')}</Button>
         {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled} onClick={() => void submit(null)}>{t('解除引用')}</Button>}
-        <Button className="min-h-9" type="primary" disabled={disabled || !image || !purpose.trim()} onClick={() => {
+        <Button className="min-h-9" type="primary" disabled={disabled || !!incomplete || !image || !purpose.trim()} onClick={() => {
           if (characterId && image) void submit({ character_id: characterId, look_id: image.look_id,
             look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: 1 })
         }}>{t(retain ? '保留此图用于当前选角' : '保存到本次出镜')}</Button>
@@ -100,7 +105,7 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
         {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}
         {looks?.length === 0 && <p>{t('暂无可用定妆照')}</p>}
-        <Radio.Group value={selected} disabled={disabled} onChange={event => setSelected(event.target.value)}>
+        <Radio.Group value={selected} disabled={disabled} onChange={event => { setSelected(event.target.value); setBring(undefined) }}>
           {looks?.map(look => {
             const cover = look.images.find(row => row.is_primary) ?? look.images[0]
             return <section key={look.id} className="mb-3">
@@ -132,6 +137,7 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
         </Radio.Group>
         <label>{t('参考用途')}<Input value={purpose} maxLength={128} disabled={disabled}
           onChange={event => setPurpose(event.target.value)} /></label>
+        {source && <BringPlanLook context={context} source={source} value={bring} change={setBring} disabled={disabled} />}
       </Space>
     </Modal>
   </>
