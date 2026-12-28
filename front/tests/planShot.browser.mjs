@@ -271,11 +271,28 @@ journey: try {
     if (basisCheck) {
       assert.equal(card.design_requirements.cinematography, '平视跟拍')
       assert.equal(canvas.document.fixed_source.shot_basis[card.id].designs[0].note, '门框遮挡')
+      const document = structuredClone(canvas.document)
+      document.fixed_source.shot_basis[card.id].designs[0].note = '篡改依据'
+      const url = studio + '/generation-canvases/' + canvas.id + query
+      const rewrite = await other.request.put(url, { data: { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document } })
+      assert.equal(rewrite.status(), 422, await rewrite.text())
+      assert.deepEqual((await read(url)).document, canvas.document)
       await page.getByText('第 1 场 · 工厂', { exact: false }).first().waitFor({ timeout: 8000 })
+      const viewport = page.viewportSize()
+      for (const name of ['经典深色', '雾蓝纯色', '雾蓝微渐变']) {
+        await page.getByRole('button', { name: '画布配色', exact: true }).press('Enter')
+        await page.getByRole('menuitemradio', { name, exact: true }).click()
+        await page.screenshot({ path: output + '/basis-' + name + '.png' })
+      }
       await page.getByText(fields.画面, { exact: false }).first().dblclick()
       await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 4000 })
       const basis = page.getByRole('region', { name: '交付依据' })
       for (const value of [raw, '固定全景', '已确认例外', '门框遮挡', '平视跟拍']) assert.ok((await basis.innerText()).includes(value), value)
+      await page.setViewportSize({ width: 375, height: 768 })
+      await basis.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: output + '/basis-narrow.png' })
+      assert.ok(await basis.evaluate(el => el.scrollWidth <= el.clientWidth))
+      await page.setViewportSize(viewport)
       assert.equal(await basis.locator('input,textarea,[contenteditable=true]').count(), 0)
       await page.reload()
     } else assert.match(card.design_requirements.cinematography, /固定机位留白/)

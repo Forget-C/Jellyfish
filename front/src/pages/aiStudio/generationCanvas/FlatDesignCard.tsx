@@ -52,7 +52,7 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const basis = document.fixed_source?.shot_basis?.[card.id]
   const metadata = [
     { label: uiText('镜号'), text: [number, basis?.shot.original_number].filter(Boolean).join(' · ') },
-    { label: uiText('镜头制作'), text: production },
+    ...(!basis || models.size || card.production_positions?.length ? [{ label: uiText('镜头制作'), text: production }] : []),
     ...(basis ? [{ label: uiText('场次'), text: [uiText('第 {{count}} 场', { count: basis.scene_number }),
       basis.scene.location || basis.scene.title || basis.scene.heading].filter(Boolean).join(' · ') }] : []),
     ...(basis?.designs.some(d => d.status === 'exception') ? [{ label: uiText('交付依据'), text: uiText('已确认例外') }] : []),
@@ -66,5 +66,5 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   if (participants.size) summary.unshift({ id: 'participant', label: uiText('参与对象'), text: [...participants.values()].join('、'), lines: 1 })
   const auxiliary = rows.find(row => row.text)
   if (!summary.length && auxiliary) summary.push({ ...auxiliary, lines: 1 })
-  return <DesignCardBody kind={kind} title={title} metadata={metadata} rows={summary} summaryOnly sizing={sizing} />
+  return <DesignCardBody kind={kind} title={title} wrapMetadata={!!basis} metadata={metadata} rows={summary} summaryOnly sizing={sizing} />
 }

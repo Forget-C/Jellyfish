@@ -8,6 +8,8 @@
 
 一场一镜的文字拍摄方案通过 `POST /api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/first-delivery` 首次交付。服务核对项目、编辑权、正式修订、剧本版本与所选镜头，在同一事务写入新画布、固定原文、镜头卡和方案首交快照。快照保留整套采用稿与实际写入值，方案详情及列表的 `first_delivery` 返回首次成功的两侧定位和修订。方案和画布继续独立编辑，首次对应不能通过重复创建、单方删除或原方案换稿重置。见 [ADR 0087](../adr/0087-shooting-plan-canvas-updates.md)。
 
+首交的 `fixed_source.shot_basis` 按镜头卡 ID 保存采用时的场头、剧本条目、方案要求、适用专业决定、镜头例外及连续性说明。镜头详情只读展示这些依据，普通画布保存不能覆盖。明确例外的摄影方向留作对照，本镜拍法采用确认值。旧画布没有此字段时不从现行方案或项目补填。
+
 普通保存和首次草稿保存可将原请求正文提交到 `POST /api/v1/studio/generation-canvases/{canvas_id}/save-receipt`，项目画布另传 `project_id`。该接口仅读取本人原回执，核对当前读权、请求标识和原文摘要。空结果表示尚待核实，不能据此自动重发。租户管理员也不能取回他人回执。
 
 工作稿按租户、用户、项目、实际画布和用途保存，版本 1 记录内重复完整定位键。仅默认租户内置管理员可承接无身份旧稿，写入并回读一致后才清理对应旧项。独立修改可切换对照。重开后运行、分镜写入和助手确认分别通过 run-receipt、storyboards/{task_id}/receipt 和 confirmation-receipts/{source_id} 核对原命令。未取得回执时保留凭据，恢复本身不发起生成或提交审批。

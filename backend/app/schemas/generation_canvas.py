@@ -4,7 +4,7 @@ from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
-from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
@@ -927,6 +927,11 @@ class CanvasFixedSource(BaseModel):
     shot_basis: dict[str, DeliveredShotBasis] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shooting_plan_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_serializer("shot_basis")
+    def serialize_shot_basis(self, value):
+        """画布文档也用 Python 模式保存，镜头与决定的 UUID 统一写为字符串。"""
+        return {key: basis.model_dump(mode="json") for key, basis in value.items()}
 
 
 class CanvasStoryboard(BaseModel):

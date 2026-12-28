@@ -25,11 +25,12 @@ export function ShotBasis({ basis }: { basis: DeliveredShotBasis }) {
       {Object.entries(requirements ?? {}).map(([key, value]) => key !== 'timings' && value
         ? <div key={key}>{t('全方案')} · {t(labels[key as keyof typeof labels])} · {String(value)}</div> : null)}
       {Object.entries(requirements?.timings ?? {}).map(([id, timing]) => <div key={id}>
-        {scope(id)} · {t('时长')} · {describe(timing)}
+        {[scope(id), timing.exact && t('指定时长') + ' ' + timing.exact + t('秒'),
+          timing.target && t('目标秒数') + ' ' + timing.target, timing.pace].filter(Boolean).join(' · ')}
       </div>)}
       {designs.map(row => <p key={row.source}>
         {scope(row.target)} · {t(parts[row.part])} · {describe(row.content)}
-        <br />{row.changed && t('待核对')}{row.status && t(statuses[row.status])} {row.note}
+        <br />{row.changed && t('待核对')}{row.status ? t(statuses[row.status]) : t('待安排')} {row.note}
         {row.cue_start != null && <> · {t('镜内起点')} {row.cue_start} {t('秒')}</>}
       </p>)}
       {basis.continuity.map(({ edge, observation, action, reason }, i) => <div key={i}>
