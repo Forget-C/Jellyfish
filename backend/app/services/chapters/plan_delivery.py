@@ -57,7 +57,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
     store = CanvasStore(db, chapter.project_id)
-    canvas = await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
+    canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
     document.cards.append(card)

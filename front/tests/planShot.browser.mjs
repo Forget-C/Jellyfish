@@ -40,7 +40,7 @@ const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
-  ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
+  ...(deliver ? { port: 37504, apiPort: 38504 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
@@ -235,6 +235,11 @@ journey: try {
     assert.equal(deliveryReceipt.basis_version, result.basis_version)
     assert.equal(deliveryReceipt.scene_id, 'mill')
     const canvas = await read(studio + '/generation-canvases/' + deliveryReceipt.canvas_id + query)
+    assert.equal(canvas.document.name, plan.name)
+    const chapter = await read(path)
+    assert.equal(chapter.has_shooting_plan, true)
+    assert.equal(chapter.canvas_count, 1)
+    assert.equal(chapter.undelivered_count, 0)
     assert.equal(canvas.document.fixed_source.chapter_id, id)
     assert.equal(canvas.document.cards.length, 2)
     const card = canvas.document.cards.find(c => c.id === deliveryReceipt.card_id)

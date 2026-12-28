@@ -26,11 +26,12 @@ from app.services.chapters.production_objects import arranged, check_batch, enum
 
 
 async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
-    """正式方案尚无交付路径。旧分镜交付后的回执不再是待办。"""
+    """首次成功后按画布计数，未交付范围不重复计为方案。"""
     if not chapter_ids:
         return {}
     rows = union_all(
-        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids)),
+        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids),
+                                              ShootingPlan.delivery_snapshot["receipt"]["canvas_id"].as_string().is_(None)),
         select(StoryboardDraft.chapter_id).where(StoryboardDraft.chapter_id.in_(chapter_ids),
                                                 StoryboardDraft.stage != "delivered"),
     ).subquery()
