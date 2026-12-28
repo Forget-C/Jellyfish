@@ -1,8 +1,7 @@
-import { useEffect, useState } from 'react'
-import { Alert, Button, Checkbox, Image, Pagination, Radio } from 'antd'
+import { useState } from 'react'
+import { Alert, Button, Checkbox, Image, Radio } from 'antd'
 import { ApiError, StudioEntitiesService, type ActorCopyFields } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
-import { ResourceCardMetadata } from './ResourceCardMetadata'
 import type { Resource } from './ResourceEditorDrawer'
 import { readResourceImages, profileSnapshot, type ResourcePicture } from '../resourceImages'
 import { buildFileDownloadUrl, resolveAssetUrl } from '../utils'
@@ -77,17 +76,17 @@ export function useActorCopyReview(initial: Profile | undefined, pictures: Resou
 }
 
 export function ExistingImports({ copies, onRepeat, reuse, onReuse, disabled }: {
-  reuse?: string; onReuse?: (id: string) => void; disabled?: boolean
+  reuse?: string; onReuse: (id: string) => void; disabled?: boolean
   copies: (Profile & { id: string; thumbnail?: string | null })[]; onRepeat: () => void }) {
   const t = useUiText()
   const [visible, setVisible] = useState<string>()
   return <div className="break-all">
     <p>{t('本项目已有以下直接导入的演员')}</p>
     {copies.map(copy => <div key={copy.id} className="flex flex-wrap items-center gap-1 py-1">
-      {onReuse ? <Radio checked={reuse === copy.id} disabled={disabled} onChange={() => onReuse(copy.id)}
-        aria-label={t('复用{{name}}', { name: copy.name }) + (copies.some(row => row.id !== copy.id && row.name === copy.name) ? ' · ' + copy.id : '')}>
+      <Radio checked={reuse === copy.id} disabled={disabled} onChange={() => onReuse(copy.id)}
+        aria-label={t('复用{{name}}', { name: copy.name })}>
         {copy.name} · <span>{copy.id}</span>
-      </Radio> : <><strong>{copy.name}</strong> · <span>{copy.id}</span></>}
+      </Radio>
       <Button type="link" onClick={() => setVisible(visible === copy.id ? undefined : copy.id)}>
         {t(visible === copy.id ? '收起' : '查看已有演员')}
       </Button>
@@ -108,31 +107,10 @@ function ActorSummary({ actor }: { actor: Profile }) {
   </>
 }
 
-export function ActorCopyReview({ review, name, projectId, disabled }: {
-  review: ReturnType<typeof useActorCopyReview>; name: string; projectId?: string; disabled: boolean
+export function ActorCopyReview({ review, disabled }: {
+  review: ReturnType<typeof useActorCopyReview>; disabled: boolean
 }) {
   const t = useUiText()
-  const [existing, setExisting] = useState<(Profile & { id: string; origin?: string; source_id?: string })[]>([])
-  const [page, setPage] = useState(1)
-  const [total, setTotal] = useState(0)
-  const [show, setShow] = useState(false)
-  const exactName = name.trim()
-  useEffect(() => { setPage(1); setShow(false) }, [exactName, projectId])
-  useEffect(() => {
-    let active = true
-    setExisting([])
-    if (!exactName) return
-    const timer = setTimeout(() => {
-      void StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
-        entityType: 'actor', projectId, exactName, page, pageSize: 8,
-      }).then(response => {
-        if (!active) return
-        setExisting((response.data?.items ?? []) as typeof existing)
-        setTotal(response.data?.pagination.total ?? 0)
-      }).catch(() => { /* 提交入库时服务端仍会检查重名，查询失败不展示任何已有资料。 */ })
-    }, 250)
-    return () => { active = false; clearTimeout(timer) }
-  }, [exactName, projectId, page])
   return <>
     {review.items.map(({ key, label, value }) => <div key={key}>
       <Checkbox aria-label={t(label)} disabled={disabled} checked={!review.omitted.includes(key)}
@@ -141,16 +119,6 @@ export function ActorCopyReview({ review, name, projectId, disabled }: {
       </Checkbox>
     </div>)}
     {!review.valid && !review.blockedPhotos && <Alert type="warning" message={t('请补充有效的外貌说明或档案照。')} />}
-    {existing.length > 0 && <Alert type={projectId ? 'info' : 'warning'} message={t(projectId ? '项目已有同名演员，导入将新建独立副本。' : '目标已有同名演员，请修改副本名称。')}
-      action={<Button onClick={() => setShow(!show)}>{t(show ? '收起' : '查看同名演员')}</Button>}
-      description={show && <div className="break-all">{existing.map(actor => <div key={actor.id}>
-          <strong>{actor.name}</strong> · <span>{actor.id}</span>
-          <ResourceCardMetadata asset={actor} />
-          {actor.origin === 'library' && actor.source_id && <div>{t('资产库')} · {actor.source_id}</div>}
-          <ActorSummary actor={actor} />
-        </div>)}
-        <Pagination hideOnSinglePage size="small" current={page} pageSize={8} total={total} showSizeChanger={false} onChange={setPage} />
-      </div>} />}
   </>
 }
 

@@ -1,3 +1,4 @@
+import { useActorCopyName } from './useActorCopyName'
 import { useId, useRef, useState } from 'react'
 import { Alert, Button, Input, Modal, Select, message } from 'antd'
 import { ApiError, StudioEntitiesService, type ActorDerive } from '../../../../services/generated'
@@ -17,7 +18,8 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
   const id = useId()
   const { options } = useProjectStyleOptions()
   const [requestId] = useState(() => crypto.randomUUID())
-  const [name, setName] = useState(source.name)
+  const naming = useActorCopyName(source.name, source.project_id ?? undefined)
+  const { name, setName } = naming
   const active = source.origin === 'created' || source.details_editable
   const [tags, setTags] = useState(active ? source.tags ?? [] : [])
   const [facts, setFacts] = useState(() => pickAssetFacts('actor', active ? source : {}))
@@ -30,7 +32,7 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
   const [basis, setBasis] = useState(source)
   const [preview, setPreview] = useState(false)
   const [closing, setClosing] = useState(false)
-  const snapshot = JSON.stringify([name, tags, Object.values(facts).map(value => value ?? ''), extra, visual, style,
+  const snapshot = JSON.stringify([naming.edited ? name : source.name, tags, Object.values(facts).map(value => value ?? ''), extra, visual, style,
     review.photos.map(row => [row.id, row.copy_primary, row.copy_view_default])])
   const [initial] = useState(snapshot)
   const lock = useRef(false)
@@ -59,6 +61,7 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
         else onClose()
         return
       }
+      naming.recheck(cause)
       const fresh = await review.refresh(source.id, cause).catch(() => undefined)
       if (fresh) {
         const next = pickAssetFacts('actor', fresh)
@@ -77,17 +80,18 @@ export function ActorDerivation({ source, pictures, onCreated, onClose, onDenied
   }
   return <ResourceEditorFrame open drawer drawerWidth={880} id={id} title={t('衍生演员')} backLabel={t('返回')}
     onClose={() => { if (!busy && !preview) { if (initial === snapshot) onClose(); else setClosing(true) } }} actions={<Button type="primary" loading={busy}
-      disabled={review.blockedPhotos || !name.trim() || name.trim() === source.name} onClick={() => void submit()}>{t('确认衍生')}</Button>}>
+      disabled={review.blockedPhotos || naming.blocked} onClick={() => void submit()}>{t('确认衍生')}</Button>}>
     <div className="resource-editor-fields">
       <Modal open={closing} title={t('有未保存的修改')} okText={t('放弃修改并离开')} cancelText={t('继续编辑')}
         okButtonProps={{ danger: true }} onOk={onClose} onCancel={() => setClosing(false)}>
         {t('离开将放弃未保存的修改')}
       </Modal>
-      <Alert type="info" message={t('从「{{name}}」在{{scope}}另建演员。请改名并清除不需要的资料，不继承选角、参考和任务。', {
+      <Alert type="info" message={t('从「{{name}}」在{{scope}}另建演员。请核对名称并清除不需要的资料，不继承选角、参考和任务。', {
         name: source.name, scope: source.project_id ? t('当前项目') : t('资产库'),
       })} />
       {error && <Alert type="error" message={error} />}
-      <label>{t('名称')}<Input aria-label={t('名称')} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
+      <label>{t('名称')}<Input aria-label={t('名称')} maxLength={255} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
+      {naming.notice}
       <AssetFactsFields type="actor" disabled={busy} value={facts} onChange={setFacts} supplementaryInfo={extra} />
       <label>{t('补充信息')}<Input.TextArea rows={3} maxLength={8000} value={extra} disabled={busy} onChange={event => setExtra(event.target.value)} /></label>
       <label>{t('标签')}<Select mode="tags" aria-label={t('标签')} disabled={busy} value={tags}

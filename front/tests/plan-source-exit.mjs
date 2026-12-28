@@ -70,7 +70,7 @@ export async function checkSourceExit({
   const reopen = async selected => {
     await page.goto(url)
     await button(first.plan.name).click()
-    await page.getByText('本方案演员 · 江涛 · ' + selected.id, { exact: true }).waitFor()
+    await page.getByText('本方案演员 · ' + selected.name + ' · ' + selected.id, { exact: true }).waitFor()
   }
   await reopen(one)
   await button('方案选角').click()

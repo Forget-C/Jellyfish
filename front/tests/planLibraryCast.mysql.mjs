@@ -19,7 +19,7 @@ const { api, studio, origin, device: newDevice, cleanup, output } = await storyR
 })
 const recover = process.argv.includes('--recover-cast')
 const exitSource = process.argv.includes('--source-exit')
-const { device, tasks, log } = recordLookTrace(newDevice, output, recover || exitSource)
+const { device, tasks, log } = recordLookTrace(newDevice, output, true)
 async function run() {
   const page = await device({ viewport: { width: 1366, height: 768 } })
   page.setDefaultTimeout(30000)
@@ -148,7 +148,10 @@ async function run() {
   }
   await open()
   await drawer.getByText('将复制 1 张档案照').waitFor()
+  const copyName = drawer.getByRole('textbox', { name: '副本名称', exact: true })
   await button('查看同名演员').click()
+  assert.equal(await copyName.inputValue(), '江涛（2）')
+  assert.equal(await button('再次导入').count(), 0)
   await drawer.getByText(twin.id, { exact: true }).waitFor()
   const preview = drawer.getByAltText('来源图片 ' + source.id)
   await preview.evaluate(img => img.decode())
@@ -157,9 +160,26 @@ async function run() {
   await page.keyboard.press('Escape')
   await page.locator('.ant-image-preview-img').waitFor({ state: 'hidden' })
   assert.deepEqual(await read(first.target), first.plan)
+  await page.screenshot({ path: output + '/unrelated.png' })
+  await drawer.getByRole('button', { name: '返回', exact: true }).click()
+  await button('放弃修改并离开').click()
+  await drawer.waitFor({ state: 'hidden' })
+  const copies = () => read(actors + '?project_id=' + project_id + '&imported_actor_id=' + library.id)
+  assert.equal((await copies()).pagination.total, 0)
+  await send(actors + '/' + twin.id, { name: '无关演员', expected_settings: { name: twin.name } }, 'PATCH')
+  await open()
+  await drawer.getByText('将复制 1 张档案照').waitFor()
+  const firstImport = page.waitForRequest(r => r.url().endsWith('/actor/image-source') && r.method() === 'POST')
   const one = await submit('仅导入', '/actor/image-source')
   await drawer.waitFor({ state: 'hidden' })
   assert.deepEqual(await read(first.target), first.plan)
+  assert.deepEqual([local.name, library.name, one.name], ['江涛', '江涛', '江涛'])
+  const request = (await firstImport).postDataJSON()
+  assert.equal((await send(actors + '/image-source', request)).id, one.id)
+  for (const data of [{ ...request, name: '改名重放' }, { ...request, reimport_actor: true, id: crypto.randomUUID() }]) {
+    assert.equal((await page.request.post(actors + '/image-source', { data })).status(), 409)
+  }
+  assert.equal((await copies()).pagination.total, 1)
   const direct = page.getByRole('dialog', { name: /^选用档案照/ })
   await button(/^选用档案照 · .*林渡/).first().click()
   await direct.getByPlaceholder('搜索演员').fill('江涛')
@@ -187,11 +207,23 @@ async function run() {
     console.log(JSON.stringify({ plan: receipt.id, revision: receipt.revision, cast: receipt.plan_cast }))
     await drawer.waitFor({ state: 'hidden' })
   }
+  await button('查看同名演员').waitFor()
+  assert.equal(await copyName.inputValue(), '江涛（2）')
+  await create('江涛（2）')
+  const occupied = page.waitForResponse(r => r.url().endsWith('/actor/image-source'))
+  await button('导入并选用').click()
+  assert.equal((await occupied).status(), 409)
+  await button('使用建议名称').waitFor()
+  assert.equal(await copyName.inputValue(), '江涛（2）')
+  assert.equal((await copies()).pagination.total, 1)
+  assert.deepEqual(await read(first.target), first.plan)
+  await copyName.fill('江涛替身')
   const savedCast = savedPlan()
   const two = await submit('导入并选用', '/actor/image-source')
+  assert.equal(two.name, '江涛替身')
   await verify(savedCast, two)
   await open()
-  const radio = actor => drawer.getByRole('radio', { name: new RegExp(actor.id) })
+  const radio = actor => drawer.getByRole('radio', { name: '复用' + actor.name, exact: true })
   await radio(two).waitFor()
   assert.equal(await drawer.getByRole('radio').count(), 2)
   assert.ok(await button('选用项目演员').isDisabled())
@@ -244,7 +276,6 @@ async function run() {
     console.log({ twin: twin.id, selected: one.id })
     return checkSourceRemake({ page, api, studio, read, send, device, output, button, first, role, usual, candidate: one, looks, controls, photo, url, actors: [local, library, one, two, twin] })
   }
-  const copies = () => read(actors + '?project_id=' + project_id + '&imported_actor_id=' + library.id)
   const unchanged = await copies()
   assert.equal(unchanged.pagination.total, 2)
   await send(actors + '/' + library.id, { hair: '白发', expected_settings: { hair: '短发' } }, 'PATCH')
@@ -268,7 +299,7 @@ async function run() {
   console.log(JSON.stringify({ project_id, role, twin: twin.id, default: usual.id, analysis: count, media: 0, calls: 0 }))
 }
 try { await run() } catch (error) {
-  if (recover || exitSource) log(['exception', error.stack])
+  log(['exception', error.stack])
   throw error
 } finally {
   try { await Promise.all(tasks) } finally { await cleanup() }

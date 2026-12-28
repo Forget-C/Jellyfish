@@ -27,11 +27,14 @@ async def test_actor_name_suggestions(monkeypatch):
             db.add(Project(id="p", tenant_id="default", name="项目", style="真人都市"))
             for i, name in enumerate([long_name] + ["江" * 252 + f"（{n}）" for n in range(2, 10)]):
                 db.add(Actor(id=str(i), tenant_id="default", name=name))
+            db.add(Actor(id="name-suggestion", name="保留旧编号", tenant_id="default"))
             await db.commit()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             async def suggest(**params):
-                return await client.get("/api/v1/studio/entities/actor/name-suggestion", params=params)
+                return await client.get("/api/v1/studio/entities/actor/name/suggestion", params=params)
 
+            actor = await client.get("/api/v1/studio/entities/actor/name-suggestion")
+            assert actor.json()["data"]["name"] == "保留旧编号"
             for _ in range(2):
                 result = await suggest(name=long_name)
                 assert result.status_code == 200, result.text

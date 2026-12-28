@@ -49,7 +49,7 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   await page.getByText('项目默认演员 · 江涛 · ' + twin.id, { exact: true }).waitFor()
   await open()
   await drawer.getByText(copy.id, { exact: true }).waitFor()
-  await drawer.getByRole('radio', { name: '复用江涛', exact: true }).check()
+  await drawer.getByRole('radio', { name: '复用' + copy.name, exact: true }).check()
   const savedCast = page.waitForResponse(r => r.url() === first.target && r.request().method() === 'PUT')
   await button('选用项目演员').dblclick()
   const receipt = (await (await savedCast).json()).data
@@ -58,7 +58,7 @@ export async function recoverCast({ page, button, open, drawer, first, actors, r
   await button('返回画布列表').click()
   await page.goto(url)
   await button(first.plan.name).click()
-  await page.getByText('本方案演员 · 江涛 · ' + copy.id, { exact: true }).waitFor()
+  await page.getByText('本方案演员 · ' + copy.name + ' · ' + copy.id, { exact: true }).waitFor()
   assert.deepEqual(await read(first.target), receipt)
   assert.deepEqual((await copies()).map(a => a.id), [copy.id])
   const photos = (await read(actors + '/' + copy.id + '/images')).items.filter(row => row.file_id)

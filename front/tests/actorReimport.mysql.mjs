@@ -1,11 +1,13 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 
 process.env.S05A_NO_GENERATION = '1'
-const { api, studio, origin, device, cleanup } = await storyRuntime({
+const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05a2_t11-', port: 38411, apiPort: 39411, env: { CHAPTER_IDENTITY_TEST: '1' },
 })
+const { device, log, tasks } = recordLookTrace(newDevice, output, true)
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   const controls = api + '/test/runtime-controls'
@@ -28,6 +30,9 @@ try {
   const denied = await page.request.get(copies(forbidden.id))
   assert.equal(denied.status(), 403)
   for (const key of [other.name, other.id, 'total']) assert.ok(!(await denied.text()).includes(key))
+  const hiddenName = await page.request.get(actors + '/name/suggestion?project_id=' + forbidden.id + '&name=' + encodeURIComponent(other.name))
+  assert.equal(hiddenName.status(), 403)
+  for (const key of [other.name, other.id, 'suggestion']) assert.ok(!(await hiddenName.text()).includes(key))
   const reject = async (data, status) => {
     const response = await page.request.post(endpoint, { data })
     assert.equal(response.status(), status, await response.text())
@@ -37,11 +42,11 @@ try {
   assert.equal((await page.request.get(actors + '?imported_actor_id=' + actor.id)).status(), 422)
   const button = name => page.getByRole('button', { name, exact: true })
   const form = page.getByRole('dialog', { name: '从资产库导入', exact: true })
-  const open = async () => {
+  const open = async (name = '旧副本') => {
     await button('新建').first().click()
     await page.getByRole('button', { name: /^从资产库导入/ }).click()
     await button('选择江涛').click()
-    await form.getByText('旧副本', { exact: true }).waitFor({ timeout: 5000 })
+    await form.getByRole('radio', { name: '复用' + name }).waitFor({ timeout: 5000 })
     assert.ok(await button('导入').isDisabled())
     assert.ok(!(await form.innerText()).includes(other.name))
   }
@@ -57,7 +62,8 @@ try {
   await page.setViewportSize({ width: 390, height: 844 })
   await open()
   await button('再次导入').click()
-  await form.getByText('项目已有同名演员，导入将新建独立副本。').waitFor()
+  await form.getByRole('button', { name: '查看同名演员' }).waitFor()
+  assert.equal(await form.getByRole('textbox', { name: '名称', exact: true }).inputValue(), '江涛（2）')
   await form.getByRole('textbox', { name: '名称', exact: true }).fill('新副本')
   const response = page.waitForResponse(r => r.url().endsWith('/actor/image-source') && r.request().method() === 'POST')
   await button('导入').click()
@@ -86,6 +92,15 @@ try {
     [first.id, '甲版', '短发', actor.id], [second.id, '乙版', '长发', actor.id],
   ].sort())
   assert.equal((await send(actors + '/' + unrelated.id)).name, actor.name)
+  await page.goto(url)
+  await open('甲版')
+  await form.getByRole('radio', { name: '复用乙版' }).check()
+  await button('查看项目演员').click()
+  await form.waitFor({ state: 'hidden' })
+  assert.deepEqual(await send(copies(project.id)), final)
+} catch (error) {
+  log(['exception', error.stack])
+  throw error
 } finally {
-  await cleanup()
+  try { await Promise.all(tasks) } finally { await cleanup() }
 }
