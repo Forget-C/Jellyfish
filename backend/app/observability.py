@@ -154,10 +154,10 @@ def task_execution(provider, task):
     carrier = {"traceparent": value} if isinstance(value, str) and len(value) == 55 else {}
     parent = TraceContextTextMapPropagator().extract(carrier, context=Context())
     from app.output_tracing import observe
-    with observe(provider), provider.get_tracer(__name__).start_as_current_span(
+    with provider.get_tracer(__name__).start_as_current_span(
         "task.execute", context=parent, kind=trace.SpanKind.CONSUMER,
         attributes=_identifiers(task), record_exception=False, set_status_on_exception=False,
-    ):
+    ), observe(provider):
         yield
 
 
@@ -171,7 +171,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
-                'output.adoption', 'output.adoption_reason',
+                'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
                 'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
@@ -190,6 +190,8 @@ class RequestBatch(BatchSpanProcessor):
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
                 "tool.output.characters", "tool.feedback.characters",
+                "specialist.index", "specialist.outcomes",
+                "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
                 "skill.source", "skill.role", "skill.id", "skill.name", "skill.version", "skill.outcome", "skill.duration_ms",
             ) if key in attributes}
             self._enqueue(span, span.name, safe)

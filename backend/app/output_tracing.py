@@ -1,6 +1,7 @@
 """开发观测只读取本次执行已有校验和事务结果。"""
 from contextlib import contextmanager
 import json
+import re
 from typing import get_args
 
 from pydantic import ValidationError
@@ -10,12 +11,14 @@ from opentelemetry import context, trace
 from app.model_inputs import approved_prose
 
 _TRACER = context.create_key(__name__)
+_EXECUTION = context.create_key("task.execute")
 
 
 @contextmanager
 def observe(provider):
     """通过 OTel 上下文传至执行线程，不改变全局 TracerProvider。"""
-    token = context.attach(context.set_value(_TRACER, provider.get_tracer(__name__)))
+    scope = context.set_value(_TRACER, provider.get_tracer(__name__))
+    token = context.attach(context.set_value(_EXECUTION, trace.get_current_span(), scope))
     try:
         yield
     finally:
@@ -164,3 +167,24 @@ def fact_request_limit():
     """仅在任务请求触限且已按预算停止时调用。"""
     if context.get_value(_TRACER):
         trace.get_current_span().set_attribute('facts.stop', 'task_requests_exhausted')
+
+
+def _call_id(span, identity):
+    if isinstance(identity, str) and re.fullmatch("[a-f0-9]{32}", identity):
+        span.set_attribute("task.call_id", identity)
+
+
+def recovery(outcome, progress):
+    """Only associate a single unambiguous model receipt with the recovery decision."""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute("task.recovery", outcome)
+        calls = progress.get("calls") if isinstance(progress, dict) else None
+        if isinstance(calls, dict) and len(calls) == 1:
+            _call_id(span, next(iter(calls)))
+
+
+def late_receipt(identity):
+    """The original request settled after cancellation or loss of ownership."""
+    if span := context.get_value(_EXECUTION):
+        span.set_attribute("task.receipt", "late")
+        _call_id(span, identity)
