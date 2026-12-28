@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const deliver = process.argv.includes('--first-delivery')
+const basisCheck = process.argv.includes('--shot-basis')
+const pairedEntry = process.argv.includes('--paired-entry')
+const deliver = pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
 const layouts = narrow || process.argv.includes('--layouts')
 const sync = process.argv.includes('--script-sync')
@@ -40,7 +42,9 @@ const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
-  ...(deliver ? { port: 37504, apiPort: 38504 } : {}),
+  ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
+  ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
+  ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
@@ -211,6 +215,25 @@ journey: try {
   else await click('保存镜头')
   let result = (await (await receipt).json()).data
   assert.deepEqual(result, await send(detail))
+  if (design || basisCheck) {
+    await click('核对共同设计')
+    assert.equal(await page.getByLabel('摄影场次').inputValue(), 'mill')
+    assert.equal(await page.getByLabel('本场摄影方向').inputValue(), '固定全景')
+    await click('调整本镜落实')
+    await page.getByLabel('落实方式').selectOption('exception')
+    await page.getByLabel('本镜说明').fill('门框遮挡')
+    await page.getByLabel('本镜实际拍法').fill('平视跟拍')
+    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+    await click('保存本镜决定')
+    const updated = (await (await change).json()).data
+    assert.deepEqual(updated, await send(detail))
+    assert.deepEqual(updated.direction, result.direction)
+    assert.equal(updated.shots[0].technique, '平视跟拍')
+    Object.assign(result, updated)
+    fields.拍法 = '平视跟拍'
+    await click('返回画布列表')
+    await click(plan.name)
+  }
   if (deliver) {
     const other = await device()
     const { send: read } = storyboardRequests(other, controls)
@@ -252,7 +275,34 @@ journey: try {
     assert.equal(card.visible_result.text, fields.画面)
     assert.equal(card.sound.text, fields.声音)
     assert.match(card.estimated_duration.text, /4\.5/)
-    assert.match(card.design_requirements.cinematography, /固定机位留白/)
+    if (basisCheck) {
+      assert.equal(card.design_requirements.cinematography, '平视跟拍')
+      assert.equal(canvas.document.fixed_source.shot_basis[card.id].designs[0].note, '门框遮挡')
+      const document = structuredClone(canvas.document)
+      document.fixed_source.shot_basis[card.id].designs[0].note = '篡改依据'
+      const url = studio + '/generation-canvases/' + canvas.id + query
+      const rewrite = await other.request.put(url, { data: { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document } })
+      assert.equal(rewrite.status(), 422, await rewrite.text())
+      assert.deepEqual((await read(url)).document, canvas.document)
+      await page.getByText('第 1 场 · 工厂', { exact: false }).first().waitFor({ timeout: 8000 })
+      const viewport = page.viewportSize()
+      for (const name of ['经典深色', '雾蓝纯色', '雾蓝微渐变']) {
+        await page.getByRole('button', { name: '画布配色', exact: true }).press('Enter')
+        await page.getByRole('menuitemradio', { name, exact: true }).click()
+        await page.screenshot({ path: output + '/basis-' + name + '.png' })
+      }
+      await page.getByText(fields.画面, { exact: false }).first().dblclick()
+      await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 4000 })
+      const basis = page.getByRole('region', { name: '交付依据' })
+      for (const value of [raw, '固定全景', '已确认例外', '门框遮挡', '平视跟拍']) assert.ok((await basis.innerText()).includes(value), value)
+      await page.setViewportSize({ width: 375, height: 768 })
+      await basis.scrollIntoViewIfNeeded()
+      await page.screenshot({ path: output + '/basis-narrow.png' })
+      assert.ok(await basis.evaluate(el => el.scrollWidth <= el.clientWidth))
+      await page.setViewportSize(viewport)
+      assert.equal(await basis.locator('input,textarea,[contenteditable=true]').count(), 0)
+      await page.reload()
+    } else assert.match(card.design_requirements.cinematography, /固定机位留白/)
     await page.waitForURL('**/canvases/' + deliveryReceipt.canvas_id)
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.getByText(fields.声音, { exact: false }).first().waitFor()
@@ -260,7 +310,7 @@ journey: try {
     await click('更多操作')
     await click('专业设计')
     await click('镜头 1 · 本镜安排')
-    assert.equal(await page.getByLabel('设计要求').inputValue(), '固定全景\n固定机位留白')
+    assert.equal(await page.getByLabel('设计要求').inputValue(), basisCheck ? '平视跟拍' : '固定全景\n固定机位留白')
     await page.reload()
     await page.getByText(fields.画面, { exact: false }).first().waitFor()
     await page.goto(list)
@@ -931,25 +981,6 @@ journey: try {
     assert.ok(await page.getByRole('button', { name: '合并下一段' }).isDisabled())
     await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取[ ]*消/ }).click()
     assert.deepEqual(await send(detail), result)
-  }
-  if (design) {
-    await click('核对共同设计')
-    assert.equal(await page.getByLabel('摄影场次').inputValue(), 'mill')
-    assert.equal(await page.getByLabel('本场摄影方向').inputValue(), '固定全景')
-    await click('调整本镜落实')
-    await page.getByLabel('落实方式').selectOption('exception')
-    await page.getByLabel('本镜说明').fill('门框遮挡')
-    await page.getByLabel('本镜实际拍法').fill('平视跟拍')
-    const change = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
-    await click('保存本镜决定')
-    const updated = (await (await change).json()).data
-    assert.deepEqual(updated, await send(detail))
-    assert.deepEqual(updated.direction, result.direction)
-    assert.equal(updated.shots[0].technique, '平视跟拍')
-    Object.assign(result, updated)
-    fields.拍法 = '平视跟拍'
-    await click('返回画布列表')
-    await click(plan.name)
   }
   const other = await device({ viewport: { width: 375, height: 768 } })
   await other.goto(list)

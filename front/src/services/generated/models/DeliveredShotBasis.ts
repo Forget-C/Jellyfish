@@ -1,0 +1,23 @@
+/* generated using openapi-typescript-codegen -- do not edit */
+/* istanbul ignore file */
+/* tslint:disable */
+/* eslint-disable */
+import type { ContinuityNote } from './ContinuityNote';
+import type { PlanCarry } from './PlanCarry';
+import type { PlanRequirements } from './PlanRequirements';
+import type { PlanShot } from './PlanShot';
+import type { ScriptHeader } from './ScriptHeader';
+import type { ShotDesign } from './ShotDesign';
+/**
+ * 按画布卡号固定交付时采用的分场、条目与本镜决定。
+ */
+export type DeliveredShotBasis = {
+    scene: ScriptHeader;
+    scene_number: number;
+    items: Record<string, string>;
+    shot: PlanShot;
+    requirements?: (PlanRequirements | null);
+    designs: Array<ShotDesign>;
+    continuity: Array<ContinuityNote>;
+    carry: Array<PlanCarry>;
+};
