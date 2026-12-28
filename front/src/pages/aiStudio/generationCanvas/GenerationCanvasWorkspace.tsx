@@ -355,7 +355,7 @@ function OwnedCanvasWorkspace({
       </div>
     </header>
     {document && design?.scope === scope && <CanvasDesign start={design.start} dismiss={() => setDesign(undefined)}
-      outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} doc={document} disabled={frameDisabled} onChange={change} />}
+      snapshot={runtime.outputsVerified ? runtime.snapshot : undefined} doc={document} disabled={frameDisabled} onChange={change} />}
     <div className="generation-feedback">
     {document && !uncreated && <RunUpdates key={scope} canvasId={document.id} runs={runtime.snapshot.runs}
       show={() => setHistoryPage({ canvasId: document.id })} />}

@@ -322,8 +322,11 @@ class CanvasRuntime:
         nodes = list(await self.db.scalars(select(CanvasRunNode).where(CanvasRunNode.canvas_id == canvas_id).execution_options(populate_existing=True)))
         by_run = {node.run_id: node for node in nodes}
         runs.sort(key=lambda run: by_run[run.id].execution_snapshot['admitted_cursor'])
+        production_inputs = {}
+        outputs = await CanvasCurrentState(self.db, self.project_id).current_outputs(
+            canvas, production_inputs=production_inputs)
         return CanvasSnapshot(cursor=head.cursor, runs=[_run_read(run, [by_run[run.id]]) for run in runs],
-            current_outputs=await CanvasCurrentState(self.db, self.project_id).current_outputs(canvas))
+            current_outputs=outputs, production_inputs_current=production_inputs)
 
 
 

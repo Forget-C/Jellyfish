@@ -1326,6 +1326,8 @@ class CanvasSnapshot(BaseModel):
     cursor: int
     runs: list[CanvasRunRead]
     current_outputs: dict[str, list[CanvasResolvedOutput]]
+    production_inputs_current: dict[str, bool] = Field(default_factory=dict, exclude_if=lambda value: not value,
+        description="按当前制作结果集标明有效生成输入是否仍与产出时一致，独立于素材可用性。")
 
 
 class CanvasRuntimeEvent(BaseModel):

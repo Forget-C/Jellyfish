@@ -19,7 +19,8 @@ const resolveConfig = resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const replacePrompt = process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
-const deliverText = fillPrompt || updateConfig || process.argv.includes('--deliver-text')
+const impact = process.argv.includes('--input-impact')
+const deliverText = impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
@@ -66,13 +67,13 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = resegment ? await mkdtemp(tmpdir() + '/s09b46-video-') : undefined
+const fixture = impact || resegment ? await mkdtemp(tmpdir() + (impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
 }
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: impact ? 's09b40-' : 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
   ...(replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
@@ -81,13 +82,14 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(placement ? { port: 37531, apiPort: 38531 } : {}),
+  ...(impact ? { port: 37540, apiPort: 38540 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
   ...(copying ? { port: 37164, apiPort: 38164 } : {}),
   ...(exiting ? { port: 37169, apiPort: 38169 } : {}),
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
-  env: { ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -1410,6 +1412,176 @@ journey: try {
         assert.deepEqual(model.prompt.segments.slice(1).map(s => s.binding_id), model.input_bindings.map(b => b.id))
         console.log(owner, model.prompt)
       }
+    }
+    if (impact) {
+      await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      const url = page.url()
+      await page.goto(list)
+      const endpoint = suffix => studio + '/generation-canvases/' + receipt.canvas_id + suffix + query
+      const observed = ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']
+      const delivered = await send(controls)
+      for (const key of observed) assert.deepEqual(delivered[key], prepared[key])
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+      const card_id = videoOwners[1].model_card_id
+      const document = structuredClone(canvas.document)
+      document.design_requirements = { prompt: '第三声后只留风声' }
+      const rear = document.cards.find(c => c.id === card_id)
+      rear.prompt.segments.push({ kind: 'instruction', id: 'sound', command: '画布共同要求',
+        parameters: { canvas_id: document.id, role: 'prompt' }, references: [] })
+      document.cards.push({ id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
+        acceptance_requirements: [{ id: 'sound', content: '听到风声', stage: 'post' }] })
+      document.edges.push({ id: 'check-video', source_card: card_id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
+      document.input_order.check = { check_basis: ['check-video'] }
+      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document }, 'PUT')
+      const sample = await read(canvasUrl)
+      const preview = await send(endpoint('/precheck'), { card_id })
+      assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+      const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+      let runtime
+      for (let i = 0; i < 100; i++) {
+        runtime = await read(endpoint('/runtime'))
+        if (runtime.runs[0]?.lifecycle === 'finished') break
+        await page.waitForTimeout(150)
+      }
+      const node = runtime.runs[0].nodes[0]
+      assert.equal(node.status, 'succeeded', node.error_message)
+      const file = node.outputs[0].file_id
+      console.log(result.id, card_id, run_id, file)
+      await page.goto(url)
+      await openCanvasCard(page, 'check')
+      await page.getByRole('tab', { name: '产物验收' }).click()
+      await page.getByRole('button', { name: '检查所选产物' }).click({ timeout: 6000 })
+      const reports = () => read(endpoint('/checks/check/reports'))
+      let records
+      for (let i = 0; i < 100; i++) {
+        records = await reports()
+        if (records.length) break
+        await page.waitForTimeout(150)
+      }
+      assert.equal(records[0].product.file_id, file)
+      assert.match(records[0].omitted[0].reason, /音轨未核验/)
+      assert.deepEqual(records[0].executions, [])
+      const counts = await send(controls)
+      const tasks = await read(api + '/api/v1/film/tasks')
+      const usage = await read(studio + '/files/' + file)
+      console.log('样本', records[0].id, tasks.items?.length ?? tasks.length, counts.check_calls.length, counts.video_posts.length)
+
+      await page.goto(url)
+      await openCanvasCard(page, shot.id)
+      await click('当前画布设计')
+      const input = page.getByLabel('设计要求', { exact: true })
+      await input.fill('固定远景')
+      await click('预览影响')
+      const dialog = page.getByRole('dialog', { name: '当前画布设计' })
+      assert.match(await dialog.innerText(), /创作依据变化，不修改生成输入/)
+      assert.ok((await dialog.innerText()).includes(file), await dialog.innerText())
+      const save = async expected => {
+        await click('采用设计')
+        await click('完成')
+        await closeCanvasDetails(page)
+        await click('保存画布')
+        await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+        const snapshot = await read(endpoint('/runtime'))
+        const output = snapshot.current_outputs[card_id][0]
+        assert.equal(output.basis_current, true)
+        assert.equal(snapshot.production_inputs_current[output.result_set_id], expected)
+        assert.deepEqual(snapshot.runs, runtime.runs)
+        const current = await read(canvasUrl)
+        console.log('保存', current.revision, expected)
+        for (const link of shot.productions) {
+          const lookup = doc => doc.cards.find(c => c.id === link.model_card_id)
+          assert.deepEqual(lookup(current.document), lookup(sample.document))
+        }
+      }
+      await save(true)
+      await openCanvasCard(page, shot.id)
+      await click('当前画布设计')
+      await click('镜头 1 · 局部例外')
+      await input.fill('仰拍')
+      await click('预览影响')
+      await save(true)
+      await openCanvasCard(page, shot.id)
+      await click('当前画布设计')
+      await input.fill('俯拍')
+      await click('预览影响')
+      assert.equal(await page.getByLabel('影响镜头').innerText(), '无')
+      assert.match(await dialog.innerText(), /有效设计未变化/)
+      await click('取消预览')
+      await click('完成')
+      await closeCanvasDetails(page)
+      const sound = async text => {
+        await openCanvasCard(page, shot.id)
+        await click('当前画布设计')
+        await click('画布共同要求')
+        await page.getByRole('combobox', { name: '专业' }).click()
+        await page.locator('.ant-select-dropdown:visible').getByText('提示词', { exact: true }).click()
+        await input.fill(text)
+        await click('预览影响')
+      }
+      await sound('第三声后改为静音')
+      const affected = dialog.getByLabel('实际生成输入变化')
+      const change = await affected.innerText({ timeout: 4000 })
+      assert.ok(change.includes(card_id) && change.includes(file), change)
+      assert.match(change, /视频片段/)
+      assert.ok(!change.includes(videoOwners[0].model_card_id) && !change.includes('起始图'))
+      await click('保留原文')
+      assert.equal(await affected.count(), 0)
+      await click('更新')
+      await save(false)
+      await other.goto(url)
+      await openCanvasCard(other, shot.id)
+      await closeCanvasDetails(other)
+      for (const name of ['经典深色', '雾蓝纯色', '雾蓝微渐变']) {
+        await other.getByRole('button', { name: '画布配色', exact: true }).press('Enter')
+        await other.getByRole('menuitemradio', { name, exact: true }).click({ timeout: 5000 })
+        await openCanvasCard(other, shot.id)
+        await other.getByRole('button', { name: '当前画布设计' }).click()
+        const review = other.getByRole('dialog', { name: '当前画布设计' })
+        await review.getByText(/生成输入已变化/).first().waitFor({ timeout: 5000 })
+        await review.getByText('产出时输入').click()
+        assert.match(await review.innerText(), /转身翻窗.*第三声后只留风声/s)
+        if (name === '雾蓝微渐变') await other.setViewportSize({ width: 390, height: 844 })
+        await review.getByText('产出时输入').scrollIntoViewIfNeeded()
+        await other.screenshot({ animations: 'disabled', path: output + '/' + name + '.png' })
+        assert.ok(await review.evaluate(e => e.scrollWidth <= e.clientWidth + 1))
+        await review.getByRole('button', { name: '完成' }).click()
+        await closeCanvasDetails(other)
+      }
+      await other.goto('about:blank')
+      await sound('第三声后只留风声')
+      await save(true)
+      await page.goto(list)
+      const original = await read(canvasUrl)
+      for (const seconds of [6, rear.config.seconds]) {
+        const current = await read(canvasUrl)
+        const changed = structuredClone(original.document)
+        changed.cards.find(c => c.id === card_id).config.seconds = seconds
+        await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: current.revision, document: changed }, 'PUT')
+        const check = await read(endpoint('/runtime'))
+        assert.equal(check.production_inputs_current[node.result_set_id], seconds === rear.config.seconds)
+        assert.deepEqual(check.runs, runtime.runs)
+      }
+      const reference = rear.input_bindings[0].source.card_id
+      const previous = original.document.cards.find(c => c.id === reference).file_id
+      assert.notEqual(image, previous)
+      for (const file_id of [image, previous]) {
+        const current = await read(canvasUrl)
+        const changed = structuredClone(original.document)
+        changed.cards.find(c => c.id === reference).file_id = file_id
+        await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: current.revision, document: changed }, 'PUT')
+        const check = await read(endpoint('/runtime'))
+        assert.equal(check.production_inputs_current[node.result_set_id], file_id === previous)
+        assert.deepEqual(check.runs, runtime.runs)
+      }
+      console.log('最终修订', (await read(canvasUrl)).revision, previous, image)
+      assert.deepEqual(await reports(), records)
+      assert.deepEqual((await read(studio + '/files/' + file)).canvas_locations, usage.canvas_locations)
+      const download = await other.request.get(studio + '/files/' + file + '/download')
+      assert.deepEqual(await download.body(), await readFile(fixture + '/sample.mp4'))
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+      const after = await send(controls)
+      for (const key of observed) assert.deepEqual(after[key], counts[key])
+      break journey
     }
     if (fillPrompt) {
       await page.waitForURL('**/canvases/' + receipt.canvas_id)
@@ -3131,5 +3303,6 @@ journey: try {
   console.log(id, plan.id, result.shots[0].id, result.revision, batch ? 'batch writing' : writing ? 'writing' : handoff ? 'handoff' : 'manual save and two reads, no extra calls')
 } finally {
   await cleanup()
+  if (impact && !process.env.JELLYFISH_BROWSER_OUTPUT) await rm(output + '/vite-cache', { recursive: true, force: true })
   if (fixture) await rm(fixture, { recursive: true })
 }

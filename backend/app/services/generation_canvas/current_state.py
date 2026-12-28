@@ -65,7 +65,7 @@ class CanvasCurrentState:
             execution_config=frozen, capability=cap, diagnostics=issues)
         return build_basis(document, card_id, outputs, revision=canvas.revision, model_context=model_context, context=context)
 
-    async def current_outputs(self, canvas, *, context=None) -> dict[str, list[CanvasResolvedOutput]]:
+    async def current_outputs(self, canvas, *, context=None, production_inputs=None) -> dict[str, list[CanvasResolvedOutput]]:
         """保留当前正式结果指向，同时递归标明依据是否仍有效。"""
         rows = list((await self.db.execute(select(CanvasCurrentOutput, CanvasResultSet).join(
             CanvasResultSet, CanvasCurrentOutput.result_set_id == CanvasResultSet.id).where(
@@ -77,6 +77,8 @@ class CanvasCurrentState:
         from app.services.generation_canvas.allowed_cards import validate_canvas_cards
         validate_canvas_cards(canvas, document)
         cards = context.cards
+        productions = {link.model_card_id for shot in document.cards if shot.type == 'direction.shot'
+                       for link in shot.productions} if production_inputs is not None else set()
         from app.services.generation_canvas.scene_object_sources import current_scene_images
         result.update(await current_scene_images(self.db, self.project_id, document))
         # 文件可在保存后失效；读取和编译统一使用已核验的媒体出口。
@@ -130,9 +132,14 @@ class CanvasCurrentState:
             stored_result = stored[card_id]
             # 已发布视频按结果集消费，卡片参数只用于下一次生成。
             is_current = True
-            if cards[card_id].type not in ('model.video',):
+            video = cards[card_id].type == 'model.video'
+            if not video or card_id in productions:
                 basis = await self.current_basis(canvas, card_id, result, context=context)
-                is_current = basis.compiled.can_run and basis.basis_hash == stored_result.basis_hash
+                inputs_match = basis.basis_hash == stored_result.basis_hash
+                if card_id in productions:
+                    production_inputs[stored_result.id] = inputs_match
+                if not video:
+                    is_current = basis.compiled.can_run and inputs_match
             result[card_id] = [CanvasResolvedOutput.model_validate(item).model_copy(update={
                 "basis_current": is_current, "result_set_id": stored_result.id}) for item in stored_result.outputs]
             # 正式位置保留身份，但文件撤回后不能继续作为可用输入，也不以重跑承诺放行。

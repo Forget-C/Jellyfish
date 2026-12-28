@@ -3,6 +3,9 @@ import { Flex, Input, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import type { CanvasDocument, CanvasSnapshot, ImageModelCard, TextModelCard, VideoModelCard, PromptInstruction, PromptDocument, CanvasStoryboardScene, ShotDesignCard } from '../../../services/generated'
+import { positionTitle } from './ShotProductions'
+import { RunInputReferences } from './RunPreview'
+import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import { describe, parts, statuses } from '../shotDesignText'
 import { useUiText } from '../../../uiText'
 
@@ -130,9 +133,9 @@ function SharedBasis({ doc, cardId }: { doc: CanvasDocument; cardId?: string }) 
   </section>
 }
 
-export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss }: {
+export function CanvasDesign({ doc, disabled, onChange, snapshot, start, dismiss }: {
   start: string; dismiss: () => void
-  outputs?: CanvasSnapshot['current_outputs']
+  snapshot?: CanvasSnapshot
   doc: CanvasDocument; disabled: boolean; onChange: (doc: CanvasDocument) => void
 }) {
   const t = useUiText()
@@ -170,6 +173,27 @@ export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss 
     JSON.stringify(effective(doc, all[i], role, t)) !== JSON.stringify(effective(next, shot, role, t)) ? [all[i]] : []) : []
   const basis = models.filter(card => card.prompt_basis?.some(entry => changedShots.some(shot =>
     entry.card_id === shot.id)))
+  // 归属只用于定位。动态输入由显式引用决定，历史输入按产物批次读取。
+  const affected = new Set(dynamic.filter(({ segment }) => decisions.get(segment) !== '保留原文').map(({ card }) => card.id))
+  const locations = (id: string) => all.flatMap(owner => (owner.productions || []).filter(link => link.model_card_id === id)
+    .map(link => [title(owner), positionTitle(t, owner, link.position_id)].filter(Boolean).join(' · ')))
+  const results = (id: string) => snapshot?.current_outputs[id]?.map(output => {
+    if (!output.file_id || !output.result_set_id) return null
+    const node = snapshot.runs.flatMap(run => run.nodes).find(row => row.card_id === id && row.result_set_id === output.result_set_id)
+    const input = node?.basis?.input
+    const current = snapshot.production_inputs_current?.[output.result_set_id]
+    return <div key={output.source.position} style={{ overflowWrap: 'anywhere' }}>
+      {t('关联成果')} · {output.file_id}
+      {!affected.has(id) && current !== undefined && <> · {t(current ? '生成输入未变化' : '生成输入已变化')}</>}
+      {input && <details>
+        <summary>{t('产出时输入')}</summary>
+        {input.text && <CanvasTextPreview label={t('历史输入')} text={input.text} />}
+        <RunInputReferences input={input} />
+        {Object.entries(node.basis.model?.params || {}).map(([key, value]) =>
+          value !== null && <div key={key}>{key} · {String(value)}</div>)}
+      </details>}
+    </div>
+  })
   const shot = !scope.exception && 'shot_id' in scope.owner ? scope.owner : undefined
   const delivered = shot && role === 'cinematography' && doc.fixed_source?.shot_basis?.[shot.id]
   const camera = delivered && delivered.designs.find(row => row.part === 'camera' && row.target === delivered.scene.id)
@@ -206,14 +230,17 @@ export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss 
         <Input.TextArea aria-label={t('设计要求')} rows={3} value={text} readOnly={disabled || preview}
           placeholder={t('清空后采用可解除此项要求')} onChange={e => setDraft(e.target.value)} />
         {!disabled && (preview ? <>
-          <div>{t(dynamic.length ? '仅动态引用随共同要求更新，暂缓核对仍跟随更新' : '创作依据变化，不修改生成输入')}</div>
+          <div>{t(affected.size ? '仅动态引用随共同要求更新，暂缓核对仍跟随更新' :
+            changedShots.length ? '创作依据变化，不修改生成输入' : '有效设计未变化')}</div>
+          {!!affected.size && <section aria-label={t('实际生成输入变化')} style={{ overflowWrap: 'anywhere' }}>
+            <strong>{t('实际生成输入变化')}</strong>
+            {[...affected].map(id => <div key={id}>{[...locations(id), name(id)].join(' · ')}{results(id)}</div>)}
+          </section>}
           {basis.map(card => <div key={card.id}>{t('创作依据')} · {name(card.id)}</div>)}
-          {dynamic.map(({ card, segment, index }) => <Flex vertical key={JSON.stringify([card.id, segment.id])}>
+          {dynamic.map(({ card, segment, index }) => <Flex vertical key={JSON.stringify([card.id, segment.id])} style={{ overflowWrap: 'anywhere' }}>
             <strong>{name(card.id)} · {index} · {t('动态输入')}</strong>
             <span>{initial || t('来源缺失')} → {decisions.get(segment) === '保留原文' ? initial :
               decisions.get(segment) === '解除引用' ? t('解除引用') : text.trim() || t('来源缺失')}</span>
-            {decisions.get(segment) !== '保留原文' && outputs?.[card.id]?.map(output => output.file_id &&
-              <span key={output.file_id}>{t('关联成果')} · {output.file_id}</span>)}
             <Flex wrap gap="small">
               {(['更新', '保留原文', '解除引用', '暂缓核对'] as const).map(action =>
                 <Button key={action} aria-pressed={decisions.get(segment) === action}
@@ -228,6 +255,12 @@ export function CanvasDesign({ doc, disabled, onChange, outputs, start, dismiss 
             <Button variant="primary" onClick={() => { onChange(dynamic.length ? decide(next, role, initial, decisions) : next); reset() }}>{t('采用设计')}</Button>
           </Flex>
         </> : <Button disabled={text.trim() === initial.trim()} onClick={() => setPreview(true)}>{t('预览影响')}</Button>)}
+        {(!preview || !dynamic.length) && (preview ? changedShots : shot ? [shot] : []).map(owner =>
+          owner.productions?.map(({ model_card_id: id, position_id }) => snapshot?.current_outputs[id]?.some(row => row.file_id) &&
+            <div key={id} style={{ overflowWrap: 'anywhere' }}>
+              {[title(owner), positionTitle(t, owner, position_id), name(id)].filter(Boolean).join(' · ')}
+              {results(id)}
+            </div>))}
         {!preview && dynamic.map(({ card, segment, index }) => {
           const from = segment.parameters?.review_from
           if (typeof from !== 'string' || from === initial) return null

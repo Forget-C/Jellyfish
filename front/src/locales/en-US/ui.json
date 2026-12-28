@@ -9930,6 +9930,10 @@
   "暂无可提取的正文": "No prompt text available",
   "仅动态引用随共同要求更新，暂缓核对仍跟随更新": "Only dynamic references follow changes, including those awaiting review",
   "动态输入": "Dynamic input",
+  "生成输入未变化": "Generation inputs unchanged",
+  "生成输入已变化": "Generation inputs changed",
+  "有效设计未变化": "Effective design unchanged",
+  "实际生成输入变化": "Changes to generation inputs",
   "关联成果": "Linked output",
   "保留原文": "Keep original text"
 }
