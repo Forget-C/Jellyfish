@@ -170,7 +170,9 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
           actual && t(use.look_id ? '本次形象' : '本场默认形象'), actual?.name, actual?.description, visual(use) && designHere?.variation].filter(Boolean).join(' · ')}
           {actual?.imported_from && <small> · {t('带入来源')} · {actual.imported_from.name} · {actual.imported_from.look_image_id}</small>}
           {plan && member && use.item_id && ((use.character_id && visual(use)) || use.look_photo_unavailable) &&
-            <LookPhotoPicker key={JSON.stringify(['look', plan.id, plan.revision, scene.id, member.id, use.item_id])}
+            <LookPhotoPicker key={JSON.stringify([draftKey, plan.id, obj.id, scene.id, member.id, use.item_id, use.character_id])}
+              draftKey={draftKey && draftKey + ':photo:' + JSON.stringify([obj.id, scene.id, member.id, use.item_id, use.character_id])}
+              revision={plan.revision} writable={writable} saveLook={saveLook}
               context={{ objectId: obj.id, candidates: looks, positions: id => obj.uses.filter(other => other !== use && visual(other) &&
                 (other.look_id ?? plan.object_designs?.find(d => d.object_id === obj.id && d.scene_id === other.scene_id)?.look_id) === id)
                 .map(other => {
@@ -253,15 +255,15 @@ export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planCh
           aria-label={obj.name + ' · ' + t('编辑') + row.name} onClick={() => setLook({ id: row.id, object_id: row.object_id, name: row.name, description: row.description })}>{row.name}</Button>)}
       </Space>}
       {look?.object_id === obj.id && <Space direction="vertical" style={{ display: 'flex' }}>
-        <label>{t('形象名称')}<Input value={look.name} disabled={busy} maxLength={128}
+        <label>{t('形象名称')}<Input value={look.name} disabled={!writable} maxLength={128}
           onChange={e => setLook({ ...look, name: e.target.value })} /></label>
-        <label>{t('共同描述')}<Input.TextArea value={look.description} disabled={busy} maxLength={2000}
+        <label>{t('共同描述')}<Input.TextArea value={look.description} disabled={!writable} maxLength={2000}
           onChange={e => setLook({ ...look, description: e.target.value })} /></label>
         <small>{t('修改会应用到采用这一形象的所有位置')}</small>
         <Space wrap>
           <Button disabled={busy} onClick={() => setLook(undefined)}>{t('取消')}</Button>
           <Button disabled={busy || !look.name.trim() || !look.description.trim()} onClick={async () => {
-            if (await saveLook({ ...look, name: look.name.trim(), description: look.description.trim() })) setLook(undefined)
+            if (await saveLook({ ...look, name: look.name.trim(), description: look.description.trim() })) setLook(latest => latest === look ? undefined : latest)
           }}>{t('保存形象')}</Button>
         </Space>
       </Space>}

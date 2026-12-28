@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|21|23|26|29)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|21|23|26|29|41)\w*$/)
 const mixed = process.argv.includes('--mixed-actors')
 const quick = process.argv.includes('--quick-create')
 const cross = process.argv.includes('--cross-look')
+const recoverLook = process.argv.includes('--recover-look')
 const retryLook = process.argv.includes('--retry-look')
-const port = retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const port = recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -190,9 +191,12 @@ async function run() {
   console.log({ chapter: chapter.id, role, revision: current.revision, selected: selected(current) })
   console.log(plan.id, detail.revision, output)
 }
-try { await run() } finally {
+try { await run() } catch (error) {
+  console.error(error)
+  throw error
+} finally {
   try {
-    if (cross || quick || mixed || retryLook) {
+    if (cross || quick || mixed || retryLook || recoverLook) {
       const response = await fetch(api + '/test/runtime-controls')
       const { writeFileSync } = await import('node:fs')
       writeFileSync(output + '/controls.json', await response.text())

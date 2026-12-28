@@ -47,6 +47,7 @@ export async function checkLookPhoto({ page, send, read, studio, controls, targe
   if (process.argv.includes('--cross-look')) return (await import('./plan-cross-look.mjs')).checkCrossLook({
     page, dialog, read, send, target, button, capture, controls, before, look, second, third, other, role, studio, buffers, writes, output,
   })
+  if (process.argv.includes('--recover-look')) return (await import('./plan-recover-look.mjs')).checkRecovery({ page, dialog, read, send, target, button, open, capture, controls, before, second, third, studio })
   if (process.argv.includes('--bring-look')) return (await import('./plan-bring-look.mjs')).checkBringLook({ page, dialog, read, send, target, button, open, capture, controls, before, url, look, second })
   const receipt = page.waitForResponse(r => r.url().endsWith('/' + detail.id) && r.request().method() === 'PUT')
   await dialog.getByRole('button', { name: '保存到本次出镜' }).click()
