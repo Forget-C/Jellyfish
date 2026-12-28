@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
-from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction
+from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
@@ -50,13 +50,12 @@ def _blocked(plan, shot):
 
 
 def _selected(plan, body):
-    """首交只支持场内独立镜头和主拍法图片位置。未选资料和未选镜头的制作规划留在方案。"""
+    """首交只支持场内独立镜头和主拍法图片与文生视频位置。未选资料和未选镜头的制作规划留在方案。"""
     script = plan.structured_script
     requested = [body, *body.additional]
     scenes = {s.id: s for s in script.scenes if s.id in plan.shooting_order}
     shots = {s.id: (i, s) for i, s in enumerate(plan.shots, 1)}
-    planned = {row.shot_id for row in plan.video_positions}
-    planned.update(row.shot_id for alt in plan.alternatives for row in alt.positions)
+    planned = {row.shot_id for alt in plan.alternatives for row in alt.positions}
     if not script.identity_basis or script.identity_basis.status != "confirmed" or len({
             row.shot_id for row in requested}) != len(requested):
         raise HTTPException(409, "请重新核对本次交付的镜头和场次")
@@ -87,6 +86,26 @@ def _images(plan, shot, card):
             model_card_id=image.id, position_id=position.position_id,
             role="image" if position.purpose == "key_frame" else position.purpose))
         yield image
+
+
+def _videos(plan, shot, card, scene):
+    """每段独立配置，使用范围只记录计划时长，不将生成余量计入剧情。"""
+    for row in plan.video_positions:
+        if row.shot_id != shot.id:
+            continue
+        position = row.position
+        has_source = row.image_inputs or row.references or (row.segment and row.segment.bridge)
+        if (not plan.video_models.get(scene.id) or row.approach_id != shot.id or row.mode != "text_to_video"
+                or has_source
+                or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
+            raise HTTPException(409, "请重新核对视频位置的模型、来源与正文")
+        config = VideoModelConfig(seconds=row.seconds, ratio=row.ratio, resolution=row.resolution, audio=row.audio)
+        video = VideoModelCard(id=uuid4().hex, model_id=row.model_id, config=config)
+        card.production_positions.append(CanvasProductionPosition(
+            **position.model_dump(), use_seconds=row.end_seconds - row.start_seconds))
+        card.productions.append(ShotProduction(
+            model_card_id=video.id, position_id=position.position_id, role="segment"))
+        yield video
 
 
 def _shot_card(plan, shot, scene, index):
@@ -121,6 +140,7 @@ def _shot_basis(plan, shot, scene):
         items={item.id: item.text for item in scene.items if item.id in targets},
         shot=shot, requirements=requirements, designs=plan.shot_designs.get(str(shot.id), []),
         continuity=[n for n in direction.continuity if n.edge.target in targets] if direction else [],
+        video_positions=[row for row in plan.video_positions if row.shot_id == shot.id],
         carry=[n for n in direction.carry if n.target in targets] if direction else [],
     )
 
@@ -156,9 +176,10 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     canvas = await store.create(plan.name, scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
-    for _, shot, card in selected:
+    for scene, shot, card in selected:
         document.cards.append(card)
         document.cards.extend(_images(plan, shot, card))
+        document.cards.extend(_videos(plan, shot, card, scene))
     document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
@@ -198,7 +219,8 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]
     if not new:
         return history[body.shot_id][0]
-    if {pos.shot_id for pos in plan.still_positions}.intersection(shot.id for _, shot, _ in new):
+    planned = {pos.shot_id for pos in [*plan.still_positions, *plan.video_positions]}
+    if planned.intersection(shot.id for _, shot, _ in new):
         raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
     added = []
     for scene, shot, card in new:

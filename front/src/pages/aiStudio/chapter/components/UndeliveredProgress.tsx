@@ -91,13 +91,17 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     (batch.added?.length ? batch.added : [batch]).map(item => [item.shot_id, { ...batch, ...item }] as const)))
   const additions = included.filter(({ shot }) => !delivered.has(shot.id))
   const selection = included.flatMap(({ shot, takes }) => {
+    const scene = plan.structured_script.scenes.find(row => shot.item_ids.every(id => row.items.some(item => item.id === id)))
     const main = takes[0]
-    if (shot.staging || takes.length > 1 || main.videos.length ||
-      (first && main.stills.length && !delivered.has(shot.id)) || main.stills.some(row =>
+    if (!scene || shot.staging || takes.length > 1 ||
+      (first && (main.stills.length || main.videos.length) && !delivered.has(shot.id))) return []
+    if (main.videos.some(row =>
+      !positions.has(positionKey(row)) || !plan.video_models?.[scene.id] || row.mode !== 'text_to_video' ||
+      row.references?.length || row.image_inputs?.length || row.segment?.bridge || hasSavedPrompt(plan, row))) return []
+    if (main.stills.some(row =>
       !positions.has(positionKey(row)) || row.file_id || row.source || row.position.purpose === 'external' ||
       hasSavedPrompt(plan, row))) return []
-    const scene = plan.structured_script.scenes.find(row => shot.item_ids.every(id => row.items.some(item => item.id === id)))
-    return scene ? [{ shot_id: shot.id, scene_id: scene.id }] : []
+    return [{ shot_id: shot.id, scene_id: scene.id }]
   })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
     {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
