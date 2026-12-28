@@ -14,3 +14,10 @@
 - [ ] 一场多镜中先加入独立一镜，显示场内已加入与未加入位置，不能按整场计入已全部完成范围。
 - [ ] 分别补齐分镜与画布内容，对照总场数、已完成分镜及已加入画布场数，原方案始终只计一次。
 - [ ] 返回章节、切换方案再重开，数量按实际保存结果恢复，预览、等待与候选不增加交付进度，未知总量不猜比例。
+
+## Comments
+
+- 基点 4cea6e610，b70aafa65 实施，19b28468e 同步 cf3d7721a。首败为单镜首交后配对行只有名称和时间，未呈现三项场数。补充 PlanSummary 的 delivered_scene_count，用正式镜头关联的剧本条目与历次成功回执核对整场。第二次失败为第 5 场第 3 镜仅写可纳入，补上未加入画布。补齐后列表曾抢在编辑权释放及摘要刷新前断言，改为等待可见统计。
+- 本树独立 MySQL 8.0.39 临时内存库、后端、文件、实际 Worker、受控端与 Chrome，执行 `bash /private/tmp/s09b09.sh front/tests/deliveryScope.browser.mjs --progress` 通过。人工核定合成章 fbaaf445，依据 83c0346c，方案 a0bd5a3e，画布 1f6e1898。第 5 场两镜先交一镜 6c640b26，预览取消不变，另会话接管后提交 409。重开补第 1 场 ee7ac62d，手写第 2 场并加入 ba573075，再补第 5 场 4b6272ca。独立会话重读共 20 场，完成分镜与整场加入依次 2/0、2/1、3/1、3/2、3/3，方案修订 6，画布修订 4。回执与卡片一致，切换方案重开仍 3 张画布、1 套未交付，独立试拍 04e15ee3 修订及参考图画布使用保持。准备分析 1 次、媒体 0，交付期间任务清单及受控请求、分析、专业、媒体、视频提交无增量。
+- `bash /private/tmp/s09b09.sh front/tests/planShot.browser.mjs --paired-entry` 通过，方案 51baf2f1、画布 11d7c028、卡 e4b2320f，全交后尚未交付为零且不占位。本轮脚本沿用 /tmp/s09a-shot-m3Z8H0，退出后自动审核因前缀拒绝删除，保留该目录。其余本票临时目录已清。
+- 本树 FastAPI TestClient 导出 OpenAPI，pnpm --dir front run openapi:gen，合入后核对仅 PlanSummary 新增字段。uv run pytest -q tests/agent_validation/test_plan_constraints.py 6 通过，uv run pylint app 10.00/10（合入 15 前），合入后前端 typecheck、两处 TSX ESLint 和 git diff --check 通过。沿用既有 CSS、动态导入、Node 弃用提示。未单独制造未知总量、等待或候选任务样本，统计只读正式分镜及回执，无比例推算。未验真实模型、媒体制作及全视口矩阵，未观测用量未知。

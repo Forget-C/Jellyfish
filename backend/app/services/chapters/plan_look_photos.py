@@ -33,7 +33,7 @@ async def _source(db, chapter, photo, saving):
             raise HTTPException(403, "无法保存方案")
     else:
         await verify_image_storage(db.access.storage, file, "定妆照")
-    return look, LookActorRead.model_validate(image.actual_actor) if image.actual_actor else None
+    return look, image.view_angle, LookActorRead.model_validate(image.actual_actor) if image.actual_actor else None
 
 
 def _difference(view, use, actual):
@@ -148,7 +148,7 @@ async def choose_look_photo(db, chapter, plan, change):
                     raise HTTPException(422, "请核对出镜位置与制作角色")
                 if verified is None:
                     verified = await _source(db, chapter, choice.photo, True)
-                source, actual = verified
+                source, _, actual = verified
                 if choice.update:
                     local = use.action_cast or use.scene_cast
                     if choice.update.object_id != obj.id or (local and (
@@ -199,7 +199,7 @@ async def show_photos(db, chapter, plan, view):
                                    look_image_id=row["look_image_id"], file_id=row["file_id"],
                                    purpose=row["purpose"], order=row["order"], borrowed=row.get("borrowed", False))
             try:
-                source, use.look_actor = await _source(db, chapter, photo, False)
+                source, use.look_angle, use.look_actor = await _source(db, chapter, photo, False)
                 use.look_photo_name = source.name
                 use.look_retained = _difference(view, use, use.look_actor) in row.get("retained", [])
                 use.look_photo = photo

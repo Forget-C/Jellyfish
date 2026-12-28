@@ -45,8 +45,8 @@ function RetainedInputs() {
   return <small>{t('转移或解除只改变制作归属。保留提示词、实际参考、模型、运行历史、下游使用和验收关联。')}</small>
 }
 
-export function ModelProduction({ document, target, disabled, onSelect }: {
-  document: CanvasDocument; target: string; disabled: boolean; onSelect: (source: string) => void
+export function ModelProduction({ document, target, disabled, onSelect, onLocate }: {
+  document: CanvasDocument; target: string; disabled: boolean; onLocate: (source: string) => void; onSelect: (source: string) => void
 }) {
   const t = useUiText()
   const shots = document.cards?.filter((card): card is ShotDesignCard => card.type === 'direction.shot') || []
@@ -56,7 +56,18 @@ export function ModelProduction({ document, target, disabled, onSelect }: {
   if (owner && item) {
     const position = positionTitle(t, owner, item.position_id)
     const text = title(owner) + ' · ' + (position || t(productionLabels[item.role]))
-    return disabled ? <span>{text}</span> : <WorkbenchButton variant="quiet" onClick={() => onSelect(owner.id)}>{text}</WorkbenchButton>
+    const link = <Flex wrap align="center">
+      {disabled ? <span>{text}</span> : <WorkbenchButton variant="quiet" onClick={() => onSelect(owner.id)}>{text}</WorkbenchButton>}
+      <WorkbenchButton variant="quiet" onClick={() => onLocate(owner.id)}>{t('定位镜头')}</WorkbenchButton>
+    </Flex>
+    const model = document.cards?.find(card => card.id === target)
+    const still = owner.production_positions?.find(row => row.position_id === item.position_id)
+    if (!still || model?.type !== 'model.image' || !('prompt' in model)) return link
+    return <Flex vertical>
+      {link}
+      <span>{[still.intent, still.start, still.end, still.handoff].filter(Boolean).join(' · ')}</span>
+      {!model.prompt?.segments?.length && <span>{t('缺正文')}</span>}
+    </Flex>
   }
   if (disabled || !shots.length) return null
   return <Select<string> virtual={false} style={{ width: '100%' }} aria-label={t('关联镜头')} placeholder={t('关联镜头')}

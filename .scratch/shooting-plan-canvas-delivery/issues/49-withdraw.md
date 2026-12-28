@@ -14,3 +14,12 @@
 - [ ] 取消后两侧保持原值，未明确选择和无法安全处理的内容不能连带撤下，涉及新增损失时需重新核对。
 - [ ] 确认后只移除获准目标及直接关系，保留其他生成卡、独立补拍、其他用途和受保护的原件。
 - [ ] 重开能追查原决定，其他内容仍在，重复操作不额外删除。单项撤下不解除整套配对或回写方案。
+
+## Comments
+
+- 从 1a4de7740 快进至 8a17917d3。首败为停止交付后找不到「撤下镜卡 1a495dde…」。第二轮撤下已生效，但测试直接刷新时未先释放方案编辑权，改为从列表重开。
+- 每次只接受一张已退出范围的交付镜卡。重读画布与运行，列出制作归属、选片、文件、连线和历史。服务端锁定原配对，按方案、画布修订和运行清单复核，有下游连线或活动任务暂停。仅移除镜卡及直接关系，不删除生成卡、不改方案正文或配对。决定随交付记录保存。
+- `bash /private/tmp/s09b49.sh front/tests/deliveryScope.browser.mjs --withdraw` 通过，隔离 MySQL 8.0.39 尾号 65f0ba960e、独立文件目录、Chrome 39749/39849、实际 Worker 与受控端。人工核定章 e2c6b5d6、依据 c898cf50、方案 7a55802c 修订 9、画布 89813340。预览第 8 场镜卡 58ed33dd 的选片 ba496993、补拍 c417001a 并取消，独立会话核实两侧和文件使用不变。改选第 1 场镜卡 5d6dec50，确认后画布修订 3→4，回执解除 note 归属，无文件解除。独立重读其余逐卡、第 5 场补交 3b96c37a、运行 f651ae7d、文件使用及试拍 93c4b82b 未变。重放返回原决定，未退出镜卡、运行清单缺失、旧修订各 409，重开可查决定。
+- 准备分析 1 次、受控文字试拍 1 次、媒体 0，准备后任务 2。撤下前后任务与文字、分析、专业、媒体、视频提交均无增量。未验真实媒体、模型或实收，未观测用量未知。未另造在途任务、迟到回执、下游连线阻断或确认撤下带选片镜卡的样本，未跑全主题矩阵。沿用 Vite CSS 嵌套、动态导入与 Node 弃用提示。
+- 隔离 FastAPI TestClient 导出并执行 `pnpm --dir front run openapi:gen`，仅新增撤下接口、请求和回执及 PlanRead.withdrawals。前端 typecheck、变更组件 ESLint、git diff --check 通过。后端 `uv run --offline --frozen pytest -q tests/test_generation_canvas_shot_productions.py tests/test_generation_canvas_saved_media.py tests/test_canvas_access.py tests/test_chapter_access.py` 通过 45、跳过 2。
+- 后端 `uv run --offline --frozen pylint app` 为 10.00/10。

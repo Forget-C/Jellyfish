@@ -44,7 +44,21 @@ class PlanLoss(BaseModel):
     hidden_references: bool
 
 
+class PairedCanvasLoss(BaseModel):
+    """随方案共同退出的当前画布内容与运行历史。"""
+    id: str
+    name: str
+    revision: int
+    cards: list[str]
+    extra_shots: list[str]
+    files: list[str]
+    runs: int
+    results: int
+    blocked: str | None
+
+
 class PlanDiscardPreview(BaseModel):
+    canvas: PairedCanvasLoss | None = None
     token: str
     plan: PlanLoss
 
@@ -54,6 +68,12 @@ class DeletionPreview(BaseModel):
     token: str
     items: list[DeletionImpact]
     plans: list[PlanLoss] = Field(default_factory=list)
+    canvases: list[PairedCanvasLoss] = Field(default_factory=list)
+    canvas_plans: dict[str, str] = Field(default_factory=dict)
+    shared_files: list[str] = Field(default_factory=list)
+    chapter_tasks: list[PlanTaskLoss] = Field(default_factory=list)
+    history_count: int = 0
+    script_scenes: int = 0
 
 
 class OutlineMatch(BaseModel):

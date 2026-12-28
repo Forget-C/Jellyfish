@@ -319,6 +319,20 @@ class ChapterSaveReceipt(Base, TimestampMixin):
     result: Mapped[dict] = mapped_column(JSON)
 
 
+class PlanDeliveryReceipt(Base):
+    """只核实原交付结果，不参与当前画布及制作归属的恢复。"""
+    __tablename__ = "plan_delivery_receipts"
+    __table_args__ = (UniqueConstraint("tenant_id", "request_id", name="uq_plan_delivery_request"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    initiator_user_id: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[str] = mapped_column(String(36))
+    chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)
+
+
 class ShootingPlan(Base):
     """按章标识一次新建。保留初始名称以核对改名后的创建重放。"""
     __tablename__ = "shooting_plans"
@@ -332,6 +346,13 @@ class ShootingPlan(Base):
     chapter_id: Mapped[str] = mapped_column(String(64), ForeignKey("chapters.id", ondelete="CASCADE"), primary_key=True)
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     editor: Mapped[dict | None] = mapped_column(JSON)
+    delivery_snapshot: Mapped[dict | None] = mapped_column(JSON)
+
+    @property
+    def first_delivery(self) -> dict | None:
+        """只向列表和详情公开定位回执，不重复发送首交全稿。"""
+        return self.delivery_snapshot and self.delivery_snapshot["receipt"]
+
     initial_name: Mapped[str] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(128))
     revision: Mapped[int] = mapped_column(Integer)

@@ -1,5 +1,5 @@
 import type { CanvasPoint } from '../../../components/canvas/geometry'
-import type { CanvasStoryboard, GenerationCanvasGroup } from '../../../services/generated'
+import type { CanvasDocument, CanvasStoryboard, GenerationCanvasGroup, ShotDesignCard } from '../../../services/generated'
 import type { GraphArrange, GraphSize } from './graphLayout'
 
 type CanvasLayoutPlacement = {
@@ -115,8 +115,11 @@ export function placeStoryboardCards(positions: Record<string, CanvasPoint>, ret
 export function placeProductions(anchor: CanvasPoint & GraphSize, ids: string[], sizes: Record<string, GraphSize>,
   occupied: (CanvasPoint & GraphSize)[]) {
   const gap = 48
-  const x = anchor.x + anchor.width + gap
-  let y = anchor.y
+  return placeColumn({ x: anchor.x + anchor.width + gap, y: anchor.y }, ids, sizes, occupied)
+}
+
+function placeColumn({ x, y }: CanvasPoint, ids: string[], sizes: Record<string, GraphSize>, occupied: (CanvasPoint & GraphSize)[]) {
+  const gap = 48
   const blockers = occupied.slice().sort((a, b) => a.y - b.y)
   const positions: Record<string, CanvasPoint> = {}
   for (const id of ids) {
@@ -130,4 +133,48 @@ export function placeProductions(anchor: CanvasPoint & GraphSize, ids: string[],
     y += height + gap
   }
   return positions
+}
+
+/** 补交只处理没有个人坐标的卡。镜头按加入顺序续排，制作卡沿所属镜头右侧展开。 */
+export function placeDeliveryAdditions(document: CanvasDocument, positions: Record<string, CanvasPoint>,
+  retained: Record<string, CanvasPoint>, sizes: Record<string, GraphSize>, groups: GenerationCanvasGroup[]) {
+  const basis = document.fixed_source?.shot_basis
+  const source = document.fixed_source?.card_id
+  if (!source || !basis || !retained[source]) return positions
+  const cards = document.cards ?? []
+  const shots = cards.filter((card): card is ShotDesignCard => card.type === 'direction.shot' && !!basis[card.id])
+  const fresh = (id: string) => !retained[id] && !!sizes[id]
+  if (!shots.some(shot => fresh(shot.id) || shot.productions?.some(row => fresh(row.model_card_id)))) return positions
+
+  const next = { ...positions }
+  const point = (id: string) => retained[id] || positions[id]
+  const occupied = Object.keys(retained).filter(id => sizes[id]).map(id => ({ ...point(id), ...sizes[id] }))
+  for (const group of groups) {
+    const members = group.card_ids?.filter(id => retained[id] && sizes[id])
+    if (members?.length) occupied.push(generationGroupBounds(group, members, point, sizes))
+  }
+  const pending = new Set(cards.map(c => c.id).filter(fresh))
+  const place = (start: CanvasPoint, ids: string[]) => {
+    const freshIds = ids.filter(id => pending.delete(id))
+    if (!freshIds.length) return
+    const additions = placeColumn(start, freshIds, sizes, occupied)
+    for (const [id, position] of Object.entries(additions)) {
+      next[id] = position
+      occupied.push({ ...position, ...sizes[id] })
+    }
+  }
+  let anchor = source
+  for (const shot of shots) if (retained[shot.id]) anchor = shot.id
+  for (const shot of shots) {
+    if (pending.has(shot.id)) {
+      place({ x: next[anchor].x, y: next[anchor].y + sizes[anchor].height + 48 }, [shot.id])
+      anchor = shot.id
+    }
+    const models = shot.productions?.map(row => row.model_card_id) ?? []
+    if (!models.some(id => pending.has(id))) continue
+    place({ x: next[shot.id].x + sizes[shot.id].width + 48, y: next[shot.id].y }, models)
+    anchor = shot.id
+  }
+  place({ x: next[anchor].x - 448, y: next[anchor].y }, [...pending])
+  return next
 }

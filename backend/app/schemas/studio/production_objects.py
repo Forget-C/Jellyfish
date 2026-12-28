@@ -133,6 +133,7 @@ class LocalCastRead(BaseModel):
 
 
 class ProductionUse(BaseModel):
+    look_angle: str | None = Field(None, exclude_if=lambda v: v is None)
     scene_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
     action_cast: LocalCastRead | None = Field(None, exclude_if=lambda v: v is None)
     look_photo: FixedLookPhoto | None = Field(None, exclude_if=lambda v: v is None)

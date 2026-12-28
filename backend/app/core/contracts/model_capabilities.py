@@ -91,6 +91,7 @@ class ModelCapabilityProfile(BaseModel):
     remote_task: bool = False
     remote_cancel: bool = False
     context_window: int | None = Field(None, gt=0, strict=True)
+    max_prompt_chars: int | None = Field(None, gt=0, strict=True, exclude_if=lambda value: value is None, description="模型声明的展开后正文字符上限，未声明时不推算")
     max_input_tokens: int | None = Field(None, gt=0, strict=True)
     max_output_tokens: int | None = Field(None, gt=0, strict=True)
     image_modes: dict[ImageOperationMode, ImageModeDeclaration] = Field(default_factory=dict)

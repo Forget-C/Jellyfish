@@ -316,6 +316,8 @@ async def sync(db, chapter, plan_id: str, body: PlanSync) -> PlanSyncResult:
     if not plan:
         raise HTTPException(404, "找不到该拍摄方案")
     require_editor(db, plan, body.edit_token)
+    if plan.first_delivery:
+        raise HTTPException(409, "已交付的方案已固定剧本，请另建方案换稿")
     current = ChapterRead.model_validate(chapter)
     if current.basis_version != body.chapter_version:
         raise HTTPException(409, "正式章节已更新，请重新打开核对")

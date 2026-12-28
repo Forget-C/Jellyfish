@@ -29,6 +29,18 @@ class SavedMediaReference:
     foreign_project_message: str
 
 
+def shot_reference_ids(basis):
+    """按镜头卡保护实际采用的原件。参与者与动作片段分别留在交付依据中。"""
+    images = {row.reference_file_id for row in basis.appearances if row.reference_file_id}
+    images.update(item.file_id for item in basis.incoming_bridges.values() if item.kind == "alternative")
+    if basis.shot.staging:
+        for player in basis.shot.staging.players:
+            for slot in (player, *player.spans):
+                if slot.reference and not isinstance(slot.reference, str):
+                    images.add(slot.reference.file_id)
+    return sorted(images)
+
+
 def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMediaReference]]:
     """按文档顺序收集，不校验或去重；重复示例 ID 仍交由原业务流程判断。"""
     result = {}
@@ -41,6 +53,12 @@ def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMe
         if isinstance(card, MediaContentCard) and card.file_id:
             refs.append(SavedMediaReference(card.file_id, card.type.split('.')[1], source_ref,
                 {'card_id': card.id, 'path': ['file_id']}, '文件不属于当前项目'))
+        if card.type == 'direction.shot' and document.fixed_source:
+            basis = document.fixed_source.shot_basis.get(card.id)
+            if basis:
+                refs.extend(SavedMediaReference(file_id, 'image', source_ref,
+                    {'card_id': card.id, 'path': ['shot_basis', card.id]}, '参考图不属于当前项目')
+                    for file_id in shot_reference_ids(basis))
         result[card.id] = refs
     # source_ref 限长 128，位置身份包含镜头、拍法和位置，不能用展示序号。
     from app.services.generation_canvas.shot_selections import selected_positions

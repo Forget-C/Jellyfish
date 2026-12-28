@@ -35,7 +35,7 @@ if (upgraded) {
   await import('./characterInventory.mysql.mjs')
 } else {
   initialize()
-  assert.match(run('alembic', 'current'), /^c05b12000002 /)
+  assert.match(run('alembic', 'current'), /^c09b62000001 /)
   await (await open()).cleanup()
 }
 const first = await open()
@@ -142,6 +142,6 @@ try {
   await verify(first)
 } finally { await first.cleanup() }
 initialize()
-assert.match(run('alembic', 'current'), /^c05b12000002 /)
+assert.match(run('alembic', 'current'), /^c09b62000001 /)
 const restarted = await open()
 try { await verify(restarted) } finally { await restarted.cleanup() }

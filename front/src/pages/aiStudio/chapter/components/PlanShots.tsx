@@ -1,3 +1,4 @@
+import { DeliveryScopeImpact } from './DeliveryScopeImpact'
 import { ScriptLink, ShotLink } from './PlanLocation'
 import { usePlanDraft } from './planDraft'
 import { ProductionImpact } from './ProductionImpact'
@@ -276,6 +277,7 @@ export function PlanShots({ draftKey, writable, projectId, plan, busy: blocked, 
         <ShotMerge plan={plan} first={shot} second={shots[index + 1]} busy={busy} save={save}
           close={() => { setOperation(undefined); reportRisk(false) }} />}
       {deleting === shot.id && <>
+        <DeliveryScopeImpact plan={plan} removing={[shot]} />
         <ProductionImpact plan={plan} stages={[shot]} checked={setChecked}
           exit={t('本镜的制作安排和正文将移出方案，仅解除本镜引用。保留共享文件和独立画布，不撤下已交付项。')} />
         {shots.map((other, i) => plan.shot_designs?.[other.id]?.some(row => row.other_id === shot.id) &&

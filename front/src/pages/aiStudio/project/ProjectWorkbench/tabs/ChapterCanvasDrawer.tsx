@@ -1,4 +1,4 @@
-import { ShootingPlanList } from './ShootingPlanList'
+import { DiscardPlan, ShootingPlanList, useShootingPlans } from './ShootingPlanList'
 import { OpenShootingPlan } from '../../../chapter/components/ShootingPreparation'
 import { StoryboardReadOnly, useStoryboardImpact } from '../../../directing/useStoryboardImpact'
 import { xStoryboardWindow } from '../../../directing/storyboardWindow'
@@ -232,7 +232,10 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
     next.delete('prepare')
     setParams(next, { replace: true, state })
   }, [params, setParams, state])
+  const [removal, setRemoval] = useState<{ planId: string; canvasId?: string }>()
+  const discard = (id: string, canvasId?: string) => setRemoval({ planId: id, canvasId })
   const [planRefresh, setPlanRefresh] = useState(0)
+  const { plans, error: planError } = useShootingPlans(chapter.id, planRefresh)
   const [search, setSearch] = useState(params.get('canvasSearch') || '')
   const [canvasPage, setCanvasPage] = useState<number>()
   const [expanded, setExpanded] = useState(false)
@@ -494,8 +497,16 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
         else void create()
       },
     }}><Button id="chapter-new-canvas" type="primary">{uiText("新建画布")}</Button></Dropdown></>}>
-    <div ref={frame}>
-      {planId && <OpenShootingPlan key={planId} directionTask={directionTask} chapterId={chapter.id} planId={planId}
+    <div ref={frame} onKeyDown={event => {
+      // 弹窗入场时焦点还在列表按钮上，Escape 只退出损失预览。
+      if (removal && event.key === 'Escape') {
+        event.stopPropagation()
+        setRemoval(undefined)
+      }
+    }}>
+      {removal && <DiscardPlan chapterId={chapter.id} {...removal} close={() => setRemoval(undefined)}
+        onDeleted={() => { setRemoval(undefined); setPlanRefresh(value => value + 1); onDeleted() }} />}
+      {planId && <OpenShootingPlan discard={discard} key={planId} directionTask={directionTask} chapterId={chapter.id} planId={planId}
         close={() => {
           setPlanId(undefined)
           setPlanRefresh(value => value + 1)
@@ -518,7 +529,7 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
       {pending && <Button loading={saving} onClick={() => void create()}>{uiText("核实创建结果")}</Button>}
       <Input allowClear aria-label={uiText("搜索画布名称")} placeholder={uiText("搜索画布名称")}
         value={search} onChange={event => { setSearch(event.target.value); setCanvasPage(undefined) }} />
-      <ShootingPlanList onDeleted={() => { setPlanRefresh(value => value + 1); onDeleted() }} chapterId={chapter.id} refresh={planRefresh} open={setPlanId} q={q} draftCount={matches.length}>
+      <ShootingPlanList discard={discard} chapterId={chapter.id} plans={plans} error={planError} open={setPlanId} q={q} draftCount={matches.length}>
         {!!matches.length && <section aria-label={uiText("创建中")}>
           <div className="chapter-canvas-heading">
             <strong>{uiText("创建中")}</strong><span>{matches.length}</span>
@@ -537,7 +548,8 @@ export function ChapterCanvasDrawer({ projectId, chapter, onClose, onDeleted }: 
           </div>
         </section>}
       </ShootingPlanList>
-      <ChapterCanvasList draftIds={drafts.map(item => item.id).sort().join(',')} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
+      <ChapterCanvasList discard={discard} plans={plans} open={setPlanId} refresh={planRefresh} onRenamed={() => setPlanRefresh(value => value + 1)}
+        draftIds={drafts.map(item => item.id).sort().join(',')} initialPage={canvasPage} onPage={setCanvasPage} key={q} q={q} onDeleted={onDeleted} projectId={projectId} chapterId={chapter.id} />
     </div>
   </ResourceEditorFrame>
 }

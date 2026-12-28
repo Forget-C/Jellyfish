@@ -1,9 +1,11 @@
 """方案内直配视频位置，不创建运行资源。"""
 from collections import Counter
+from uuid import uuid4
 
 from fastapi import HTTPException
 
 from app.models.studio import Chapter
+from app.services.chapters.plan_still import IMAGE_PURPOSES
 from app.services.studio.plan_references import require_plan_image
 from app.services.generation_canvas.capabilities import (
     canvas_video_ratios, video_mode_reference_issues, video_planning_seconds,
@@ -12,7 +14,7 @@ from app.services.studio.plan_references import player_images
 from app.services.generation_canvas.model_options import get_video_planning_option
 
 
-def _check_images(shot, capability, row):
+def check_video_images(shot, capability, row):
     """按每次输入核对用途和原件，多个指向共用同一次处理和模型额度。"""
     if not row.image_inputs:
         return
@@ -148,7 +150,7 @@ async def validate_video(db, plan, positions, source_ids=None):
         if bridge and bridge.kind == "follow_still":
             target = next((item for item in saved.get("_still_positions", [])
                            if item["shot_id"] == key and item["position"]["position_id"] == bridge.still_id
-                           and item["position"]["purpose"] != "external"), None)
+                           and item["position"]["purpose"] in IMAGE_PURPOSES), None)
             if not target:
                 raise HTTPException(409, "请核对本镜动态承接图片位置")
             if target.get("file_id"):
@@ -179,7 +181,7 @@ async def validate_video(db, plan, positions, source_ids=None):
             raise HTTPException(422, "单段请选择整镜视频，多段请选择制作片段")
         if row.start_seconds != start or not start < row.end_seconds <= start + row.seconds:
             raise HTTPException(422, "请连续安排镜内范围，生成时长须覆盖本段")
-        _check_images(shot, by_model[row.model_id], row)
+        check_video_images(shot, by_model[row.model_id], row)
         check_video(by_model[row.model_id], row)
         start = row.end_seconds
     if start != end:
@@ -187,6 +189,36 @@ async def validate_video(db, plan, positions, source_ids=None):
             raise HTTPException(422, "制作范围须覆盖指定片段")
         raise HTTPException(422, "制作范围须覆盖整镜")
     return by_model
+
+
+def same_segment(a, b):
+    """制作配置可独立更新，位置对应还要核对时段、起止、交接和声画。"""
+    return (a.position, a.start_seconds, a.end_seconds, a.segment) == (b.position, b.start_seconds, b.end_seconds, b.segment)
+
+
+def _renew_positions(plan, primary, previous, alternatives):
+    """已交付片段改变承担范围时保留旧位置身份给原成果，不把旧正文带到新段。"""
+    snapshot = plan.delivery_snapshot or {}
+    shot = primary[0]["shot_id"]
+    receipts = [snapshot.get("receipt", {}), *snapshot.get("additions", [])]
+    delivered = {key for receipt in receipts for item in receipt.get("added", []) if item["shot_id"] == shot
+                 for key in item.get("position_ids") or []}
+    original = {item["position"]["position_id"]: item for item in previous if item["shot_id"] == shot}
+    changes = {}
+    for row in primary:
+        key = row["position"]["position_id"]
+        old = original.get(key)
+        if key not in delivered or not old:
+            continue
+        if all(old.get(field) == row.get(field) for field in ("position", "start_seconds", "end_seconds", "segment")):
+            continue
+        changes[key] = row["position"]["position_id"] = str(uuid4())
+        if notes := row.get("segment"):
+            notes["sources"] = list(dict.fromkeys([*notes["sources"], key]))
+            if (bridge := notes.get("bridge")) and bridge["kind"] == "last_frame":
+                bridge["position_id"] = changes[key]
+    return [dict(alt, source_ids=[changes.get(k, k) for k in alt["source_ids"]])
+            if alt["positions"][0]["shot_id"] == primary[0]["shot_id"] else alt for alt in alternatives]
 
 
 async def save_video(db, plan, positions, source_ids=None):
@@ -205,7 +237,9 @@ async def save_video(db, plan, positions, source_ids=None):
                 parts[0]["start_seconds"], parts[-1]["end_seconds"]):
             raise HTTPException(422, "请先整理备选范围，不能改变替代区间")
     other = [row for row in saved.get("_video_positions", []) if row["shot_id"] != key]
-    plan.design_data = dict(saved, _video_positions=other + primary)
+    if plan.delivery_snapshot:
+        alternatives = _renew_positions(plan, primary, saved.get("_video_positions", []), alternatives)
+    plan.design_data = dict(saved, _video_positions=other + primary, _alternatives=alternatives)
 
 
 def choose_alternative(plan, choice):

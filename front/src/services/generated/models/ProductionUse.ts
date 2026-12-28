@@ -7,6 +7,7 @@ import type { FixedLookPhoto } from './FixedLookPhoto';
 import type { LocalCastRead } from './LocalCastRead';
 import type { LookActorRead } from './LookActorRead';
 export type ProductionUse = {
+    look_angle?: (string | null);
     scene_cast?: (LocalCastRead | null);
     action_cast?: (LocalCastRead | null);
     look_photo?: (FixedLookPhoto | null);

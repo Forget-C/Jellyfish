@@ -44,15 +44,19 @@ async def retire_asset_tasks(db, kind, asset_id, slot_id=None):
     await TaskService(db).retire_targets(asset_task_condition(kind, asset_id, slot_id))
 
 
-async def retire_chapter_tasks(db, chapter):
+def chapter_task_condition(chapter):
     """正式章、基于该章的新建稿分析与改稿工具都不能随同号新章恢复。"""
     chapter_types = ("chapter_analysis", "directing_chapter", "script_simplification",
                      "script_optimization", "consistency_check", "script_processing")
-    await TaskService(db).retire_targets(and_(Task.project_id == chapter.project_id, or_(
+    return and_(Task.project_id == chapter.project_id, or_(
         and_(Task.target_type.in_(chapter_types), Task.target_id == chapter.id),
         and_(Task.target_type == "chapter_draft_analysis",
              Task.input_snapshot["task_public_metadata"]["chapter_id"].as_string().is_(None),
              Task.input_snapshot["task_public_metadata"]["draft_id"].as_string() == chapter.id),
         Task.input_snapshot["task_public_metadata"]["chapter_id"].as_string() == chapter.id,
         Task.input_snapshot["chapter_id"].as_string() == chapter.id,
-    )))
+    ))
+
+
+async def retire_chapter_tasks(db, chapter):
+    await TaskService(db).retire_targets(chapter_task_condition(chapter))

@@ -66,7 +66,7 @@ function rows(script: AdoptedScript) {
   return result
 }
 
-export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previous, current, children }: { children?: ReactNode; previous: AdoptedScript; current?: AdoptedScript | null }) {
+export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previous, current, fixed, children }: { fixed: boolean; children?: ReactNode; previous: AdoptedScript; current?: AdoptedScript | null }) {
   const t = useUiText()
   const before = rows(previous)
   const after = current && rows(current)
@@ -102,7 +102,13 @@ export const ShootingScriptChanges = memo(function ShootingScriptChanges({ previ
         ? basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')
         : basis?.status === 'pending' ? t('剧本身份待确认') : t('剧本缺少有效的全文身份依据')}</p>
       {!!limits.length && <p>{t('待核对')} · {limits.map(row => row.position).join(' / ')}</p>}
-      <p>{t('确认同步前，方案继续使用留存稿及其身份依据。')}</p>
+      <p>{fixed ? t('本方案沿用首次交付时固定的剧本和身份依据。要使用当前正式剧本，请返回画布列表另建拍摄方案。')
+        : t('确认同步前，方案继续使用留存稿及其身份依据。')}</p>
+      <details>
+        <summary style={{ lineHeight: '40px', cursor: 'pointer' }}>{t('查看当前正式剧本')}</summary>
+        {[...after].map(([key, row]) => row.text.trim() &&
+          <p key={key}><strong>{row.position}</strong> · {row.text}</p>)}
+      </details>
       {changes}
       {children}
     </section>

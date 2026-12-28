@@ -10,7 +10,7 @@ from app.models.directing import StoryboardDraft
 from app.models.studio_projects import Chapter, ShootingPlan
 from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.projects import ChapterRead, ProjectRequirements
-from app.schemas.studio.shooting_plans import PlanActor, PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
+from app.schemas.studio.shooting_plans import FirstDeliveryReceipt, PlanActor, PlanRead, PlanRequirements, PlanSave, PlanShot, PlanSummary, PositionPromptRead, ProductionHistory, ShotMergeRecord, ShotSplitRecord, StillPosition, VideoAlternativeRead, VideoPosition
 from app.services.generation_canvas.model_options import default_video_option, get_video_planning_option
 from app.services.studio.plan_references import player_images, require_plan_image
 from app.services.studio.story_change_log import fingerprint
@@ -29,29 +29,36 @@ from app.services.chapters.production_objects import arranged, check_batch, enum
 
 
 async def undelivered_counts(db: AsyncSession, chapter_ids: list[str]) -> dict[str, int]:
-    """正式方案尚无交付路径。旧分镜交付后的回执不再是待办。"""
+    """首次成功后按画布计数，未交付范围不重复计为方案。"""
     if not chapter_ids:
         return {}
     rows = union_all(
-        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids)),
+        select(ShootingPlan.chapter_id).where(ShootingPlan.chapter_id.in_(chapter_ids),
+                                              ShootingPlan.delivery_snapshot["receipt"]["canvas_id"].as_string().is_(None)),
         select(StoryboardDraft.chapter_id).where(StoryboardDraft.chapter_id.in_(chapter_ids),
                                                 StoryboardDraft.stage != "delivered"),
     ).subquery()
     return dict((await db.execute(select(rows.c.chapter_id, func.count()).group_by(rows.c.chapter_id))).all())
 
 
-def _storyboard_scene_count(plan):
+def _scene_counts(plan) -> dict[str, int]:
     """遗漏问题的相邻镜头仅供定位，按实际问题目标判断受阻场次。"""
     if not plan.shots:
-        return 0
+        return {}
     saved = detail(plan)
     pending = {issue.target for issue in saved.shot_issues}
     if "" in pending:
-        return 0
-    return sum(1 for scene in saved.structured_script.scenes
-               if scene.id in saved.shooting_order and scene.items and scene.id not in pending
-               and all(item.id not in pending for item in scene.items)
-               and all(person.id not in pending for person in scene.participants))
+        return {}
+    # 跨场镜头对所有承担的条目生效，回执里的首场只用于定位。
+    delivered = {row.shot_id for batch in [saved.first_delivery, *saved.additions] if batch
+                 for row in (batch.added or [batch])}
+    unadded = {item for shot in saved.shots if shot.id not in delivered for item in shot.item_ids}
+    complete = [scene for scene in saved.structured_script.scenes
+                if scene.id in saved.shooting_order and scene.items and scene.id not in pending
+                and all(item.id not in pending for item in scene.items)
+                and all(person.id not in pending for person in scene.participants)]
+    return {"storyboard_scene_count": len(complete),
+            "delivered_scene_count": sum(all(item.id not in unadded for item in scene.items) for scene in complete)}
 
 
 async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
@@ -60,8 +67,8 @@ async def summaries(db: AsyncSession, chapter: Chapter) -> list[PlanSummary]:
     rows = await db.scalars(select(ShootingPlan)
                             .where(ShootingPlan.chapter_id == chapter.id)
                             .order_by(ShootingPlan.updated_at.desc(), ShootingPlan.id))
-    return [PlanSummary(id=row.id, updated_at=row.updated_at, name=row.name, revision=row.revision,
-                        storyboard_scene_count=_storyboard_scene_count(row),
+    return [PlanSummary(id=row.id, first_delivery=row.first_delivery, updated_at=row.updated_at, name=row.name, revision=row.revision,
+                        **_scene_counts(row),
                         scene_count=len(row.structured_script["scenes"]),
                         current_script=AdoptedScript.model_validate(row.structured_script) == current)
             for row in rows]
@@ -751,8 +758,17 @@ async def save(db: TenantAsyncSession, chapter: Chapter, plan_id: str, body: Pla
             if not same_order or not same_requirements:
                 raise HTTPException(409, "请先保存方案变化")
             reveal_target = await check_choice(db, chapter, plan, body.direction_task_id, direction, body.exclude_story_change)
-        plan.name = body.name
-        plan.revision += 1
+        if plan.first_delivery and plan.name != body.name:
+            from app.services.generation_canvas.store import CanvasStore
+            store = CanvasStore(db, chapter.project_id)
+            canvas = await store.get(plan.first_delivery["canvas_id"], lock=True)
+            fixed = canvas.document.get("fixed_source") or {}
+            if fixed.get("chapter_id") != chapter.id or fixed.get("shooting_plan_id") != plan.id:
+                raise HTTPException(409, "请核对方案与画布对应")
+            await store.rename(canvas.id, body.name, canvas.revision)
+        else:
+            plan.name = body.name
+            plan.revision += 1
     else:
         current = ChapterRead.model_validate(chapter)
         if body.revision or current.basis_version != body.basis_version:
@@ -862,6 +878,12 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result = PlanRead.model_validate(plan)
     result.plan_cast = {key: PlanActor.model_validate(value) for key, value in
                         (plan.design_data or {}).get("_plan_cast", {}).items()}
+    from app.schemas.studio.shooting_plans import ShotWithdrawal
+    result.withdrawals = [ShotWithdrawal.model_validate(record) for record in (plan.delivery_snapshot or {}).get("withdrawals", [])]
+    result.kept_designs = (plan.delivery_snapshot or {}).get("kept_designs", {})
+    result.applied_designs = (plan.delivery_snapshot or {}).get("applied_designs", {})
+    result.additions = [FirstDeliveryReceipt.model_validate(record)
+                        for record in (plan.delivery_snapshot or {}).get("additions", [])]
     result.adopted_drafts = {key: row["ids"] for key, row in (plan.design_data or {}).get("_adopted_drafts", {}).items()}
     current = {shot["id"] for shot in plan.shots}
     result.position_prompts = [PositionPromptRead.model_validate(row) for row in
@@ -898,6 +920,12 @@ def detail(plan: ShootingPlan) -> PlanRead:
     result.shot_timing = shot_timing(result)
     result.shot_designs = shot_designs(result, (plan.design_data or {}).get("_shot_designs", {}))
     result.shot_issues = shot_issues(result)
+    if plan.delivery_snapshot and (revision := plan.delivery_snapshot.get("renamed_canvas_revision")):
+        # 与首次正式稿逐项核对，避免改名掩盖一并保存的设计变化。
+        ignored = {"name", "revision", "first_delivery"}
+        saved = PlanRead.model_validate(plan.delivery_snapshot["plan"])
+        if result.model_dump(exclude=ignored) == saved.model_dump(exclude=ignored):
+            result.renamed_canvas_revision = revision
     return result
 
 

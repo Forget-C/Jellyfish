@@ -109,7 +109,7 @@ export function useGenerationCanvasRuntime(projectId: string, canvasId: string |
             runs[index] = { ...runs[index], nodes, accepted_at: runs[index].accepted_at ?? (typeof acceptedAt === 'string' ? acceptedAt : undefined) }
             if (node.current_output_updated && !event.payload.current_outputs) outputs[node.card_id] = node.outputs
           }
-          return { cursor: event.cursor, runs, current_outputs: outputs, outputScope: event.payload.current_outputs ? scope : previous.outputScope }
+          return { ...previous, cursor: event.cursor, runs, current_outputs: outputs, outputScope: event.payload.current_outputs ? scope : previous.outputScope }
         })
       },
     })

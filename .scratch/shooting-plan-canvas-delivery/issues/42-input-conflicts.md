@@ -14,3 +14,15 @@
 - [ ] 制造换模后来源不可用、代号失效和展开过长，逐处说明原因。确定技术错误不得用确认跳过，不截断关键动作或对白。
 - [ ] 保留有意强调，不再拼入被替换的旧要求。普通依据变化不隐式把专业文本全部塞入正文。
 - [ ] 必须同用的配置、引用和正文一起生效或保留，独立有效项可先处理。采用结果与最后预览一致，不调用编写或审查模型。
+
+## Comments
+
+- 基点 d8a942f8d，先后快进 3d77c6609 和 0121ec12d。初验 39 样本原件缺失再恢复后等待首交 POST 超时，重新选择场次仍未发出。核对 60 后补上「重新核对交付范围」。去掉缺件准备步骤单独复现 42，方案 4026c0f8、画布 37ad01e9，编辑含 @图片99 的正文整批确认返回 200，期望 409。编译测试中重复「停步」展开四字，声明上限 3 时仍可运行。
+- 复用 S03 画布编译器与原有全文比较。按模型明确声明的 max_prompt_chars 计完整展开字符，未声明不推测。复核首交、补交、配置采用、正文填入或替换、局部动态应用的目标卡。草稿缺模型和有意重复不作硬错误。首次复测补图返回 500，新绑定写入编译前缺少来源，改用绑定的实际来源。确认冲突按卡及片段反馈，失败不推进取舍或保存。
+- 每轮用 bash /private/tmp/s09b42.sh front/tests/planShot.browser.mjs 加相应参数，隔离 MySQL 8.0.39、文件目录、后端、Worker、受控端和真实 Chrome。--joint-review 通过，37542/38542，章 069f3796、方案 33aa75c1 修订 5 首交，镜卡 042a1939、画布 0f99c19c。准备任务 2、分析 1、智能编写 2、媒体 0。方案修订 10 后，失效代号、正文 20 字再展开参考超出 20 字均 409，独立会话读整份画布不变。改稿后画布修订 7，图片 5d51b9f4 采用「晨光」、视频 99ae43e6 采用「翻窗后落地」、a770bd29 保留手稿。独立重开核对原件 0cb1eeeb 和 ab4da144 各三处使用、空运行历史、全部正文和绑定。
+- --joint-config 通过，37542/38542，章 67da39cf、方案 0b2471e5 修订 9 首交，镜 5402778e、画布 b037322f，制备任务 1、分析 1、媒体 0。配置自动更新、保留、采用后，方案修订 12，试验卡 11ff385e 切至 other-video 时 25 字超 20 字、首帧被正文引用无法改作普通参考分别 409，界面说明原因，独立会话核对原画布与文件使用不变。明确解除首帧引用并保留「停步。停步。」后改为横屏 8 秒普通参考成功，原件 162b4ccd 使用 3→4，未选卡、方案与空运行历史一致。两组交付和确认均无新增任务、受控文字、检查、分析、专业、媒体及视频提交。
+- 联验 20 的 --deliver-hidden（37120/38120）。首轮 936fd11f，关闭按钮保留选区，Escape 后原用图组丢失且出现 editor 释放。按同页片段弹窗拦截 Escape，复验 d73b748d、方案 13256f6d 修订 2 通过。原图缺失 409 后两种关闭均保留第 1 场和原件 ceee9e7c，交付仍禁用。恢复原件后点击「重新核对交付范围」，不取消不重选直接交付，画布 aab2aef8 修订 1、镜卡 1ba8a29e。独立读原图使用、替补图无使用、空历史、任务和受控请求无增量。
+- 隔离 FastAPI TestClient 导出，pnpm --dir front run openapi:gen 后仅保留 CanvasModelCapability、ModelCapabilityProfile 输入输出变动，路径不变。pnpm --dir front run typecheck、两处 TSX ESLint、git diff --check、backend 下 .venv/bin/pylint app（10.00）通过。执行 .venv/bin/python -m pytest -q tests/test_generation_canvas_compiler.py tests/test_generation_canvas_api.py tests/test_generation_canvas_video.py tests/test_llm_model_capabilities_api.py tests/test_generation_canvas_input_preparation.py tests/test_generation_canvas_saved_media.py -k 'not mysql'，181 通过、7 排除。补充非正整数、布尔、字符串等非法字符上限后单跑 -k follow_each 通过。
+- bash /private/tmp/s09b42.sh front/tests/deliveryScope.browser.mjs --dynamic（39741/39841）通过。章 9b9369a8、方案 ba943615、画布 4ccbb153。预览后经公开接口将合成模型上限调至 7 字，light1 的 8 字全文被拒 409，独立重读两处冷白光及完整修订 2 不变。调至 8 字确认成功，修订 3 只改第 2 场。后续跨场和范围回归至修订 7，独立核对两处「原文。走廊柔光」、文件 76b36bd0 使用、历史及请求无意外变化。
+- 未接真实模型、未制作媒体。未测实际供应商接收、费用、既有运行成果、超大画布性能、全工作台套件及窄屏。未观测用量未知。未声明字符上限时不判断供应商字数。涉及替换已引用素材须先核对并解除旧指向，不能通过确认跳过。保留既有 Vite CSS、动态导入与 Node 弃用提示。
+- 实施 c043ae228，合入 05 的 d9cd0fb32，仅新增独立试拍脚本和票据记录，与本票执行路径无交集。合入后 git diff codex-s09b-canvas-delivery --check 通过。

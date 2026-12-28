@@ -77,7 +77,7 @@ async def test_reenter_upgrade(tmp_path, loopback):
         assert saved.read_bytes() == photo.read_bytes()
         upgrade(url)
         first = inventory(url)
-        assert first['revision'] == 'c05b12000002'
+        assert first['revision'] == 'c09b62000001'
         assert 'version:version' in first['tasks']['done']['keep']
         assert first['files']['file']['uses'] == ['p:asset_image:asset']
         upgrade(url)

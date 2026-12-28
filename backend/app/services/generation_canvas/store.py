@@ -16,6 +16,7 @@ from app.core.contracts.canvas_catalog import CanvasCatalog
 from app.core.contracts.task import TERMINAL_TASK_STATUSES
 from app.models.directing import Sequence
 from app.models.generation_canvas import CanvasCheckReport, CanvasSaveReceipt, GenerationCanvas
+from app.models.studio_projects import ShootingPlan
 from app.models.studio import Chapter, FileItem, FileUsage, Project
 from app.services.studio.file_access import file_condition
 from app.models.task import Task
@@ -167,7 +168,13 @@ class CanvasStore:
                 Chapter.id == source.chapter_id, Chapter.project_id == self.project_id))
             source_changed = (chapter is None or hashlib.sha256(chapter.raw_text.encode()).hexdigest() != source.chapter_version
                               or (not source.whole_chapter and source.source_explanations != explanation_basis(chapter)['items']))
+        undo_revision = None
+        if source and source.shooting_plan_id:
+            plan = await self.db.get(ShootingPlan, (source.chapter_id, source.shooting_plan_id))
+            if plan and plan.first_delivery and plan.first_delivery["canvas_id"] == canvas.id:
+                undo_revision = (plan.delivery_snapshot or {}).get("undo", {}).get("revision")
         return CanvasRead(id=canvas.id, project_id=canvas.project_id, revision=canvas.revision,
+                          delivery_undo_revision=undo_revision,
                           document=document, source_changed=source_changed, scene=await self._scene_association(canvas))
 
     async def catalog(self, canvas_id: str) -> CanvasCatalog:
@@ -305,6 +312,41 @@ class CanvasStore:
         result = await self._write(canvas, command, digest, chapter_version=chapter_version, evidence=evidence)
         return CanvasRead.model_validate(result['scene_canvas'])
 
+    async def _sync_plan(self, previous: CanvasDocument, document: CanvasDocument, revision: int) -> None:
+        """记录配对画布的主动清空与解除引用决定，改名时同步创作名称。"""
+        source = previous.fixed_source
+        if not source or not source.shooting_plan_id:
+            return
+        previous_cards = {card.id: card for card in previous.cards}
+        decisions = {}
+        for card in document.cards:
+            old = previous_cards.get(card.id)
+            if not old or card.type not in {"model.image", "model.video"}:
+                continue
+            if old.prompt.segments and not card.prompt.segments:
+                decisions[card.id] = "正文已主动清空，请核对"
+            if any(binding not in card.input_bindings for binding in old.input_bindings):
+                decisions[card.id] = "已解除输入引用，请核对"
+        if previous.name == document.name and not decisions:
+            return
+        if len(document.name) > 128:
+            raise diagnostic('INVALID_CANVAS_NAME', '拍摄方案名称不能超过 128 个字符', {'path': ['name']})
+        plan = await self.db.get(ShootingPlan, (source.chapter_id, source.shooting_plan_id), with_for_update=True)
+        if not plan or not plan.first_delivery or plan.first_delivery["canvas_id"] != previous.id:
+            raise HTTPException(409, "请核对方案与画布对应")
+        if decisions:
+            snapshot = plan.delivery_snapshot
+            plan.delivery_snapshot = dict(snapshot, prompt_decisions={**snapshot.get("prompt_decisions", {}), **decisions})
+        if previous.name == document.name:
+            return
+        plan.name = document.name
+        plan.revision += 1
+        snapshot = plan.delivery_snapshot
+        # 不能让更早的画布编辑，或本次保存夹带的卡片修改，被后续改名掩盖。
+        if (revision == snapshot.get("renamed_canvas_revision", plan.first_delivery["canvas_revision"])
+                and previous.model_copy(update={"name": document.name}) == document):
+            plan.delivery_snapshot = dict(snapshot, renamed_canvas_revision=revision + 1)
+
     async def _write(self, canvas: GenerationCanvas, command: CanvasSave, digest: str,
                      *, chapter_version: str | None = None, evidence: 'StoryboardSaveEvidence | None' = None,
                      creating: bool = False, include_document: bool = False, receipt_fields: dict | None = None) -> dict:
@@ -324,6 +366,7 @@ class CanvasStore:
             raise diagnostic('EMPTY_CANVAS', '请先添加画布内容或修改设置', {'canvas_id': canvas_id})
         if canvas.sequence_id and prepared.document.name != prepared.previous_document.name and not prepared.document.name.strip():
             raise diagnostic('INVALID_CANVAS_NAME', '场次画布名称不能为空白', {'canvas_id': canvas_id, 'path': ['name']})
+        await self._sync_plan(prepared.previous_document, prepared.document, command.expected_revision)
         previous = prepared.previous_document.storyboard
         if canvas.sequence_id and evidence is None and previous and previous.visual_continuity:
             from app.services.directing.storyboard_visual_continuity import retain_removed_visual_continuity
@@ -429,6 +472,8 @@ class CanvasStore:
     async def delete(self, canvas_id: str, *, expected_revision: int) -> None:
         """删除前核实真实占用；历史、引用与文档在调用方事务内一起释放。"""
         canvas = await self.get(canvas_id, lock=True)
+        if (canvas.document.get('fixed_source') or {}).get('shooting_plan_id'):
+            raise HTTPException(409, '已交付的画布不能单独删除')
         await self.delete_record(canvas, expected_revision=expected_revision)
 
     async def delete_record(self, canvas: GenerationCanvas, *, expected_revision: int) -> None:
@@ -460,7 +505,16 @@ class CanvasStore:
     async def require_idle(self, canvas: GenerationCanvas) -> None:
         """画布删除、项目删除及维护清理共用活动任务门禁；调用方已锁定文档。"""
         canvas_id = canvas.id
-        from app.models.generation_canvas import CanvasScopeOccupancy
+        from app.models.generation_canvas import CanvasRunNode, CanvasScopeOccupancy
+        # 配对作品撤下或整套删除会解除制作归属。停止本地跟踪不能证明远端已取消。
+        if (canvas.document.get('fixed_source') or {}).get('shooting_plan_id'):
+            uncertain = await self.db.scalar(select(CanvasRunNode.task_id).where(
+                CanvasRunNode.canvas_id == canvas_id,
+                CanvasRunNode.stage.in_(('submission_unknown', 'tracking_stopped'))).limit(1))
+            if uncertain:
+                raise diagnostic('CANVAS_RECEIPT_UNKNOWN',
+                                 f'任务 {uncertain} 的远端回执待核实，停止跟踪不代表远端已取消。请先核对原任务。',
+                                 {'canvas_id': canvas_id, 'task_id': uncertain}, status=409, blocks=['delete'])
         if await self.db.scalar(select(CanvasScopeOccupancy.node_id).where(CanvasScopeOccupancy.canvas_id == canvas_id).limit(1)):
             raise diagnostic('RUN_SCOPE_BUSY', '画布仍有活动运行，任务结束后可删除',
                              {'canvas_id': canvas_id}, status=409, blocks=['delete'])

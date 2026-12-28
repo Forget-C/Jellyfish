@@ -1,3 +1,8 @@
+import { DeliveryScopeImpact } from './DeliveryScopeImpact'
+import { canvasDraftKey, readLegacyCanvasItem } from '../../generationCanvas/canvasDraft'
+import { canvasRecoveryKey } from '../../generationCanvas/useGenerationCanvasEditor'
+import { useDeliveryRequest, type DeliveryPreview } from './useDeliveryRequest'
+import { PlanDesignComparison } from './PlanDesignComparison'
 import { ProductionImpact } from './ProductionImpact'
 import { UndeliveredProgress } from './UndeliveredProgress'
 import { BatchWriting } from './BatchWriting'
@@ -9,7 +14,9 @@ import { PlanCarryEditor } from './PlanCarryEditor'
 import { useToolAdmission } from '../../directing/StoryboardToolAdmission'
 import { PlanShots } from './PlanShots'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
-import { useLocation } from 'react-router-dom'
+import { FirstPlanDelivery } from './FirstPlanDelivery'
+import { chapterCanvasLocation } from '../../directing/chapterNavigation'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { DesignLocation, type DesignFocus } from './designFocus'
 import { ShootingHandoff } from './ShootingHandoff'
 import { ShootingCues } from './ShootingCues'
@@ -28,7 +35,7 @@ import { ShootingObjectCheck } from './ShootingObjectCheck'
 import { ShootingObjects } from './ShootingObjects'
 import { usePlanName } from './ShootingPlanName'
 import { Alert, Button, Checkbox, Modal, Space } from 'antd'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { FilmService, StudioChaptersService, StudioProjectsService, type ProjectRead, type ShotReview, type PlanCarry, type PlanRead, type ChapterRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -36,8 +43,8 @@ import { headerFields, itemFields, modes, pendingScriptTargets, roles, scriptKin
 import { BasisComparison } from './ScriptBasis'
 import { withPieces } from './scriptCuts'
 
-export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close }: {
-  directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story', planId?: string, focus?: DesignFocus) => void; planId: string; close: () => void
+export function OpenShootingPlan({ discard, directionTask, chapterId, edit, planId, close }: {
+  discard?: PreparationProps['discard']; directionTask?: string; chapterId: string; edit: (panel: 'script' | 'story', planId?: string, focus?: DesignFocus) => void; planId: string; close: () => void
 }) {
   const t = useUiText()
   const [chapter, setChapter] = useState<ChapterRead>()
@@ -56,7 +63,7 @@ export function OpenShootingPlan({ directionTask, chapterId, edit, planId, close
     }).catch(cause => { if (!request.isCancelled) setError(apiErrorMessage(cause)) })
     return () => request.cancel()
   }, [chapterId, planId, t])
-  return chapter ? <ShootingPreparation directionTask={directionTask} initial={plan} chapter={chapter} close={close} edit={edit} />
+  return chapter ? <ShootingPreparation discard={discard} directionTask={directionTask} initial={plan} chapter={chapter} close={close} edit={edit} />
     : <Modal open title={t('拍摄准备')} onCancel={close} footer={error ? <Button onClick={close}>{t('返回画布列表')}</Button> : null}>
       {error ? <Alert type="error" message={error} /> : t('加载中…')}
     </Modal>
@@ -79,6 +86,7 @@ function MissingBasis({ chapter }: { chapter: ChapterRead }) {
 }
 
 type PreparationProps = {
+  discard?: (planId: string, canvasId: string) => void
   directionTask?: string
   initial?: PlanRead
   onSaved?: () => void
@@ -109,22 +117,42 @@ export function ShootingPreparation(props: PreparationProps) {
   return <PreparationEditor {...props} project={project} />
 }
 
-function PreparationEditor({ directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
+function PreparationEditor({ discard, directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const writingAdmission = useToolAdmission()
-  const script = initial?.structured_script ?? chapter.structured_script
-  const { latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, saveLocalCast, saveCast, saveCharacter, saveLookPhoto, savePhoto, arrange, addObject, editor, shootingOrder, setShootingOrder } =
+  const script = initial ? initial.structured_script : chapter.structured_script
+  const { recordAddition, latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, saveLocalCast, saveCast, saveCharacter, saveLookPhoto, savePhoto, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
-  // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
+  const navigate = useNavigate()
   const { state } = useLocation()
   const returning: DesignFocus | undefined = !directionTask && state?.returnPlan === initial?.id ? state?.designFocus : undefined
-  const valid = !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
+  const fromCard = returning?.part === 'shot' && initial?.first_delivery && state?.sourceCard
+  const valid = returning?.part === 'shot' ? initial?.shots?.some(shot => shot.id === returning.target)
+    : !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
     scene.items.some(item => item.id === returning.target) || scene.participants?.some(person => person.id === returning.target)))
   const [focus, setFocus] = useState<DesignFocus | undefined>(valid ? returning : undefined)
   const last = useRef<DesignFocus>()
   const [draftTask, setDraftTask] = useState<string>()
-  const [work, setWork] = useState<string[]>([])
-  const [delivery, setDelivery] = useState<string[]>([])
+  // 仅在从同一版方案的定位操作返回时恢复范围，不复用任何提交凭据。
+  const restored = initial && state?.returnPlan === initial.id && state?.scope?.revision === initial.revision ? state.scope : undefined
+  const restoreScenes = (ids: string[] = []) => shootingOrder.filter(id => ids.includes(id))
+  const [work, setWork] = useState<string[]>(() => restoreScenes(restored?.work))
+  const openDelivered = (id: string, card?: string, shot?: string, preview?: DeliveryPreview) => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, id) +
+    (card ? '?' + new URLSearchParams({ card }) : ''), card && plan && shot ? {
+      state: { planOrigin: { id: plan.id, canvasId: id, scope: { revision: plan.revision, work, delivery, preview },
+        designFocus: { part: 'shot', target: shot } } },
+    } : undefined))
+  const canvasId = plan?.first_delivery?.canvas_id
+  const canvasPending = useSyncExternalStore(subscribeCanvasDraft, () => {
+    if (!canvasId) return false
+    try {
+      const key = canvasDraftKey(chapter.project_id, canvasId, 'recovery')
+      return localStorage.getItem(key) !== null || localStorage.getItem(key + ':previous') !== null ||
+        readLegacyCanvasItem(canvasRecoveryKey(chapter.project_id, canvasId)) !== null
+    } catch { return true }
+  })
+  const request = useDeliveryRequest(key, plan, chapter.project_id, ownership.editToken, recordAddition, openDelivered)
+  const [delivery, setDelivery] = useState<string[]>(() => restored ? restoreScenes(restored.delivery) : request.scenes)
   const changeOrder = (order: string[]) => {
     setWork(ids => ids.filter(id => order.includes(id)))
     setDelivery(ids => ids.filter(id => order.includes(id)))
@@ -144,11 +172,12 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   const [editingDirection, setEditingDirection] = useState(!!direction.restored)
   const [directionInput, setDirectionInput] = useState(direction.restored)
   const fields = useRef<HTMLFieldSetElement>(null)
+  const pausedInputs = useRef<string[]>([])
   const [copy, setCopy] = useState<string>()
   const showInputs = () => {
     const inputs = fields.current?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type=checkbox]), textarea')
     const values = Array.from(inputs ?? [], field => field.value)
-    setCopy([...values, ...directionInput?.others?.map(row => row.text) ?? []].filter(Boolean).join('\n'))
+    setCopy([...values, ...pausedInputs.current, ...directionInput?.others?.map(row => row.text) ?? []].filter(Boolean).join('\n'))
   }
   const [objectRisk, setObjectRisk] = useState(false)
   const [spaceRisk, setSpaceRisk] = useState(false)
@@ -178,6 +207,9 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
   return <Modal open title={t('拍摄准备')} width={720} onCancel={() => leave(close)}
     styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' } }}
     footer={<Space wrap>
+      {discard && plan?.first_delivery && <Button danger disabled={busy || risk || changed || reviewing || editingDirection || request.blocked || !ownership.writable}
+        onClick={() => leave(() => { close(); discard(plan.id, plan.first_delivery!.canvas_id) })}>{t('删除方案与画布')}</Button>}
+      {fromCard && <Button disabled={busy} onClick={() => leave(() => navigate(-1))}>{t('返回画布')}</Button>}
       {edit && <Button disabled={busy} onClick={() => leave(close)}>{t('返回画布列表')}</Button>}
       <Button disabled={busy} onClick={() => leave(() => edit ? edit(missing ? 'story' : 'script', plan?.id, last.current) : close())}>
         {missing ? t('前往故事理解补齐身份') : edit && !ready ? t('前往剧本') : t('返回剧本')}
@@ -187,8 +219,8 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
-    {initial && <ShootingScriptChanges previous={initial.structured_script} current={chapter.structured_script}>
-      {plan && chapter.structured_script?.identity_basis?.status === 'confirmed' &&
+    {initial && <ShootingScriptChanges fixed={!!initial.first_delivery} previous={initial.structured_script} current={chapter.structured_script}>
+      {plan && !plan.first_delivery && chapter.structured_script?.identity_basis?.status === 'confirmed' &&
         <ScriptSync plan={plan} chapterVersion={chapter.basis_version} editToken={ownership.editToken} finish={() => leave(close)}
           disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection} />}
     </ShootingScriptChanges>}
@@ -197,8 +229,22 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       {plan.sync_reviews.map((row, i) => <p key={i}>{row}</p>)}
     </details>}
     {plan && <p>{t('正在编辑拍摄方案，保存不会改动当前画布设计。试拍和画布修改也不会自动写回方案。')}</p>}
+    {plan && request.notice}
+    {plan?.first_delivery && <DeliveryScopeImpact plan={plan} withdrawal={{
+      projectId: chapter.project_id, editToken: ownership.editToken,
+      disabled: canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection,
+    }} />}
+    {canvasPending && <Alert type="warning" message={t('本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。')} />}
+    {plan?.first_delivery && <PlanDesignComparison owner={key} locate={setFocus} deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
+      disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
+      pausedInputs={ownership.paused ? pausedInputs : undefined}
+      key={[plan.id, plan.revision, plan.additions?.length, ownership.editToken].join('-')} plan={plan} projectId={chapter.project_id} />}
+    {plan?.first_delivery && <Button disabled={busy}
+      onClick={() => leave(() => navigate(chapterCanvasLocation(chapter.project_id, chapter.id, plan.first_delivery!.canvas_id), { state: { openCanvasDesign: true } }))}>
+      {t('当前画布设计')}
+    </Button>}
     {plan && !!plan.shots?.length && <details>
-      <summary>{t('查看未交付成果')}</summary>
+      <summary>{t(plan.first_delivery ? '查看分镜成果' : '查看未交付成果')}</summary>
       <UndeliveredProgress plan={plan} locate={setFocus} />
     </details>}
     {ownership.status}
@@ -240,9 +286,14 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
             })}
           </div>
         }))}
-      {plan && !!delivery.length && !!plan.shots?.length && <section aria-label={t('交付准备预览')}>
+      {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
-        <UndeliveredProgress plan={plan} locate={setFocus} delivery={delivery} />
+        <UndeliveredProgress key={plan.id + ':' + plan.revision} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
+          restored={request.preview ?? restored?.preview} confirm={(selection, preview) => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id}
+            deliver={selection => request.deliver(selection, preview)}
+            disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
+            recordAddition={recordAddition}
+            open={(id, card, shot) => openDelivered(id, card, shot, preview)} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>
       </section>}
       {plan && !!delivery.length && <ShootingHandoff plan={plan} delivery={delivery} positions={positions} waits={waits}>
@@ -642,6 +693,7 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
       <p>{removal.tasks.length ? t('方案在途任务可能受影响，结果需重新核对。') + ' ' + removal.tasks.join('、') : t('方案暂无在途专业任务')}</p>
       {plan && !!removal.shots?.length && <ProductionImpact plan={plan} stages={removal.shots}
         exit={t('镜头、制作安排、正文和引用仍保存在方案中。重新纳入后可继续核对。')} />}
+      {plan && <DeliveryScopeImpact plan={plan} removing={removal.shots ?? []} />}
       {removal.lines.map((line, index) => <p key={index}>{line}</p>)}
     </Modal>}
     {scenes.map(({ id, heading, title }, index) => {
@@ -670,4 +722,10 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
       </div>
     })}
   </section>
+}
+
+// 只观察同一用户和画布的恢复记录，浏览偏好、临时选择和远端草稿不参与判断。
+function subscribeCanvasDraft(refresh: () => void) {
+  window.addEventListener('storage', refresh)
+  return () => window.removeEventListener('storage', refresh)
 }

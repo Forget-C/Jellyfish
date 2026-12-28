@@ -21,6 +21,14 @@ from app.core.contracts.directing.storyboard_interaction import StoryboardAnswer
 from app.models.studio import Chapter
 from app.models.directing import Sequence
 from app.schemas.studio import chapter_batches
+from app.schemas.studio.shooting_plans import PromptReplaceRequest, PromptReplaceReceipt
+from app.schemas.studio.shooting_plans import IncrementReceipt, PromptFillRequest, PromptFillReview, PromptFillReceipt
+from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt, DeliveryUndoReceipt
+from app.schemas.studio.shooting_plans import WithdrawShotRequest, ShotWithdrawal
+from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
+from app.schemas.studio.shooting_plans import DynamicExpansion, DynamicUpdateRequest, DynamicUpdateReceipt
+from app.core.contracts.directing.common import Role
+from app.services.chapters import plan_delivery
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
 from app.services.chapters.local_cast import show_cast
 from app.services.chapters.plan_look_photos import show_photos
@@ -931,22 +939,22 @@ async def get_shooting_plan(
 async def preview_plan_discard(
     chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[chapter_sources.PlanDiscardPreview]:
-    """列出未交付内容、编辑、任务和实际引用，不更改方案。"""
+    """核对方案及已配对画布的内容、任务、引用和历史。"""
     chapter = await require_chapter(db, chapter_id, "delete")
     await require_chapter(db, chapter_id, "read")
-    plan, token = await plan_deletion.discard(db, chapter, str(plan_id))
-    return success_response(chapter_sources.PlanDiscardPreview(plan=plan, token=token))
+    return success_response(await plan_deletion.discard(db, chapter, str(plan_id)))
 
 
 @router.delete("/{chapter_id}/shooting-plans/{plan_id}", operation_id="discard_shooting_plan")
 async def discard_shooting_plan(
     chapter_id: str, plan_id: UUID, token: str = Query(pattern="^[a-f0-9]{64}$"),
+    canvas_id: str | None = Query(None, description="成对删除时必须明确确认预览中的画布编号"),
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
-    """按预览放弃一个未交付方案。"""
+    """按预览放弃未交付方案或同时删除方案与配对画布。"""
     chapter = await require_chapter(db, chapter_id, "delete", lock=True)
     await require_chapter(db, chapter_id, "read")
-    await plan_deletion.discard(db, chapter, str(plan_id), token)
+    await plan_deletion.discard(db, chapter, str(plan_id), token, canvas_id)
     return empty_response()
 
 
@@ -958,6 +966,164 @@ async def edit_shooting_plan(
     chapter = await require_chapter(db, chapter_id, "update", lock={"read": True})
     await require_chapter(db, chapter_id, "read")
     return success_response(await plan_editor.edit(db, chapter.id, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/increment-receipts/{request_id}", operation_id="get_increment_receipt")
+async def get_increment_receipt(
+    chapter_id: str, plan_id: UUID, request_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[IncrementReceipt]:
+    """按原主体和方案核实增量结果。空结果仍待核实。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.increment_receipt(db, chapter.id, str(plan_id), str(request_id)))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/delivery-receipts/{request_id}", operation_id="get_plan_delivery_receipt")
+async def get_plan_delivery_receipt(
+    chapter_id: str, plan_id: UUID, request_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[FirstDeliveryReceipt]:
+    """只读本人提交的原交付范围。空结果仍待核实，不授权重送。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.receipt_for(db, chapter.id, str(plan_id), str(request_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/first-delivery", operation_id="deliver_first_shot")
+async def deliver_first_shot(
+    chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
+    db: TenantAsyncSession = Depends(workbench_db("create", detail=True), scope="function"),
+) -> ApiResponse[FirstDeliveryReceipt]:
+    """按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，复用指定项目图片，外部制作、黑场、纯声音与后期仅保留说明。主拍法下待生成的图片和视频位置各建一张生成卡，按位置带入已采用正文及核实的素材引用，缺正文时留空。"""
+    chapter = await require_chapter(db, chapter_id, "update")
+    await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/fill-prompt", operation_id="review_prompt")
+async def review_prompt(
+    chapter_id: str, plan_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[PromptFillReview]:
+    """列出已采用正文和对应空白生成卡。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.review_prompt(db, chapter, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/replace-prompts", operation_id="replace_prompts")
+async def replace_prompts(
+    chapter_id: str, plan_id: UUID, body: PromptReplaceRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[PromptReplaceReceipt]:
+    """逐卡核对已有正文，一次确认选中的整份候选。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.replace_prompts(db, chapter, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/fill-prompt", operation_id="apply_prompt")
+async def apply_prompt(
+    chapter_id: str, plan_id: UUID, body: PromptFillRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[PromptFillReceipt]:
+    """核对双方修订和实际引用，仅填入指定空白生成卡。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_prompt(db, chapter, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/video-config", operation_id="review_video_config")
+async def review_video_config(
+    chapter_id: str, plan_id: UUID,
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[VideoConfigReview]:
+    """对照已交付视频卡的相关配置与上次实际应用值。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.review_video_config(db, chapter, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/undo-delivery", operation_id="undo_delivery")
+async def undo_delivery(
+    chapter_id: str, plan_id: UUID, canvas_id: str, canvas_revision: int = Query(gt=0),
+    delivery_revision: int = Query(gt=0),
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[DeliveryUndoReceipt]:
+    """仅撤销配对画布上本批仍可安全恢复的镜头设计、生成配置、制作输入与正文。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.undo_delivery(
+        db, chapter, str(plan_id), canvas_id, canvas_revision, delivery_revision))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/video-config", operation_id="apply_video_config")
+async def apply_video_config(
+    chapter_id: str, plan_id: UUID, body: VideoConfigRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[VideoConfigReceipt]:
+    """锁定双方修订，原位更新指定生成卡的无冲突配置，保留正文和其他参数。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_video_config(db, chapter, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/dynamic", operation_id="review_dynamic")
+async def review_dynamic(
+    chapter_id: str, plan_id: UUID, revision: int, canvas_revision: int, role: Role, shared_index: int = Query(ge=0),
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[dict[str, DynamicExpansion]]:
+    """按生成卡核对共同决定的动态引用展开，不修改画布。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.review_dynamic(
+        db, chapter, str(plan_id), revision, canvas_revision, role, shared_index))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/apply-dynamic", operation_id="apply_dynamic")
+async def apply_dynamic(
+    chapter_id: str, plan_id: UUID, body: DynamicUpdateRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[DynamicUpdateReceipt]:
+    """只把获准范围内的共同决定写入画布，正文与共同来源保留。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_dynamic(db, chapter, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/apply-design", operation_id="apply_plan_design")
+async def apply_plan_design(
+    chapter_id: str, plan_id: UUID, body: DesignUpdateRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[DesignUpdateReceipt]:
+    """按双方修订核对并原位应用已选的无冲突镜头设计。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_design(db, chapter, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/withdraw-shot", operation_id="withdraw_plan_shot")
+async def withdraw_plan_shot(
+    chapter_id: str, plan_id: UUID, body: WithdrawShotRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[ShotWithdrawal]:
+    """单独撤下已停止交付的镜卡，保留其他卡片及配对。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.withdraw_shot(db, chapter, str(plan_id), body))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/add-shots", operation_id="add_plan_shots")
+async def add_plan_shots(
+    chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[FirstDeliveryReceipt]:
+    """向首交画布加入所选镜头或补入主拍法指定位置，复用已有镜头和来源。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body, paired=True))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/sync", operation_id="sync_shooting_plan")

@@ -9,7 +9,7 @@ import { useUiText } from '../../../../uiText'
 import { FileLibraryImagePicker } from '../../assets/components/FileLibraryImagePicker'
 import type { ShotChange } from './ShootingPlanName'
 
-export const purposes = { start_frame: '起始图', end_frame: '结束图', key_frame: '关键画面', image: '独立图片', external: '外部制作' }
+import { imagePurpose, purposes } from './stillPurpose'
 type Purpose = keyof typeof purposes
 
 /** 仅编辑一处计划，不依赖视频能力。主拍法沿用镜头身份。 */
@@ -28,13 +28,13 @@ export function ShotStill({ projectId, plan, shot, busy, active, blocked, toggle
     toggle(true)
   }
   const position = draft?.position
-  const external = position?.purpose === 'external'
+  const image = position && imagePurpose(position.purpose)
   return <>
     {saved.map(row => <div key={row.position.position_id}>
       <span>{[t(purposes[row.position.purpose as Purpose]), row.position.intent, row.position.start, row.position.end,
-        row.source, row.position.purpose === 'external' ? t('需外部制作') : row.file_id || t('待补素材')].filter(Boolean).join(' · ')}</span>
+        row.source, row.file_id || (imagePurpose(row.position.purpose) && !row.source ? t('待补素材') : t('仅说明'))].filter(Boolean).join(' · ')}</span>
       {!blocked && <Button disabled={busy} onClick={() => open(row)}>{t('修改制作位置')}</Button>}
-      {row.position.purpose !== 'external' && <StillPrompt shot={shot} plan={plan} row={row} busy={busy || blocked} save={save} />}
+      {imagePurpose(row.position.purpose) && <StillPrompt shot={shot} plan={plan} row={row} busy={busy || blocked} save={save} />}
     </div>)}
     {!blocked && <Button disabled={busy} onClick={() => open()}>{t('图片与外部制作')}</Button>}
     {active && draft && position && <fieldset disabled={busy}>
@@ -44,7 +44,7 @@ export function ShotStill({ projectId, plan, shot, busy, active, blocked, toggle
           disabled={saved.some(row => row.position.position_id === position.position_id)}
           onChange={e => {
             setPicker(false)
-            setDraft({ ...draft, file_id: e.target.value === 'external' ? null : draft.file_id,
+            setDraft({ ...draft, file_id: imagePurpose(e.target.value) ? draft.file_id : null,
               position: { ...position, purpose: e.target.value as Purpose } })
           }}>
           {Object.entries(purposes).map(([key, label]) => <option key={key} value={key}>{t(label)}</option>)}
@@ -54,13 +54,13 @@ export function ShotStill({ projectId, plan, shot, busy, active, blocked, toggle
             setDraft({ ...draft, position: { ...position, [key]: e.target.value } })} /></label>)}
         <label>{t('制作来源')}<Input value={draft.source} maxLength={512}
           onChange={e => setDraft({ ...draft, source: e.target.value })} /></label>
-        {!external && <Button onClick={() => setPicker(!picker)}>{t('复用项目图片')}</Button>}
+        {image && <Button onClick={() => setPicker(!picker)}>{t('复用项目图片')}</Button>}
         {draft.file_id && <Button onClick={() => setDraft({ ...draft, file_id: null })}>{t('解除图片')} · {draft.file_id}</Button>}
       </Space>
       {picker && <FileLibraryImagePicker projectId={projectId} currentScopeOnly selectedId={draft.file_id} disabled={busy}
         onSelect={id => { setDraft({ ...draft, file_id: id }); setPicker(false) }} />}
       <div><Space>
-        <Button disabled={busy || !position.intent?.trim() || (external && !draft.source?.trim())}
+        <Button disabled={busy || !position.intent?.trim()}
           onClick={async () => {
             if (await save({ plan_still: { ...draft, source: draft.source?.trim() } })) toggle(false)
           }}>{t('保存制作位置')}</Button>

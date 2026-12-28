@@ -72,9 +72,9 @@ export async function closeCanvasDetails(page) {
   if (await details.count()) {
     await page.waitForFunction(() => ![...document.querySelectorAll('.wb-details')].find(node => node.getClientRects().length)?.inert)
     for (let attempt = 0; attempt < 4 && await details.isVisible(); attempt++) {
-      const expanded = { modal: await details.getAttribute('data-expanded'), collapsible: await details.getByRole('button', {name:'收起详情',exact:true}).count() > 0 }
+      const expanded = { modal: await details.getAttribute('data-expanded'), collapsible: await details.getByRole('button', {name:/^(收起详情|Collapse details)$/}).count() > 0 }
       const candidates = details.locator('.generation-material-candidates[open] > summary')
-      const close = details.getByRole('button', { name: '关闭详情', exact: true })
+      const close = details.getByRole('button', { name: /^(关闭详情|Close details)$/ })
       if (await candidates.count()) {
         await candidates.press('Escape')
         await details.locator('.generation-material-candidates[open]').waitFor({ state: 'hidden' })
@@ -83,7 +83,7 @@ export async function closeCanvasDetails(page) {
         else await page.keyboard.press('Escape')
         await page.waitForFunction(before => {
           const node = [...document.querySelectorAll('.wb-details')].find(element => element.getClientRects().length)
-          return !node || node.getAttribute('data-expanded') !== before.modal || !!node.querySelector('[aria-label="收起详情"]') !== before.collapsible
+          return !node || node.getAttribute('data-expanded') !== before.modal || !!node.querySelector('[aria-label="收起详情"], [aria-label="Collapse details"]') !== before.collapsible
         }, expanded)
       }
     }
@@ -220,7 +220,7 @@ export async function pressCanvasControl(page, control, key) {
 
 /** Explicit coordinates are for scenario setup (including edge regressions), never silently made safe. */
 export async function moveCanvasCard(page, id, x, y) {
-  const card = page.locator(`[data-card-id="${id}"]`), mover = card.getByRole('button', { name: /^移动布局：/ })
+  const card = page.locator(`[data-card-id="${id}"]`), mover = card.getByRole('button', { name: /^移动布局：|^Move layout/ })
   await mover.evaluate(element => element.focus({ preventScroll: true }))
   for (let step = 0; step < 250; step++) {
     const box = await card.boundingBox()

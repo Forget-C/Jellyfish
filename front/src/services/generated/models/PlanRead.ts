@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
+import type { FirstDeliveryReceipt } from './FirstDeliveryReceipt';
+import type { KeptDesign } from './KeptDesign';
 import type { ObjectDesignRead } from './ObjectDesignRead';
 import type { PlanActor } from './PlanActor';
 import type { PlanDirection } from './PlanDirection';
@@ -18,6 +20,7 @@ import type { ShotIssue } from './ShotIssue';
 import type { ShotMergeRecord } from './ShotMergeRecord';
 import type { ShotSplitRecord } from './ShotSplitRecord';
 import type { ShotTiming } from './ShotTiming';
+import type { ShotWithdrawal } from './ShotWithdrawal';
 import type { StillPosition } from './StillPosition';
 import type { VideoAlternativeRead } from './VideoAlternativeRead';
 import type { VideoPosition } from './VideoPosition';
@@ -29,6 +32,21 @@ export type PlanRead = {
      * 按制作角色编号保存的本方案实际选角
      */
     plan_cast?: Record<string, PlanActor>;
+    withdrawals?: Array<ShotWithdrawal>;
+    kept_designs?: Record<string, Record<string, KeptDesign>>;
+    /**
+     * 按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据
+     */
+    applied_designs?: Record<string, Record<string, string>>;
+    /**
+     * 首交后双方仅改名时可复用的画布修订，仍需核对实际画布
+     */
+    renamed_canvas_revision?: (number | null);
+    /**
+     * 按实际加入顺序保留各批补镜对应
+     */
+    additions?: Array<FirstDeliveryReceipt>;
+    first_delivery?: (FirstDeliveryReceipt | null);
     production_history?: (ProductionHistory | null);
     position_prompts?: Array<PositionPromptRead>;
     shot_issues?: Array<ShotIssue>;

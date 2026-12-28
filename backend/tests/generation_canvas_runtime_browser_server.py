@@ -1655,6 +1655,8 @@ async def read_control():
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if 'delivery_fault' in body:
+        control['delivery_fault'] = body['delivery_fault']
     if portrait_fixture and os.getenv('CANVAS_BROWSER_MEDIA_STORAGE') and body.get('cleanup_files'):
         # 仅在本地媒体适配器启用时推进一轮真实删除，区分删除登记与字节清理。
         from app.services.file_cleanup import FileCleaner
@@ -1850,6 +1852,9 @@ def controlled_model(**params):
     # 整章分析和划分时的缺口补分析都通过真实的 Deep Agents 入口。
     if getattr(active_budget.get(), 'kind', None) in ('chapter_analysis', 'directing_divide'):
         return HarnessProvider(**params)
+    # 联验时章节分析已走上方代理入口，独立画布试拍使用普通文字流。
+    if os.getenv('CANVAS_BROWSER_TRIAL_TEXT'):
+        return ControlledModel(**params)
     if os.getenv("CANVAS_TEST_SOURCE_REVIEW") or os.getenv('CANVAS_BROWSER_ANALYSIS'):
         return HarnessProvider(**params)
     if params.get('streaming') and params.get('callbacks') and 'http_async_client' in params:
@@ -1861,6 +1866,16 @@ def controlled_model(**params):
 async def lifespan(_app):
     if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")) and not os.getenv("CANVAS_DIRECT_CHECK"):
         worker_module.build_langchain_chat = controlled_model
+    elif os.getenv('CANVAS_DIRECT_CHECK') and os.getenv('CANVAS_BROWSER_ANALYSIS'):
+        # 联验章节分析和产物验收时，视觉模型继续走受控 HTTP 端。
+        build_chat = worker_module.build_langchain_chat
+
+        def combined_model(**params):
+            if params.get('model') == 'qwen3-vl-plus':
+                return build_chat(**params)
+            return controlled_model(**params)
+
+        worker_module.build_langchain_chat = combined_model
     from app.services.directing import storyboard_confirmation_feedback
     storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
     original_script = worker_module.generate_script_result
@@ -1916,7 +1931,7 @@ async def lifespan(_app):
                     results[1].update(message='未选花纹问题', suggestion='未选花纹建议', visible_evidence='未选花纹证据')
                 return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
                     'role': 'assistant', 'content': json.dumps({'results': results})}}]})
-            if portrait_fixture:
+            if portrait_fixture and not (storyboard_video_fixture and request.url.host in ('video.test', 'media.test')):
                 from base64 import b64encode
                 from io import BytesIO
                 from PIL import Image
@@ -2160,6 +2175,31 @@ async def lifespan(_app):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
     from app.models.task import Task
+
+    if database_url and os.getenv('CANVAS_BROWSER_DELIVERY_FAILURE') == '1':
+        from sqlalchemy.exc import OperationalError
+
+        # 单次故障发生在本轮真实 SQL 执行后、提交前，交由业务事务负责回滚。
+        writes = {'pair': 'UPDATE shooting_plans SET', 'canvas': 'UPDATE generation_canvases SET',
+                  'usage': 'INSERT INTO file_usages ', 'receipt': 'INSERT INTO plan_delivery_receipts '}
+
+        @event.listens_for(engine.sync_engine, 'after_cursor_execute')
+        def interrupt_delivery(_conn, _cursor, statement, _params, _context, _many):
+            stage = control.get('delivery_fault')
+            if stage in writes and statement.startswith(writes[stage]):
+                control.pop('delivery_fault')
+                raise OperationalError(statement, None, Exception(1213, 'controlled delivery deadlock'))
+
+    if os.getenv('CANVAS_BROWSER_ROLLBACK_PLAN') == '1':
+        from app.models.studio_projects import ShootingPlan
+
+        @event.listens_for(Session, 'after_flush')
+        def reject_first_pair_delete(session, _context):
+            # 两侧 DELETE 都已发出，提交前让真实事务回滚一次。
+            if not control.get('pair_rollback') and any(
+                    isinstance(row, ShootingPlan) and row.first_delivery for row in session.deleted):
+                control['pair_rollback'] = True
+                raise RuntimeError('controlled paired deletion rollback')
 
     @event.listens_for(Session, 'after_flush')
     def arm_interruption(session, _context):

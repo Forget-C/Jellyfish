@@ -1,3 +1,5 @@
+import { imagePurpose } from './stillPurpose'
+import { DurationReview, SegmentDuration, VideoPositionReview } from '../../VideoPositionReview'
 import { buildFileDownloadUrl } from '../../assets/utils'
 import { VideoImages, imageIssue } from './VideoImages'
 import { VideoPrompt } from './VideoPrompt'
@@ -46,35 +48,6 @@ function matchSeconds(row: VideoPosition, cap: CanvasModelCapability) {
   return seconds <= high ? { ...row, seconds } : null
 }
 
-function DurationReview({ rows, expected }: { rows: VideoPosition[]; expected: number }) {
-  const t = useUiText()
-  if (!rows.length) return null
-  const generated = rows.reduce((sum, row) => sum + row.seconds, 0)
-  const used = Number((rows[rows.length - 1].end_seconds - rows[0].start_seconds).toFixed(6))
-  const margin = Number((generated - used).toFixed(6))
-  // 规划只允许相邻使用区间共用端点，不把额外生成的尾部算作剪辑重叠。
-  if (rows.some((row, i) => row.start_seconds !== (rows[i - 1]?.end_seconds ?? rows[0].start_seconds)
-    || row.end_seconds <= row.start_seconds || row.end_seconds > row.start_seconds + row.seconds)) {
-    return <p role="alert">{t('请核对使用范围，生成时长须覆盖每段表演')}</p>
-  }
-  return <p>
-    {t('预计播放')} {expected} {t('秒')} · {t('计划使用')} {used} {t('秒')}
-    {' · '}{t('计划生成')} {generated} {t('秒')} · {t('制作余量')} {margin} {t('秒')}
-    {' · '}{t('使用范围重叠 0 秒')} · {t('素材实际时长未知')} · {t('费用未知')}
-    {margin > 0 && <strong style={{ display: 'block' }}>
-      {t('余量仅保持使用终点状态，不增加动作或提前演下一段。请核对额外费用、后期裁剪与节奏影响，尚未执行裁剪。')}
-    </strong>}
-  </p>
-}
-
-function SegmentDuration({ row }: { row: VideoPosition }) {
-  const t = useUiText()
-  const used = row.end_seconds - row.start_seconds
-  if (used <= 0 || row.seconds < used) return null
-  return <span>{t('使用')} {Number(used.toFixed(6))} {t('秒')} · {t('生成')} {row.seconds} {t('秒')}
-    {' · '}{t('余量')} {Number((row.seconds - used).toFixed(6))} {t('秒')}</span>
-}
-
 // 回执按字段严格核对，提前补齐服务端片段默认值并去掉首尾空白。
 function forSave(row: VideoPosition): VideoPosition {
   if (row.image_inputs) row = { ...row, image_inputs: row.image_inputs.map(i => ({ ...i, treatment: i.treatment.trim() })) }
@@ -99,7 +72,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
   const saved = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
   const scene = plan.structured_script.scenes.find(s => s.items.some(item => shot.item_ids.includes(item.id)))
   const model = scene && plan.video_models?.[scene.id]
-  const stills = plan.still_positions?.filter(item => item.shot_id === shot.id && item.position.purpose !== 'external') ?? []
+  const stills = plan.still_positions?.filter(item => item.shot_id === shot.id && imagePurpose(item.position.purpose)) ?? []
   const followStill = (id: string) => {
     const source = stills.find(item => item.position.position_id === id)
     return <>{t('动态跟随替代画面')} · {id} · {!source ? t('请核对图片来源') :
@@ -151,16 +124,7 @@ export function ShotVideo({ plan, shot, busy, active, blocked, toggle, save }: {
     {!active && plan.alternatives?.some(v => v.positions[0].shot_id === shot.id) && <strong>{t('主拍法')}</strong>}
     <DurationReview rows={active ? rows : saved} expected={shot.duration} />
     {!active && saved.map(row => <p key={row.position.position_id}>
-      {t(row.position.purpose === 'video' ? '整镜视频' : '制作片段')} · {row.start_seconds}–{row.end_seconds} {t('秒')}
-      {' · '}<SegmentDuration row={row} /> · {row.ratio} · {row.resolution ?? t('分辨率未知')} · {t('费用未知')}
-      {' · '}{row.model_id} · {t(VIDEO_MODES.find(([mode]) => mode === row.mode)?.[1] ?? '')}
-      {' · '}{typeof row.audio !== 'boolean' ? t('声音未指定') : t(row.audio ? '有声' : '静音')}
-      {row.segment && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
-        {t('位置')} {row.position.position_id} · {t('来源位置')} {row.segment.sources?.join(' / ') || '—'}
-        <br />{[row.position.start, row.segment.action, row.segment.dialogue, row.segment.pause, row.segment.sound,
-          row.position.end, row.position.handoff].filter(Boolean).join(' · ')}
-        {' · '}{t('承担次数')} {row.segment.count ?? t('未知')}
-      </span>}
+      <VideoPositionReview row={row} />
       {row.position.purpose === 'segment' && row !== saved[saved.length - 1] && <span style={{ display: 'block', overflowWrap: 'anywhere' }}>
         {t('计划使用终点')} {row.end_seconds} {t('秒')} · {row.position.end} · {t('文件末帧待核对')}
         {row.segment?.bridge && <>

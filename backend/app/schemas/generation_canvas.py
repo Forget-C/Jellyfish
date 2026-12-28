@@ -4,10 +4,14 @@ from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
-from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
+from app.schemas.studio.production_objects import FixedLookPhoto
+from app.schemas.studio.shooting_plans import AlternativeBridge, FollowStillBridge, OutputBridge, PendingBridge
+from app.schemas.studio.shooting_plans import ContinuityNote, PlanCarry, PlanRequirements, PlanShot, ShotDesign, ShotTiming, StillPosition, VideoPosition
+from app.schemas.structured_script import ScriptHeader
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.source_explanations import SourceIdentity, SourceClassification
 from app.core.contracts.media import VideoMediaInput
@@ -346,6 +350,7 @@ class CanvasModelCapability(BaseModel):
     model_id: str
     modality: Literal['text', 'image', 'video']
     input_ports: list[str]
+    max_prompt_chars: int | None = Field(None, gt=0, strict=True, exclude_if=lambda value: value is None, description="模型声明的展开后正文字符上限，未声明时不推算")
     native_audio_output: AudioCapability = Field(default_factory=AudioCapability)
     audio_switch: AudioCapability = Field(default_factory=AudioCapability)
     audio_reference_input: AudioCapability = Field(default_factory=AudioCapability)
@@ -898,6 +903,80 @@ class ChapterCanvasBasis(BaseModel):
     understanding: dict[str, list[dict]]
 
 
+class DeliveredCasting(BaseModel, extra="forbid"):
+    """按本条参与位置保留有效选角与所用成员，演员和图片形成依据分列。"""
+    character_id: str
+    character_name: str
+    actor_id: str | None
+    actor_name: str | None
+    scope: Literal["plan", "scene", "action"]
+    photo: FixedLookPhoto | None
+    angle: str | None
+    photo_actor_id: str | None
+    omitted: bool
+
+
+class DeliveredAppearance(BaseModel, extra="forbid"):
+    """本镜实际使用的方案对象与画布描述卡对应。空形象编号表示默认形象。"""
+    casting: DeliveredCasting | None = Field(None, exclude_if=lambda value: value is None)
+    object_id: str
+    look_id: str | None
+    look_name: str
+    card_id: str
+    item_id: str | None
+    participant_id: str | None
+    name: str
+    position: str
+    state: str
+    variation: str
+    reference_file_id: str | None
+    reference_note: str
+
+
+class DeliveredSceneRange(ScriptHeader):
+    """跨场一镜在剧本及计划拍摄中的位置。条目顺序仍由本镜决定。"""
+    scene_number: int
+    shooting_number: int
+    item_ids: list[str]
+
+
+class InitialContinuity(BaseModel):
+    """首次调整声画安排时保留加入镜头的原始依据。"""
+    shot: PlanShot
+    timing: ShotTiming | None
+
+
+class DeliveredSharedDesign(BaseModel, extra="forbid"):
+    """原方案明确共用的范围和内容。生效位置由各镜引用指定。"""
+    part: Literal["decisions", "spaces"]
+    targets: list[str]
+    content: dict
+
+
+class DeliveredShotBasis(BaseModel, extra="forbid"):
+    """按画布卡号固定交付时采用的分场、条目与本镜决定。"""
+    scene: ScriptHeader
+    scene_number: int
+    cross_scenes: list[DeliveredSceneRange] = Field(default_factory=list, exclude_if=lambda rows: not rows)
+    items: dict[str, str]
+    shot: PlanShot
+    initial_continuity: InitialContinuity | None = Field(None, exclude_if=lambda value: value is None)
+    timing: ShotTiming | None = Field(None, exclude_if=lambda value: value is None)
+    appearances: list[DeliveredAppearance] = Field(default_factory=list, exclude_if=lambda value: not value)
+    requirements: PlanRequirements | None = None
+    delivery_batch: int | None = Field(None, ge=1, exclude_if=lambda value: value is None,
+                                       description="本镜首次加入画布时的交付批次，首交为 1")
+    shared_refs: dict[str, int] = Field(default_factory=dict, exclude_if=lambda rows: not rows,
+                                        description="来源键对应固定共同设计下标，引用时逐镜 content 留空")
+    designs: list[ShotDesign]
+    continuity: list[ContinuityNote]
+    carry: list[PlanCarry]
+    still_positions: list[StillPosition] = Field(default_factory=list, exclude_if=lambda rows: not rows)
+    incoming_bridges: dict[str, PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge] = Field(
+        default_factory=dict, exclude_if=lambda rows: not rows, description="按后段位置固定视觉承接条件，独立于实际首帧输入")
+    video_positions: list[VideoPosition] = Field(default_factory=list, exclude_if=lambda rows: not rows)
+
+
 class CanvasFixedSource(BaseModel):
     """服务端建立的固定原文身份，适用于从任一入口打开的同一画布。"""
     model_config = ConfigDict(extra='forbid')
@@ -910,7 +989,15 @@ class CanvasFixedSource(BaseModel):
     source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     direct_understanding: dict[str, list[dict]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    shared_designs: list[DeliveredSharedDesign] = Field(default_factory=list, exclude_if=lambda rows: not rows)
+    shot_basis: dict[str, DeliveredShotBasis] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    shooting_plan_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_serializer("shot_basis")
+    def serialize_shot_basis(self, value):
+        """画布文档也用 Python 模式保存，镜头与决定的 UUID 统一写为字符串。"""
+        return {key: basis.model_dump(mode="json") for key, basis in value.items()}
 
 
 class CanvasStoryboard(BaseModel):
@@ -975,6 +1062,9 @@ class CanvasDocument(BaseModel):
     fixed_source: CanvasFixedSource | None = Field(default=None, exclude_if=lambda value: value is None)
     storyboard: CanvasStoryboard | None = Field(default=None, exclude_if=lambda value: value is None)
     design_requirements: dict[Role, Text] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    dynamic_requirements: dict[str, dict[Role, Text]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value,
+        description="按方案镜头编号固定的动态文字局部值，仅用于显式共同要求引用")
     archived_sources: list[CanvasFixedSource] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
@@ -1053,6 +1143,7 @@ class CanvasSceneAssociation(BaseModel):
 
 class CanvasRead(BaseModel):
     """当前保存的内容和 CAS 修订。"""
+    delivery_undo_revision: int | None = Field(default=None, exclude_if=lambda value: value is None)
     id: str
     project_id: str | None = None
     revision: int
@@ -1258,6 +1349,8 @@ class CanvasSnapshot(BaseModel):
     cursor: int
     runs: list[CanvasRunRead]
     current_outputs: dict[str, list[CanvasResolvedOutput]]
+    production_inputs_current: dict[str, bool] = Field(default_factory=dict, exclude_if=lambda value: not value,
+        description="按当前制作结果集标明有效生成输入是否仍与产出时一致，独立于素材可用性。")
 
 
 class CanvasRuntimeEvent(BaseModel):

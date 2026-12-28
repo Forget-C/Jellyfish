@@ -240,6 +240,7 @@ async def flush_request(db: AsyncSession, request, conflict: Exception) -> None:
         detail = str(error.orig)
         table = request.__tablename__
         if ("uq_file_project_request" in detail or "uq_chapter_save_request" in detail or "uq_directing_request" in detail
+                or "uq_plan_delivery_request" in detail
                 or f"UNIQUE constraint failed: {table}.tenant_id, {table}.request_id" in detail):
             raise conflict from error
         raise

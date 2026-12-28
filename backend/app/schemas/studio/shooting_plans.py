@@ -3,14 +3,15 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from app.core.contracts.directing.common import Role
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ActorPhotoChoice, LookPhotoChoice, ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SceneCharacter, SharedLook, SharedLookRead)
 from app.schemas.studio.projects import ProjectRequirements
-from app.schemas.studio.shot_content import FixedImage, ShotContent
+from app.schemas.studio.shot_content import FixedImage, PlayerImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
@@ -537,10 +538,65 @@ class PlanIdentity(BaseModel):
     revision: int
 
 
+class DeliveryImageChoice(BaseModel, extra="forbid"):
+    """只覆盖本次交付的一个参与位置，不改写方案原图。"""
+    participant_id: str = Field(min_length=1)
+    span_id: UUID | None = Field(None, exclude_if=lambda v: v is None)
+    reference: PlayerImage | Literal["none", "review"]
+
+
+class DeliverySelection(BaseModel, extra="forbid"):
+    position_ids: list[str] | None = Field(None, exclude_if=lambda ids: ids is None,
+                                           description="本镜制作位置。备选须整组加入，且主拍法对应位置已存在或同时加入。首交省略为全部，补交需明确指定，空列表仅交设计。回执仅记录实际加入的位置。")
+    image_choices: list[DeliveryImageChoice] = Field(default_factory=list, exclude_if=lambda v: not v)
+    scene_id: str
+    other_scene_ids: list[str] = Field(default_factory=list, exclude_if=lambda ids: not ids,
+                                       description="按剧本场序明确纳入同一镜头的其余场次")
+    shot_id: UUID
+
+
+class FirstDeliveryRequest(DeliverySelection):
+    """仅提交所见范围与依据，镜头和剧本都从正式方案取。"""
+    request_id: UUID | None = Field(None, description="本次交付操作号。相同主体和内容重试只返回原回执，省略时不记录操作号。")
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    reviewed_canvas_revision: int | None = Field(None, gt=0, description="拆合或重分段时核对的原画布修订。")
+    resegment: Literal["keep", "detach"] | None = Field(
+        None, exclude_if=lambda v: v is None, description="重分段时将失配的原位置保留为备选，可同时解除原卡归属。")
+    additional: list[DeliverySelection] = Field(default_factory=list, description="首镜之外明确纳入的文字镜头")
+
+
+class AddedPlanShot(DeliverySelection):
+    card_id: str
+
+
+class OmittedShot(BaseModel):
+    shot_id: UUID
+    reason: str
+
+
+class FirstDeliveryReceipt(BaseModel):
+    """每次成功的固定对应，不随两侧后续修改漂移。"""
+    chapter_id: str
+    plan_id: str
+    revision: int
+    basis_version: str
+    scene_id: str
+    shot_id: UUID
+    canvas_id: str
+    canvas_revision: int
+    card_id: str
+    added: list[AddedPlanShot] = Field(default_factory=list, description="含首镜的完整对应，旧回执沿用单镜字段")
+    omitted: list[OmittedShot] = Field(default_factory=list)
+
+
 class PlanSummary(PlanIdentity):
+    first_delivery: FirstDeliveryReceipt | None = Field(None, exclude_if=lambda value: value is None)
     updated_at: datetime
     scene_count: int
     storyboard_scene_count: int = Field(0, description="正式分镜覆盖全部条目且规则核对通过的场次数")
+    delivered_scene_count: int = Field(0, description="完成分镜且全部正式镜头已加入画布的场次数")
     current_script: bool
 
 
@@ -575,9 +631,234 @@ class ProductionHistory(BaseModel):
     position_prompts: list[PositionPromptRead]
 
 
+DesignKey = Literal["camera", "intent", "picture", "sound", "duration", "continuity"]
+
+
+class DesignChoice(BaseModel, extra="forbid"):
+    action: Literal["keep", "adopt", "custom"]
+    text: str | None = Field(None, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def validate_text(self):
+        if (self.action == "custom") != (self.text is not None):
+            raise ValueError("仅自定义取舍需要填写内容")
+        return self
+
+
+class KeptDesign(BaseModel):
+    base: str
+    proposed: str
+    actual: str
+    source: str | None = None
+
+
+class PromptFillRequest(BaseModel, extra="forbid"):
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    card_id: str = Field(min_length=1, max_length=64)
+    position_id: str = Field(min_length=1)
+
+
+class PromptFillReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    card_id: str
+    position_id: str
+
+
+class PromptReplacement(BaseModel, extra="forbid"):
+    card_id: str = Field(min_length=1, max_length=64)
+    position_id: str = Field(min_length=1)
+    action: Literal["keep", "adopt", "edit"]
+    text: str | None = Field(None, pattern=r"\S")
+
+    @model_validator(mode="after")
+    def check_edit(self):
+        if (self.action == "edit") != (self.text is not None):
+            raise ValueError("仅编辑候选时提交完整正文")
+        return self
+
+
+class PromptReplaceRequest(BaseModel, extra="forbid"):
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    choices: list[PromptReplacement] = Field(min_length=1)
+
+
+class PromptReplaceReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    applied: list[str]
+    kept: list[str]
+
+
+class PromptFillTarget(BaseModel):
+    current: str | None = None
+    retained: bool = False
+    shot_card_id: str
+    card_id: str
+    position_id: str
+    text: str
+    references: list[PositionPromptImage]
+    blocked: str | None
+
+
+class PromptFillReview(BaseModel):
+    revision: int
+    canvas_id: str
+    canvas_revision: int
+    targets: list[PromptFillTarget]
+
+
+class VideoConfigChange(BaseModel):
+    """一张生成卡本次涉及的配置整体，缺少可靠对应时只显示原因。"""
+    shot_card_id: str
+    position_id: str
+    card_id: str | None
+    reason: str | None
+    previous: dict[str, str]
+    actual: dict[str, str]
+    proposed: dict[str, str]
+    selectable: bool = False
+    kept: bool = False
+    decision_revision: int = 0
+
+
+class VideoConfigReview(BaseModel):
+    revision: int
+    canvas_id: str
+    canvas_revision: int
+    changes: list[VideoConfigChange]
+
+
+class DeliveryUndoReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    restored: list[str]
+    skipped: list[str]
+
+
+class VideoConfigRequest(BaseModel, extra="forbid"):
+    prompts: list[PromptReplacement] = Field(default_factory=list)
+    action: Literal["update", "keep", "adopt"] = "update"
+    decision_revision: int = Field(default=0, ge=0)
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    card_id: str = Field(min_length=1, max_length=64)
+
+
+class VideoConfigReceipt(BaseModel):
+    prompts: list[str] = Field(default_factory=list)
+    canvas_id: str
+    canvas_revision: int
+    applied: VideoConfigChange | None = None
+    kept: VideoConfigChange | None = None
+
+
+class DynamicUpdateRequest(BaseModel, extra="forbid"):
+    """按当前方案的共同决定更新所选镜头的显式动态引用。"""
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    shared_index: int = Field(ge=0)
+    role: Role
+    shot_ids: list[UUID] = Field(min_length=1)
+    scene_ids: list[str] = Field(min_length=1)
+
+
+class DynamicExpansion(BaseModel):
+    """正式画布生成卡在当前与采用共同决定后的完整编译文字。"""
+    before: str
+    after: str
+
+
+class DynamicUpdateReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    shot_ids: list[UUID]
+    role: Role
+    text: str
+
+
+class DesignUpdateRequest(BaseModel, extra="forbid"):
+    """只有明确取舍的冲突可提交，未取舍的普通字段仍须沿用原值。"""
+    request_id: UUID | None = Field(None, description="本次增量操作号。相同主体和内容重试只返回原回执。")
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    selected: dict[str, list[DesignKey]] = Field(min_length=1)
+    choices: dict[str, dict[DesignKey, DesignChoice]] = Field(default_factory=dict)
+
+    @field_validator("selected")
+    @classmethod
+    def validate_selected(cls, selected):
+        if any(not keys or len(keys) != len(set(keys)) for keys in selected.values()):
+            raise ValueError("请选择不重复的设计字段")
+        return selected
+
+    @field_validator("choices")
+    @classmethod
+    def validate_choices(cls, choices, info: ValidationInfo):
+        selected = info.data.get("selected", {})
+        if any("continuity" in keys for keys in choices.values()):
+            raise ValueError("对白、说话人与交接只能整组采用")
+        if any(not set(keys).issubset(selected.get(card, [])) for card, keys in choices.items()):
+            raise ValueError("取舍必须属于所选字段")
+        return choices
+
+
+class DesignUpdateReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    applied: dict[str, list[DesignKey]]
+    kept: dict[str, list[DesignKey]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+
+IncrementReceipt = DesignUpdateReceipt | DynamicUpdateReceipt | VideoConfigReceipt | PromptFillReceipt | PromptReplaceReceipt
+
+
+class WithdrawShotRequest(BaseModel, extra="forbid"):
+    """仅撤下一张退出交付范围的镜卡，不接受客户端提交替换文档。"""
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    card_id: str = Field(min_length=1, max_length=64)
+    run_ids: list[str]
+
+
+class ShotWithdrawal(BaseModel):
+    """按画布修订追查撤下决定，保留原交付对应。"""
+    card_id: str
+    canvas_revision: int
+    model_ids: list[str]
+    file_ids: list[str]
+
+
 class PlanRead(PlanIdentity):
     plan_cast: dict[str, PlanActor] = Field(default_factory=dict, exclude_if=lambda value: not value,
                                             description="按制作角色编号保存的本方案实际选角")
+    withdrawals: list[ShotWithdrawal] = Field(default_factory=list, exclude_if=lambda value: not value)
+    kept_designs: dict[str, dict[str, KeptDesign]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    applied_designs: dict[str, dict[str, str]] = Field(default_factory=dict, exclude_if=lambda value: not value,
+                                                       description="按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据")
+    renamed_canvas_revision: int | None = Field(None, exclude_if=lambda value: value is None,
+                                                description="首交后双方仅改名时可复用的画布修订，仍需核对实际画布")
+    additions: list[FirstDeliveryReceipt] = Field(default_factory=list, exclude_if=lambda value: not value,
+                                                   description="按实际加入顺序保留各批补镜对应")
+    first_delivery: FirstDeliveryReceipt | None = Field(None, exclude_if=lambda value: value is None)
     production_history: ProductionHistory | None = Field(None, exclude_if=lambda value: value is None)
     position_prompts: list[PositionPromptRead] = Field(default_factory=list, exclude_if=lambda value: not value)
     shot_issues: list[ShotIssue] = Field(default_factory=list, exclude_if=lambda value: not value)
