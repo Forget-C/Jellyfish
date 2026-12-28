@@ -1,6 +1,7 @@
 """按宿主核实的提交、累计与任务事实关联确定性流程。"""
 
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import astuple, dataclass, field, replace
 from itertools import groupby
 from json import dumps
@@ -14,6 +15,17 @@ from . import Origin, Workflow, _evaluate, current_origin
 from .metering import Meter, Metered
 from .consultation import Advice, Consultation, Request, Specialist
 from .materials import Material, MaterialUse, Source, Step
+
+
+@dataclass
+class NodeFacts:
+    """仅在开发回调范围内记录当前节点核对过的前提和实际收件数。"""
+
+    dependencies: list[str] = field(default_factory=list)
+    received: int = 0
+
+
+node_facts: ContextVar[NodeFacts | None] = ContextVar("workflow_node_facts", default=None)
 
 
 @dataclass(frozen=True)
@@ -325,6 +337,8 @@ class Actions:
             for req in self._host.requirements.get(consumer, ())
         )
         self.dependencies.extend(results)
+        if results and (facts := node_facts.get()):
+            facts.dependencies.extend(dep.status for dep in results[:32 - len(facts.dependencies)])
         return results
 
     def _classify(self, consumer: Step, req: Requirement) -> Dependency:
@@ -531,6 +545,8 @@ class Actions:
             self.advice.append((step, answer))
         else:
             answer = action.receive(step)
+            if facts := node_facts.get():
+                facts.received += 1
             self.receipts.append(answer)
         return answer
 

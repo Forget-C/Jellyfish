@@ -75,6 +75,12 @@ class RequestBatch(BatchSpanProcessor):
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             self._enqueue(span, span.name, self._identifiers(attributes))
             return
+        if span.instrumentation_scope.name == "app.workflow_tracing":
+            safe = {key: attributes[key] for key in (
+                "openinference.span.kind", "workflow.node", "workflow.dependencies", "workflow.received",
+            ) if key in attributes}
+            self._enqueue(span, span.name, safe)
+            return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "llm.token_count.prompt", "llm.token_count.completion",
@@ -189,3 +195,9 @@ def start_api(app, endpoint):
     task_service.trace_receipt = trace_receipt
     # Starlette has already built the stack to dispatch the lifespan event.
     app.middleware_stack = app.build_middleware_stack()
+
+
+def trace_workflows(provider, *, nodes):
+    """仅为当前确定性执行启用回调。nodes 限开发者核准的静态节点名称。"""
+    from app.workflow_tracing import observe
+    return observe(provider, nodes)
