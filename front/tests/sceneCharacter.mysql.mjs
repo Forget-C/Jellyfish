@@ -2,7 +2,7 @@ import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|20|21|23|26|29|31|32|41|46|49)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|20|21|23|26|27|29|31|32|41|46|49)\w*$/)
 const mixed = process.argv.includes('--mixed-actors')
 const quick = process.argv.includes('--quick-create')
 const cross = process.argv.includes('--cross-look')
@@ -12,8 +12,9 @@ const derive = process.argv.includes('--derive-look')
 const locations = process.argv.includes('--usage-locations')
 const borrow = process.argv.includes('--borrow-photo')
 const selective = process.argv.includes('--selective')
-const trace = process.argv.includes('--trace')
-const port = trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const dynamic = process.argv.includes('--dynamic-look')
+const trace = dynamic || process.argv.includes('--trace')
+const port = dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -24,9 +25,9 @@ const identities = [{
   ],
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
-const { api, studio, origin, device: newDevice, output, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device: newDevice, browser, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's05b-role-', port, apiPort: port + 100,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  env: { ...(dynamic && { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1' }), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
 const tasks = []
 const recorded = recordLookTrace(newDevice, output, trace)
@@ -169,7 +170,7 @@ async function run() {
     const { checkBorrow } = await import('./plan-borrow-photo.mjs')
     return checkBorrow({ page, send, read, studio, controls, target, detail, role, button, output, writes })
   }
-  if (locations || process.argv.includes('--look-photo')) {
+  if (dynamic || locations || process.argv.includes('--look-photo')) {
     const { checkLookPhoto } = await import('./plan-look-photo.mjs')
     return checkLookPhoto({ script, device, page, send, read, studio, controls, target, detail, role, button, output, writes })
   }
@@ -235,10 +236,16 @@ try { await run() } catch (error) {
   throw error
 } finally {
   try {
-    if (borrow || locations || derive || cross || quick || mixed || retryLook || recoverLook) {
+    if (dynamic || borrow || locations || derive || cross || quick || mixed || retryLook || recoverLook) {
       const response = await fetch(api + '/test/runtime-controls')
       const { writeFileSync } = await import('node:fs')
       writeFileSync(output + '/controls.json', await response.text())
     }
-  } finally { await Promise.all(trace ? recorded.tasks : tasks); await cleanup() }
+  } finally {
+    try {
+      // 画布事件流需要先断开，才能等待所有响应记录落盘。
+      if (dynamic) await browser.close()
+      await Promise.all(trace ? recorded.tasks : tasks)
+    } finally { await cleanup() }
+  }
 }
