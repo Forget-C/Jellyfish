@@ -7,7 +7,7 @@ import { promptKey } from './PromptComparison'
 import { ScriptLink, ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
 import { bridgeCondition } from './videoDraft'
-import { StudioGenerationCanvasesService, type DeliveryImageChoice, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
+import { StudioGenerationCanvasesService, type DeliveryImageChoice, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead, type PlanShot, type StillPosition, type VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { PlayerReference } from './ShotStagingFields'
 import { purposes } from './ShotStill'
@@ -15,6 +15,21 @@ import { purposes } from './ShotStill'
 // 不同拍法可重用位置代号。与正文按同一组正式标识匹配。
 function positionKey(row: VideoPosition | StillPosition) {
   return JSON.stringify([row.shot_id, row.approach_id, row.position.position_id, row.position.purpose])
+}
+
+// 只采用已保存的位置输入。局部图片不能扩展到动作区间以外，也不能在撤回后回退为整镜图。
+function videoSourceReady(row: VideoPosition, shot: PlanShot, choices: DeliveryImageChoice[] = []) {
+  if (row.mode === 'text_to_video') return !row.references?.length && !row.image_inputs?.length
+  if (row.mode !== 'reference_images' || row.references?.length !== 1 ||
+      row.references[0] !== 'image' || row.image_inputs?.length !== 1) return false
+  const [image] = row.image_inputs
+  if (image.role !== 'reference' || image.treatment !== '原图' || image.sources.length !== 1) return false
+  const [source] = image.sources
+  const player = shot.staging?.players?.find(p => p.participant_id === source.participant_id)
+  const span = player?.spans?.find(s => s.id === source.span_id)
+  if (!span || span.start_seconds > row.start_seconds || span.end_seconds < row.end_seconds) return false
+  const ref = choices.find(c => c.participant_id === source.participant_id && c.span_id === span.id)?.reference ?? span.reference
+  return !!ref && typeof ref === 'object' && ref.file_id === image.file_id
 }
 
 /** 首交回执仅用于定位。除共名外两侧修订及原卡均未变化才提示可复用。 */
@@ -99,8 +114,8 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     if (!scene || takes.length > 1 ||
       (first && (main.stills.length || main.videos.length) && !delivered.has(shot.id))) return []
     if (main.videos.some(row =>
-      !positions.has(positionKey(row)) || !plan.video_models?.[scene.id] || row.mode !== 'text_to_video' ||
-      row.references?.length || row.image_inputs?.length || row.segment?.bridge || hasSavedPrompt(plan, row))) return []
+      !positions.has(positionKey(row)) || !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]) ||
+      row.segment?.bridge || hasSavedPrompt(plan, row))) return []
     if (main.stills.some(row =>
       !positions.has(positionKey(row)) || row.file_id || row.source || row.position.purpose === 'external' ||
       hasSavedPrompt(plan, row))) return []
@@ -208,6 +223,8 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
                   row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
                 {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
                 {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}
+                {delivery && !!row.image_inputs?.length && !videoSourceReady(row, shot, images[shot.id]) &&
+                  <> · {t('图片待核对')}</>}
                 {' · '}{t('方案内暂不可提交制作')}
               </div>
             })}

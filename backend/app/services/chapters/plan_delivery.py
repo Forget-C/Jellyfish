@@ -4,13 +4,13 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
-from app.core.contracts.generation_canvas import ReferenceDesignField
+from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
 from app.schemas.studio.shooting_plans import DesignUpdateReceipt
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
-from app.schemas.generation_canvas import DeliveredSceneRange
+from app.schemas.generation_canvas import DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
@@ -134,15 +134,40 @@ def _images(plan, shot, card):
         yield image
 
 
-def _videos(plan, shot, card, scene):
+def _video_source(document, shot, row, video):
+    """只按已核定的位置和片段绑定原图，不把文字替身或本镜图片推断成输入。"""
+    if row.mode == "text_to_video" and not row.image_inputs and not row.references:
+        return
+    if row.mode != "reference_images" or row.references != ["image"] or len(row.image_inputs) != 1:
+        raise HTTPException(409, "请重新核对视频位置的参考模式与数量")
+    image = row.image_inputs[0]
+    if image.role != "reference" or image.treatment != "原图" or len(image.sources) != 1:
+        raise HTTPException(409, "请重新核对视频位置的参考用途与处理")
+    source = image.sources[0]
+    span = next((s for player in shot.staging.players if player.participant_id == source.participant_id
+                 for s in player.spans if s.id == source.span_id), None) if shot.staging else None
+    if (not span or span.start_seconds > row.start_seconds or span.end_seconds < row.end_seconds
+            or getattr(span.reference, "file_id", None) != image.file_id):
+        raise HTTPException(409, "视频位置与动作片段的范围或用图不一致，请重新核对")
+    content = ImageContentCard(id=uuid4().hex, file_id=image.file_id)
+    edge = GenerationCanvasEdge(id=uuid4().hex, source_card=content.id, source_port="image",
+                                target_card=video.id, target_port="reference_image")
+    document.cards.append(content)
+    document.edges.append(edge)
+    document.input_order[video.id] = {edge.target_port: [edge.id]}
+    video.input_bindings.append(InputBinding(
+        id=uuid4().hex, input_port=edge.target_port,
+        source=OutputIdentity(canvas_id=document.id, card_id=content.id, port_id="image", position=0)))
+
+
+def _videos(document, plan, shot, card, scene):
     """每段独立配置，使用范围只记录计划时长，不将生成余量计入剧情。"""
     for row in plan.video_positions:
         if row.shot_id != shot.id:
             continue
         position = row.position
-        has_source = row.image_inputs or row.references or (row.segment and row.segment.bridge)
-        if (not plan.video_models.get(scene.id) or row.approach_id != shot.id or row.mode != "text_to_video"
-                or has_source
+        if (not plan.video_models.get(scene.id) or row.approach_id != shot.id
+                or (row.segment and row.segment.bridge)
                 or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
             raise HTTPException(409, "请重新核对视频位置的模型、来源与正文")
         config = VideoModelConfig(seconds=row.seconds, ratio=row.ratio, resolution=row.resolution, audio=row.audio)
@@ -151,6 +176,7 @@ def _videos(plan, shot, card, scene):
             **position.model_dump(), use_seconds=row.end_seconds - row.start_seconds))
         card.productions.append(ShotProduction(
             model_card_id=video.id, position_id=position.position_id, role="segment"))
+        _video_source(document, shot, row, video)
         yield video
 
 
@@ -250,7 +276,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     for scene, shot, card in selected:
         document.cards.append(card)
         document.cards.extend(_images(plan, shot, card))
-        document.cards.extend(_videos(plan, shot, card, scene))
+        document.cards.extend(_videos(document, plan, shot, card, scene))
     document.cards.extend(descriptions)
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
