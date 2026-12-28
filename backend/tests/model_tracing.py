@@ -300,3 +300,37 @@ async def test_partial_usage(setup):
     sdk.force_flush()
     assert usage_reports(sink.get_finished_spans()) == [{"prompt_details.cache_read": 0},
                                                         {"prompt": 1, "completion": 0}]
+
+
+@pytest.mark.asyncio
+async def test_restricted_tool_result(setup, caplog, capfd):
+    """A full-size user message and opaque tool result arrive unchanged at the model."""
+    sdk, sink, receipts, replies, config = setup
+    replies.append(("完成", "stop"))
+    model = OpenAICompatibleChat(config, "gpt-4o", {}, httpx.AsyncClient)
+    result = (
+        "Authorization: Bearer auth-marker\nCookie: session=cookie-marker\n"
+        "https://temp-marker.invalid/file?signature=signed-marker\n"
+        "data:image/png;base64,cHJpdmF0ZS1tYXJrZXI="
+    )
+    messages = [
+        {"role": "user", "content": "读取场景"},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call_1", "type": "function", "function": {"name": "read_canvas", "arguments": "{}"}},
+        ]},
+        {"role": "tool", "tool_call_id": "call_1", "content": result},
+        {"role": "user", "content": "长" * 131072},
+    ]
+    await model.invoke(messages)
+    receipt, = receipts
+    assert receipt["request"]["messages"] == messages
+    sdk.force_flush()
+    spans = sink.get_finished_spans()
+    call, = [s for s in spans if s.attributes.get("openinference.span.kind") == "LLM"]
+    projected = json.loads(call.attributes["input.value"])
+    assert projected[0] == messages[0]
+    assert projected[-1] == {"role": "tool", "tool_call_id": "call_1", "characters": len(result)}
+    assert call.attributes["input.omitted"]
+    out, err = capfd.readouterr()
+    exported = "".join(span.to_json() for span in spans)
+    assert not any(marker in exported + caplog.text + out + err for marker in ("-marker", "cHJpdmF0ZS1tYXJrZXI="))
