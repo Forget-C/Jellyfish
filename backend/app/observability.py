@@ -109,8 +109,6 @@ class RequestBatch(BatchSpanProcessor):
 
     def on_end(self, span):
         attributes = span.attributes
-        route = attributes.get("http.route", "")
-        method = attributes.get("http.request.method", attributes.get("http.method"))
         if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
@@ -160,6 +158,12 @@ class RequestBatch(BatchSpanProcessor):
             ) if key in attributes}
             self._enqueue(span, span.name, safe)
             return
+        self._http_span(span)
+
+    def _http_span(self, span):
+        attributes = span.attributes
+        route = attributes.get("http.route", "")
+        method = attributes.get("http.request.method", attributes.get("http.method"))
         if span.kind == trace.SpanKind.CLIENT and method == "POST":
             from app.worker_tracing import in_model_call
             if in_model_call():
