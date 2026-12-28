@@ -3,11 +3,13 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const structure = process.argv.includes('--structure')
-const batch = structure || process.argv.includes('--batch')
+const takeover = process.argv.includes('--takeover')
+const batch = takeover || structure || process.argv.includes('--batch')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09b-continuity-', port: 37114, apiPort: 38114,
   ...(batch && { prefix: 's09b35-', port: 37135, apiPort: 38135 }),
+  ...(takeover && { prefix: 's09b56-', port: 37156, apiPort: 38156 }),
   ...(structure && { prefix: 's09b45-', port: 37445, apiPort: 38445 }),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -148,7 +150,7 @@ try {
     const opening = page.waitForResponse(r => r.url().endsWith('/editor') && r.request().postDataJSON()?.action === 'open')
     await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: '三声', exact: true }) })
       .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
-    const editor = await opening
+    let editor = await opening
     await click('查看设计差异')
     const panel = page.getByRole('region', { name: '设计差异' })
     const filter = panel.getByLabel('筛选专业')
@@ -183,6 +185,34 @@ try {
     await readonly.getByLabel('筛选专业').selectOption('continuity')
     assert.match(await readonly.innerText(), /林渡.*等我.*眼镜/s)
     assert.equal(await readonly.locator('input,textarea,button:has-text("更新画布")').count(), 0)
+    if (takeover) {
+      await click('查看设计差异')
+      await conflict.selectOption('custom')
+      await panel.getByLabel('自定义内容').fill('原窗口未存的手持要求')
+      await linked.check()
+      const claim = async tab => {
+        const pending = tab.waitForResponse(r => r.url().endsWith('/editor') && r.request().postDataJSON()?.action === 'takeover')
+        await tab.getByRole('button', { name: '接管方案' }).click()
+        const response = await pending
+        assert.ok((await response.json()).data.writable)
+        return response
+      }
+      await claim(viewer)
+      await page.getByRole('button', { name: '接管方案' }).waitFor({ timeout: 8000 })
+      assert.equal(await panel.getByRole('button', { name: '更新画布' }).count(), 0)
+      await click('核对并复制输入')
+      assert.match(await page.getByLabel('本窗口输入').inputValue(), /原窗口未存的手持要求/)
+      const stale = await page.request.post(detail + '/apply-design?project_id=canvas-project', { headers: headers(), data: {
+        revision: plan.revision, edit_token: editor.request().postDataJSON().edit_token, canvas_revision: ready.revision,
+        basis_version: plan.basis_version, selected: { [a]: ['continuity'], [b]: ['continuity'] },
+      } })
+      assert.equal(stale.status(), 409, await stale.text())
+      assert.deepEqual(await read(canvasPath), ready)
+      assert.deepEqual(await read(detail), plan)
+      editor = await claim(page)
+      await page.getByText('本窗口正在编辑').waitFor()
+      assert.equal(await panel.getByRole('button', { name: '更新画布' }).count(), 0)
+    }
     await viewer.close()
     assert.deepEqual(await read(canvasPath), ready)
     await click('查看设计差异')
