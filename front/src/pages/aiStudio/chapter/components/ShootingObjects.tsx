@@ -10,7 +10,7 @@ import { LinkedComparison } from '../../../../components/LinkedComparison'
 import { usePlanDraft } from './planDraft'
 import { Alert, Button, Checkbox, Input, Modal, Space } from 'antd'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { StudioChaptersService, type PlanCast, type LookPhotoChoice, type ActorPhotoChoice, type SceneCharacter, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
+import { StudioChaptersService, type LocalCast, type PlanCast, type LookPhotoChoice, type ActorPhotoChoice, type SceneCharacter, type AdoptedScript, type SharedLook, type ManualObject, type ObjectDecision, type ObjectDesign, type ObjectDesignRead, type ParticipantArrangement, type PlanRead, type ProductionObject } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 import { modes, roles, scriptKinds } from './scriptItems'
@@ -19,13 +19,14 @@ const isProductionMode = (mode: keyof typeof modes): mode is ManualObject['mode'
 const productionModes = (Object.keys(modes) as Array<keyof typeof modes>).filter(isProductionMode)
 const sources = { identity: '故事身份', script: '剧本新增', prop: '道具', location: '场所', manual: '手动添加' }
 
-export function ShootingObjects({ saveCast, saveCharacter, planChanged, projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, saveLookPhoto, savePhoto, arrange }: {
+export function ShootingObjects({ saveLocalCast, saveCast, saveCharacter, planChanged, projectId, draftKey, reportRisk, chapterId, basisVersion, script, plan, writable, busy, add, decide, saveLook, saveDesign, saveLookPhoto, savePhoto, arrange }: {
   projectId: string; draftKey: string | null; reportRisk: (risk: boolean) => void
   chapterId: string; basisVersion: string; script: AdoptedScript; plan?: PlanRead
   decide: (value: ObjectDecision) => Promise<boolean>
   saveLook: (look: SharedLook) => Promise<boolean>
   saveDesign: (value: ObjectDesign) => Promise<boolean>
   saveLookPhoto: (choice: LookPhotoChoice) => Promise<boolean>
+  saveLocalCast: (value: LocalCast) => Promise<boolean>
   saveCast: (value: PlanCast) => Promise<boolean>
   savePhoto: (choice: ActorPhotoChoice) => Promise<boolean>
   planChanged: boolean; saveCharacter: (value: SceneCharacter) => Promise<boolean>
@@ -190,6 +191,7 @@ export function ShootingObjects({ saveCast, saveCharacter, planChanged, projectI
             method={designHere?.choice?.method} />}
           {plan && member && use.character_id && <PlanCastPicker projectId={projectId} plan={plan}
             use={use} characterId={use.character_id} participant={member.id} save={saveCast}
+            saveLocal={saveLocalCast} place={place} text={item?.text}
             disabled={busy || planChanged || !!edit || !!review || !!use.review_reason ||
               !plan.shooting_order.includes(scene.id) || ['exclude', 'defer'].includes(designHere?.choice?.method ?? '')} />}
           {edit && edit.participant_id === member?.id && edit.item_id === use.item_id &&
