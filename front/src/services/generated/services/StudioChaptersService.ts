@@ -2853,7 +2853,7 @@ export class StudioChaptersService {
     }
     /**
      * Deliver First Shot
-     * 按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，复用指定项目图片，外部制作、黑场、纯声音与后期仅保留说明。主拍法下无正文的空白图片、文生视频或已指定片段原图的参考视频位置各建一张生成卡。
+     * 按正式方案的所选镜头创建可编辑画布，支持逐人调度及片段指定用图，复用指定项目图片，外部制作、黑场、纯声音与后期仅保留说明。主拍法下无正文的空白图片、文生视频或已按参与者和用途指定原图的视频位置各建一张生成卡。
      * @returns ApiResponse_FirstDeliveryReceipt_ Successful Response
      * @throws ApiError
      */

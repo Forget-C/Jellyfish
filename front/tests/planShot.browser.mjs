@@ -8,7 +8,9 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
 const supplement = process.argv.includes('--supplement')
-const stunt = supplement || process.argv.includes('--deliver-stunt')
+const subjects = process.argv.includes('--deliver-subjects')
+const multi = subjects || process.argv.includes('--deliver-multi')
+const stunt = supplement || multi || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -55,7 +57,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
-  ...(supplement ? { port: 37529, apiPort: 38529 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -197,9 +199,11 @@ journey: try {
   }
   let image
   let stuntFile
+  let sameContent
   if (images || portraits || stunt) {
+    sameContent = await page.screenshot()
     const response = await page.request.post(studio + '/files/upload', { multipart: {
-      file: { name: 'lin.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+      file: { name: 'lin.png', mimeType: 'image/png', buffer: sameContent }, project_id: 'canvas-project',
     } })
     const uploaded = (await response.json()).data
     image = uploaded.id
@@ -226,7 +230,7 @@ journey: try {
       if (stunt) {
         await page.getByText('尚未选图', { exact: true }).waitFor({ timeout: 3000 })
         stuntFile = (await (await page.request.post(studio + '/files/upload', { multipart: {
-          file: { name: 'window.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+          file: { name: 'window.png', mimeType: 'image/png', buffer: multi ? sameContent : await page.screenshot() }, project_id: 'canvas-project',
         } })).json()).data
       }
       await click('指定片段图片')
@@ -822,8 +826,41 @@ journey: try {
       const span = result.shots[0].staging.players[0].spans[0]
       const input = { file_id: stuntFile.id, role: 'reference', treatment: '原图',
         sources: [{ participant_id: 'player0', span_id: span.id }] }
-      result = await send(detail, { ...response.request().postDataJSON(), revision: result.revision,
-        plan_video: [first, { ...second, mode: 'reference_images', references: ['image'], image_inputs: [input] }] }, 'PUT')
+      if (multi) {
+        assert.notEqual(image, stuntFile.id)
+        const mode = subjects ? 'subject_reference' : 'first_last_frames'
+        const ratio = subjects ? '16:9' : 'auto'
+        await send(api + '/api/v1/llm/models/story-video-model', {
+          name: subjects ? 'viduq3' : 'viduq3-pro', capability_profile: { video_modes: {
+            text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5, 8] } },
+            [mode]: { supported: true, ratios: [ratio], reference_kinds: ['image'], max_references: 2,
+              duration_by_resolution: { '720p': [8] } },
+          } },
+        }, 'PATCH')
+        const shared = { file_id: image, treatment: '原图', sources: [{ participant_id: 'player0' }, { participant_id: 'player1' }] }
+        Object.assign(first, { mode, ratio, references: ['image', 'image'], image_inputs: subjects
+          ? shared.sources.map(source => ({ ...shared, role: 'subject', sources: [source] }))
+          : [{ ...shared, role: 'start_frame' }, { ...shared, role: 'end_frame' }] })
+      }
+      const inputs = multi ? [input, { ...input, file_id: image, sources: [{ participant_id: 'player1' }] }] : [input]
+      const edit = response.request().postDataJSON()
+      const saveInputs = image_inputs => send(detail, { ...edit, revision: result.revision,
+        plan_video: [first, { ...second, mode: 'reference_images', references: image_inputs.map(() => 'image'), image_inputs }] }, 'PUT')
+      if (multi) {
+        await assert.rejects(saveInputs([{ ...input, role: 'subject' }, { ...input, role: 'start_frame' }]), /422.*互斥/)
+        await assert.rejects(saveInputs(Array(8).fill(input)), /422.*超出/)
+        await assert.rejects(saveInputs([{ ...input, sources: [...input.sources, ...input.sources] }]), /422.*原件/)
+        result = await saveInputs([input, { ...input, treatment: '裁剪左侧' }])
+        await click('返回画布列表')
+        const editing = page.waitForRequest(r => r.url().endsWith(plan.id + '/editor') && r.method() === 'POST')
+        await click(plan.name)
+        edit.edit_token = (await editing).postDataJSON().edit_token
+        await page.getByLabel('拟交付第 1 场', { exact: true }).check()
+        await page.getByRole('region', { name: '交付准备预览' }).getByText(/裁剪左侧/).waitFor({ timeout: 5000 })
+        assert.equal(await page.getByRole('button', { name: '交付并打开新画布', exact: true }).count(), 0)
+        assert.deepEqual(await send(detail), result)
+      }
+      result = await saveInputs(inputs)
       await click('返回画布列表')
       await click(plan.name)
       await page.getByLabel('拟交付第 1 场', { exact: true }).waitFor({ timeout: 5000 })
@@ -1161,7 +1198,7 @@ journey: try {
         const image_choices = [{ participant_id: 'player0', span_id: span.id, reference }]
         const invalid = await page.request.post(attempt.url(), { data: { ...attempt.postDataJSON(), image_choices } })
         assert.equal(invalid.status(), 409)
-        assert.match(await invalid.text(), /范围或用图不一致/)
+        assert.match(await invalid.text(), /原件或参与位置已变化|范围或用图不一致/)
         assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
       }
     }
@@ -1202,9 +1239,17 @@ journey: try {
       assert.equal(model.config.seconds, [8, 5][i])
       assert.equal(model.config.ratio, row.ratio)
       assert.equal(model.config.resolution, row.resolution)
-      if (stunt && i === 1) {
+      if (multi && i === 0) {
+        assert.deepEqual(model.input_bindings.map(b => b.input_port), subjects
+          ? ['subject_image', 'subject_image'] : ['first_frame', 'last_frame'])
+        if (subjects) assert.deepEqual(model.input_bindings.map(b => b.subject_name), ['player0', 'player1'])
+        for (const binding of model.input_bindings) {
+          assert.equal(canvas.document.cards.find(c => c.id === binding.source.card_id).file_id, image)
+        }
+      } else if (stunt && i === 1) {
         const [binding] = model.input_bindings
-        assert.equal(model.input_bindings.length, 1)
+        assert.deepEqual(model.input_bindings.map(b => canvas.document.cards.find(c => c.id === b.source.card_id).file_id),
+          row.image_inputs.map(input => input.file_id))
         assert.equal(binding.input_port, 'reference_image')
         assert.equal(canvas.document.cards.find(c => c.id === binding.source.card_id).file_id, stuntFile.id)
       } else assert.deepEqual(model.input_bindings, [])
@@ -1239,15 +1284,18 @@ journey: try {
       assert.deepEqual([span.performer, span.action, span.start_seconds, span.end_seconds], ['替身甲', '翻窗', 7, 12])
       assert.equal(span.reference.file_id, stuntFile.id)
       // 保存会补齐同一对卡的兼容候选端口，实际采用仅认 input_bindings。
-      const edge = canvas.document.edges.find(e => e.target_port === 'reference_image')
-      assert.ok(canvas.document.edges.every(e => e.source_card === edge.source_card && e.target_card === edge.target_card))
-      assert.deepEqual(Object.keys(runtime.current_outputs), [edge.source_card])
+      const rear = canvas.document.edges.filter(e => e.target_card === shot.productions[1].model_card_id)
+      const edge = rear.find(e => e.target_port === 'reference_image')
+      const ordered = rear.filter(e => e.target_port === 'reference_image')
+      const front = canvas.document.cards.find(c => c.id === shot.productions[0].model_card_id)
+      const sources = front.input_bindings.map(b => b.source.card_id)
+      assert.deepEqual(Object.keys(runtime.current_outputs).sort(), [...sources, ...ordered.map(e => e.source_card)].sort())
       const [originalOutput] = runtime.current_outputs[edge.source_card]
       assert.equal(originalOutput.file_id, stuntFile.id)
       assert.equal(originalOutput.result_set_id, null)
       assert.equal(edge.target_card, shot.productions[1].model_card_id)
       assert.equal(edge.target_port, 'reference_image')
-      assert.deepEqual(canvas.document.input_order[edge.target_card].reference_image, [edge.id])
+      assert.deepEqual(canvas.document.input_order[edge.target_card].reference_image, ordered.map(e => e.id))
       const file = await read(studio + '/files/' + stuntFile.id)
       console.log('翻窗', span, edge, file.canvas_locations, file.plan_locations)
       assert.deepEqual(file.canvas_locations.map(row => [row.card_id, row.kind]).sort(), [
@@ -1256,7 +1304,15 @@ journey: try {
       assert.equal(file.plan_locations.length, 2)
       assert.ok(file.plan_locations.every(row => row.span_id === span.id && row.participant_id === 'player0'))
       const original = await read(studio + '/files/' + image)
-      assert.deepEqual(original.canvas_locations.map(row => row.card_id), [shot.id])
+      assert.deepEqual([...new Set(original.canvas_locations.map(row => row.card_id))].sort(),
+        (multi ? [shot.id, ...sources, front.id, ordered[1].source_card, edge.target_card] : [shot.id]).sort())
+      if (multi) {
+        console.log('前段', front.input_bindings, original.canvas_locations)
+        assert.deepEqual(original.canvas_locations.filter(row => row.card_id === front.id).map(row => row.kind).sort(),
+          subjects ? ['subject_reference'] : ['first_frame', 'last_frame'])
+        assert.deepEqual(original.plan_locations.filter(row => row.position_id === shot.productions[0].position_id)
+          .map(row => row.participant_id).sort(), subjects ? ['player0', 'player1'] : ['player0', 'player0', 'player1', 'player1'])
+      }
     } else {
       assert.deepEqual(runtime.current_outputs, {})
       assert.deepEqual(canvas.document.edges, [])

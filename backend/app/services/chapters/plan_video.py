@@ -13,7 +13,7 @@ from app.services.studio.plan_references import player_images
 from app.services.generation_canvas.model_options import get_video_planning_option
 
 
-def _check_images(shot, capability, row):
+def check_video_images(shot, capability, row):
     """按每次输入核对用途和原件，多个指向共用同一次处理和模型额度。"""
     if not row.image_inputs:
         return
@@ -180,7 +180,7 @@ async def validate_video(db, plan, positions, source_ids=None):
             raise HTTPException(422, "单段请选择整镜视频，多段请选择制作片段")
         if row.start_seconds != start or not start < row.end_seconds <= start + row.seconds:
             raise HTTPException(422, "请连续安排镜内范围，生成时长须覆盖本段")
-        _check_images(shot, by_model[row.model_id], row)
+        check_video_images(shot, by_model[row.model_id], row)
         check_video(by_model[row.model_id], row)
         start = row.end_seconds
     if start != end:
