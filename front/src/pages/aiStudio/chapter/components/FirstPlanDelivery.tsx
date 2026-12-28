@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import type { Deliver } from './useDeliveryRequest'
 import { structureGroups } from './structureGroups'
 import { DeliveryRecovery } from './DeliveryRecovery'
@@ -18,8 +19,7 @@ export function FirstPlanDelivery({ plan, selection, projectId, deliver, disable
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const paired = plan.first_delivery
-  const existing = (paired ? [paired, ...(plan.additions ?? [])] : []).flatMap(batch =>
-    batch.added?.length ? batch.added : [batch])
+  const existing = (paired ? [paired, ...(plan.additions ?? [])] : []).flatMap(deliveryItems)
   const changed = new Set(structureGroups(plan).flatMap(group => group.current.map(shot => shot.id)))
   const paused = selection.filter(row => changed.has(row.shot_id))
   const pending = selection.flatMap(row => {

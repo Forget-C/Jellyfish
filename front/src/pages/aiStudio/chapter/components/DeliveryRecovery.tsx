@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import { Alert, Button, Select } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioGenerationCanvasesService as Canvases, type CanvasDocument, type CanvasRead,
@@ -32,6 +33,8 @@ export function DeliveryRecovery({ plan, selection, projectId, disabled }: {
   const t = useUiText()
   const [canvas, setCanvas] = useState<CanvasRead>()
   const [error, setError] = useState('')
+  const [submitError, setSubmitError] = useState('')
+  const [needsRead, setNeedsRead] = useState(false)
   const [busy, setBusy] = useState(false)
   const [kept, setKept] = useState<string[]>([])
   const [models, setModels] = useState<Record<string, string | undefined>>({})
@@ -50,24 +53,44 @@ export function DeliveryRecovery({ plan, selection, projectId, disabled }: {
   const cards = document.cards ?? []
   const shots = cards.filter((c): c is ShotDesignCard => c.type === 'direction.shot')
   const owned = new Set(shots.flatMap(s => s.productions?.map(p => p.model_card_id) ?? []))
-  const history = [first, ...plan.additions ?? []].flatMap(batch => batch.added?.length ? batch.added : [batch])
+  const history = [first, ...plan.additions ?? []].flatMap(deliveryItems)
+  const refresh = async () => {
+    setBusy(true)
+    try {
+      const { data } = await Canvases.canvasGet({ canvasId, projectId })
+      if (!data) throw new Error(t('请重新打开画布核对结果'))
+      setCanvas(data)
+      setModels({})
+      setNeedsRead(false)
+      setSubmitError('')
+    } catch (e) {
+      setSubmitError(t('已保存，请重新读取画布核对结果') + ' · ' + apiErrorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const locked = busy || needsRead
   const save = async (next: CanvasDocument) => {
+    setSubmitError('')
     setBusy(true)
     try {
       const { data } = await Canvases.canvasSave({ canvasId, projectId, requestBody: {
         expected_revision: canvas.revision, request_id: crypto.randomUUID(), document: rememberDetached(document, next),
       } })
       if (!data) throw new Error(t('请重新打开画布核对结果'))
-      setCanvas((await Canvases.canvasGet({ canvasId, projectId })).data ?? undefined)
-      setModels({})
+      setNeedsRead(true)
+      await refresh()
     } catch (e) {
-      setError(apiErrorMessage(e))
+      setSubmitError(t('关联或恢复未确认，请核对后重试') + ' · ' + apiErrorMessage(e))
     } finally {
       setBusy(false)
     }
   }
-  const keep = (key: string) => <Button disabled={busy} onClick={() => setKept([...kept, key])}>{t('保留现状')}</Button>
-  return <>{selection.map(row => {
+  const keep = (key: string) => <Button disabled={locked} onClick={() => setKept([...kept, key])}>{t('保留现状')}</Button>
+  return <>
+    {submitError && <Alert type="error" message={submitError} />}
+    {needsRead && <Button loading={busy} onClick={refresh}>{t('重新读取画布')}</Button>}
+    {selection.map(row => {
     const id = history.find(item => item.shot_id === row.shot_id)?.card_id
     const basis = id && document.fixed_source?.shot_basis?.[id]
     if (!id || !basis || basis.shot.id !== row.shot_id || kept.includes(id)) return null
@@ -78,7 +101,7 @@ export function DeliveryRecovery({ plan, selection, projectId, disabled }: {
       return <div key={id}>
         <p>{name} · {t('镜头已移除')} · {basis.shot.intent} · {t('按交付依据恢复镜头和主拍法空位，保留其他卡，不恢复来源、选片或备选。')}</p>
         {keep(id)}
-        <Button disabled={disabled || busy} onClick={() => save({ ...document, cards: [...cards, restoreShot(id, basis, name)] })}>
+        <Button disabled={disabled || locked} onClick={() => save({ ...document, cards: [...cards, restoreShot(id, basis, name)] })}>
           {t('仅重新加入镜头')}
         </Button>
       </div>
@@ -109,9 +132,9 @@ export function DeliveryRecovery({ plan, selection, projectId, disabled }: {
       return <div key={key}>
         <p>{name} · {t(positionLabels[pos.purpose])} {pos.index + 1} · {pos.intent || pos.position_id} · {t(pos.manual_rebuild ? '已解除来源，可重连或重建' : '仍需来源')}</p>
         {keep(key)}
-        <Select allowClear disabled={busy} virtual={false} style={{ width: 240 }} aria-label={t('选择未归属生成卡')} placeholder={t('选择未归属生成卡')}
+        <Select allowClear disabled={locked} virtual={false} style={{ width: 240 }} aria-label={t('选择未归属生成卡')} placeholder={t('选择未归属生成卡')}
           value={models[key]} options={options} onChange={value => setModels({ ...models, [key]: value })} />
-        <Button disabled={disabled || busy} onClick={link}>{t(models[key] ? '确认关联已有卡' : '确认新增空白生成卡')}</Button>
+        <Button disabled={disabled || locked} onClick={link}>{t(models[key] ? '确认关联已有卡' : '确认新增空白生成卡')}</Button>
       </div>
     })
   })}</>

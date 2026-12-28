@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import { ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
 import { DynamicReview } from './DynamicReview'
@@ -117,7 +118,7 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
   const items = new Map(plan.structured_script.scenes.flatMap(scene => scene.items.map(item => [item.id, item.text] as const)))
   const seen = new Set<string>()
   return [first, ...(plan.additions ?? [])].flatMap(batch =>
-    (batch.added?.length ? batch.added : [batch]).filter(item => {
+    deliveryItems(batch).filter(item => {
       if (seen.has(item.card_id)) return false
       seen.add(item.card_id)
       return true

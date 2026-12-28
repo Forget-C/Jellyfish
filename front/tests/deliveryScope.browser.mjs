@@ -1355,7 +1355,26 @@ journey: try {
     await replay()
     await far.getByRole('combobox').click({ timeout: 5000 })
     await page.getByRole('option', { name: new RegExp(model.id) }).click()
+    const recoveryUrl = url => url.pathname === new URL(canvasPath).pathname
+    await page.route(recoveryUrl, route => route.abort(), { times: 1 })
+    await click('确认关联已有卡')
+    await delivery.getByText('关联或恢复未确认，请核对后重试').waitFor({ timeout: 4000 })
+    await far.getByText(new RegExp(model.id)).waitFor()
+    let writes = 0
+    await page.route(recoveryUrl, route => {
+      if (route.request().method() === 'PUT') {
+        writes++
+        return route.continue()
+      }
+      return route.abort()
+    })
     const linked = await confirm('确认关联已有卡')
+    await delivery.getByRole('button', { name: '重新读取画布' }).waitFor()
+    assert.equal(await far.getByRole('button', { name: '确认关联已有卡' }).isEnabled(), false)
+    await page.unroute(recoveryUrl)
+    await click('重新读取画布')
+    await delivery.getByRole('button', { name: '确认关联已有卡' }).waitFor({ state: 'hidden' })
+    assert.equal(writes, 1)
     assert.deepEqual(shot(linked).productions, shot(initial.document).productions)
     assert.deepEqual(linked.cards.find(c => c.id === model.id), model)
     await click('打开对应镜头 · 第 4 镜')

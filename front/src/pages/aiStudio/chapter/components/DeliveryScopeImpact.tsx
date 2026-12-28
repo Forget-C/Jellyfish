@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import { useState } from 'react'
 import { Alert, Button, Modal } from 'antd'
 import { ShotDeletionReview } from '../../generationCanvas/ShotArrangement'
@@ -11,7 +12,7 @@ export function DeliveryScopeImpact({ plan, removing, withdrawal }: { plan: Plan
   const t = useUiText()
   if (!plan.first_delivery) return null
   const records = new Map([plan.first_delivery, ...(plan.additions ?? [])].flatMap(batch =>
-    (batch.added?.length ? batch.added : [batch]).map(row => [row.card_id, row] as const)))
+    deliveryItems(batch).map(row => [row.card_id, row] as const)))
   const scenes = plan.structured_script.scenes
   const active = new Set(plan.shooting_order)
   const excluded = new Set(scenes.filter(scene => !active.has(scene.id)).flatMap(scene => scene.items.map(item => item.id)))

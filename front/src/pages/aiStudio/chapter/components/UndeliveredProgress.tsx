@@ -1,3 +1,4 @@
+import { deliveryItems } from './deliveryItems'
 import type { DeliveryPreview } from './useDeliveryRequest'
 import { Checkbox } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -111,7 +112,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   const first = plan.first_delivery
   const heading = t(first ? '分镜成果' : '未交付成果')
   const delivered = new Map((first ? [first, ...(plan.additions ?? [])] : []).flatMap(batch =>
-    (batch.added?.length ? batch.added : [batch]).map(item => [item.shot_id, { ...batch, ...item }] as const)))
+    deliveryItems(batch).map(item => [item.shot_id, { ...batch, ...item }] as const)))
   const additions = included.filter(({ shot }) => !delivered.has(shot.id))
   const targets = new Set(additions.flatMap(({ shot }) => shot.item_ids.flatMap(id => [id, byItem.get(id)?.id])))
   const targetName = (id: string) => {
