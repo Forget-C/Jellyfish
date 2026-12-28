@@ -160,6 +160,7 @@
   "核对剧本差异": "Compare scripts",
   "剧本变化": "Script changes",
   "方案留存稿": "Script used by this plan",
+  "本方案沿用首次交付时固定的剧本和身份依据。要使用当前正式剧本，请返回画布列表另建拍摄方案。": "This plan keeps the script and identity evidence fixed at first delivery. To use the current adopted script, return to the canvas list and create a new shooting plan.",
   "确认同步前，方案继续使用留存稿及其身份依据。": "Until you confirm, this plan keeps its script and identity evidence.",
   "同步前的决定，仅供核对": "Previous decisions for review only",
   "预览同步": "Preview sync",

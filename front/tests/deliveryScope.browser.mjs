@@ -15,11 +15,13 @@ const compare = resolveDesign || updateDesign || process.argv.includes('--compar
 const separate = process.argv.includes('--separate')
 const placement = process.argv.includes('--placement')
 const progress = process.argv.includes('--progress')
-const increment = progress || placement || compare || separate || process.argv.includes('--increment')
+const oldScript = process.argv.includes('--old-script')
+const increment = oldScript || progress || placement || compare || separate || process.argv.includes('--increment')
 const naming = process.argv.includes('--naming')
 const partial = naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
@@ -34,7 +36,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
-  if (naming || pendingWork || restore || progress || shared) console.log(output)
+  if (oldScript || naming || pendingWork || restore || progress || shared) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -71,6 +73,8 @@ journey: try {
       attributes: { objects: '怀表' },
     })
   }
+  if (oldScript) scenes[0].items.push({ id: 'line', kind: 'dialogue', text: '快进来。', participant_ids: ['p0'],
+    participation: { p0: { roles: ['speaker'] } } })
   const chapter = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
   const query = '?project_id=canvas-project'
   const trial = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
@@ -162,7 +166,10 @@ journey: try {
     single = await send(singlePath, { ...base, name: '单镜首交', revision: 0 }, 'PUT')
     for (const item of progress ? ['mist', 'a5', 'exit'] : ['mist', 'a5']) {
       single = await send(singlePath, { ...base, revision: single.revision, name: '单镜首交', add_shot: {
-        id: crypto.randomUUID(), item_ids: [item], intent: '单镜' + item, technique: '平视', picture: '场景', duration: 4,
+        id: crypto.randomUUID(), ...(oldScript && item === 'mist' ? {
+          item_ids: ['mist', 'line'], source_ranges: { mist: { scope: '薄雾' }, line: { scope: '整句' } },
+          beats: [{ kind: 'dialogue', item_id: 'line', first: 1, last: 4, start: 0, seconds: 2 }],
+        } : { item_ids: [item] }), intent: '单镜' + item, technique: '平视', picture: '场景', duration: 4,
       } }, 'PUT')
     }
     await send(singlePath + '/editor', { edit_token: base.edit_token, action: 'release' })
@@ -818,8 +825,38 @@ journey: try {
         await page.goto(url + '&canvases=' + id)
         await checkListing(2, 0)
       }
+      const compareScripts = () => page.locator('summary').filter({ hasText: '核对剧本差异' })
+      if (oldScript) {
+        await send(path, { structured_script: { scenes, objects } }, 'PATCH')
+        await reopen()
+        await page.getByLabel('拟交付第 1 场', { exact: true }).waitFor()
+        assert.equal(await compareScripts().count(), 0)
+        await click('返回画布列表')
+        scenes[0].participants[0].name = '新掌柜'
+        scenes[0].participants[0].object_id = 'other'
+        scenes[0].items[0].text = '夜幕降临。'
+        scenes[0].items[1].text = '快离开。'
+        scenes[0].items.push({ id: 'new', kind: 'action', text: '挥手。' })
+        await send(path, { structured_script: { scenes, objects } }, 'PATCH')
+      }
       const openingSingle = page.waitForResponse(r => r.url().endsWith(single.id + '/editor') && r.request().postDataJSON()?.action === 'open')
       await reopen()
+      if (oldScript) {
+        await compareScripts().click({ timeout: 5000 })
+        const changes = await page.getByRole('region', { name: '剧本变化' }).innerText()
+        assert.match(changes, /另建.*方案/)
+        assert.doesNotMatch(changes, /确认同步/)
+        const missing = await page.request.put(singlePath, { data: {
+          name: single.name, basis_version: single.basis_version, revision: single.revision,
+          edit_token: (await openingSingle).request().postDataJSON().edit_token,
+          add_shot: { id: crypto.randomUUID(), item_ids: ['new'], intent: '挥手', technique: '平视', picture: '挥手', duration: 4 },
+        } })
+        assert.equal(missing.status(), 422)
+        assert.match(await missing.text(), /拍摄范围内的剧本条目/)
+        assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
+        for (const text of ['店主', '新掌柜', '快进来', '快离开']) assert.ok(changes.includes(text), changes)
+        assert.equal(await page.getByRole('button', { name: '预览同步' }).count(), 0)
+      }
       const select = n => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
       if (progress) {
         await select(5)
@@ -873,6 +910,52 @@ journey: try {
       assert.deepEqual(await send(singlePath + '/add-shots' + query, replay), second)
       assert.deepEqual(await read(canvasPath), full)
       assert.deepEqual((await read(singlePath)).additions, [second])
+      if (oldScript) {
+        const fixed = full.document.fixed_source
+        const evidence = fixed.shot_basis[second.card_id]
+        assert.equal(second.basis_version, single.basis_version)
+        assert.deepEqual(evidence.items, { mist: '清晨，薄雾漫过空院。', line: '快进来。' })
+        assert.deepEqual(fixed.shot_basis[one.card_id], oldCanvas.document.fixed_source.shot_basis[one.card_id])
+        assert.deepEqual(await read(singlePath), { ...single, first_delivery: one, additions: [second] })
+        await click('返回画布列表')
+        const preview = async () => {
+          await click('预览同步')
+          await page.getByRole('dialog', { name: '同步正式剧本' }).waitFor({ timeout: 5000 })
+        }
+        const confirm = async status => {
+          const saving = page.waitForResponse(r => r.url().endsWith(empty.id + '/sync'))
+          await click('确认整套同步')
+          const res = await saving
+          assert.equal(res.status(), status, await res.text())
+        }
+        await click(empty.name)
+        await compareScripts().click()
+        await preview()
+        await click('取消同步')
+        assert.deepEqual(await read(emptyPath), empty)
+        await preview()
+        scenes[0].location = '山顶'
+        const current = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
+        await confirm(409)
+        await click('取消同步')
+        assert.deepEqual(await read(emptyPath), empty)
+        await click('返回画布列表')
+        await page.goto(url + '&canvases=' + id)
+        await click(empty.name)
+        await compareScripts().click()
+        await preview()
+        await confirm(200)
+        const synced = await read(emptyPath)
+        assert.equal(synced.revision, empty.revision + 1)
+        assert.equal(synced.basis_version, current.basis_version)
+        assert.deepEqual(synced.structured_script, current.structured_script)
+        assert.deepEqual(await read(canvasPath), full)
+        assert.deepEqual(await read(file), usages)
+        await verifyIdle()
+        console.log('换稿', id, empty.id, synced.revision, single.basis_version, current.basis_version,
+          second.card_id, full.revision, file_id, before.analysis_calls.length, before.media_calls.length)
+        break journey
+      }
       if (placement) {
         await page.goto(originalUrl)
         const added = await box(second.card_id)

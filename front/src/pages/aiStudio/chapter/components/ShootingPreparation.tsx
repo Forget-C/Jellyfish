@@ -116,7 +116,7 @@ export function ShootingPreparation(props: PreparationProps) {
 function PreparationEditor({ directionTask, chapter, close, edit, initial, onSaved, project }: PreparationProps & { project?: ProjectRead }) {
   const t = useUiText()
   const writingAdmission = useToolAdmission()
-  const script = initial?.structured_script ?? chapter.structured_script
+  const script = initial ? initial.structured_script : chapter.structured_script
   const { recordAddition, latestTask, ownership, key, plan, busy, changed, reviewing, risk: settingsRisk, startDirection, savePrompt, changeShot, applyDesign, reviewObjects, adopt, decide, saveLook, saveDesign, arrange, addObject, editor, shootingOrder, setShootingOrder } =
     usePlanName(chapter, initial, script?.scenes, project)
   // 两种本次选择独立于保存和授权，退出拍摄准备即清空。
@@ -195,7 +195,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
       message={!script ? t('尚未采用正式剧本') : missing ? <MissingBasis chapter={chapter} />
         : !ready ? t('剧本身份待确认') : basis.assignments.length ? t('剧本身份已确认') : t('已确认空清单，可准备空镜')}
       description={ready ? t('可准备专业设计和文字分镜。') : t('请先补齐依据，再准备专业设计或自动生成文字分镜。')} />
-    {initial && <ShootingScriptChanges previous={initial.structured_script} current={chapter.structured_script}>
+    {initial && <ShootingScriptChanges fixed={!!initial.first_delivery} previous={initial.structured_script} current={chapter.structured_script}>
       {plan && !plan.first_delivery && chapter.structured_script?.identity_basis?.status === 'confirmed' &&
         <ScriptSync plan={plan} chapterVersion={chapter.basis_version} editToken={ownership.editToken} finish={() => leave(close)}
           disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection} />}
