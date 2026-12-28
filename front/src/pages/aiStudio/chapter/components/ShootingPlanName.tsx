@@ -334,7 +334,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     ownership,
     saveLook: (look: SharedLook) => save({ look }),
     saveDesign: (design: ObjectDesign) => save({ design }),
-    saveLookPhoto: (lookPhoto: PlanSave['look_photo']) => save({ lookPhoto }),
+    saveLookPhoto: (lookPhoto: PlanSave['look_photo'], revision?: number) => save({ lookPhoto }, revision),
     saveLocalCast: (localCast: NonNullable<PlanSave["local_cast"]>) => save({ localCast }),
     saveCast: (planCast: NonNullable<PlanSave['plan_cast']>) => save({ planCast }),
     savePhoto: (actorPhoto: ActorPhotoChoice) => save({ actorPhoto }),
