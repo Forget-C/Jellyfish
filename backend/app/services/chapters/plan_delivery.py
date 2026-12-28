@@ -871,10 +871,10 @@ async def review_video_config(db, chapter, plan_id):
     document = _paired_document(canvas, chapter, plan_id)
     records = row.delivery_snapshot.get("video_cards", {})
     return VideoConfigReview(revision=row.revision, canvas_id=canvas.id, canvas_revision=canvas.revision,
-                             changes=[item for item, _, _ in plan_video_config.changes(document, plan, records)])
+                             changes=[item for item, *_ in plan_video_config.changes(document, plan, records)])
 
 
-async def _replace_video_inputs(db, chapter, document, plan, proposal, card_id):
+async def _replace_video_inputs(db, chapter, document, plan, proposal, card_id, preserved):
     """只替换本次明确采用的规划参考。正文已有的指向、历史及原件不可静默改写。"""
     from app.services.studio.plan_references import require_plan_image
 
@@ -882,15 +882,26 @@ async def _replace_video_inputs(db, chapter, document, plan, proposal, card_id):
     await _check_video_sources(db, [(None, shot, None)], plan.model_copy(update={"video_positions": [proposal]}))
     card = next(card for card in document.cards if card.id == card_id)
     inputs = [binding for binding in card.input_bindings if binding.input_port != "text"]
-    ids = {binding.id for binding in inputs}
+    # 同一原件可在不同位置分别固定。保留未变位置的来源卡和绑定，防止复用时串到另一人。
+    cards = {source.id: source for source in document.cards if isinstance(source, ImageContentCard)}
+    retained = {i: binding for i, (binding, image) in enumerate(zip(inputs, proposal.image_inputs))
+                if i in preserved or ((binding.input_port, binding.subject_name) == plan_video_config.image_port(image)
+                and binding.source.card_id in cards and cards[binding.source.card_id].file_id == image.file_id)}
+    ids = {binding.id for i, binding in enumerate(inputs) if i not in retained}
     if (card.design_media_uses or card.video_intent == "edit" or
             any(isinstance(segment, PromptReference) and segment.binding_id in ids for segment in card.prompt.segments)):
         raise HTTPException(409, "参考涉及正文、设计素材或编辑原片，请先在画布核对")
     for image in proposal.image_inputs:
         await require_plan_image(db, chapter, image.file_id)
     card.input_bindings = [binding for binding in card.input_bindings if binding.id not in ids]
-    for image in proposal.image_inputs:
-        _bind_image(document, card, image.file_id, *plan_video_config.image_port(image), reuse=True)
+    ordered = []
+    for i, image in enumerate(proposal.image_inputs):
+        if i in retained:
+            ordered.append(retained[i])
+        else:
+            _bind_image(document, card, image.file_id, *plan_video_config.image_port(image), reuse=True)
+            ordered.append(card.input_bindings[-1])
+    card.input_bindings = [b for b in card.input_bindings if b.input_port == "text"] + ordered
 
 
 async def apply_video_config(db, chapter, plan_id, body):
@@ -903,13 +914,13 @@ async def apply_video_config(db, chapter, plan_id, body):
         raise HTTPException(409, "画布已变化，请重新核对")
     document = _paired_document(canvas, chapter, plan_id)
     records = dict(row.delivery_snapshot.get("video_cards", {}))
-    applied, proposal = await plan_video_config.apply_change(db, document, plan, records, body)
+    applied, proposal, preserved = await plan_video_config.apply_change(db, document, plan, records, body)
     if body.action == "keep":
         row.delivery_snapshot = dict(row.delivery_snapshot, video_cards=records)
         await db.flush()
         return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, kept=applied)
     if applied.actual.get("references") != applied.proposed.get("references"):
-        await _replace_video_inputs(db, chapter, document, plan, proposal, body.card_id)
+        await _replace_video_inputs(db, chapter, document, plan, proposal, body.card_id, preserved)
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
     result = await store.save_scene_application(

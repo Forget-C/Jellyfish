@@ -2,7 +2,7 @@
 from fastapi import HTTPException
 
 from app.core.integrations.video_capabilities import video_reference_mode
-from app.schemas.generation_canvas import ShotDesignCard, VideoModelCard
+from app.schemas.generation_canvas import ImageContentCard, ShotDesignCard, VideoModelCard
 from app.schemas.studio.shooting_plans import VideoConfigChange
 from app.services.chapters.plan_video import check_video, same_segment
 from app.services.generation_canvas.model_options import get_video_planning_option
@@ -66,6 +66,34 @@ def _candidates(shot, original, key, cards):
     return candidates, None
 
 
+def _image_swap(original, proposal, record, card, cards):
+    """同一批参与位置仅换原件时，未变位置保留画布选图，预览与写入共用决定。"""
+    previous = record.get("image_inputs")
+    if previous is None:
+        if record.get("applied", {}).get("references", _values(original)["references"]) != _values(original)["references"]:
+            return None
+        previous = [image.model_dump(mode="json") for image in original.image_inputs]
+    inputs = [binding for binding in card.input_bindings if binding.input_port != "text"]
+    if not inputs or not len(inputs) == len(previous) == len(proposal.image_inputs):
+        return None
+    retained = set()
+    refs = []
+    for i, (old, image, binding) in enumerate(zip(previous, proposal.image_inputs, inputs)):
+        port = image_port(image)
+        if (port != (binding.input_port, binding.subject_name)
+                or {**old, "file_id": image.file_id} != image.model_dump(mode="json")):
+            return None
+        file_id = image.file_id
+        if old["file_id"] == file_id:
+            source = cards.get(binding.source.card_id)
+            if not isinstance(source, ImageContentCard) or not source.file_id or source.uploading:
+                return None
+            retained.add(i)
+            file_id = source.file_id
+        refs.append((port, file_id))
+    return _references(refs), retained
+
+
 def changes(document, plan, records):
     """按位置列出仍有制作归属的目标。未自动配置过的试验卡只能显式整组采用。"""
     cards = {card.id: card for card in document.cards}
@@ -91,8 +119,12 @@ def changes(document, plan, records):
                 actual = _actual(card, cards) if isinstance(card, VideoModelCard) else {}
                 full = target != key or any(proposed[k] != previous[k] or actual.get(k) != previous[k]
                                             for k in ("model_id", "mode", "references"))
-                fields = list(proposed) if full else keys
-                if len(candidates) == 1 and all(actual[k] == proposed[k] for k in fields):
+                swap = (_image_swap(original, proposal, record, card, cards)
+                        if target == key and not blocked and keys == ["references"]
+                        and actual["model_id"] == proposal.model_id and actual["mode"] == proposal.mode else None)
+                effective = {**proposed, "references": swap[0]} if swap else proposed
+                fields = list(proposed) if full and not swap else keys
+                if len(candidates) == 1 and all(actual[k] == effective[k] for k in fields):
                     continue
                 manual = any(actual.get(k) != previous[k] for k in fields)
                 reason = "画布相关配置已手动调整，请核对" if manual else "模型、模式或规划参考已变化，请核对整组配置" if full else None
@@ -103,9 +135,9 @@ def changes(document, plan, records):
                     selectable=not blocked and (bool(reason) or len(candidates) > 1),
                     decision_revision=record.get("decision_revision", 0),
                     previous=_display(prior, fields) if prior else {k: "未自动应用" for k in fields},
-                    actual=_display(actual, fields) if actual else {}, proposed=_display(proposed, fields))
+                    actual=_display(actual, fields) if actual else {}, proposed=_display(effective, fields))
                 change.kept = change.selectable and record.get("kept") == change.model_dump(exclude={"kept", "decision_revision"})
-                reviews.append((change, proposal, card))
+                reviews.append((change, proposal, card, swap[1] if swap else set()))
             yield from reviews
 
 
@@ -115,7 +147,7 @@ def _values_config(card):
 
 async def apply_change(db, document, plan, records, body):
     """在已锁定的当前画布上重算整组变化，复验合并后实际输出能力。"""
-    for change, proposal, card in changes(document, plan, records):
+    for change, proposal, card, retained in changes(document, plan, records):
         if change.card_id != body.card_id:
             continue
         allowed = {"keep", "adopt"} if change.selectable else {"update"} if not change.reason else set()
@@ -128,7 +160,7 @@ async def apply_change(db, document, plan, records, body):
             records[owner] = {**old, "kept": change.model_dump(exclude={"kept", "decision_revision"}),
                               "decision_revision": change.decision_revision + 1}
             change.kept = True
-            return change, proposal
+            return change, proposal, retained
         change.kept = False
         patch = {key: value for key, value in _values(proposal).items() if key in change.proposed}
         merged = proposal.model_copy(update={**_values_config(card), **{k: v for k, v in patch.items() if k in _OUTPUTS}})
@@ -147,5 +179,9 @@ async def apply_change(db, document, plan, records, body):
         records.pop(owner)
         records[card.id] = {"shot": old["shot"], "position": old["position"], "prior_cards": prior,
                             "applied": {**old.get("applied", {}), **patch}}
-        return change, proposal
+        if "references" in patch:
+            records[card.id]["image_inputs"] = [image.model_dump(mode="json") for image in proposal.image_inputs]
+        elif "image_inputs" in old:
+            records[card.id]["image_inputs"] = old["image_inputs"]
+        return change, proposal, retained
     raise HTTPException(409, "没有可更新的生成卡配置，请重新核对")

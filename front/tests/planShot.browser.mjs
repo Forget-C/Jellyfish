@@ -12,7 +12,8 @@ const sources = process.argv.includes('--deliver-sources')
 const placement = process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
 const subjects = process.argv.includes('--deliver-subjects')
-const multi = subjects || process.argv.includes('--deliver-multi')
+const swap = process.argv.includes('--swap-stunt')
+const multi = swap || subjects || process.argv.includes('--deliver-multi')
 const detachSegments = process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
 const resolveConfig = resegment || process.argv.includes('--resolve-config')
@@ -73,7 +74,7 @@ if (fixture) {
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
 }
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: impact ? 's09b40-' : 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
+  prefix: swap ? 's09b43-' : impact ? 's09b40-' : 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
   ...(replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
@@ -82,6 +83,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
   ...(pairedEntry ? { port: 37504, apiPort: 38504 } : {}),
   ...(placement ? { port: 37531, apiPort: 38531 } : {}),
+  ...(swap ? { port: 37543, apiPort: 38543 } : {}),
   ...(impact ? { port: 37540, apiPort: 38540 } : {}),
   ...(basisCheck ? { port: 37511, apiPort: 38511 } : {}),
   ...(layouts ? { port: narrow ? 37778 : 37777, apiPort: narrow ? 38778 : 38777 } : {}),
@@ -1404,6 +1406,122 @@ journey: try {
     assert.equal(shot.shot_id, result.shots[0].id)
     assert.match(shot.design_requirements.cinematography, /连续跟拍/)
     const videoOwners = shot.productions.filter(p => p.role === 'segment')
+    if (swap) {
+      await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      const upload = async name => {
+        const bytes = await page.screenshot()
+        const response = await page.request.post(studio + '/files/upload', { multipart: {
+          file: { name, mimeType: 'image/png', buffer: bytes }, project_id: 'canvas-project',
+        } })
+        assert.ok(response.ok())
+        return { id: (await response.json()).data.id, bytes }
+      }
+      const local = await upload('manual.png')
+      const custom = await upload('partner.png')
+      await page.goto(list)
+      const next = await upload('jump.png')
+      const target = videoOwners[1].model_card_id
+      const model = document => document.cards.find(c => c.id === target)
+      const document = structuredClone(canvas.document)
+      const [jump, partner] = model(document).input_bindings
+      document.cards.find(c => c.id === jump.source.card_id).file_id = local.id
+      document.cards.find(c => c.id === partner.source.card_id).file_id = custom.id
+      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document }, 'PUT')
+      const manual = await read(canvasUrl)
+      const edit_token = crypto.randomUUID()
+      await send(detail + '/editor', { action: 'open', edit_token })
+      const edit_shot = structuredClone(result.shots[0])
+      const [span] = edit_shot.staging.players[0].spans
+      span.reference.file_id = next.id
+      const base = { edit_token, name: result.name, basis_version: result.basis_version }
+      const changed = await send(detail, { ...base, revision: result.revision, edit_shot }, 'PUT')
+      const plan_video = structuredClone(result.video_positions)
+      plan_video[1].image_inputs[0].file_id = next.id
+      const latest = await send(detail, { ...base, revision: changed.revision, plan_video }, 'PUT')
+      await send(detail + '/editor', { action: 'release', edit_token })
+      assert.deepEqual(latest.shots, [edit_shot])
+      assert.deepEqual(latest.video_positions, plan_video)
+      await page.reload()
+      await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+        .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      const reviewUrl = detail + '/video-config' + query
+      await click('查看设计差异')
+      const decision = page.getByLabel('整卡取舍')
+      await decision.selectOption('adopt', { timeout: 5000 })
+      await click('收起设计差异')
+      assert.deepEqual(await read(canvasUrl), manual)
+      await click('查看设计差异')
+      const decide = async (action, status = 200) => {
+        await decision.selectOption(action)
+        const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
+        await click('确认整卡取舍')
+        const response = await post
+        assert.equal(response.status(), status, await response.text())
+        return response
+      }
+      const kept = (await (await decide('keep')).json()).data.kept
+      console.log('保留', kept)
+      assert.equal(kept.card_id, target)
+      assert.ok(kept.actual.references.includes(local.id))
+      assert.ok(kept.previous.references.includes(stuntFile.id))
+      assert.ok(kept.proposed.references.includes(next.id))
+      assert.ok(kept.proposed.references.includes(custom.id))
+      await click('收起设计差异')
+      await click('查看设计差异')
+      await page.getByText('已保留当前配置', { exact: false }).first().waitFor()
+      assert.equal(await decision.count(), 0)
+      await click('查看配置差异')
+      const original = output + '/media/' + next.id + '.png'
+      await rename(original, original + '.offline')
+      try {
+        await decide('adopt', 409)
+        assert.deepEqual(await read(canvasUrl), manual)
+        assert.deepEqual((await read(studio + '/files/' + next.id)).canvas_locations, [])
+        assert.equal((await read(reviewUrl)).changes[0].kept, true)
+      } finally {
+        await rename(original + '.offline', original)
+      }
+      const applied = await decide('adopt')
+      const final = await read(canvasUrl)
+      console.log('采用', (await applied.json()).data, latest.id, latest.revision, span.id)
+      const bindings = model(final.document).input_bindings
+      assert.equal(bindings.length, 2)
+      assert.deepEqual(bindings[1], partner)
+      assert.deepEqual(final.document.fixed_source, canvas.document.fixed_source)
+      for (const card of manual.document.cards.filter(c => c.id !== target)) {
+        assert.deepEqual(final.document.cards.find(c => c.id === card.id), card)
+      }
+      assert.equal((await page.request.post(reviewUrl, { data: applied.request().postDataJSON() })).status(), 409)
+      assert.deepEqual(await read(canvasUrl), final)
+      const runtime = await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)
+      assert.deepEqual(runtime.runs, [])
+      assert.deepEqual(bindings.map(b => runtime.current_outputs[b.source.card_id][0].file_id), [next.id, custom.id])
+      for (const file of [{ id: stuntFile.id, bytes: sameContent }, local, next, custom, { id: image, bytes: sameContent }]) {
+        const fileUrl = studio + '/files/' + file.id
+        const usage = await read(fileUrl)
+        console.log(file.id, usage.plan_locations.length, usage.canvas_locations.map(c => [c.card_id, c.kind]))
+        assert.equal(usage.canvas_locations.filter(c => c.card_id === target).length, Number([next.id, custom.id].includes(file.id)))
+        if (file === next) {
+          assert.equal(usage.plan_locations.length, 2)
+          assert.ok(usage.plan_locations.every(row => row.span_id === span.id && row.participant_id === 'player0'))
+        } else if (file === custom) {
+          assert.deepEqual(usage.canvas_locations.map(c => c.card_id).sort(), [partner.source.card_id, target].sort())
+        } else if (file.id !== image) {
+          assert.equal(usage.plan_locations.length, 0)
+          assert.deepEqual(usage.canvas_locations.map(c => c.card_id), [file === local ? jump.source.card_id : shot.id])
+        }
+        const download = await other.request.get(fileUrl + '/download')
+        assert.ok(download.ok())
+        assert.ok((await download.body()).equals(file.bytes))
+      }
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+      const after = await send(controls)
+      for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
+      console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+      assert.deepEqual(await read(detail), latest)
+      assert.deepEqual((await read(reviewUrl)).changes, [])
+      break journey
+    }
     if (deliverText && !fillPrompt) {
       for (const prompt of result.position_prompts) {
         const owner = shot.productions.find(p => p.position_id === prompt.position_id)
