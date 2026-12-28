@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|20|21|23|26|29|41|49)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|20|21|23|26|29|32|41|49)\w*$/)
 const mixed = process.argv.includes('--mixed-actors')
 const quick = process.argv.includes('--quick-create')
 const cross = process.argv.includes('--cross-look')
@@ -10,7 +10,8 @@ const retryLook = process.argv.includes('--retry-look')
 const derive = process.argv.includes('--derive-look')
 const locations = process.argv.includes('--usage-locations')
 const borrow = process.argv.includes('--borrow-photo')
-const port = borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const selective = process.argv.includes('--selective')
+const port = selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -21,10 +22,32 @@ const identities = [{
   ],
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
-const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device: newDevice, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's05b-role-', port, apiPort: port + 100,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
+const tasks = []
+const device = async options => {
+  const page = await newDevice(options)
+  if (selective) {
+    const { appendFileSync } = await import('node:fs')
+    const log = data => appendFileSync(output + '/browser.jsonl', JSON.stringify(data) + '\n')
+    page.on('request', r => log(['request', r.url(), r.method(), r.postDataBuffer()?.toString('base64')]))
+    page.on('response', r => tasks.push(r.body().then(b => log(['response', r.url(), r.status(), b.toString('base64')]))
+      .catch(e => log(['error', r.url(), String(e)]))))
+    page.on('requestfailed', r => log(['failed', r.url(), r.failure()]))
+    page.on('console', m => log(['console', m.text()]))
+    page.on('pageerror', e => log(['pageerror', e.stack]))
+    const fetch = page.request.fetch.bind(page.request)
+    page.request.fetch = async (url, options) => {
+      log(['api', url, options])
+      const response = await fetch(url, options)
+      log(['result', url, response.status(), (await response.body()).toString('base64')])
+      return response
+    }
+  }
+  return page
+}
 async function run() {
   const page = await device()
   const controls = api + '/test/runtime-controls'
@@ -212,5 +235,5 @@ try { await run() } catch (error) {
       const { writeFileSync } = await import('node:fs')
       writeFileSync(output + '/controls.json', await response.text())
     }
-  } finally { await cleanup() }
+  } finally { await Promise.all(tasks); await cleanup() }
 }

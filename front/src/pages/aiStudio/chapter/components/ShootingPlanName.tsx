@@ -13,6 +13,24 @@ import { useUiText } from '../../../../uiText'
 
 export type ShotChange = Pick<PlanSave, 'write_prompt' | 'plan_alternative' | 'choose_alternative' | 'corrections' | 'plan_still' | 'plan_video' | 'adopt_structure' | 'adopt_draft' | 'merge_shots' | 'split_shot' | 'add_shot' | 'edit_shot' | 'move_shot' | 'confirm_original' | 'shot_position' | 'delete_shot'>
 
+/** 一次统一更新共享图源，每个目标仍须独立核对位置、用途、顺序和人选差异。 */
+function matchesLookPhotos(data: PlanRead, choice: NonNullable<PlanSave['look_photo']>, revision: number) {
+  const { photo, update, bring } = choice
+  if (update && data.revision !== revision + 1) return false
+  const uses = data.production_objects?.filter(obj => !update || obj.id === update.object_id).flatMap(obj => obj.uses)
+  return [choice, ...(update?.additional ?? [])].every(target => {
+    const use = uses?.find(row => row.scene_id === target.scene_id &&
+      row.item_id === target.item_id && row.participant_id === target.participant_id)
+    if (!use || use.look_photo_unavailable || (bring && use.look_id !== bring.id)) return false
+    if (target.retain && (!use.look_retained || use.look_actor?.id !== target.retain.actual_actor_id)) return false
+    const actual = use.look_photo
+    const details = 'photo' in target ? target.photo : target
+    return actual?.borrowed === photo?.borrowed && actual?.character_id === photo?.character_id &&
+      actual?.look_id === photo?.look_id && actual?.look_image_id === photo?.look_image_id &&
+      actual?.file_id === photo?.file_id && actual?.purpose === details?.purpose && actual?.order === details?.order
+  })
+}
+
 /** 断网后独立重读也要核对完整列表，不能将另一编辑者的同修订写入视为成功。 */
 function expectedShots(before: PlanShot[], change: ShotChange) {
   const rows = [...before]
@@ -191,15 +209,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       if (brought && (data.revision !== revision + 1 || !data.shared_looks?.some(row =>
         row.id === brought.id && row.object_id === brought.object_id && row.name === brought.name.trim() &&
         row.description === brought.description.trim()))) throw new Error(t('保存失败'))
-      if (lookPhoto && !data.production_objects?.some(obj => obj.uses.some(use =>
-        use.scene_id === lookPhoto.scene_id && use.item_id === lookPhoto.item_id &&
-        (!lookPhoto.retain || (use.look_retained && use.look_actor?.id === lookPhoto.retain.actual_actor_id)) &&
-        use.participant_id === lookPhoto.participant_id && (!brought || use.look_id === brought.id) && !use.look_photo_unavailable &&
-        use.look_photo?.borrowed === lookPhoto.photo?.borrowed && use.look_photo?.character_id === lookPhoto.photo?.character_id && use.look_photo?.look_id === lookPhoto.photo?.look_id &&
-        use.look_photo?.look_image_id === lookPhoto.photo?.look_image_id && use.look_photo?.file_id === lookPhoto.photo?.file_id &&
-        use.look_photo?.purpose === lookPhoto.photo?.purpose && use.look_photo?.order === lookPhoto.photo?.order))) {
-        throw new Error(t('保存失败'))
-      }
+      if (lookPhoto && !matchesLookPhotos(data, lookPhoto, revision)) throw new Error(t('保存失败'))
       if (localCast) {
         const use = data.production_objects?.flatMap(row => row.uses).find(row =>
           row.scene_id === localCast.scene_id && row.participant_id === localCast.participant_id &&

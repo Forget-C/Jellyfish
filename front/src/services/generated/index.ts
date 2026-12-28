@@ -759,6 +759,8 @@ export type { PathQuery } from './models/PathQuery';
 export type { PathStep } from './models/PathStep';
 export type { PendingBridge } from './models/PendingBridge';
 export type { PendingParticipant } from './models/PendingParticipant';
+export type { PhotoUpdate } from './models/PhotoUpdate';
+export type { PhotoUpdatePosition } from './models/PhotoUpdatePosition';
 export type { PickFrameCard } from './models/PickFrameCard';
 export type { PlaceDescriptionCard } from './models/PlaceDescriptionCard';
 export type { PlanActor } from './models/PlanActor';

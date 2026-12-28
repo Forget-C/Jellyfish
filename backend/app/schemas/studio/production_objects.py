@@ -98,7 +98,24 @@ class BringLook(SharedLook):
     source_description: str | None
 
 
+class PhotoUpdatePosition(BaseModel, extra="forbid", str_strip_whitespace=True):
+    scene_id: str
+    participant_id: str
+    item_id: str
+    purpose: str = Field(min_length=1, max_length=128)
+    order: int = Field(strict=True, ge=1, le=2147483647)
+    retain: LookRetention | None = None
+
+
+class PhotoUpdate(BaseModel, extra="forbid"):
+    """同一制作对象逐处采用同一张图。仅替换固定参考，不改变形象或选角。"""
+    object_id: str
+    source_name: str
+    additional: list[PhotoUpdatePosition]
+
+
 class LookPhotoChoice(BaseModel, extra="forbid"):
+    update: PhotoUpdate | None = None
     bring: BringLook | None = None
     scene_id: str
     participant_id: str

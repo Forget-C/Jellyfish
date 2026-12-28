@@ -1,3 +1,4 @@
+import { SelectiveLookUpdate } from './SelectiveLookUpdate'
 import { BorrowPicker, type BorrowDraft } from '../../assets/components/BorrowLook'
 import { SceneLookDerivation } from './SceneLookDerivation'
 import { LookSource } from '../../assets/components/LookSource'
@@ -6,7 +7,7 @@ import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'ant
 import { useLossWarning, usePlanDraft } from './planDraft'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { useRef, useState } from 'react'
-import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type PlanActor, type SharedLook, type ProductionUse } from '../../../../services/generated'
+import { StudioCharacterLooksService, type CharacterLookRead, type LookPhotoChoice, type PlanActor, type PlanRead, type SharedLook, type ProductionUse } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { SceneLookGeneration } from './SceneLookGeneration'
 import { SceneLookEditor, SceneLookUpload } from './SceneLookEditor'
@@ -35,8 +36,8 @@ function validDraft(input: PhotoDraft) {
 }
 
 /** 仅显式勾选的成员参与保存，推荐信息只供浏览。 */
-export function LookPhotoPicker({ draftKey, revision, writable, saveLook, context, projectId, actor, place, use, visual, disabled, save }: {
-  draftKey: string | null; revision: number; writable: boolean
+export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, context, projectId, actor, place, use, visual, disabled, save }: {
+  plan: PlanRead; draftKey: string | null; revision: number; writable: boolean
   saveLook: (look: SharedLook) => Promise<boolean>
   context: LookContext; projectId: string; actor?: PlanActor
   place: string; use: ProductionUse; visual: boolean; disabled: boolean
@@ -44,6 +45,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
 }) {
   const t = useUiText()
   const [loan, setLoan] = useState<BorrowDraft>()
+  const [reviewing, setReviewing] = useState(false)
   const [deriving, setDeriving] = useState(false)
   const [savingLook, setSavingLook] = useState(false)
   const { restored, failed, persist } = usePlanDraft<PhotoDraft>(draftKey, validDraft)
@@ -176,6 +178,17 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
     {use.look_photo_unavailable && <span>{t('定妆照无法核实，请重新选择')}</span>}
     <Button type="link" size="small" disabled={disabled} aria-label={title} onClick={browse}>{t('选用定妆照')}</Button>
     {pending && !open && <Tag>{t('有未保存的选图或文字')}</Tag>}
+    {reviewing && source && image && <SelectiveLookUpdate plan={plan} objectId={context.objectId}
+      source={source} image={image} disabled={disabled} close={() => setReviewing(false)}
+      save={async choice => {
+        const ok = await save(choice)
+        if (ok) {
+          setReviewing(false)
+          update(undefined, false)
+          setOpen(false)
+        }
+        return ok
+      }} />}
     <Modal open={open} destroyOnHidden centered title={title} onCancel={() => void close()}
       styles={{ body: deriving ? {} : { maxHeight: retain ? 'min(50dvh, max(8rem, 100dvh - 26rem))' : '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
       footer={loan ? <Space wrap>
@@ -200,6 +213,8 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
           </div>} />}
         <Space wrap>
         <Button className="min-h-9" disabled={saving} onClick={() => void close()}>{t('取消')}</Button>
+        {source && image && <Button disabled={blocked || pending || savingLook || !!bring}
+          onClick={() => setReviewing(true)}>{t('跨场统一更新')}</Button>}
         {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled || stale || pending} onClick={() => void submit(null)}>{t(current?.borrowed ? '撤借' : '解除引用')}</Button>}
         <Button className="min-h-9" type="primary" disabled={blocked || !!continued || !purpose.trim() || !validOrder} onClick={() => {
           if (characterId && image) void submit({ character_id: characterId, look_id: image.look_id,

@@ -89,59 +89,81 @@ def _bring_look(plan, object_id, change, source):
 
 
 async def choose_look_photo(db, chapter, plan, change):
-    """只替换一个参与位置。来源失效仍可解除。"""
+    """在同一修订内核实所有选中位置。任何一处不合格都不写回。"""
     from app.services.chapters.shooting_plans import detail
     if change.retain and not change.photo:
         raise HTTPException(422, "请选择要保留的定妆照")
     if change.bring and not change.photo:
         raise HTTPException(422, "带入形象须选定套内图片")
-    target = change.model_dump(exclude={"photo", "bring", "retain"})
-    saved = plan.design_data or {}
-    rows = []
-    previous = {}
-    for entry in saved.get("_look_photos", []):
-        if all(entry[k] == v for k, v in target.items()):
-            previous = entry
-        else:
-            rows.append(entry)
     view = detail(plan)
-    if change.retain:
+    if change.retain or change.update:
         await show_cast(db, chapter, plan, view)
+    if change.update and (not change.photo or change.photo.borrowed or change.bring):
+        raise HTTPException(422, "统一更新仅支持本角色定妆照")
+    choices = [change]
+    if change.update:
+        for extra in change.update.additional:
+            photo = change.photo.model_copy(update=dict(purpose=extra.purpose, order=extra.order))
+            choices.append(change.model_copy(update=dict(
+                scene_id=extra.scene_id, participant_id=extra.participant_id, item_id=extra.item_id,
+                retain=extra.retain, photo=photo)))
+    targets = {(row.scene_id, row.participant_id, row.item_id): row for row in choices}
+    if len(targets) != len(choices):
+        raise HTTPException(422, "请勿重复选用同一位置")
+    saved = plan.design_data or {}
+    previous = {(r["scene_id"], r["participant_id"], r["item_id"]): r for r in saved.get("_look_photos", [])}
+    rows = [row for key, row in previous.items() if key not in targets]
+    verified = None
     script = view.structured_script
     items = {item.id: item for scene in script.scenes for item in scene.items}
     for obj in view.production_objects:
         for use in obj.uses:
-            if any(getattr(use, k) != v for k, v in target.items()):
+            key = use.scene_id, use.participant_id, use.item_id
+            choice = targets.pop(key, None)
+            if not choice:
                 continue
-            if change.photo:
+            target = choice.model_dump(include={"scene_id", "participant_id", "item_id"})
+            original = previous.get(key, {})
+            if choice.photo:
                 role = use.character_id
                 method = next(((row.get("choice") or {}).get("method") for row in plan.object_designs or []
                                if row["scene_id"] == use.scene_id and row["object_id"] == obj.id), None)
-                if change.photo.borrowed:
-                    if not role or role == change.photo.character_id or change.bring or change.retain:
+                if choice.photo.borrowed:
+                    if not role or role == choice.photo.character_id or choice.bring or choice.retain:
                         raise HTTPException(422, "只能借用本项目另一角色的单张图片")
-                elif role != change.photo.character_id:
+                elif role != choice.photo.character_id:
                     raise HTTPException(422, "请核对本场制作角色")
                 if (not visual_position(use, items) or use.review_reason
                         or use.scene_id not in plan.shooting_order or method in ("exclude", "defer")
                         or pending_items(plan.structured_script).intersection(target.values())):
                     raise HTTPException(422, "请核对出镜位置与制作角色")
-                source, actual = await _source(db, chapter, change.photo, True)
-                keep = await _retention(db, chapter, view, use, actual, change.retain)
-                row = dict(target, object_id=obj.id, **change.photo.model_dump())
+                if verified is None:
+                    verified = await _source(db, chapter, choice.photo, True)
+                source, actual = verified
+                if choice.update:
+                    local = use.action_cast or use.scene_cast
+                    if choice.update.object_id != obj.id or (local and (
+                            local.status != "valid" or local.character_id != role)):
+                        raise HTTPException(422, "请单独核对制作对象和局部选角")
+                    if choice.update.source_name != source.name:
+                        raise HTTPException(409, "套别已变化，请重新核对")
+                    if _difference(view, use, actual) and not choice.retain:
+                        raise HTTPException(409, "请先核对本次出镜的选角差异")
+                keep = await _retention(db, chapter, view, use, actual, choice.retain)
+                row = dict(target, object_id=obj.id, **choice.photo.model_dump())
                 # 用途可编辑。只有同一套内成员、原件和人选对才沿用确认。
-                same = all(previous.get(k) == row[k] for k in ("character_id", "look_id", "look_image_id", "file_id"))
-                retained = previous.get("retained", []) if same else []
+                same = all(original.get(k) == row[k] for k in ("character_id", "look_id", "look_image_id", "file_id"))
+                retained = original.get("retained", []) if same else []
                 if keep and keep not in retained:
                     retained = [*retained, keep]
                 if retained:
                     row["retained"] = retained
                 rows.append(row)
-                if change.bring:
-                    _bring_look(plan, obj.id, change, source)
-            plan.design_data = dict(saved, _look_photos=rows)
-            return
-    raise HTTPException(422, "请选择本方案已列入的参与位置")
+                if choice.bring:
+                    _bring_look(plan, obj.id, choice, source)
+    if targets:
+        raise HTTPException(422, "请选择本方案已列入的参与位置")
+    plan.design_data = dict(saved, _look_photos=rows)
 
 
 async def show_photos(db, chapter, plan, view):

@@ -4,10 +4,12 @@ import { appendFileSync } from 'node:fs'
 export async function checkCrossLook({
   page, dialog, read, send, target, button, capture, controls, before, look, second, third, other, role, studio, buffers, writes, output,
 }) {
+  let edit_token
   const save = async action => {
     const pending = page.waitForResponse(r => r.url().endsWith(new URL(target).pathname) && r.request().method() === 'PUT')
     await action()
     const response = await pending
+    edit_token = response.request().postDataJSON().edit_token
     const saved = (await response.json()).data
     const reread = await read(target)
     appendFileSync(output + '/receipts.jsonl', JSON.stringify({ saved, reread }) + '\n')
@@ -54,6 +56,10 @@ export async function checkCrossLook({
       assert.deepEqual(await (await page.request.get(file + '/download')).body(), buffers.get(member.id))
     }
   }
+  if (process.argv.includes('--selective')) return (await import('./selective-look.mjs')).checkSelective({
+    page, dialog, read, send, target, button, capture, controls, before, second, third, other, role, studio, writes,
+    both, open, radio, save, shared, output, edit_token,
+  })
   await verify(both, third, '回头侧面')
   await open(2)
   await radio(/晚宴/).check()
