@@ -83,6 +83,9 @@ def validation(schema, *, fields=(), source=None):
                 except Exception:  # pylint: disable=broad-exception-caught
                     pass
             raise
+        except ValueError:
+            span.set_attribute("output.outcome", "rejected")
+            raise
         span.set_attribute('output.outcome', 'valid')
 
 
@@ -241,3 +244,43 @@ def design_result(scope, result):
     for key, value in fields.items():
         if value and approved_prose(value) and len(value) <= 2000:
             span.set_attribute('design.' + key, value)
+
+
+def storyboard_result(result):
+    """仅记录本轮修正结果与范围，区分原审查和已执行的复查。"""
+    span = context.get_value(_EXECUTION)
+    if not span or not span.is_recording():
+        return
+    if repair := result.get('repair_details'):
+        span.set_attribute('storyboard.repair', repair['status'])
+        span.set_attribute('storyboard.changes', len(repair.get('changes', ())))
+    if scope := result.get('rechecked_storyboard_shots'):
+        span.set_attribute('storyboard.scope_size', len(scope))
+    span.set_attribute('storyboard.outcome', result['review_state'])
+
+
+def storyboard_review(state, recheck):
+    """记录独立审查或合并后复查的已知结果。"""
+    span = context.get_value(_EXECUTION)
+    if span and span.is_recording():
+        span.set_attribute('storyboard.recheck' if recheck else 'storyboard.review', state)
+
+
+@contextmanager
+def storyboard_replan(change):
+    """仅在执行已确认的拆合镜时记录固定动作与镜头数量。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer or change.kind not in ('split', 'merge'):
+        yield
+        return
+    with tracer.start_as_current_span(
+        'storyboard.replan', record_exception=False, set_status_on_exception=False,
+        attributes={'openinference.span.kind': 'CHAIN', 'storyboard.change': change.kind,
+                    'storyboard.before': len(change.shot_ids), 'storyboard.after': len(change.excerpts)},
+    ) as span:
+        try:
+            yield
+        except Exception:
+            span.set_attribute('output.outcome', 'failed')
+            raise
+        span.set_attribute('output.outcome', 'valid')

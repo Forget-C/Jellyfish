@@ -115,6 +115,12 @@ class AmbiguousShotIdentity(ValueError):
 
 def validate_storyboard(result: SceneStoryboard, args: dict) -> None:
     """在模型纠错周期内拒绝无出处、非法身份与无法表达的字段。"""
+    from app.output_tracing import validation
+    with validation("SceneStoryboard", fields=("shots", "designs", "excerpt", "object_ids", "fields", "occurrences")):
+        _validate_storyboard(result, args)
+
+
+def _validate_storyboard(result, args):
     source = args['script_text']
     complete = args['mode'] == 'complete'
     objects = {item['id']: item['kind'] for item in args['objects']}

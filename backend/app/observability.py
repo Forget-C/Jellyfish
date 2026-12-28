@@ -49,6 +49,10 @@ def _person_ids(**ids):
     return {f"person.{key}": value for key, value in ids.items() if _safe_id(value)}
 
 
+def _storyboard_save(task_id, action):
+    trace.get_current_span().set_attributes({"task.id": task_id, "storyboard.action": action})
+
+
 def _candidate_save(task_id):
     """仅关联已核实归属的候选。采用结果另看请求状态和正式记录。"""
     trace.get_current_span().set_attribute("task.id", task_id)
@@ -205,7 +209,7 @@ def _identifiers(task, request_id=None):
 
 
 def _traced_task(task):
-    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
+    return task.kind in ("script_simplify", "directing_storyboard") or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
 
 
 def _outline_save(body, formal):
@@ -302,6 +306,8 @@ class RequestBatch(BatchSpanProcessor):
                 'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
                 'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                "storyboard.review", "storyboard.recheck", "storyboard.repair", "storyboard.scope_size",
+                "storyboard.changes", "storyboard.outcome",
                 'design.coordinated_from', 'design.review_method', 'design.director', 'design.staging',
                 'design.recommendation', 'design.problem', 'design.text', 'design.review_dependencies',
                 'design.profession', 'design.status', 'design.suggestion', 'design.scene_requirement',
@@ -318,6 +324,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.instrumentation_scope.name == "app.output_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "output.schema", "output.outcome",
+                "storyboard.change", "storyboard.before", "storyboard.after",
                 "output.errors", "output.location", "output.reason", "input.value", "output.value",
                 "chapter.location", "chapter.passage", "chapter.cursor",
                 "chapter.start", "chapter.end", "chapter.ranges", "chapter.reused_segments", "chapter.segments",
@@ -345,7 +352,7 @@ class RequestBatch(BatchSpanProcessor):
             return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
-                "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
+                "storyboard.stage", "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
                 *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
                 "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted",
                 "turn.id", "stream.outcome", "stream.first_text_ms", "stream.first_tool_ms",
@@ -370,7 +377,7 @@ class RequestBatch(BatchSpanProcessor):
         route = attributes.get("http.route", "")
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
-        allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, PLAN_ROUTE + "direction-tasks", *DELIVERY_ROUTES)
+        allowed = ("/storyboards", "/storyboards/{task_id}/retry", IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, PLAN_ROUTE + "direction-tasks", *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
         script = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "task.id" in attributes
@@ -379,7 +386,8 @@ class RequestBatch(BatchSpanProcessor):
         design = method == "PUT" and route.endswith(PLAN_ROUTE.rstrip("/")) and "task.id" in attributes
         canvas = method == "POST" and route.endswith(("/generation-canvases/{canvas_id}/runs",
                                                        "/generation-canvases/{canvas_id}/run-selection"))
-        if not any((receipt, person, chapter, project, outline, script, design, canvas, "canvas.action" in attributes)):
+        storyboard = method == "PUT" and route.endswith("/generation-canvases/{canvas_id}") and "storyboard.action" in attributes
+        if not any((receipt, person, chapter, project, outline, script, design, storyboard, canvas, "canvas.action" in attributes)):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -416,7 +424,7 @@ class RequestBatch(BatchSpanProcessor):
     @staticmethod
     def _identifiers(attributes):
         return {key: attributes[key] for key in (
-            "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
+            "storyboard.action", "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
             "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
             "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
@@ -506,6 +514,8 @@ def start_api(app, endpoint):
     install_hooks(app.state.tracing)
     from functools import partial
     from app.services.generation_canvas import planning_tools, runtime
+    from app.services.directing import storyboard_save
+    storyboard_save.trace_storyboard_save = _storyboard_save
     planning_tools.trace_prompt_preview = _prompt_candidates
     runtime.trace_submission = partial(_canvas_submission, app.state.tracing)
     app.state.trace_canvas_preview = _canvas_preview
