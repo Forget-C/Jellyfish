@@ -73,6 +73,60 @@ class Step:
 
 
 @dataclass(frozen=True)
+class SpecialistBrief:
+    """专业步骤只接收本次材料，交回指定种类的意见即退出。"""
+
+    goal: str
+    materials: tuple[str, ...]
+    tools: frozenset[str]
+    actions: frozenset[str]
+    output: Literal["candidate", "suggestion", "evidence", "gaps"]
+
+
+@dataclass(frozen=True)
+class Specialist:
+    """宿主预声明实际专业关系。首位专业执行者直接使用原受理，无额外主助手。"""
+
+    name: str
+    goal: str
+    materials: tuple[str, ...]
+    tools: frozenset[str]
+    actions: frozenset[str]
+    output: Literal["candidate", "suggestion", "evidence", "gaps"]
+    receive: Callable[[SpecialistBrief], Advice]
+    parent: Step | None = None
+    limits: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def kind(self) -> str:
+        """有写权限的专业步骤必须先核对编辑资格。"""
+        return "write" if "write" in self.actions else "read"
+
+    def deliver(self, accepted, assignments):
+        """核实本次输出后才允许下游专业步骤使用该关系。"""
+        assignment = self._assign(accepted, assignments)
+        brief = SpecialistBrief(self.goal, self.materials, assignment.tools, assignment.actions, self.output)
+        answer = self.receive(brief)
+        if not isinstance(answer, Advice) or {k for k, v in vars(answer).items() if v} != {self.output}:
+            raise ValueError("invalid_advice")
+        return answer, assignment
+
+    def _assign(self, accepted, assignments):
+        """仅由已执行的上游专业步骤沿声明关系交付。"""
+        if (not self.actions or not self.actions <= {"read", "write"}
+                or self.output not in vars(Advice())
+                or (self.parent is None and self.limits)):
+            raise ValueError("invalid_specialist")
+        if self.parent is None:
+            return ae.Assignment.main(accepted, self.name, self.tools, actions=self.actions)
+        parent = assignments.get(self.parent)
+        if parent is None:
+            raise ValueError("missing_specialist")
+        return parent.delegate(self.name, scope=accepted.scope, tools=self.tools,
+                               actions=self.actions, limits=self.limits, workflow=True)
+
+
+@dataclass(frozen=True)
 class Requirement:
     """业务声明消费者需要的前提，候选项附带优先级，较小者优先。"""
 
@@ -203,7 +257,7 @@ class Host:
     eligibility: ae.Eligibility
     basis: ae.BasisCheck
     next_actor: str
-    actions: Mapping[Step, Action | Consultation | Metered] = field(default_factory=dict)
+    actions: Mapping[Step, Action | Consultation | Specialist | Metered] = field(default_factory=dict)
     authorized: frozenset[Step] = frozenset()
     refresh: Callable[[Step], Facts] | None = None
     resolve: Callable[[Source], Material | None] | None = None
@@ -247,6 +301,7 @@ class Actions:
         self.dependencies: list[Dependency] = []
         self.uses: list[MaterialUse] = []
         self.receipts: list[str] = []
+        self._assignments: dict[Step, ae.Assignment] = {}
         self.advice: list[tuple[Step, Advice]] = []
         self.blocked: list[tuple[Step, ae.ExecutionDecision]] = []
 
@@ -382,9 +437,13 @@ class Actions:
         if decision.action != "continue":
             self.blocked.append((step, decision))
             return None
-        if isinstance(action, Consultation):
+        if isinstance(action, (Consultation, Specialist)):
             try:
-                answer = action.consult(replace(self._accepted, scope=decision.scope), request)
+                accepted = replace(self._accepted, scope=decision.scope)
+                if isinstance(action, Specialist):
+                    answer, self._assignments[step] = action.deliver(accepted, self._assignments)
+                else:
+                    answer = action.consult(accepted, request)
             except ValueError as exc:
                 self.blocked.append((step, replace(decision, action="stop", reason=str(exc))))
                 return None
