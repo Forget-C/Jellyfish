@@ -23,7 +23,10 @@ class Meter:
     def __init__(self, accepted: ae.ExecutionDecision, operation: ae.Operation):
         self.accepted = accepted
         self.operation = operation
+        self._initial = operation
+        self.diverged = False
         self.history = None
+        self.conflicts: list[ae.CallRef] = []
         self._lock = Lock()
 
     def rules(self):
@@ -34,6 +37,16 @@ class Meter:
         """只向已获预占的动作交付一次申请。"""
         ref = action.work.ref
         with self._lock:
+            latest = facts.operation
+            if latest and (latest.key != self.operation.key or latest.operation_id != self.operation.operation_id):
+                return replace(self.accepted, action="stop", reason="operation_mismatch")
+            if latest and latest not in (self._initial, self.operation):
+                # 本地已推进时也不能用另一条分支覆盖未结调用。
+                if self.operation is self._initial:
+                    self.operation = latest
+                self.diverged = True
+            if self.diverged:
+                return replace(self.accepted, action="verify", reason="ledger_conflict")
             result = self.rules().decide(facts.eligibility, facts.basis, action.feedback, work=action.work)
             if result.decision.action != "continue" or result.decision.reason != "reserved":
                 return result.decision
@@ -52,12 +65,25 @@ class Meter:
             self.history = result.exploration
         events = action.receive(ref)
         with self._lock:
+            original = self.operation
             for event in events:
-                if action.assignment:
-                    receipt = self.operation.record(self.accepted, ref, event)
-                    self.operation = receipt.operation
-                else:
-                    receipt = self.rules().receipt(ref, event)
-                    self.operation = self.operation.apply(self.accepted, receipt.ledger)
-                receipts.append(receipt.reason)
+                reason = self._receipt(action, event)
+                if reason == "conflict":
+                    # 同批回执互斥，不能按到达顺序选择结算或释放。
+                    self.operation = original
+                    self._receipt(action, "unknown")
+                    self.conflicts.append(ref)
+                    receipts[:] = ["conflict"]
+                    return replace(result.decision, action="verify", reason="conflict", scope=ref.scope)
+                receipts.append(reason)
         return result.decision
+
+    def _receipt(self, action, event):
+        ref = action.work.ref
+        if action.assignment:
+            receipt = self.operation.record(self.accepted, ref, event)
+            self.operation = receipt.operation
+        else:
+            receipt = self.rules().receipt(ref, event)
+            self.operation = self.operation.apply(self.accepted, receipt.ledger)
+        return receipt.reason

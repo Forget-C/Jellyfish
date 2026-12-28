@@ -118,6 +118,7 @@ class Facts:
     eligibility: ae.Eligibility
     basis: ae.BasisCheck
     paused: bool = False
+    operation: ae.Operation | None = None
 
 
 @dataclass(frozen=True)
@@ -151,6 +152,7 @@ class Result:
     reused: tuple[Source, ...] = ()
     advice: tuple[tuple[Step, Advice], ...] = ()
     uses: tuple[MaterialUse, ...] = ()
+    conflicts: tuple[ae.CallRef, ...] = ()
 
 
 class Actions:
@@ -330,7 +332,7 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
             if step in host.authorized or (step.source and step in submission.steps):
                 updated = operation if operation is not host.operations[submission.operation_id] else None
                 return Result(denied, operation=updated, next_actor=host.next_actor,
-                              receipts=tuple(actions.receipts),
+                              receipts=tuple(actions.receipts), conflicts=tuple(actions.meter.conflicts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses))
     done = decision.outcome and decision.outcome.goal_met
