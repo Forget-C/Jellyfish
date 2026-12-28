@@ -357,6 +357,10 @@ def _unsettled(ledger):
                  if record.status == "reserved" or record.pending)
 
 
+def _unreviewed(ledger, reviewed=frozenset()):
+    return tuple(record for record in ledger.calls.values() if record.needs_review(reviewed))
+
+
 def _delivery(accepted, feedback, calls):
     outcome = ae.verify(accepted, feedback).outcome
     valid = outcome.deliverable - feedback.dependencies if outcome else frozenset()
@@ -655,8 +659,10 @@ def _open(flow, accepted, submission, operation, host, replay, original, resume)
         current = replace(current, action="stop", reason="unauthorized_scope")
     if current.action != "continue":
         if current.reason in {"basis_changed", "target_deleted", "human_edit"}:
-            calls = _unsettled(operation.ledger(accepted))
-            kept = _delivery(accepted, host.retained_feedback, calls) if host.retained_feedback else frozenset()
+            ledger = operation.ledger(accepted)
+            calls = _unsettled(ledger)
+            kept = (_delivery(accepted, host.retained_feedback, calls + _unreviewed(ledger))
+                    if host.retained_feedback else frozenset())
             return Result(current, submission, operation, host.next_actor, pending_calls=calls,
                           deliverable=kept - current.scope)
         return Result(current, next_actor=host.next_actor)
@@ -792,9 +798,10 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     final = rules.decide(host.eligibility, host.basis, feedback, reviewed=reviewed)
     decision = final.decision
     calls = _unsettled(rules.ledger)
-    delivery = _delivery(accepted, feedback, calls) if calls or decision.outcome else frozenset()
-    if decision.reason == "received":
-        delivery -= decision.scope
+    # 裁决只定位首笔风险，交付须逐项排除全部在途和本载体待核范围。
+    risks = calls + _unreviewed(rules.ledger, reviewed)
+    delivery = (_delivery(accepted, feedback, risks)
+                if calls or decision.outcome or decision.reason == "received" else frozenset())
     if actions:
         # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
         for step, denied in actions.blocked:

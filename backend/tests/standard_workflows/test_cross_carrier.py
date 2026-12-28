@@ -103,3 +103,58 @@ def test_multiple_carriers_keep_all_holds_and_unreviewed_local_receipt():
     result = run(point, op, [])
     assert result.decision.reason == "received"
     assert not result.deliverable
+
+
+@pytest.mark.parametrize("event", ["reserved", "unknown", "success"])
+def test_local_switch_requires_review_before_completion(event):
+    point, op = local_call(event)
+    events = []
+    result = run(point, op, events)
+    assert events == ["核对甲"]
+    assert result.decision.action == "verify" and result.decision.scope == B
+    assert result.decision.outcome is None and not result.receipts
+    assert result.operation == op
+    assert result.deliverable == A
+
+
+def local_call(event):
+    point, prior = start()
+    op = ae.Operation(prior.key, "op", ae.BudgetLayer({"requests": 3}))
+    work = ae.admit(NEXT, point.accepted.policy)
+    ref = ae.CallRef("first", "owner", "model", B)
+    op = op.record(work, ref, "reserve", eligibility=replace(CURRENT, scope=B),
+                   assignment=ae.Assignment.main(work, "main", frozenset())).operation
+    if event != "reserved":
+        op = op.record(work, ref, event).operation
+    return point, op
+
+
+@pytest.mark.parametrize("feedback", [FULL, ae.ExecutionFeedback(B, deliverable=B)])
+def test_local_switch_excludes_deleted_object(feedback):
+    point, op = local_call("saved")
+    events = []
+    result = run(point, op, events, basis=replace(BASIS, deleted=B), feedback=feedback)
+    assert not events and not result.receipts
+    assert result.decision.action == "stop" and result.decision.reason == "target_deleted"
+    assert result.decision.scope == B and result.decision.outcome is None
+    assert result.deliverable == feedback.deliverable - B
+
+
+@pytest.mark.parametrize("event", ["reserved", "success"])
+def test_local_switch_excludes_all_unreviewed_objects(event):
+    point, op = local_call(event)
+    work = ae.admit(NEXT, point.accepted.policy)
+    ref = ae.CallRef("second", "owner", "model", A)
+    op = op.record(work, ref, "reserve", eligibility=replace(CURRENT, scope=A),
+                   assignment=ae.Assignment.main(work, "main", frozenset())).operation
+    op = op.record(work, ref, "saved").operation
+    events = []
+    result = run(point, op, events)
+    assert events == ["核对甲"]
+    assert result.decision.action == "verify" and result.decision.scope == B
+    assert not result.deliverable and not result.receipts and result.operation == op
+
+    events.clear()
+    deleted = run(point, op, events, basis=replace(BASIS, deleted=B))
+    assert not events and deleted.decision.reason == "target_deleted"
+    assert not deleted.deliverable and deleted.operation == op

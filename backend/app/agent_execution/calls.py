@@ -38,6 +38,10 @@ class CallRecord:
     settled: dict[str, int] = field(default_factory=dict)
     correction: Correction | None = None
 
+    def needs_review(self, reviewed: frozenset[CallRef]) -> bool:
+        """本载体已收到但尚未经业务核验的调用，不能据此交付对应范围。"""
+        return self.status in ("success", "saved", "executed") and self.ref not in reviewed
+
     @property
     def pending(self) -> bool:
         """已有外发或无法排除外发，仍未取得确定的完整结果。"""

@@ -1,7 +1,7 @@
 """D-05 仅交付候选改动，稿件人工选择由业务保管。"""
 
 from app import agent_execution as ae
-from tests.standard_workflows.test_dispatch import FIRST, LAST, OTHER, execute, paragraph_flow
+from tests.standard_workflows.test_workflow_dispatch import FIRST, LAST, OTHER, execute, paragraph_flow
 
 
 def test_shared_destination_needs_a_choice_in_either_arrival_order():
