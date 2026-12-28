@@ -82,6 +82,7 @@ class Requirement:
     provider: str = ""
     waiting_for: str = ""
     fallback: str = ""
+    decision: str = ""
 
 
 @dataclass(frozen=True)
@@ -90,11 +91,12 @@ class Dependency:
 
     consumer: Step
     name: str
-    status: Literal["satisfied", "unneeded", "missing", "waiting"]
+    status: Literal["satisfied", "unneeded", "missing", "waiting", "stopped"]
     reason: str
     selected: Step | None = None
     choices: frozenset[Step] = frozenset()
     rejected: tuple[tuple[Step, str], ...] = ()
+    decision_key: str = ""
 
 
 @dataclass(frozen=True)
@@ -172,6 +174,36 @@ class Gap:
     object_ref: str
     owner: str
     options: tuple[str, ...]
+    release: str = ""
+    prerequisite: str = ""
+    stopped: bool = False
+
+
+@dataclass(frozen=True)
+class Answer:
+    """宿主在当前提交下查回的事实，effective 由业务核实。"""
+
+    kind: str
+    key: str
+    basis: str
+    evidence: str
+    choice: str
+    effective: bool
+
+    def matches(self, key: str, basis: str, gap: Gap) -> bool:
+        """决定须针对当前问题、版本、依据及可行选项。"""
+        return (self.kind == "decision" and self.effective
+                and (self.key, self.basis, self.evidence) == (key, basis, gap.evidence)
+                and self.choice in gap.options)
+
+
+@dataclass(frozen=True)
+class Todo:
+    """按同一提交内的稳定问题标识合并实际受影响的步骤。"""
+
+    key: str
+    gap: Gap
+    consumers: frozenset[Step]
 
 
 @dataclass(frozen=True)
@@ -213,6 +245,7 @@ class Host:
     replays: Mapping[str, Replay] = field(default_factory=dict)
     # 原提交按固定依据核实的独立成果，供入口停止时列出仍有效部分。
     retained_feedback: ae.ExecutionFeedback | None = None
+    answers: Mapping[str, Answer] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -233,6 +266,7 @@ class Result:
     conflicts: tuple[ae.CallRef, ...] = ()
     gaps: tuple[Gap, ...] = ()
     adoptions: tuple[ae.AdoptionReceipt, ...] = ()
+    todos: tuple[Todo, ...] = ()
     pending_calls: tuple[ae.CallRecord, ...] = ()
     deliverable: frozenset[str] = frozenset()
 
@@ -281,7 +315,10 @@ class Actions:
 
     def assess(self, consumer: Step) -> tuple[Dependency, ...]:
         """按需核对业务声明的前提，保留每次核对的出处。"""
-        results = tuple(self._classify(consumer, req) for req in self._host.requirements.get(consumer, ()))
+        results = tuple(
+            self._decision(consumer, req.decision) if req.decision else self._classify(consumer, req)
+            for req in self._host.requirements.get(consumer, ())
+        )
         self.dependencies.extend(results)
         return results
 
@@ -310,6 +347,29 @@ class Actions:
             return Dependency(consumer, req.name, "waiting", req.waiting_for, rejected=tuple(rejected))
         return Dependency(consumer, req.name, "missing", req.provider or "source_missing",
                           rejected=tuple(rejected))
+
+    def _decision(self, consumer: Step, key: str) -> Dependency:
+        """只沿未解决的前置问题检查可达性，不启动上游或轮询。"""
+        seen = set()
+        current = key
+        while current:
+            if current in seen:
+                return Dependency(consumer, key, "stopped", "wait_cycle")
+            seen.add(current)
+            gap = self._host.gaps.get(current)
+            if not gap or gap.object_ref not in self._accepted.scope:
+                return Dependency(consumer, key, "stopped", "unreachable")
+            if gap.stopped:
+                return Dependency(consumer, key, "stopped", "followup_stopped")
+            answer = self._host.answers.get(current)
+            if answer and answer.matches(current, self._submission.basis, gap):
+                if current == key:
+                    return Dependency(consumer, key, "satisfied", "decision_effective")
+                break
+            if not (gap.release and gap.owner and gap.options):
+                return Dependency(consumer, key, "stopped", "unreachable")
+            current = gap.prerequisite
+        return Dependency(consumer, key, "waiting", "decision_required", decision_key=key)
 
     def _material(self, step: Step) -> tuple[Material | None, ae.ExecutionDecision]:
         pin = step.source
@@ -412,7 +472,7 @@ class Actions:
         return answer
 
     def _pending(self, step: Step) -> bool:
-        return any(d.status in {"missing", "waiting"} for d in self.assess(step))
+        return any(d.status in {"missing", "waiting", "stopped"} for d in self.assess(step))
 
     def _perform_metered(self, step: Step, action: Metered) -> str | None:
         facts = self._host.refresh(step) if self._host.refresh else None
@@ -554,7 +614,12 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
         actions.recover(replay)
     feedback = _evaluate(flow, accepted.context, actions or submission, key=submission.key, source=host.handoff)
     dependencies = tuple(actions.dependencies) if actions else ()
-    pending = frozenset(d.consumer.object_ref for d in dependencies if d.status in {"missing", "waiting"})
+    waiting: dict[str, set[Step]] = {}
+    for dep in dependencies:
+        if dep.decision_key:
+            waiting.setdefault(dep.decision_key, set()).add(dep.consumer)
+    todos = tuple(Todo(key, host.gaps[key], frozenset(steps)) for key, steps in waiting.items())
+    pending = frozenset(d.consumer.object_ref for d in dependencies if d.status in {"missing", "waiting", "stopped"})
     gaps = tuple(actions.gaps.values()) if actions else ()
     pending |= frozenset(gap.object_ref for gap in gaps)
     if replay:
@@ -579,15 +644,15 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
                               receipts=tuple(actions.receipts), conflicts=tuple(actions.meter.conflicts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
-                              dependencies=dependencies, gaps=gaps, pending_calls=calls,
+                              dependencies=dependencies, gaps=gaps, todos=todos, pending_calls=calls,
                               deliverable=delivery - denied.scope if calls else frozenset())
     done = decision.outcome and decision.outcome.goal_met
-    owners = {gap.owner for gap in gaps}
+    owners = {gap.owner for gap in gaps} | {todo.gap.owner for todo in todos}
     actor = owners.pop() if len(owners) == 1 else host.next_actor
     return Result(decision, submission, operation, None if done else actor, tasks,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
                   actions.reused if actions else (), tuple(actions.advice) if actions else (),
-                  tuple(actions.uses) if actions else (), dependencies, gaps=gaps,
+                  tuple(actions.uses) if actions else (), dependencies, gaps=gaps, todos=todos,
                   pending_calls=calls, deliverable=delivery)
 
 
