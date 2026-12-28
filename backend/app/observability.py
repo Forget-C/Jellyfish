@@ -14,6 +14,7 @@ from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.sdk.trace.sampling import DEFAULT_ON
 from opentelemetry.trace import SpanContext, Status
 
+PERSON_TARGETS = ("appearance_candidate", "library_appearance_candidate", "actor_portrait", "character_look_image_slot")
 REQUEST_UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 PLAN_ROUTE = "/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/"
 RECEIPT_ROUTES = (PLAN_ROUTE + "increment-receipts/{request_id}", PLAN_ROUTE + "delivery-receipts/{request_id}")
@@ -39,6 +40,43 @@ def _identity(context):
     return SpanContext(context.trace_id, context.span_id, context.is_remote, context.trace_flags)
 
 
+def _person_ids(**ids):
+    """只接收业务 UUID，跳过任意客户端名称和旧标识。"""
+    return {f"person.{key}": value for key, value in ids.items() if isinstance(value, str)
+            and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value)}
+
+
+def _person_choice(action, **ids):
+    trace.get_current_span().set_attributes({"person.action": action, **_person_ids(**ids)})
+
+
+def person_references(task, snapshot):
+    """按实际图片输入顺序记录文件与用途，不读取传输内容。"""
+    if task.target_type not in PERSON_TARGETS or not snapshot.media:
+        return
+    ordered = sorted(snapshot.media.references, key=lambda ref: ref.ordinal)
+    purposes = task.input_snapshot.get("candidate_purposes") or []
+    items = []
+    for index, ref in enumerate(ordered):
+        if not _person_ids(file_id=ref.file_id):
+            return
+        if task.target_type == "character_look_image_slot":
+            roles = [item.role for item in snapshot.asset_references or [] if item.file_id == ref.file_id]
+        elif isinstance(purposes, list) and index < len(purposes) and purposes[index] in (
+                "appearance", "role", "look", "costume_prop", "other"):
+            roles = [purposes[index]]
+        else:
+            roles = []
+        items.append("+".join(roles) + ":" + ref.file_id)
+    if items:
+        trace.get_current_span().set_attribute("person.references", items)
+
+
+def _person_output(task, outputs):
+    if task.target_type in PERSON_TARGETS and len(outputs) == 1:
+        trace.get_current_span().set_attributes(_person_ids(file_id=outputs[0].file_id))
+
+
 def _identifiers(task, request_id=None):
     attributes = {"task.id": task.id, "operation.name": task.kind}
     previous = vars(task).get("retry_of_task_id")
@@ -50,6 +88,25 @@ def _identifiers(task, request_id=None):
         scope = (task.input_snapshot.get("agent_request") or {}).get("scope")
         if scope in ("classification", "identity_reading", "references"):
             attributes["chapter.scope"] = scope
+    if getattr(task, "target_type", None) in PERSON_TARGETS:
+        attributes["person.target"] = task.target_type
+        if task.target_type == "actor_portrait":
+            attributes.update(_person_ids(actor_id=task.target_id))
+        if task.target_type == "character_look_image_slot":
+            snapshot = task.input_snapshot
+            attributes.update(_person_ids(look_id=task.target_id, character_id=snapshot.get("target_parent_id")))
+            receipt = snapshot.get("asset_image_request")
+            if isinstance(receipt, dict) and receipt.get("action") in ("create", "edit", "trial", "append", "remake"):
+                attributes["person.action"] = receipt["action"]
+            audit = snapshot.get("asset_prompt_audit")
+            if isinstance(audit, dict):
+                actor = audit.get("actual_actor")
+                if isinstance(actor, dict):
+                    attributes.update(_person_ids(actor_id=actor.get("id")))
+                attributes.update(_person_ids(source_image_id=audit.get("look_image_id")))
+        view = task.input_snapshot.get("candidate_view") or {}
+        if isinstance(view, dict):
+            attributes.update(_person_ids(batch_id=view.get("batch_id"), creation_id=view.get("creation_id")))
     operation = task.input_snapshot.get("operation_root")
     if isinstance(operation, str) and re.fullmatch(r"[a-f0-9]{32}", operation):
         attributes["operation.id"] = operation
@@ -62,7 +119,7 @@ def _identifiers(task, request_id=None):
 
 
 def _traced_task(task):
-    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS
+    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS
 
 
 def trace_delivery(request_id, reused=None, *, found=None, receipt=None):
@@ -144,7 +201,7 @@ class RequestBatch(BatchSpanProcessor):
             safe.update({key: attributes[key] for key in (
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
-                'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
+                'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
             self._enqueue(span, span.name, safe)
             return
@@ -203,7 +260,9 @@ class RequestBatch(BatchSpanProcessor):
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
-        if not receipt and (method != "POST" or not (cancel or route.endswith(allowed))):
+        person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
+        chapter = method == "POST" and (cancel or route.endswith(allowed))
+        if not (receipt or person or chapter):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -232,7 +291,10 @@ class RequestBatch(BatchSpanProcessor):
     @staticmethod
     def _identifiers(attributes):
         return {key: attributes[key] for key in (
-            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "chapter.scope",
+            "chapter.scope",
+            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
+            "person.creation_id", "person.actor_id", "person.action", "person.file_id",
+            "person.look_id", "person.character_id", "person.source_image_id", "person.image_id", "person.source_look_id",
         ) if key in attributes}
 
     def _enqueue(self, span, name, safe):
@@ -300,7 +362,9 @@ def instrument_worker(exporter):
 def start_worker(worker, endpoint):
     """Attach tracing only to the CLI execution instance."""
     if worker.tracing is None:
+        from app.services import task_service
         worker.tracing = instrument_worker(_exporter(endpoint))
+        task_service.trace_media_output = _person_output
 
 
 def start_api(app, endpoint):
@@ -314,6 +378,7 @@ def start_api(app, endpoint):
 
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
+    app.state.trace_person = _person_choice
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision

@@ -158,11 +158,12 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None, legacy_env=None, without_otel=False):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, shared_images=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None, legacy_env=None, without_otel=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
     limits = (worker_env or {}).get("tighten")
+    isolated_images = isolated_images or shared_images
     if variant or candidate_requests is not None:
         raise ValueError("旧候选组已退出，不能选择策略或固定候选额度")
     if competing_users:
@@ -177,6 +178,8 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         if limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
             raise ValueError('内存参考图仅供隔离受控任务使用')
         api_module = ['uvicorn', 'tests.agent_validation.image_api:image_api', '--factory']
+        if shared_images:
+            api_module[1] = "tests.agent_validation.image_api:shared_api"
     elif limits or shared_drafts or shared_chapters:
         if reload_api or (BACKEND / ".env").exists():
             raise ValueError("需要无 .env 的独立验证进程")
@@ -258,11 +261,11 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
 
         def launch(*, interrupt=None):
             options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
-            if interrupt:
+            if shared_images or interrupt:
                 isolated = {**env, **options}
                 validate_worker_environment(isolated, sqlite_root=sqlite_root)
-                worker = subprocess.Popen([sys.executable, '-m', 'tests.agent_validation.interrupt', interrupt],
-                                          cwd=BACKEND, env=isolated, stderr=diagnostics)
+                command = ['tests.agent_validation.image_api'] if shared_images else ['tests.agent_validation.interrupt', interrupt]
+                worker = subprocess.Popen([sys.executable, '-m', *command], cwd=BACKEND, env=isolated, stderr=diagnostics)
             else:
                 worker = start_test_worker({**env, **options}, sqlite_root=sqlite_root, stderr=diagnostics)
             if interrupt in ('edits', 'shared-requests', 'shared-tools', 'shared-round', 'shared-retry', 'shared-split'):

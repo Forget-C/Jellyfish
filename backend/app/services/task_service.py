@@ -75,6 +75,7 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+trace_media_output: Callable[[Task, list[TaskOutput]], None] | None = None
 trace_cancel: Callable[[Task], None] | None = None
 trace_decision: Callable[[Task, str, bool, bool], None] | None = None
 trace_receipt: Callable[[Task, bool], None] | None = None
@@ -1374,6 +1375,8 @@ class TaskService:
                 expected = int((row.input_snapshot.get("operation_input") or {}).get("count", 1))
                 if sorted(output.ordinal for output in outputs) != list(range(expected)):
                     raise ValueError("all media outputs must be saved before completing a task")
+                if trace_media_output:
+                    trace_media_output(row, outputs)
             if deliver is not None:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded

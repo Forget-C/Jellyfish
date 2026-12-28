@@ -2,7 +2,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Form, UploadFile
+from fastapi import APIRouter, Depends, Form, Request, UploadFile
 
 from app.api.tenant import get_tenant_db
 from app.core.tenant_access import TenantAsyncSession
@@ -153,12 +153,15 @@ async def edit_look(
 
 @router.put("/{look_id}/images/{image_id}/selection/{choice}", operation_id="select_character_look_image")
 async def choose_image(
-    character_id: str, look_id: str, image_id: str, choice: Literal["primary", "view-default"],
+    request: Request, character_id: str, look_id: str, image_id: str, choice: Literal["primary", "view-default"],
     body: LookImageSelection,
     db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterLookRead]:
     """设置套内主图或该成员实际视角的默认图。"""
-    return success_response(await select_look_image(db, character_id, look_id, image_id, choice, body))
+    result = await select_look_image(db, character_id, look_id, image_id, choice, body)
+    if observe := getattr(request.app.state, "trace_person", None):
+        observe(choice, character_id=character_id, look_id=look_id, image_id=image_id)
+    return success_response(result)
 
 
 @router.put("/{look_id}/images/{image_id}/angle", operation_id="correct_character_look_angle")
@@ -190,10 +193,14 @@ async def remove_image(
 
 @router.post("/{look_id}/derive", operation_id="derive_character_look")
 async def derive(
-    character_id: str, look_id: str, body: DeriveLook, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+    request: Request, character_id: str, look_id: str, body: DeriveLook, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[CharacterLookRead]:
     """将本角色造型中勾选的内容保存为独立套别。"""
-    return success_response(await derive_look(db, character_id, look_id, body))
+    result = await derive_look(db, character_id, look_id, body)
+    if observe := getattr(request.app.state, "trace_person", None):
+        observe("prepare_remake" if body.remake_actor_id else "derive", source_look_id=look_id,
+                character_id=result.character_id, look_id=result.id, actor_id=body.remake_actor_id)
+    return success_response(result)
 
 
 @router.get("/casting-differences", operation_id="list_casting_differences")
