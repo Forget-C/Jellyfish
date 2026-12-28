@@ -19,6 +19,7 @@ import type { ShotIssue } from './ShotIssue';
 import type { ShotMergeRecord } from './ShotMergeRecord';
 import type { ShotSplitRecord } from './ShotSplitRecord';
 import type { ShotTiming } from './ShotTiming';
+import type { ShotWithdrawal } from './ShotWithdrawal';
 import type { StillPosition } from './StillPosition';
 import type { VideoAlternativeRead } from './VideoAlternativeRead';
 import type { VideoPosition } from './VideoPosition';
@@ -26,6 +27,7 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    withdrawals?: Array<ShotWithdrawal>;
     kept_designs?: Record<string, Record<string, KeptDesign>>;
     /**
      * 按镜卡、字段保留最近实际应用的值，缺项沿用加入时依据

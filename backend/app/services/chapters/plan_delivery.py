@@ -1280,3 +1280,51 @@ async def replace_prompts(db, chapter, plan_id, body):
     row.delivery_snapshot = dict(row.delivery_snapshot, kept_prompts=records)
     await db.flush()
     return PromptReplaceReceipt(canvas_id=canvas.id, canvas_revision=revision, applied=applied, kept=kept)
+
+
+async def withdraw_shot(db, chapter, plan_id, body):
+    """在正式方案和画布锁内复核失配、预览及运行，不级联删除生成卡。"""
+    from app.models.generation_canvas import CanvasRun
+    from app.schemas.studio.shooting_plans import ShotWithdrawal
+    from app.services.generation_canvas.graph_edit import remove_card
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    first = plan.first_delivery
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(first.canvas_id, lock=True)
+    document = CanvasDocument.model_validate(canvas.document)
+    fixed = document.fixed_source
+    record = next((item for batch in [first, *plan.additions] for item in batch.added or [batch]
+                   if item.card_id == body.card_id), None)
+    conflict = HTTPException(409, "交付范围、画布或任务已变化，请重新核对撤下影响")
+    if not record or not fixed or fixed.shooting_plan_id != plan_id or fixed.chapter_id != chapter.id:
+        raise conflict
+    previous = next((item for item in plan.withdrawals if item.card_id == body.card_id
+                     and item.canvas_revision == body.canvas_revision + 1), None)
+    if previous:
+        return previous
+    excluded = {item.id for scene in plan.structured_script.scenes if scene.id not in plan.shooting_order
+                for item in scene.items}
+    if any(shot.id == record.shot_id and not excluded.intersection(shot.item_ids) for shot in plan.shots):
+        raise conflict
+    card = next((c for c in document.cards if c.id == body.card_id), None)
+    if (canvas.revision != body.canvas_revision or not isinstance(card, ShotDesignCard)
+            or card.shot_id != str(record.shot_id) or any(edge.source_card == card.id for edge in document.edges)):
+        raise conflict
+    await store.require_idle(canvas)
+    runs = (await db.execute(select(CanvasRun.id, CanvasRun.lifecycle).where(
+        CanvasRun.canvas_id == canvas.id).with_for_update())).all()
+    if any(state != "finished" for _, state in runs) or sorted(body.run_ids) != sorted(key for key, _ in runs):
+        raise conflict
+    positions = [*card.production_positions, *(p for alt in card.alternatives for p in alt.production_positions)]
+    files = {source.file_id for position in positions for source in position.external_sources}
+    files.update(p.selection.file_id for p in positions if p.selection)
+    remove_card(document, card.id)
+    document.display_titles.pop("card:" + card.id, None)
+    saved = await store.save(canvas.id, CanvasSave(request_id=uuid4().hex, expected_revision=body.canvas_revision,
+                                                  document=document.model_dump(mode="json")))
+    decision = ShotWithdrawal(card_id=card.id, canvas_revision=saved["revision"],
+                              model_ids=[item.model_card_id for item in card.productions], file_ids=sorted(files))
+    row.delivery_snapshot = dict(row.delivery_snapshot, withdrawals=[
+        *row.delivery_snapshot.get("withdrawals", []), decision.model_dump(mode="json")])
+    return decision

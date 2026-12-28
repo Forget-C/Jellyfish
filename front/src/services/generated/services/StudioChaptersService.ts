@@ -43,6 +43,7 @@ import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSync
 import type { ApiResponse_PromptFillReceipt_ } from '../models/ApiResponse_PromptFillReceipt_';
 import type { ApiResponse_PromptFillReview_ } from '../models/ApiResponse_PromptFillReview_';
 import type { ApiResponse_PromptReplaceReceipt_ } from '../models/ApiResponse_PromptReplaceReceipt_';
+import type { ApiResponse_ShotWithdrawal_ } from '../models/ApiResponse_ShotWithdrawal_';
 import type { ApiResponse_str_ } from '../models/ApiResponse_str_';
 import type { ApiResponse_SyncPreview_ } from '../models/ApiResponse_SyncPreview_';
 import type { ApiResponse_SyncReceipt_ } from '../models/ApiResponse_SyncReceipt_';
@@ -101,6 +102,7 @@ import type { TaskRetryRequest } from '../models/TaskRetryRequest';
 import type { TemporarySave } from '../models/TemporarySave';
 import type { UndoOrganization } from '../models/UndoOrganization';
 import type { VideoConfigRequest } from '../models/VideoConfigRequest';
+import type { WithdrawShotRequest } from '../models/WithdrawShotRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
@@ -3193,6 +3195,40 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/apply-design',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Withdraw Plan Shot
+     * 单独撤下已停止交付的镜卡，保留其他卡片及配对。
+     * @returns ApiResponse_ShotWithdrawal_ Successful Response
+     * @throws ApiError
+     */
+    public static withdrawPlanShot({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: WithdrawShotRequest,
+    }): CancelablePromise<ApiResponse_ShotWithdrawal_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/withdraw-shot',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,
