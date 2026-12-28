@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const restore = process.argv.includes('--restore')
 const updateDesign = process.argv.includes('--update-design')
 const resolveDesign = process.argv.includes('--resolve-design')
 const compare = resolveDesign || updateDesign || process.argv.includes('--compare')
@@ -10,12 +11,14 @@ const increment = compare || separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
+  ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   env: { ...(separate ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {
+  if (restore) console.log(output)
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -138,7 +141,81 @@ try {
   for (const n of [1, 3]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
   await page.getByLabel('仅查阅第 2 场', { exact: true }).check()
   const delivery = page.getByRole('region', { name: '交付准备预览' })
-  if (partial) {
+  if (restore) {
+    const select = (n, enabled = true) => page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).setChecked(enabled)
+    await select(1, false)
+    await select(3, false)
+    await select(8)
+    const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await click('交付并打开新画布')
+    const receipt = (await (await delivered).json()).data
+    const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
+    const canvas = () => read(canvasPath)
+    const shot = doc => doc.cards.find(c => c.id === receipt.card_id)
+    const initial = await canvas()
+    const model = initial.document.cards.find(c => c.type === 'model.image')
+    const remove = async key => {
+      const card = page.locator('article[data-card-id="' + key + '"]')
+      await card.getByRole('button', { name: '卡片操作', exact: true }).press('Enter')
+      await card.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
+      await click('确认删除')
+      await click('保存画布')
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+    }
+    await remove(receipt.card_id)
+    const deleted = await canvas()
+    assert.ok(!shot(deleted.document))
+    assert.deepEqual(deleted.document.cards.find(c => c.id === model.id), model)
+    const reopen = async () => {
+      await page.goto(url + '&canvases=' + id)
+      await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+        .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+      await select(8)
+    }
+    await reopen()
+    await delivery.getByText(/镜头已移除/).waitFor({ timeout: 5000 })
+    await click('保留现状')
+    await select(1)
+    const added = page.waitForResponse(r => r.url().includes('/add-shots?'))
+    await click('加入原画布')
+    assert.ok((await added).ok())
+    const supplemented = await canvas()
+    assert.ok(!shot(supplemented.document))
+    assert.deepEqual(supplemented.document.cards.filter(c => c.type === 'model.image'), [model])
+    await select(1, false)
+    const confirm = async name => {
+      const done = page.waitForResponse(r => r.url().endsWith(canvasPath.slice(api.length)) && r.request().method() === 'PUT')
+      await click(name)
+      const response = await done
+      assert.ok(response.ok(), await response.text())
+      const saved = (await response.json()).data
+      const current = await canvas()
+      assert.equal(current.revision, saved.revision)
+      console.log('恢复回执', saved)
+      return current.document
+    }
+    const restored = await confirm('仅重新加入镜头')
+    assert.equal(shot(restored).shot_id, receipt.shot_id)
+    assert.equal(restored.cards.length, supplemented.document.cards.length + 1)
+    assert.equal(shot(restored).productions?.length ?? 0, 0)
+    const far = delivery.getByText(/远景.*已解除来源/).locator('..')
+    await far.getByRole('combobox').click({ timeout: 5000 })
+    await page.getByRole('option', { name: new RegExp(model.id) }).click()
+    const linked = await confirm('确认关联已有卡')
+    assert.deepEqual(shot(linked).productions, shot(initial.document).productions)
+    assert.deepEqual(linked.cards.find(c => c.id === model.id), model)
+    await click('打开对应镜头 · 第 4 镜')
+    await remove(model.id)
+    await reopen()
+    await delivery.getByLabel('纳入图片位置 2').uncheck()
+    await far.getByText(/远景.*已解除来源/).waitFor({ timeout: 5000 })
+    const rebuilt = await confirm('确认新增空白生成卡')
+    assert.equal(rebuilt.cards.filter(c => c.type === 'model.image').length, 1)
+    assert.notEqual(shot(rebuilt).productions[0].model_card_id, model.id)
+    assert.deepEqual((await read(target)).first_delivery, receipt)
+    console.log(receipt, model.id, tasks.length)
+    usages = await read(file)
+  } else if (partial) {
     assert.match(await delivery.innerText(), /拟新增 2 镜/)
     const button = delivery.getByRole('button', { name: '交付并打开新画布' })
     await button.waitFor({ timeout: 3000 })
@@ -709,7 +786,7 @@ try {
     assert.deepEqual(await read(target), batch)
   }
   assert.deepEqual(await read(trialUrl), original)
-  if (!partial) assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
+  if (!partial && !restore) assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
   assert.deepEqual(await read(file), usages)
   await verifyIdle()
   console.log('分批准备', batch.id, batch.revision, file_id, before.analysis_calls.length, before.media_calls.length)
