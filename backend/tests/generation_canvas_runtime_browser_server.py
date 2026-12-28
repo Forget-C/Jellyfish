@@ -1863,6 +1863,16 @@ def controlled_model(**params):
 async def lifespan(_app):
     if not (portrait_fixture and os.getenv("PORTRAIT_TEXT_HTTP")) and not os.getenv("CANVAS_DIRECT_CHECK"):
         worker_module.build_langchain_chat = controlled_model
+    elif os.getenv('CANVAS_DIRECT_CHECK') and os.getenv('CANVAS_BROWSER_ANALYSIS'):
+        # 联验章节分析和产物验收时，视觉模型继续走受控 HTTP 端。
+        build_chat = worker_module.build_langchain_chat
+
+        def combined_model(**params):
+            if params.get('model') == 'qwen3-vl-plus':
+                return build_chat(**params)
+            return controlled_model(**params)
+
+        worker_module.build_langchain_chat = combined_model
     from app.services.directing import storyboard_confirmation_feedback
     storyboard_confirmation_feedback.build_langchain_chat = lambda **_: ConfirmationFeedbackProvider()
     original_script = worker_module.generate_script_result
