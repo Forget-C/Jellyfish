@@ -1893,7 +1893,7 @@ class CanvasAssistant:
         skill_report = checkpoint.report_skill_load if checkpoint else None
         skill_prompt = []
         for skill in assigned:
-            body = await load_skill(skill, skill_report)
+            body = await load_skill(skill, skill_report, origin="preload")
             if body:
                 used_skills[skill.id] = skill.receipt()
                 skill_prompt.append(f'\n[专业技能 {skill.id}]\n{body}\n')

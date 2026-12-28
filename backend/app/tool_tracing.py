@@ -1,6 +1,8 @@
 """Observe chat tool requests outside policy and projection middleware."""
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
+from pathlib import Path
+from time import monotonic
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
@@ -109,3 +111,46 @@ def tool_decision(outcome):
     if current and outcome in ("rejected", "reused"):
         with suppress(Exception):
             current.decide(outcome)
+
+
+@contextmanager
+def observe_skill(skill, origin):
+    """Only project metadata of product packages. Never pass the body to the tracer."""
+    current = _handler.get() if origin == "tool" else None
+    span = current.span if current else None
+    with suppress(Exception):
+        if span is None and _tracer is not None:
+            span = _tracer.start_span("skill.load", attributes={"openinference.span.kind": "CHAIN"})
+    if span is None:
+        yield lambda: None
+        return
+    outcome = "failed" if skill else "rejected"
+    start = monotonic()
+
+    def completed():
+        nonlocal outcome
+        outcome = "completed"
+
+    try:
+        with suppress(Exception):
+            if origin in ("storyboard-design", "footage-continuity-review"):
+                span.set_attribute("skill.source", "delegated")
+                span.set_attribute("skill.role", origin)
+            else:
+                span.set_attribute("skill.source", origin if origin in ("preload", "tool") else "direct")
+            root = Path(__file__).parent
+            if skill and skill.path.parent.parent in (root / "assistant_skills", root / "services/chapters/skills"):
+                span.set_attribute("skill.id", skill.id)
+                span.set_attribute("skill.name", skill.name)
+                span.set_attribute("skill.version", skill.version)
+        yield completed
+    finally:
+        with suppress(Exception):
+            span.set_attribute("skill.outcome", outcome)
+            if current:
+                span.set_attribute("skill.duration_ms", (monotonic() - start) * 1000)
+            if outcome != "completed":
+                span.set_status(trace.StatusCode.ERROR)
+        if not current:
+            with suppress(Exception):
+                span.end()

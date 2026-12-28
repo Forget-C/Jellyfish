@@ -174,7 +174,8 @@ class CanvasDelegation:
         restrictions += '若缺少完成任务必需的证据，以“证据不足：”开头并列明未观察范围。'
         instructions = []
         for skill in skills:
-            body = await load_skill(skill, self._checkpoint.report_skill_load if self._checkpoint else None)
+            body = await load_skill(skill, self._checkpoint.report_skill_load if self._checkpoint else None,
+                                    origin=result.role)
             if body:
                 instructions.append(body)
                 result.skills.append(skill.receipt())

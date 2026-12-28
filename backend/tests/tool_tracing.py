@@ -14,7 +14,7 @@ def read(call_id, limit=1):
         'name': 'read_canvas', 'arguments': json.dumps({'limit': limit, 'card_type': 'content.text'})}}], 'tool_calls')
 
 
-async def run_turn(client, config):
+async def run_turn(client, config, text='先分析笔记'):
     async with client.canvas_sessions.begin() as db:
         provider = await db.get(Provider, 'canvas-provider')
         provider.api_key = config.api_key
@@ -28,7 +28,7 @@ async def run_turn(client, config):
         {'id': 'later', 'type': 'content.text', 'text': '稍后读取'},
     ])
     turn = await observe_canvas_turn(client, f"/canvases/{canvas['id']}/assistant", json={
-        'request_id': 'tool-turn', 'text': '先分析笔记',
+        'request_id': 'tool-turn', 'text': text,
         'context': {'draft': draft, 'revision': canvas['revision'], 'scope': 'canvas'},
     })
     assert turn.event['type'] == 'turn.completed', turn.detail
