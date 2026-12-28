@@ -81,7 +81,7 @@ async def test_interruption(setup, segments, outcome):
 
 
 @pytest.mark.parametrize("canvas_client", ["app-handler-file"], indirect=True)
-@pytest.mark.parametrize("mode", ["sync", "stream", "trial"])
+@pytest.mark.parametrize("mode", ["sync", "stream", "trial", "opaque"])
 async def test_lab_turn(setup, lab, mode):
     from app.models.llm import Model, Provider
     from tests.chat_events import wait_for_chat_event
@@ -93,6 +93,8 @@ async def test_lab_turn(setup, lab, mode):
         if mode != "sync":
             (await db.get(Model, "lab-text")).capability_profile = {}
     body = {"request_id": "12345678-1234-4234-8234-123456789abc", "text": "天气"}
+    if mode == "opaque":
+        body["request_id"] = "private-marker"
     if mode == "trial":
         session = await client.post("/api/v1/studio/experiment-sessions", json={"lab_type": "text"})
         url = "/api/v1/studio/chat/sessions/text/" + session.json()["data"]["id"]
@@ -105,6 +107,7 @@ async def test_lab_turn(setup, lab, mode):
     end = await wait_for_chat_event(client, url, turn, "turn.completed", "turn.failed")
     assert end["type"] == "turn.completed"
     snapshot = (await client.get(url + "/snapshot")).json()["data"]
+    assert all(row["role"] != "task" for row in snapshot["history"]["messages"])
     assert snapshot["history"]["messages"][-1]["content"] == "阵雨"
     receipt, = receipts
     assert "天气" in str(receipt["request"]["messages"][-1])
@@ -112,7 +115,11 @@ async def test_lab_turn(setup, lab, mode):
     spans = sink.get_finished_spans()
     call, = [s for s in spans if s.attributes.get("openinference.span.kind") == "LLM"]
     assert ("stream.first_text_ms" in call.attributes) == (mode != "sync")
-    assert call.attributes["turn.id"] == turn
+    if mode == "opaque":
+        assert "turn.id" not in call.attributes
+        assert all("private-marker" not in span.to_json() for span in spans)
+    else:
+        assert call.attributes["turn.id"] == turn
     assert all(s.kind != trace.SpanKind.CONSUMER for s in spans)
 
 
