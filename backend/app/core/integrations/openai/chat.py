@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Callable
-from contextlib import AbstractAsyncContextManager, AsyncExitStack
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, nullcontext
 from typing import Any
 
 import httpx
@@ -43,6 +43,7 @@ class OpenAIConnection:
     """绑定文本模型与配置，并在每次异步调用期间管理 HTTP 连接。"""
 
     endpoint: str
+    observe_call = None
 
     def __init__(
         self,
@@ -103,6 +104,16 @@ class OpenAIConnection:
     def _request_body(self, options, stream):
         return {**self._body, **(options or {}), "model": self._model, "stream": stream}
 
+    async def invoke(
+        self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
+    ) -> ProviderChatResult:
+        """在一次完整调用内关联适配后的参数和所有传输尝试。"""
+        with (self.observe_call(self.endpoint) if self.observe_call else nullcontext()) as observe:
+            return await self._invoke(messages, options, observe)
+
+    async def _invoke(self, messages, options, observe):
+        raise NotImplementedError
+
 
 class OpenAICompatibleChat(OpenAIConnection):
     """通过 Chat Completions 获取完整消息或流式事件。"""
@@ -123,9 +134,11 @@ class OpenAICompatibleChat(OpenAIConnection):
         response, _ = await self._submit(messages, options)
         return response
 
-    async def _submit(self, messages, options):
+    async def _submit(self, messages, options, observe=None):
         async with self._client_factory() as client:
             body = self._payload(messages, options, stream=False)
+            if observe:
+                observe(body=body)
             receipt = await self._authorize(body) if self._authorize else None
             if receipt:
                 # 仅限本地请求构建，进入 send 后没有响应也不能推断未发。
@@ -139,10 +152,8 @@ class OpenAICompatibleChat(OpenAIConnection):
                 response = await client.post(self._url, headers=self._headers, params=self._query, json=body)
             return response, receipt
 
-    async def invoke(
-        self, messages: list[ProviderChatMessage], *, options: dict[str, Any] | None = None,
-    ) -> ProviderChatResult:
-        response, receipt = await self._submit(messages, options)
+    async def _invoke(self, messages, options, observe):
+        response, receipt = await self._submit(messages, options, observe)
         response.raise_for_status()
         try:
             payload = response.json()
@@ -155,6 +166,8 @@ class OpenAICompatibleChat(OpenAIConnection):
                 await receipt("failed")
             raise
 
+        if observe:
+            observe(response=payload, result=result)
         if receipt:
             await receipt(result)
         return result
