@@ -14,3 +14,15 @@
 - [ ] 第一段计划使用七秒、生成八秒，第二段均五秒。总使用十二秒、生成十三秒、余量一秒，实际文件时长未知。
 - [ ] 第一段第三声完成时尚未转身，后段从该状态接续。姿态、运镜、声音和动作不因余量重复或提前。
 - [ ] 分别核对各段模型、时长、参数、用途及衔接。两段可异模，不能以换模重写拍法，未发起制作。
+
+## Comments
+
+### 22 连续跟拍首交
+
+基点 063ad17ce，实施 ae4f5b0ae，合入 08 至 3bda2aab9。首轮在换模弹窗尚未关闭时填写次数，正式保存得到空值。等待混用提示后核定两段分别承担 3、0 次，复现选中场次仍无交付按钮。首交现按原顺序建立主拍法的文生视频卡，各自保存模型和输出参数，位置记录使用时长，固定依据保留原始分段与接点。方案和交付依据共用时长及片段展示。取消任何一段不提交整镜。原画布补镜仍限文字镜头。
+
+运行 `bash /private/tmp/s09b22.sh front/tests/planShot.browser.mjs --deliver-video`，37522/38522，真实浏览器、Worker、受控端、独立临时文件与 MySQL 8.0.39 库 jellyfish_check_s09b22_22ec61d80d。人工样本方案 6f8ccac3 修订 3，镜头 b14d7f2e，位置 824c7fe1、646f55bc，画布 06d837b5 修订 1，卡 5a363fab。独立会话读回方案、画布、运行及任务。一镜两段分别使用 story-video-model 和 other-video，16:9、720p，使用 7＋5 秒，生成 8＋5 秒，余量 1 秒，未指定音轨。第七秒第三声已落，尚未转身，后段保持跟拍再转身，不重复敲击。桌面首次与 375×768 重开核对交付依据，无横向溢出。窄屏镜头初始可能在视口外，使用已有键盘入口打开详情。
+
+准备后 1 项任务、1 次受控分析、0 次媒体请求，交付和重开任务及受控请求无增量，无连线、素材绑定、正文、运行或输出。未使用文件，未单验文件使用。实际时长与费用未知，未验真实供应商、媒体制作、已有正文、素材承接、备选或多主题。保留原 Vite CSS、动态导入与 Node 弃用警告。
+
+本树 FastAPI 导出仅首交说明及 DeliveredShotBasis 变化，执行 `pnpm --dir front run openapi:gen`、`pnpm --dir front run typecheck`、`git diff --check`。后端 `uv run --frozen pytest -q tests/test_generation_canvas_shot_productions.py -k 'not mysql'` 通过 23 项，排除 2 项。`uv run --frozen pylint app` 仅报 plan_delivery.py 的 R0916，拆分条件后同文件 Pylint 通过，未重跑全量。

@@ -968,6 +968,17 @@ async def deliver_first_shot(
     return success_response(await plan_delivery.deliver(db, chapter, str(plan_id), body))
 
 
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/add-shots", operation_id="add_plan_shots")
+async def add_plan_shots(
+    chapter_id: str, plan_id: UUID, body: FirstDeliveryRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[FirstDeliveryReceipt]:
+    """只向首交对应画布加入已选文字镜头，重复镜头沿用原对应。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.add_shots(db, chapter, str(plan_id), body))
+
+
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/sync", operation_id="sync_shooting_plan")
 async def sync_shooting_plan(
     chapter_id: str, plan_id: UUID, body: PlanSync, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),

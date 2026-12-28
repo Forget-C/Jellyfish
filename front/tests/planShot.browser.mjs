@@ -922,8 +922,11 @@ journey: try {
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     for (const pass of ['first', 'reopen']) {
-      if (pass === 'reopen') await page.reload()
-      await page.getByText(fields.画面, { exact: false }).first().dblclick()
+      if (pass === 'reopen') {
+        await page.setViewportSize({ width: 375, height: 768 })
+        await page.reload()
+      }
+      await openCanvasCard(page, shot.id)
       await page.locator('summary').filter({ hasText: '交付依据' }).click({ timeout: 5000 })
       const basis = page.getByRole('region', { name: '交付依据' })
       const text = await basis.innerText()
@@ -933,8 +936,14 @@ journey: try {
       }
       assert.match(text, /story-video-model.*承担次数 3.*other-video.*承担次数 0/s)
       await basis.scrollIntoViewIfNeeded()
+      assert.ok(await basis.evaluate(el => el.scrollWidth <= el.clientWidth))
       await page.screenshot({ path: output + '/video-' + pass + '.png' })
     }
+    const runtime = await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)
+    assert.deepEqual(runtime.runs, [])
+    assert.deepEqual(runtime.current_outputs, {})
+    assert.deepEqual(canvas.document.edges, [])
+    assert.deepEqual(canvas.document.input_order, {})
     assert.deepEqual((await read(canvasUrl)).document, canvas.document)
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
     const after = await send(controls)

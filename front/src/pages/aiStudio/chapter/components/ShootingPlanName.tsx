@@ -273,6 +273,9 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
     return () => window.clearTimeout(timer)
   })
   return {
+    recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => setPlan(current =>
+      current && current.id === receipt.plan_id && !current.additions?.some(row => row.canvas_revision === receipt.canvas_revision)
+        ? { ...current, additions: [...(current.additions ?? []), receipt] } : current),
     applyDesign: (application: ApplyDesign) => save({ application }),
     savePrompt: (write_prompt: NonNullable<ShotChange['write_prompt']>, offset: number) =>
       save({ shot: { write_prompt } }, (plan?.revision ?? 0) + offset),

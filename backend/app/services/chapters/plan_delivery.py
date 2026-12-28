@@ -12,6 +12,8 @@ from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_editor import require_editor
 from app.services.chapters.shooting_plans import detail
+from app.services.directing.storyboard_save import StoryboardSaveEvidence
+from app.services.generation_canvas.document_save import fixed_source_state
 from app.services.generation_canvas.store import CanvasStore, SceneCanvasSeed
 
 
@@ -91,8 +93,9 @@ def _videos(plan, shot, card, scene):
         if row.shot_id != shot.id:
             continue
         position = row.position
+        has_source = row.image_inputs or row.references or (row.segment and row.segment.bridge)
         if (not plan.video_models.get(scene.id) or row.approach_id != shot.id or row.mode != "text_to_video"
-                or row.image_inputs or row.references or (row.segment and row.segment.bridge)
+                or has_source
                 or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
             raise HTTPException(409, "请重新核对视频位置的模型、来源与正文")
         config = VideoModelConfig(seconds=row.seconds, ratio=row.ratio, resolution=row.resolution, audio=row.audio)
@@ -141,14 +144,19 @@ def _shot_basis(plan, shot, scene):
     )
 
 
-async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
-    """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
+async def _locked_plan(db, chapter, plan_id, body, *, paired):
     row = await db.get(ShootingPlan, (chapter.id, plan_id), with_for_update=True)
     if not row:
         raise HTTPException(404, "找不到该拍摄方案")
     require_editor(db, row, body.edit_token)
-    if row.first_delivery or row.revision != body.revision or row.basis_version != body.basis_version:
+    if bool(row.first_delivery) != paired or row.revision != body.revision or row.basis_version != body.basis_version:
         raise HTTPException(409, "方案或交付状态已变化，请重新核对")
+    return row
+
+
+async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
+    """调用方已锁章。先核对方案版本，再从原方案取整稿，不能读取后来替换的章节正文。"""
+    row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     plan = detail(row)
     selected = list(_selected(plan, body))
     added = [AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id)
@@ -181,5 +189,50 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     await store.record_save_receipt(canvas.id, DELIVERY_RECEIPT, store.command_digest(saved), saved)
     row.delivery_snapshot = {"receipt": saved, "plan": plan.model_dump(mode="json"),
                              "cards": [card.model_dump(mode="json") for _, _, card in selected]}
+    await db.flush()
+    return receipt
+
+
+async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> FirstDeliveryReceipt:
+    """以首交为唯一目标。章、方案和画布依次加锁，重试命中已有的批次时不产生修订。"""
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    first = plan.first_delivery
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(first.canvas_id, lock=True)
+    document = CanvasDocument.model_validate(canvas.document)
+    fixed = document.fixed_source
+    if not fixed or fixed.shooting_plan_id != plan_id or fixed.chapter_id != chapter.id:
+        raise HTTPException(409, "请核对原画布与方案差异")
+    history = {item.shot_id: (batch, item) for batch in [first, *plan.additions]
+               for item in batch.added or [batch]}
+    selected = list(_selected(plan, body))
+    current = {card.id: card.shot_id for card in document.cards if isinstance(card, ShotDesignCard)}
+    for scene, shot, _ in selected:
+        if shot.id in history:
+            _, item = history[shot.id]
+            if item.scene_id != scene.id or current.get(item.card_id) != str(shot.id):
+                raise HTTPException(409, "请核对原画布与方案差异")
+    new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]
+    if not new:
+        return history[body.shot_id][0]
+    planned = {pos.shot_id for pos in [*plan.still_positions, *plan.video_positions]}
+    if planned.intersection(shot.id for _, shot, _ in new):
+        raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
+    added = []
+    for scene, shot, card in new:
+        document.cards.append(card)
+        fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
+        added.append(AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id))
+    command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
+                         document=document.model_dump(mode="json"))
+    result = await store.save_scene_application(
+        canvas, command, store.command_digest(command.document), chapter_version=fixed.chapter_version,
+        evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+    receipt = FirstDeliveryReceipt(
+        chapter_id=chapter.id, plan_id=plan_id, revision=plan.revision, basis_version=plan.basis_version,
+        canvas_id=canvas.id, canvas_revision=result.revision, **added[0].model_dump(), added=added)
+    row.delivery_snapshot = {**row.delivery_snapshot, "additions": [
+        batch.model_dump(mode="json") for batch in [*plan.additions, receipt]]}
     await db.flush()
     return receipt
