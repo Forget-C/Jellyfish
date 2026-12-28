@@ -13,5 +13,9 @@ export type LookPhotoChoice = {
     participant_id: string;
     item_id: string;
     photo: (FixedLookPhoto | null);
+    /**
+     * 仅与空图片一起提交，明确本次不用定妆照
+     */
+    no_look_photo?: boolean;
     retain?: (LookRetention | null);
 };

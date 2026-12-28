@@ -23,6 +23,7 @@ function matchesLookPhotos(data: PlanRead, choice: NonNullable<PlanSave['look_ph
       row.item_id === target.item_id && row.participant_id === target.participant_id)
     if (!use || use.look_photo_unavailable || (bring && use.look_id !== bring.id)) return false
     if (target.retain && (!use.look_retained || use.look_actor?.id !== target.retain.actual_actor_id)) return false
+    if (!!use.no_look_photo !== !!choice.no_look_photo) return false
     const actual = use.look_photo
     const details = 'photo' in target ? target.photo : target
     return actual?.borrowed === photo?.borrowed && actual?.character_id === photo?.character_id &&
