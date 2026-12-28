@@ -22,7 +22,7 @@ const sceneShots = (doc: CanvasDocument, scene: CanvasStoryboardScene, shot: Sho
   scene.shot_ids.includes(doc.storyboard?.shots.find(s => s.card_id === shot.id)?.shot_id ?? shot.shot_id ?? shot.id)
 
 /** 同专业的共同要求、场次补充和本镜安排叠加。本镜例外替换该专业的整个组合。 */
-function effective(doc: CanvasDocument, shot: ShotDesignCard, role: string, t: ReturnType<typeof useUiText>) {
+export function effective(doc: CanvasDocument, shot: ShotDesignCard, role: string, t: ReturnType<typeof useUiText>) {
   const exception = shot.design_exceptions?.[role]
   if (exception) return [[t('局部例外'), exception]]
   return [

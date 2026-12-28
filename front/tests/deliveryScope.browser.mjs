@@ -2,12 +2,14 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const compare = process.argv.includes('--compare')
 const separate = process.argv.includes('--separate')
-const increment = separate || process.argv.includes('--increment')
+const increment = compare || separate || process.argv.includes('--increment')
 const partial = increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
+  ...(compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   env: { ...(separate ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -118,7 +120,7 @@ try {
   }
   let before = await read(controls)
   assert.ok(before.analysis_calls.length > 0)
-  const usages = await read(file)
+  let usages = await read(file)
   assert.equal(usages.plan_locations.length, partial ? 2 : 1)
   let tasks = await read(api + '/api/v1/film/tasks')
   const verifyIdle = async () => {
@@ -177,6 +179,13 @@ try {
     assert.equal(guest.card_id, uses[0].card_id)
     assert.equal(guest.name, '来客')
     assert.equal(guest.reference_file_id, file_id)
+    // 具体参考随第 3 场正式落到镜头卡。其余补镜与差异查看须保留这次使用。
+    const deliveredFile = await read(file)
+    assert.deepEqual(deliveredFile.plan_locations, usages.plan_locations)
+    assert.equal(deliveredFile.usage_count, usages.usage_count + 1)
+    assert.deepEqual(deliveredFile.canvas_locations.map(row => [row.canvas_id, row.card_id]),
+      [[receipt.canvas_id, receipt.added[1].card_id]])
+    usages = deliveredFile
     assert.equal(guest.variation, '衣服已干')
     assert.equal(uses[0].variation, '衣摆与雨幕混在一起')
     assert.equal(uses[0].name, '店主')
@@ -308,6 +317,56 @@ try {
       assert.ok(third.revision > second.revision)
       assert.equal((await read(path)).canvas_count, 3)
       console.log('补镜', second, third)
+      if (compare) {
+        const review = async (snapshot, phrases) => {
+          await click('查看设计差异')
+          const panel = page.getByRole('region', { name: '设计差异' })
+          if (snapshot.revision === final.revision) await panel.locator('summary').filter({ hasText: '摄影与拍法' }).last().click({ timeout: 5000 })
+          for (const phrase of phrases) await panel.getByText(phrase).first().waitFor({ timeout: 5000 })
+          assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth))
+          console.log('核对', snapshot.revision, await panel.innerText())
+          await click('收起设计差异')
+          assert.deepEqual(await read(canvasPath), snapshot)
+        }
+        await page.context().setOffline(true)
+        try {
+          await click('查看设计差异')
+          await page.getByText('读取失败，请重新查看设计差异').waitFor({ timeout: 5000 })
+        } finally { await page.context().setOffline(false) }
+        await review(final, ['没有差异', '侧面跟拍'])
+        const adjust = async (snapshot, value, exception) => {
+          const document = structuredClone(final.document)
+          const card = document.cards.find(item => item.id === third.card_id)
+          card.design_requirements.cinematography = value
+          card.visible_result.text = '车门关上'
+          Object.assign(card.sound, { authorship: 'unknown', purpose: 'constraint', source_locator: '现场录音' })
+          if (exception) card.design_exceptions = { cinematography: exception }
+          await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: snapshot.revision, document }, 'PUT')
+          return read(canvasPath)
+        }
+        const handheld = await adjust(final, '手持')
+        await review(handheld, ['仅画布改', '现场录音', '约束', '手持'])
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('later')
+        await page.getByLabel('本场摄影方向').fill('固定机位')
+        const revised = await savePlan('采用摄影方向')
+        await review(handheld, ['双方不同', '固定机位', '车门关上'])
+        const same = await adjust(handheld, '固定机位\n平视')
+        await review(same, ['双方相同'])
+        const exception = await adjust(same, '固定机位\n平视', '固定机位\n平视')
+        const viewport = page.viewportSize()
+        await page.setViewportSize({ width: 390, height: 844 })
+        await review(exception, ['双方不同', '局部例外'])
+        await page.setViewportSize(viewport)
+        const restored = await adjust(exception, '侧面跟拍\n平视')
+        await review(restored, ['仅方案改', '仅画布改'])
+        const missing = structuredClone(restored.document)
+        missing.cards = missing.cards.filter(card => card.id !== second.card_id)
+        await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: restored.revision, document: missing }, 'PUT')
+        await review(await read(canvasPath), ['无法核实部分镜头', '仅方案改'])
+        assert.deepEqual(await read(singlePath), revised)
+        await verifyIdle()
+      }
       let sample = final
       let material
       if (separate) {
