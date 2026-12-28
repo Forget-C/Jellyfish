@@ -77,3 +77,21 @@ def test_only_referenced_media_subset_maps_positions_and_empty_output_is_not_off
     missing = compile_card(document, 'target')
     assert not missing.can_run
     assert missing.diagnostics[0].code == 'OUTPUT_MISSING'
+
+
+def test_dynamic_emphasis_counts_towards_declared_prompt_limit_without_truncation():
+    from app.schemas.generation_canvas import CanvasModelCapability
+
+    document = CanvasDocument.model_validate({
+        'id': 'canvas', 'project_id': 'p', 'name': 'Test', 'design_requirements': {'direction': '停步'},
+        'cards': [{'id': 'target', 'type': 'model.text', 'model_id': 'm', 'prompt': {'segments': [
+            {'id': key, 'kind': 'instruction', 'command': '画布共同要求',
+             'parameters': {'canvas_id': 'canvas', 'role': 'direction'}, 'references': []}
+            for key in ['first', 'emphasis']]}}]})
+    for limit in (None, 4, 3):
+        capability = CanvasModelCapability(model_id='m', modality='text', input_ports=['text'], max_prompt_chars=limit)
+        result = compile_card(document, 'target', capability=capability)
+        assert result.text == '停步停步'
+        assert result.can_run == (limit != 3)
+        assert [d.code for d in result.diagnostics if d.severity == 'error'] == (
+            ['PROMPT_TOO_LONG'] if limit == 3 else [])

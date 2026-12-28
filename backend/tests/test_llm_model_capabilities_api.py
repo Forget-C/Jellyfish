@@ -44,6 +44,7 @@ async def test_model_capabilities_follow_each_provider_config(tmp_path) -> None:
                 if provider_id == "a":
                     request["capability_profile"] = {
                         "image_inputs": supported, "video_inputs": supported, "max_input_tokens": 16384,
+                        "max_prompt_chars": 500,
                     }
                 response = await http.post(path + "/models", json=request)
                 assert response.status_code == 201, response.text
@@ -52,6 +53,10 @@ async def test_model_capabilities_follow_each_provider_config(tmp_path) -> None:
             configured = response.json()["data"]
             assert configured["capability_profile"]["video_inputs"] is True
             assert configured["capability_profile"]["max_input_tokens"] == 16384
+            assert configured["capability_profile"]["max_prompt_chars"] == 500
+            for invalid in (0, -1, True, "20"):
+                rejected = await http.patch(path + "/models/a", json={"capability_profile": {"max_prompt_chars": invalid}})
+                assert rejected.status_code == 422
             assert configured["params"] == {"temperature": 0.3}
             assert configured["storyboard_inspection_capabilities"]["image_inputs"]
             assert not configured["storyboard_inspection_capabilities"]["video_inputs"]

@@ -14,6 +14,10 @@ export type CanvasModelCapability = {
     model_id: string;
     modality: 'text' | 'image' | 'video';
     input_ports: Array<string>;
+    /**
+     * 模型声明的展开后正文字符上限，未声明时不推算
+     */
+    max_prompt_chars?: (number | null);
     native_audio_output?: AudioCapability;
     audio_switch?: AudioCapability;
     audio_reference_input?: AudioCapability;

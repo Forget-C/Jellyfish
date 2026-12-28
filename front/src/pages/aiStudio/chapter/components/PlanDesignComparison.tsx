@@ -6,7 +6,7 @@ import { StructureReview } from './StructureReview'
 import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
-import { StudioChaptersService, StudioGenerationCanvasesService,
+import { ApiError, StudioChaptersService, StudioGenerationCanvasesService,
   type PromptReplacement, type PromptFillTarget, type VideoConfigChange, type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { describe } from '../../shotDesignText'
@@ -289,8 +289,8 @@ export function PlanDesignComparison({ plan, projectId, editToken, deliver, disa
       if (!receipt || receipt.canvas_id !== data.canvas.id || result?.card_id !== cardId) throw new Error()
       setFeedback(t(action === 'keep' ? '已保存取舍' : '已更新生成卡配置') + ' · ' + result.position_id)
       await load()
-    } catch {
-      setFeedback(t('未能确认更新结果，请重新查看设计差异'))
+    } catch (error) {
+      setFeedback(error instanceof ApiError && error.status === 409 ? apiErrorMessage(error) : t('未能确认更新结果，请重新查看设计差异'))
     } finally {
       setSaving(false)
     }
@@ -330,7 +330,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, deliver, disa
       if (!receipt || receipt.canvas_id !== data.canvas.id || receipt.card_id !== item.card_id) throw new Error()
       setFeedback(t('已补入正文') + ' · ' + item.position_id)
       await load()
-    } catch {
+    } catch (error) {
       const latest = await StudioGenerationCanvasesService.canvasGet({ canvasId: data.canvas.id, projectId }).catch(() => undefined)
       const card = latest?.data?.document.cards?.find(c => c.id === item.card_id)
       if (card && 'prompt' in card && card.prompt?.segments?.length) {
@@ -342,7 +342,7 @@ export function PlanDesignComparison({ plan, projectId, editToken, deliver, disa
         }).join('')
         setPromptConflict({ before, after: item.text })
       }
-      setFeedback(t('未能确认更新结果，请重新查看设计差异'))
+      setFeedback(error instanceof ApiError && error.status === 409 ? apiErrorMessage(error) : t('未能确认更新结果，请重新查看设计差异'))
     } finally {
       setSaving(false)
     }

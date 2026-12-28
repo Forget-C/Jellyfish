@@ -272,6 +272,18 @@ journey: try {
         await area.waitFor()
         return latest.document
       }
+      // 预览后模型限制收紧，复核实际展开全文，不能只计算手写的「原文。」。
+      const modelUrl = api + '/api/v1/llm/models/canvas-project-text'
+      const profile = (await read(modelUrl)).capability_profile
+      const limit = max_prompt_chars => send(modelUrl, { capability_profile: { ...profile, max_prompt_chars } }, 'PATCH')
+      await limit(7)
+      const conflict = page.waitForResponse(r => r.url().includes('/apply-dynamic') && r.request().method() === 'POST')
+      await click('确认动态文字')
+      assert.equal((await conflict).status(), 409)
+      await page.getByText(/light1.*正文展开后 8 字，超过模型上限 7 字/).waitFor({ timeout: 5000 })
+      assert.deepEqual(await read(canvas), sample)
+      assert.deepEqual(await inputs(), cold)
+      await limit(8)
       await apply()
       assert.deepEqual(await inputs(), [cold[0], '原文。走廊暖黄光'])
       await area.getByLabel('应用范围').selectOption('scene:s7')

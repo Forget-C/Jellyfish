@@ -28,6 +28,10 @@ export type ModelCapabilityProfile_Output = {
     remote_task?: boolean;
     remote_cancel?: boolean;
     context_window?: (number | null);
+    /**
+     * 模型声明的展开后正文字符上限，未声明时不推算
+     */
+    max_prompt_chars?: (number | null);
     max_input_tokens?: (number | null);
     max_output_tokens?: (number | null);
     image_modes?: Record<string, ImageModeDeclaration>;

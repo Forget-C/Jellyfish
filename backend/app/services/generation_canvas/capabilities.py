@@ -29,7 +29,8 @@ async def model_capability(db: AsyncSession, model_id: str, *, video_planning: b
     model = await get_or_404(db, Model, model_id, detail='Model not found')
     provider = await get_or_404(db, Provider, model.provider_id, detail='Provider not found')
     key = provider.provider_key
-    result = CanvasModelCapability(model_id=model.id, modality=model.category, input_ports=['text'])
+    result = CanvasModelCapability(model_id=model.id, modality=model.category, input_ports=['text'],
+                                   max_prompt_chars=(model.capability_profile or {}).get('max_prompt_chars'))
     if model.category != 'video':
         result.native_audio_output = AudioCapability(declaration='unsupported')
         result.audio_switch = AudioCapability(declaration='unsupported')

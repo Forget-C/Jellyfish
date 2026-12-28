@@ -105,6 +105,10 @@ def compile_card(document: CanvasDocument, card_id: str, *,
         from app.services.directing.storyboard_continuity_choices import planned_frame_issue
         if frame_issue := planned_frame_issue(document, card, context.cards, result.video_media):
             result.diagnostics.append(frame_issue)
+    if capability and capability.max_prompt_chars and len(result.text) > capability.max_prompt_chars:
+        result.diagnostics.append(CanvasDiagnostic(
+            code='PROMPT_TOO_LONG', message=f'正文展开后 {len(result.text)} 字，超过模型上限 {capability.max_prompt_chars} 字',
+            target={'card_id': card.id, 'path': ['prompt']}, blocks=['run']))
     result.can_run = not any('run' in item.blocks for item in result.diagnostics)
     return result
 

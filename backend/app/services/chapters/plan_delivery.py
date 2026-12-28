@@ -17,7 +17,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, Can
 from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
-from app.schemas.generation_canvas import PromptInstruction, PromptReference, PromptText
+from app.schemas.generation_canvas import ModelCard, PromptInstruction, PromptReference, PromptText
 from app.services.studio.plan_references import player_images
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
@@ -263,6 +263,23 @@ def _alternative_targets(plan, shot, card):
     return targets
 
 
+async def _check_inputs(store, canvas, document, card_ids):
+    """仅复核本次改变有效输入的生成卡。未选模型的草稿仍可交付，强调等提示不阻断。"""
+    errors = []
+    for key in dict.fromkeys(card_ids):
+        compiled = await store.compile_document(document, key, expected_revision=canvas.revision)
+        for issue in compiled.diagnostics:
+            if issue.severity == "error" and issue.code != "MODEL_REQUIRED":
+                location = issue.target.get("segment_id") or "生成卡"
+                errors.append(f"{key} · {location} · {issue.message}")
+    if errors:
+        raise HTTPException(409, "；".join(errors))
+
+
+def _new_prompts(document, start=0):
+    return [c.id for c in document.cards[start:] if isinstance(c, ModelCard) and c.prompt.segments]
+
+
 def _prompt(document, plan, shot, row, model, *, preview=False):
     """只还原正式采用的有序引用。视频复用已核定输入，不能借正文改变模式或添加素材。"""
     location = row.position.position_id
@@ -302,7 +319,7 @@ def _prompt(document, plan, shot, row, model, *, preview=False):
             _bind_image(document, model, ref.file_id, "image")
             binding = model.input_bindings[-1]
         if not preview:
-            model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id))
+            model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id, source=binding.source))
 
 
 def _videos(document, plan, shot, card, scene):
@@ -497,6 +514,7 @@ async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest)
         plan_video_config.record_cards(records, card, videos)
         document.cards.extend(videos)
     document.cards.extend(descriptions)
+    await _check_inputs(store, canvas, document, _new_prompts(document))
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
     receipt = FirstDeliveryReceipt(
@@ -686,6 +704,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene, fixed)
         additions.append((plan, scene, shot, card))
     records = dict(row.delivery_snapshot.get("video_cards", {}))
+    start = len(document.cards)
     for scope, scene, shot, card in additions:
         await _check_video_sources(db, [(scene, shot, card)], scope)
         document.cards.extend(_images(scope, shot, card, originals, document))
@@ -697,6 +716,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
         document.cards.extend(videos)
         added.append(_added(scope, scene, shot, card, body))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
+    await _check_inputs(store, canvas, document, _new_prompts(document, start))
     await _check_images(db, chapter, fixed, [(scene, shot, card) for _, scene, shot, card in additions])
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
@@ -948,6 +968,12 @@ async def apply_dynamic(db, chapter, plan_id, body):
     if affected != set(body.scene_ids):
         raise HTTPException(409, "请确认所有受影响的场次")
     if applied:
+        changed = {str(key) for key in applied}
+        ids = [link.model_card_id for owner in cards.values() if owner.shot_id in changed for link in owner.productions]
+        await _check_inputs(store, canvas, document, [
+            card.id for card in document.cards if isinstance(card, ModelCard) and card.id in ids and any(
+                isinstance(part, PromptInstruction) and part.command == "画布共同要求"
+                and part.parameters.get("role") == body.role for part in card.prompt.segments)])
         command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                              document=document.model_dump(mode="json"))
         canvas = await store.save_scene_application(
@@ -1017,6 +1043,7 @@ async def apply_video_config(db, chapter, plan_id, body):
         return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=canvas.revision, kept=applied)
     if applied.actual.get("references") != applied.proposed.get("references"):
         await _replace_video_inputs(db, chapter, document, plan, proposal, body.card_id, preserved)
+    await _check_inputs(store, canvas, document, [body.card_id])
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                          document=document.model_dump(mode="json"))
     result = await store.save_scene_application(
@@ -1138,6 +1165,7 @@ async def apply_prompt(db, chapter, plan_id, body):
         await require_plan_image(db, chapter, ref.file_id)
     card = next(c for c in document.cards if c.id == body.card_id)
     _prompt(document, plan, shot, position, card)
+    await _check_inputs(store, canvas, document, [card.id])
     result = await _save_prompts(store, canvas, document)
     return PromptFillReceipt(canvas_id=canvas.id, canvas_revision=result.revision,
                              card_id=card.id, position_id=body.position_id)
@@ -1190,6 +1218,7 @@ async def replace_prompts(db, chapter, plan_id, body):
         card.prompt_basis = []
         records.pop(key, None)
         applied.append(key)
+    await _check_inputs(store, canvas, document, applied)
     revision = (await _save_prompts(store, canvas, document)).revision if applied else canvas.revision
     row.delivery_snapshot = dict(row.delivery_snapshot, kept_prompts=records)
     await db.flush()

@@ -348,6 +348,7 @@ class CanvasModelCapability(BaseModel):
     model_id: str
     modality: Literal['text', 'image', 'video']
     input_ports: list[str]
+    max_prompt_chars: int | None = Field(None, gt=0, strict=True, exclude_if=lambda value: value is None, description="模型声明的展开后正文字符上限，未声明时不推算")
     native_audio_output: AudioCapability = Field(default_factory=AudioCapability)
     audio_switch: AudioCapability = Field(default_factory=AudioCapability)
     audio_reference_input: AudioCapability = Field(default_factory=AudioCapability)

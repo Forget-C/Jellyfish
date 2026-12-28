@@ -16,9 +16,11 @@ const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
 const detachSegments = process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
-const resolveConfig = resegment || process.argv.includes('--resolve-config')
+const jointConfig = process.argv.includes('--joint-config')
+const resolveConfig = jointConfig || resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
-const replacePrompt = process.argv.includes('--replace-prompt')
+const jointReview = process.argv.includes('--joint-review')
+const replacePrompt = jointReview || process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const deliverText = impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
@@ -78,7 +80,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: swap ? 's09b43-' : impact ? 's09b40-' : 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
-  ...(replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(jointReview || jointConfig ? { prefix: 's09b42-', port: 37542, apiPort: 38542 } : replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(hiddenFace ? { port: 37120, apiPort: 38120 } : {}),
@@ -102,7 +104,7 @@ journey: try {
   console.log(output)
   const page = await device()
   const operations = new Map()
-  if (bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  if (jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -143,7 +145,7 @@ journey: try {
     const { default_text_model_id } = await send(settings)
     if (mixed || deliverVideo) await send(api + '/api/v1/llm/models', {
       id: 'other-video', name: stunt ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
-      capability_profile: { video_modes: {
+      capability_profile: { ...((jointReview || jointConfig) && { max_prompt_chars: 20 }), video_modes: {
         text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
         ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': updateConfig ? [5, 6, 8] : [5] } } } : {}),
@@ -477,12 +479,17 @@ journey: try {
         if (hiddenFace) {
           await page.getByText('无法核实本项目参考图', { exact: false }).first().waitFor({ timeout: 4000 })
           const left = page.getByRole('group', { name: /本次用图.*桌左/ })
-          await left.getByRole('button', { name: '指定本镜图片' }).click()
-          const picker = page.getByRole('dialog', { name: '指定本镜图片' })
-          await picker.waitFor({ timeout: 5000 })
-          await picker.getByRole('button', { name: /close|关闭/i }).first().click({ timeout: 4000 })
-          await picker.waitFor({ state: 'hidden', timeout: 5000 })
-          assert.ok((await left.innerText()).includes(image))
+          for (const close of ['button', 'escape']) {
+            await left.getByRole('button', { name: '指定本镜图片' }).click()
+            const picker = page.getByRole('dialog', { name: '指定本镜图片' })
+            await picker.waitFor({ timeout: 5000 })
+            if (close === 'button') await picker.getByRole('button', { name: /close|关闭/i }).first().click({ timeout: 4000 })
+            else await page.keyboard.press('Escape')
+            await picker.waitFor({ state: 'hidden', timeout: 5000 })
+            assert.ok((await left.innerText()).includes(image))
+            assert.ok(await page.getByLabel('拟交付第 1 场', { exact: true }).isChecked())
+            assert.ok(await button.isDisabled())
+          }
         }
         assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
         assert.deepEqual(await read(detail), result)
@@ -493,10 +500,10 @@ journey: try {
       }
     }
     if (sources) await page.getByText('无法核实本项目参考图', { exact: false }).first().waitFor()
-    if (hiddenFace) {
-      await click('取消拟交付')
-      await page.getByLabel('拟交付第 1 场', { exact: true }).check()
-      await button.waitFor({ timeout: 5000 })
+    if (sharedImage || sources) {
+      await click('重新核对交付范围')
+      await page.getByText('交付未生效', { exact: true }).waitFor({ state: 'hidden', timeout: 5000 })
+      assert.ok(await button.isEnabled())
     }
     const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     if (sources) await button.press('Enter')
@@ -1447,6 +1454,9 @@ journey: try {
       } finally {
         await rename(original + '.offline', original)
       }
+      await click('重新核对交付范围')
+      await page.getByText('交付未生效', { exact: true }).waitFor({ state: 'hidden', timeout: 5000 })
+      assert.ok(await button.isEnabled())
       const span = result.shots[0].staging.players[0].spans[0]
       for (const reference of ['none', 'review', { ...span.reference, file_id: image }]) {
         const image_choices = [{ participant_id: 'player0', span_id: span.id, reference }]
@@ -1868,6 +1878,20 @@ journey: try {
         await choose(trial, '保留当前全文')
         await choose(stillId, '采用候选全文')
         await choose(videoId, '编辑候选全文')
+        if (jointReview) {
+          const reject = async (text, reason) => {
+            await row(videoId).getByRole('textbox').fill(text)
+            const response = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+            await click('确认选中正文')
+            const failed = await response
+            assert.equal(failed.status(), 409)
+            assert.ok((await failed.text()).includes(videoId))
+            await page.getByText(reason).first().waitFor({ timeout: 5000 })
+            assert.deepEqual(await read(canvasUrl), saved)
+          }
+          await reject('翻窗后落地 @图片99', /代号尚未确认/)
+          await reject('翻窗后落地'.repeat(4), /超过模型上限 20 字/)
+        }
         await row(videoId).getByRole('textbox').fill('翻窗后落地')
         const apply = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
         const files = [image, stuntFile.id]
@@ -1943,6 +1967,7 @@ journey: try {
           card.prompt.segments[0].text = '手持追拍，不改正文'
           card.config.seed = 37
           document.cards.push({ type: 'model.video', id: trial, model_id: 'story-video-model',
+            ...(jointConfig && { prompt: { segments: [{ kind: 'text', id: 'action', text: '必须停步。'.repeat(5) }] } }),
             config: { seconds: 5, resolution: '720p', ratio: resolveConfig ? '9:16' : '16:9' } })
         }
         if (resolveConfig && snapshot !== canvas) {
@@ -2166,6 +2191,43 @@ journey: try {
         const secondPlan = await propose(8)
         await click('查看设计差异')
         await target.selectOption(trial)
+        if (jointConfig) {
+          await page.getByLabel('整卡取舍').selectOption('adopt')
+          const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
+          await click('确认整卡取舍')
+          const failure = await post
+          assert.equal(failure.status(), 409)
+          await page.getByText(/正文展开后 25 字，超过模型上限 20 字/).first().waitFor({ timeout: 5000 })
+          const unchanged = await read(canvasUrl)
+          assert.deepEqual(unchanged.document, expected)
+          assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
+          await click('收起设计差异')
+          expected.cards.find(c => c.id === trial).prompt.segments[0].text = '停步。停步。'
+          const bound = structuredClone(expected)
+          const selected = bound.cards.find(c => c.id === trial)
+          const source = model(bound).input_bindings[0].source
+          const edge = { id: crypto.randomUUID(), source_card: source.card_id, source_port: 'image', target_card: trial, target_port: 'first_frame' }
+          bound.edges.push(edge)
+          bound.input_order[trial] = { first_frame: [edge.id] }
+          selected.input_bindings.push({ id: 'frame', input_port: 'first_frame', source })
+          selected.prompt.segments.push({ id: 'ref', kind: 'reference', binding_id: 'frame' })
+          await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: unchanged.revision, document: bound }, 'PUT')
+          const withFrame = await read(canvasUrl)
+          const used = (await read(fileUrl)).canvas_locations
+          await click('查看设计差异')
+          await target.selectOption(trial)
+          await page.getByLabel('整卡取舍').selectOption('adopt')
+          const rejectFrame = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
+          await click('确认整卡取舍')
+          assert.equal((await rejectFrame).status(), 409)
+          await page.getByText(/参考涉及正文/).first().waitFor({ timeout: 5000 })
+          assert.deepEqual(await read(canvasUrl), withFrame)
+          assert.deepEqual((await read(fileUrl)).canvas_locations, used)
+          await click('收起设计差异')
+          await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: withFrame.revision, document: expected }, 'PUT')
+          await click('查看设计差异')
+          await target.selectOption(trial)
+        }
         const switched = await decide('adopt')
         assert.equal(switched.applied.card_id, trial)
         assert.equal(switched.applied.actual.mode, 'text_to_video')
@@ -2176,6 +2238,7 @@ journey: try {
         assert.equal(final.document.cards.length, expected.cards.length, '复用同一原图卡')
         assert.equal((await read(fileUrl)).canvas_locations.length, locations.length + 1)
         const selected = final.document.cards.find(c => c.id === trial)
+        if (jointConfig) assert.equal(selected.prompt.segments[0].text, '停步。停步。')
         assert.equal(selected.model_id, 'other-video')
         assert.equal(selected.config.ratio, '16:9')
         assert.equal(selected.config.seconds, 8)

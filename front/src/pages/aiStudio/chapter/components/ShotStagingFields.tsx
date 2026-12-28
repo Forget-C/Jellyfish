@@ -169,7 +169,13 @@ export function PlayerReference({ projectId, plan, shot, player, span, set, deli
     {inherited && (typeof inherited === 'object' && inherited.object_id === subject?.obj.id
       ? <><span>{t('沿用本镜图片')} · {inherited.purpose}</span><ReferenceImage fileId={inherited.file_id} /></>
       : <span>{t(inherited === 'none' ? '本镜明确不用图片' : '本镜图片待核对')}</span>)}
-    {projectId && <>
+    {projectId && <div onKeyDownCapture={event => {
+      // 选图框打开期间，Escape 只退出选图，保留外层拍摄准备和交付选择。
+      if (!open || event.key !== 'Escape' || event.nativeEvent.isComposing) return
+      event.preventDefault()
+      event.stopPropagation()
+      setOpen(false)
+    }}>
       {suggestion && <ReferenceImage key={suggestion} fileId={suggestion} />}
       <Space wrap>
         {suggestion && !delivery && <Button onClick={() => set({ file_id: suggestion, object_id: subject.obj.id,
@@ -187,6 +193,6 @@ export function PlayerReference({ projectId, plan, shot, player, span, set, deli
             setOpen(false)
           }} />
       </Modal>
-    </>}
+    </div>}
   </>
 }
