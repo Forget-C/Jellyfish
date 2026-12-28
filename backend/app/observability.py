@@ -115,6 +115,8 @@ class RequestBatch(BatchSpanProcessor):
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
                 'output.adoption', 'output.adoption_reason',
+                'facts.stop', 'facts.review_stop', 'facts.goal',
+                'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
             self._enqueue(span, span.name, safe)
             return

@@ -517,6 +517,11 @@ class TaskWorker:
                     await TaskService(db).pause_source(task_id, self.worker_id, item)
             else:
                 await self._stop_chapter_budget(task_id, str(error))
+                if (self.tracing and task.target_type == 'chapter_analysis'
+                        and task.input_snapshot.get('agent_input', {}).get('facts_only')
+                        and error.scope == 'task' and error.resource == 'requests'):
+                    from app.output_tracing import fact_request_limit
+                    fact_request_limit()
         except TimeoutError:
             if token and not active_budget.get().remaining_seconds:
                 await self._stop_chapter_budget(task_id, active_budget.get().time_error)
@@ -1042,8 +1047,10 @@ class TaskWorker:
                 await TaskService(db).finish(task.id, result=result, deliver=deliver)
             await db.commit()
             if self.tracing and task.target_type == 'chapter_analysis':
-                from app.output_tracing import adoption
+                from app.output_tracing import adoption, fact_outcome
                 adoption(result.get('applied'))
+                if task.input_snapshot.get('agent_input', {}).get('facts_only'):
+                    fact_outcome(result)
 
     async def _storyboard_task(self, task: Task, llm, stopped: Event, *, harness: StoryboardHarness | None = None) -> None:
         """Review the frozen draft, optionally repair once, then publish only the verified candidate."""

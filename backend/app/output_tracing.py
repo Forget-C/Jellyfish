@@ -95,3 +95,33 @@ def chapter_review(segments, reused):
                     'chapter.reused_segments': reused},
     ):
         yield
+
+
+def fact_outcome(result):
+    """仅记录已提交目标及单一归属缺口的原判，避免以局部结论概括多项疑问。"""
+    if not context.get_value(_TRACER):
+        return
+    span = trace.get_current_span()
+    complete = result.get('goal', {}).get('complete')
+    if isinstance(complete, bool):
+        span.set_attribute('facts.goal', 'complete' if complete else 'incomplete')
+    stages = result.get('stages', ())
+    if len(stages) != 1:
+        return
+    if stages[0].get('review_stop'):
+        span.set_attribute('facts.review_stop', 'budget_exhausted')
+    coverage = stages[0].get('coverage_gaps', ())
+    if len(coverage) == 1:
+        span.set_attribute('facts.coverage_action', bool(coverage[0].get('actions')))
+    gaps = stages[0].get('ownership_gaps', ())
+    if len(gaps) == 1 and gaps[0].get('reason') in (
+        'missing_linked_counterevidence', 'independent_review_pending', 'review_budget_exhausted',
+    ):
+        span.set_attribute('facts.ownership', gaps[0]['reason'])
+        span.set_attribute('facts.ownership_action', bool(gaps[0].get('actions')))
+
+
+def fact_request_limit():
+    """仅在任务请求触限且已按预算停止时调用。"""
+    if context.get_value(_TRACER):
+        trace.get_current_span().set_attribute('facts.stop', 'task_requests_exhausted')
