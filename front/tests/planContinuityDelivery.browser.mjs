@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const batch = process.argv.includes('--batch')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09b-continuity-', port: 37114, apiPort: 38114,
+  ...(batch && { prefix: 's09b35-', port: 37135, apiPort: 38135 }),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -12,7 +14,7 @@ try {
   console.log(output)
   const page = await device()
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, headers } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
   const click = name => page.getByRole('button', { name, exact: true }).click()
   const { id } = await enterUnderstanding({ page, url, index: 2, title: '清晨', raw })
@@ -119,6 +121,96 @@ try {
   await page.setViewportSize({ width: 375, height: 768 })
   await page.screenshot({ path: output + '/mobile.png' })
   assert.ok(await visible.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+  if (batch) {
+    await page.setViewportSize({ width: 1024, height: 768 })
+    await page.goto(url + '&canvases=' + id)
+    await send(detail + '/editor', { edit_token, action: 'open' })
+    const [first, middle, last] = plan.shots
+    await save({ edit_shot: { ...first, beats: [{ ...first.beats[0], last: 3, seconds: 2 }] } })
+    await save({ edit_shot: { ...middle, beats: [{ ...middle.beats[0], first: 4 }], staging: { ...staging, transfer: { ...staging.transfer, to_hand: '右手' } } } })
+    await save({ edit_shot: { ...last, intent: '留白', technique: '缓推' } })
+    await send(detail + '/editor', { edit_token, action: 'release' })
+    const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + '?project_id=canvas-project'
+    const document = structuredClone(canvas.document)
+    const [a, b, c] = receipt.added.map(row => row.card_id)
+    document.cards.find(card => card.id === c).design_requirements.cinematography = '手持'
+    await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document }, 'PUT')
+    const ready = await read(canvasPath)
+    const opening = page.waitForResponse(r => r.url().endsWith('/editor') && r.request().postDataJSON()?.action === 'open')
+    await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: '三声', exact: true }) })
+      .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
+    const editor = await opening
+    await click('查看设计差异')
+    const panel = page.getByRole('region', { name: '设计差异' })
+    const filter = panel.getByLabel('筛选专业')
+    await filter.waitFor({ timeout: 5000 })
+    assert.match(await panel.innerText(), /已选 0.*未决 3/)
+    const conflict = panel.getByLabel('冲突取舍')
+    await conflict.selectOption('custom')
+    await panel.getByLabel('自定义内容').fill('轻微手持')
+    await filter.selectOption('continuity')
+    const linked = panel.getByRole('checkbox', { name: /配套/ })
+    await linked.check()
+    assert.match(await panel.innerText(), /林渡.*等我.*眼镜/s)
+    await panel.getByLabel('筛选场次').selectOption('1')
+    await panel.getByLabel('筛选镜头').selectOption(c)
+    assert.match(await panel.innerText(), /筛选结果 0.*已选 2.*未决 1/)
+    await panel.getByLabel('筛选镜头').selectOption(b)
+    assert.ok(await linked.isChecked())
+    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+    await panel.getByLabel('筛选镜头').selectOption('')
+    await filter.selectOption('')
+    assert.equal(await panel.getByLabel('自定义内容').inputValue(), '轻微手持')
+    await click('收起设计差异')
+    assert.deepEqual(await read(canvasPath), ready)
+    assert.deepEqual(await read(detail), plan)
+    const viewer = await device()
+    await viewer.goto(url + '&canvases=' + id)
+    await viewer.getByRole('listitem').filter({ has: viewer.getByRole('link', { name: '三声', exact: true }) })
+      .getByRole('button', { name: '拍摄设计' }).click()
+    await viewer.getByRole('button', { name: '接管方案' }).waitFor()
+    await viewer.getByRole('button', { name: '查看设计差异' }).click()
+    const readonly = viewer.getByRole('region', { name: '设计差异' })
+    await readonly.getByLabel('筛选专业').selectOption('continuity')
+    assert.match(await readonly.innerText(), /林渡.*等我.*眼镜/s)
+    assert.equal(await readonly.locator('input,textarea,button:has-text("更新画布")').count(), 0)
+    await viewer.close()
+    assert.deepEqual(await read(canvasPath), ready)
+    await click('查看设计差异')
+    const commit = async expected => {
+      const pending = page.waitForResponse(r => r.url().includes('/apply-design') && r.request().method() === 'POST')
+      await click('更新画布')
+      const response = await pending
+      assert.ok(response.ok(), await response.text())
+      const result = (await response.json()).data
+      console.log('配套核对', result)
+      assert.deepEqual(result.applied, expected)
+      const saved = await read(canvasPath)
+      assert.equal(saved.revision, result.canvas_revision)
+      await panel.getByRole('status').last().waitFor({ timeout: 5000 })
+      return saved
+    }
+    await panel.getByRole('checkbox', { name: /创作意图/ }).check()
+    const partial = await commit({ [c]: ['intent'] })
+    const command = { revision: plan.revision, edit_token: editor.request().postDataJSON().edit_token,
+      canvas_revision: partial.revision, basis_version: plan.basis_version, selected: { [a]: ['continuity'] } }
+    const rejected = await page.request.post(detail + '/apply-design?project_id=canvas-project', { data: command, headers: headers() })
+    assert.equal(rejected.status(), 409, await rejected.text())
+    assert.deepEqual(await read(canvasPath), partial)
+    assert.deepEqual(partial.document.fixed_source, ready.document.fixed_source)
+    await click('收起设计差异')
+    await click('查看设计差异')
+    await linked.check()
+    const applied = await commit({ [a]: ['continuity'], [b]: ['continuity'] })
+    assert.equal(applied.document.fixed_source.shot_basis[a].timing.lines[0], '林渡 · 等我，')
+    assert.equal(applied.document.fixed_source.shot_basis[b].shot.staging.transfer.to_hand, '右手')
+    assert.deepEqual(applied.document.fixed_source.shot_basis[a].initial_continuity.shot, first)
+    assert.deepEqual(applied.document.fixed_source.shot_basis[b].initial_continuity.shot, middle)
+    assert.equal(applied.document.cards.find(card => card.id === c).design_requirements.cinematography, '手持')
+    assert.equal(applied.document.cards.find(card => card.id === c).narrative_role.text, '留白')
+    assert.deepEqual((await read(detail)).first_delivery, receipt)
+    assert.equal(await linked.count(), 0)
+  }
   console.log('准备任务数', initialTasks.items.length, baseline.items.length)
   console.log('分析、方向、媒体请求数', before.analysis_calls.length, before.direction_calls?.length ?? 0, before.media_calls.length)
   assert.deepEqual(await read(tasks), baseline)

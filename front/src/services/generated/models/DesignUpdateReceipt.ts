@@ -5,6 +5,6 @@
 export type DesignUpdateReceipt = {
     canvas_id: string;
     canvas_revision: number;
-    applied: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration'>>;
-    kept?: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration'>>;
+    applied: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration' | 'continuity'>>;
+    kept?: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration' | 'continuity'>>;
 };

@@ -2,8 +2,11 @@ import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService,
-  type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
+  type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { describe } from '../../shotDesignText'
+import { ShotStagingFields } from './ShotStagingFields'
+import { ShotTimingReview } from './ShotBeats'
 import { effective } from '../../generationCanvas/CanvasDesign'
 
 type Translate = ReturnType<typeof useUiText>
@@ -26,6 +29,32 @@ function fieldValue(field: ReferenceDesignField | undefined, t: Translate) {
 function scope(shot: PlanShot, items: Map<string, string>) {
   return shot.item_ids.map(id => [items.get(id) || id,
     shot.source_ranges?.[id]?.scope, shot.source_ranges?.[id]?.handoff].filter(Boolean).join(' · ')).join('\n')
+}
+
+type Arrangement = { shot: PlanShot; timing?: ShotTiming | null }
+
+function arrangement({ shot, timing }: Arrangement) {
+  return JSON.stringify([shot.beats, timing, shot.staging, shot.source_ranges])
+}
+
+function ArrangementPreview({ value: { shot, timing }, plan }: { value: Arrangement; plan: PlanRead }) {
+  return <>
+    <ShotTimingReview beats={shot.beats} timing={timing} />
+    {shot.item_ids.map(id => <div key={id}>{describe(shot.source_ranges?.[id])}</div>)}
+    <ShotStagingFields plan={plan} shot={shot} />
+  </>
+}
+
+/** 筛选只定位整组，不能改变同条剧本或同一转交物的关联范围。 */
+function linkedChanges(groups: ReturnType<typeof comparisons>) {
+  type Item = Extract<typeof groups[number], { rows: unknown }>
+  let batches: Item[][] = []
+  for (const group of groups) {
+    if (!('rows' in group) || arrangement(group.before) === arrangement(group.after)) continue
+    const related = batches.filter(batch => batch.some(item => item.links.some(link => group.links.includes(link))))
+    batches = [...batches.filter(batch => !related.includes(batch)), [...related.flat(), group]]
+  }
+  return batches
 }
 
 /** 仅对照交付写入的各项设计。配对按回执定位，移卡和修订号不参与内容判定。 */
@@ -68,13 +97,16 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         const record = conflict && kept?.[conflict]
         const retained = record && record.base === base && record.actual === actual && record.proposed === next &&
           (record.source ?? undefined) === (key === 'camera' ? current?.source : undefined)
-        return { label, base, next, actual, reason: retained ? t('已保留画布') : reason, initial, conflict, retained,
+        return { key, label, base, next, actual, reason: retained ? t('已保留画布') : reason, initial, conflict, retained,
           update: !protectedField && !moved && !local && !changed && !samePlan && actual === base ? key : undefined }
       }
       const plain = (field?: ReferenceDesignField) => !field || (!field.document && !field.extraction_context && !field.extraction_reason &&
         (field.text ? field.authorship === 'user' : !field.authorship || field.authorship === 'unknown') &&
         !field.source_locator && (!field.purpose || field.purpose === 'design'))
-      return { ...location, scene: basis.scene_number, rows: [
+      const props = [old.staging, shot.staging].flatMap(stage => stage?.transfer ? ['prop:' + stage.transfer.prop] : [])
+      return { ...location, scene: basis.scene_number, before: { shot: old, timing: basis.timing },
+        after: { shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props],
+        rows: [
         row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
         row('intent', t('创作意图'), old.intent, shot.intent, fieldValue(card.narrative_role, t), false, false, !plain(card.narrative_role)),
@@ -99,6 +131,9 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
     else delete fields[key]
     setChoices({ ...choices, [id]: fields })
   }
+  const [part, setPart] = useState('')
+  const [scene, setScene] = useState('')
+  const [shot, setShot] = useState('')
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
   const load = async () => {
@@ -117,13 +152,24 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
   }
   const data = typeof result === 'object' && result
   const groups = data ? comparisons(data, t) : []
+  const batches = linkedChanges(groups)
+  const matches = (group: typeof groups[number]) => (!shot || group.id === shot) &&
+    (!scene || ('scene' in group && String(group.scene) === scene))
+  const visible = batches.filter(batch => (!part || part === 'continuity') && batch.some(matches))
+  const decisions = groups.flatMap(group => 'rows' in group
+    ? group.rows.filter(row => row.update || row.conflict).map(row => ({ group, row })) : [])
   const fields = { ...selected }
   for (const [id, items] of Object.entries(choices)) {
     const keys = Object.keys(items) as Key[]
     if (keys.length) fields[id] = [...(fields[id] ?? []), ...keys]
   }
   const invalid = Object.values(choices).some(items => Object.values(items).some(item => item.action === 'custom' && !item.text?.trim()))
-  const count = Object.values(fields).flat().length
+  const chosen = (id: string) => !!selected[id]?.includes('continuity')
+  const count = decisions.filter(({ group, row }) => row.key && fields[group.id]?.includes(row.key)).length +
+    batches.filter(batch => chosen(batch[0].id)).length
+  const pending = decisions.filter(({ group, row }) => !row.retained && row.key && !fields[group.id]?.includes(row.key)).length +
+    batches.filter(batch => !chosen(batch[0].id)).length
+  const filtered = visible.length + decisions.filter(({ group, row }) => matches(group) && (!part || row.key === part)).length
   const submit = async () => {
     if (!data || !count || invalid || saving || disabled) return
     setSaving(true)
@@ -142,6 +188,10 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
         if (receipt.applied[group.id]?.includes(key)) return [label]
         return receipt.kept?.[group.id]?.includes(key) ? [label + ' · ' + t('已保留画布')] : []
       }) : [])
+      for (const batch of batches) {
+        if (batch.every(item => receipt.applied[item.id]?.includes('continuity')))
+          labels.push(t('配套声画') + ' · ' + batch.map(item => item.name).join('、'))
+      }
       setFeedback(labels.length ? t('已更新') + ' · ' + labels.join('、') : t('没有差异'))
       await load()
     } catch {
@@ -151,19 +201,55 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
     }
   }
   return <>
-    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback('') }}>{t('收起设计差异')}</Button>
+    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
       : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>
       <p>{t('已保存方案')} · {data.plan.revision} · {t('当前画布')} · {data.canvas.revision}</p>
       {(!groups.length || groups.some(group => !('rows' in group))) ? <p>{t('无法核实部分镜头的交付对应')}</p>
-        : groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
-      {groups.map(group => <article key={group.id}>
+        : !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
+      <select aria-label={t('筛选专业')} value={part} onChange={event => setPart(event.target.value)}>
+        <option value="">{t('全部专业')}</option>
+        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画' })
+          .map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
+      </select>
+      <select aria-label={t('筛选场次')} value={scene} onChange={event => setScene(event.target.value)}>
+        <option value="">{t('全部场次')}</option>
+        {[...new Set(groups.flatMap(group => 'scene' in group ? [group.scene] : []))].map(n =>
+          <option key={n} value={n}>{t('第 {{count}} 场', { count: n })}</option>)}
+      </select>
+      <select aria-label={t('筛选镜头')} value={shot} onChange={event => setShot(event.target.value)} style={{ maxWidth: '100%' }}>
+        <option value="">{t('全部镜头')}</option>
+        {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+      </select>
+      <p>{t('总计')} {decisions.length + batches.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending}</p>
+      {visible.map(batch => <article key={batch[0].id}>
+        <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>
+        <p>{t('同一剧本条目或交接物的对白、说话人和动作状态必须一起采用，以免断句或重复交接。')}</p>
+        {batch.map(item => <details key={item.id} open>
+          <summary>{t('第 {{count}} 场', { count: item.scene })} · {item.name}</summary>
+          <strong>{chosen(item.id) ? t('当前画布') : t('当前画布 · 暂时保留')}</strong><ArrangementPreview plan={data.plan} value={item.before} />
+          <strong>{chosen(item.id) ? t('当前方案 · 最终预览') : t('当前方案')}</strong><ArrangementPreview plan={data.plan} value={item.after} />
+        </details>)}
+        {batch.some(item => item.before.shot.duration !== item.after.shot.duration || item.after.timing?.issues?.length ||
+          JSON.stringify(item.before.shot.item_ids) !== JSON.stringify(item.after.shot.item_ids))
+          ? <p>{t('请先核对配套镜头的剧本范围与时长')}</p>
+          : !disabled && <Checkbox checked={chosen(batch[0].id)} disabled={saving} onChange={event => {
+          const next = { ...selected }
+          for (const { id } of batch) {
+            const keys = next[id] ?? []
+            next[id] = event.target.checked ? [...keys, 'continuity'] : keys.filter(key => key !== 'continuity')
+            if (!next[id].length) delete next[id]
+          }
+          setSelected(next)
+        }}>{t('一起采用配套声画')}</Checkbox>}
+      </article>)}
+      {groups.filter(group => matches(group) && part !== 'continuity').map(group => <article key={group.id}>
         <strong>{group.name} · {t('加入时方案版本')} {group.revision}</strong>
         {'rows' in group ? <>
           <span> · {t('第 {{count}} 场', { count: group.scene })}</span>
-          {group.rows.map(row => {
+          {group.rows.filter(row => !part || row.key === part).map(row => {
             const key = row.conflict
             const choice = key && choices[group.id]?.[key]
             const preview = choice?.action === 'custom' ? choice.text : choice?.action === 'adopt' ? row.next : row.actual
@@ -200,7 +286,11 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled }: {
           })}
         </> : <p>{t('无法核实')}</p>}
       </article>)}
-      <p>{t('已选')} {count} / {groups.reduce((sum, group) => sum + ('rows' in group ? group.rows.filter(row => row.update || row.conflict).length : 0), 0)}</p>
+      {!!count && !disabled && <p>{t('本次确认')} · {[
+        ...decisions.filter(({ group, row }) => row.key && fields[group.id]?.includes(row.key))
+          .map(({ group, row }) => group.name + ' · ' + row.label),
+        ...batches.filter(batch => chosen(batch[0].id)).map(batch => t('配套声画') + ' · ' + batch.map(item => item.name).join('、')),
+      ].join('、')}</p>}
       {!!count && !disabled && <Button disabled={invalid} loading={saving} onClick={submit}>{t('更新画布')}</Button>}
       {feedback && <p role="status">{feedback}</p>}
     </section>}

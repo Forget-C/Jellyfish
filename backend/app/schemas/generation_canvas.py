@@ -923,6 +923,12 @@ class DeliveredSceneRange(ScriptHeader):
     item_ids: list[str]
 
 
+class InitialContinuity(BaseModel):
+    """首次调整声画安排时保留加入镜头的原始依据。"""
+    shot: PlanShot
+    timing: ShotTiming | None
+
+
 class DeliveredShotBasis(BaseModel, extra="forbid"):
     """按画布卡号固定交付时采用的分场、条目与本镜决定。"""
     scene: ScriptHeader
@@ -930,6 +936,7 @@ class DeliveredShotBasis(BaseModel, extra="forbid"):
     cross_scenes: list[DeliveredSceneRange] = Field(default_factory=list, exclude_if=lambda rows: not rows)
     items: dict[str, str]
     shot: PlanShot
+    initial_continuity: InitialContinuity | None = Field(None, exclude_if=lambda value: value is None)
     timing: ShotTiming | None = Field(None, exclude_if=lambda value: value is None)
     appearances: list[DeliveredAppearance] = Field(default_factory=list, exclude_if=lambda value: not value)
     requirements: PlanRequirements | None = None

@@ -10,7 +10,7 @@ from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
-from app.schemas.generation_canvas import DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
+from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_appearances import appearance_cards
@@ -490,6 +490,34 @@ def _apply_field(document, card, basis, shot, plan, key, applied, choice, kept):
     return True
 
 
+def _check_continuity(plan, fixed, history, shots, selected):
+    """共享同一剧本条目或转交物的变更不能拆选。重算关联，不能信任客户端筛选结果。"""
+    if not selected:
+        return
+    links = {}
+    for key, item in history.items():
+        basis = fixed.shot_basis.get(key)
+        shot = shots.get(item.shot_id)
+        if not basis or not shot:
+            continue
+        old = basis.shot
+        timing = plan.shot_timing.get(str(shot.id))
+        if (old.source_ranges, old.beats, old.staging, basis.timing) == (
+                shot.source_ranges, shot.beats, shot.staging, timing):
+            continue
+        links[key] = set(old.item_ids + shot.item_ids)
+        for stage in (old.staging, shot.staging):
+            if stage and stage.transfer:
+                links[key].add(("prop", stage.transfer.prop))
+        if key in selected and (_blocked(plan, shot) or (timing and timing.issues) or old.duration != shot.duration):
+            raise HTTPException(409, "请先核对配套镜头的时长与冲突")
+    if not selected.issubset(links):
+        raise HTTPException(409, "请重新核对声画安排")
+    covered = set().union(*(links[key] for key in selected))
+    if any(covered.intersection(values) for key, values in links.items() if key not in selected):
+        raise HTTPException(409, "请一起采用关联镜头的对白、说话人与动作交接")
+
+
 async def apply_design(db, chapter, plan_id, body):
     """按卡号和正式对应复验选择，在同一事务内写画布与逐项依据，保留原始交付快照。"""
     row = await _locked_plan(db, chapter, plan_id, body, paired=True)
@@ -504,6 +532,8 @@ async def apply_design(db, chapter, plan_id, body):
     cards = {c.id: c for c in document.cards if isinstance(c, ShotDesignCard)}
     shots = {s.id: s for s in plan.shots}
     history = {item.card_id: item for batch in [plan.first_delivery, *plan.additions] for item in batch.added or [batch]}
+    linked = {key for key, fields in body.selected.items() if "continuity" in fields}
+    _check_continuity(plan, fixed, history, shots, linked)
     # detail 读出的字段可能仍引用 ORM 的 JSON。复制后替换，避免后续更新被脏检查漏掉。
     baselines = dict(plan.applied_designs)
     retained = dict(plan.kept_designs)
@@ -517,13 +547,20 @@ async def apply_design(db, chapter, plan_id, body):
         if (not card or not basis or not shot or card.shot_id != str(shot.id) or basis.shot.id != shot.id):
             raise HTTPException(409, "请核对原画布与方案差异")
         if (basis.scene.id != item.scene_id or basis.shot.item_ids != shot.item_ids
-                or basis.shot.source_ranges != shot.source_ranges):
+                or (card_id not in linked and basis.shot.source_ranges != shot.source_ranges)):
             raise HTTPException(409, "请重新核对镜头与剧本范围")
         applied = dict(plan.applied_designs.get(card_id, {}))
         kept = dict(retained.get(card_id, {}))
         choices = body.choices.get(card_id, {})
-        changed = [key for key in fields if _apply_field(
+        changed = [key for key in fields if key != "continuity" and _apply_field(
             document, card, basis, shot, plan, key, applied, choices.get(key), kept)]
+        if card_id in linked:
+            if not basis.initial_continuity:
+                basis.initial_continuity = InitialContinuity(shot=basis.shot, timing=basis.timing)
+            basis.shot = basis.shot.model_copy(update=dict(
+                source_ranges=shot.source_ranges, beats=shot.beats, staging=shot.staging))
+            basis.timing = plan.shot_timing.get(str(shot.id))
+            changed.append("continuity")
         if kept:
             retained[card_id] = kept
         else:
@@ -534,6 +571,8 @@ async def apply_design(db, chapter, plan_id, body):
             changes[card_id] = changed
             if applied:
                 baselines[card_id] = applied
+    if linked:
+        await _check_images(db, chapter, fixed, [(None, shots[history[k].shot_id], cards[k]) for k in linked])
     if changes:
         command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
                              document=document.model_dump(mode="json"))
