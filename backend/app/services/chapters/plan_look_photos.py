@@ -117,7 +117,10 @@ async def choose_look_photo(db, chapter, plan, change):
                 role = use.character_id
                 method = next(((row.get("choice") or {}).get("method") for row in plan.object_designs or []
                                if row["scene_id"] == use.scene_id and row["object_id"] == obj.id), None)
-                if role != change.photo.character_id:
+                if change.photo.borrowed:
+                    if not role or role == change.photo.character_id or change.bring or change.retain:
+                        raise HTTPException(422, "只能借用本项目另一角色的单张图片")
+                elif role != change.photo.character_id:
                     raise HTTPException(422, "请核对本场制作角色")
                 if (not visual_position(use, items) or use.review_reason
                         or use.scene_id not in plan.shooting_order or method in ("exclude", "defer")
@@ -154,12 +157,12 @@ async def show_photos(db, chapter, plan, view):
             row = photos.get((use.scene_id, use.participant_id, use.item_id))
             if not row:
                 continue
-            if use.character_id != row["character_id"] or not visual_position(use, items):
+            if (not row.get("borrowed") and use.character_id != row["character_id"]) or not visual_position(use, items):
                 use.look_photo_unavailable = True
                 continue
             photo = FixedLookPhoto(character_id=row["character_id"], look_id=row["look_id"],
                                    look_image_id=row["look_image_id"], file_id=row["file_id"],
-                                   purpose=row["purpose"], order=row["order"])
+                                   purpose=row["purpose"], order=row["order"], borrowed=row.get("borrowed", False))
             try:
                 source, use.look_actor = await _source(db, chapter, photo, False)
                 use.look_photo_name = source.name

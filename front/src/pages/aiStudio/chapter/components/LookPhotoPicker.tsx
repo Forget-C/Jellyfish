@@ -1,3 +1,4 @@
+import { BorrowPicker, type BorrowDraft } from '../../assets/components/BorrowLook'
 import { SceneLookDerivation } from './SceneLookDerivation'
 import { LookSource } from '../../assets/components/LookSource'
 import { BringPlanLook, type LookContext } from './BringPlanLook'
@@ -42,6 +43,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
   save: (choice: LookPhotoChoice) => Promise<boolean>
 }) {
   const t = useUiText()
+  const [loan, setLoan] = useState<BorrowDraft>()
   const [deriving, setDeriving] = useState(false)
   const [savingLook, setSavingLook] = useState(false)
   const { restored, failed, persist } = usePlanDraft<PhotoDraft>(draftKey, validDraft)
@@ -111,7 +113,11 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
     }
   }
   const close = async () => {
-    if (savingLook) return
+    if (savingLook || (loan && saving)) return
+    if (loan) {
+      setLoan(undefined)
+      return
+    }
     if (deriving) {
       setDeriving(false)
       return
@@ -123,21 +129,22 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
   const previous = context.candidates.find(row => row.id === bring?.id)
   const continued = bring?.create && previous
   const stale = pending && draft?.revision !== revision && !saving
-  const mismatch = !!(draft?.file && image?.file_id !== draft.file)
+  const mismatch = !!(draft?.file && image?.file_id !== draft.file && !(current?.borrowed && selected === current.look_image_id))
   const blocked = !image || disabled || saving || stale || !!incomplete || mismatch
   // 回执只结清提交时的快照。续写已创建的形象时走已有的共享文字编辑入口。
   const submit = async (photo: LookPhotoChoice['photo']) => {
     if (!use.participant_id || !use.item_id || !draft) return
     setSaving(true)
     setError('')
-    if (photo) update(draft, true)
+    if (photo && !loan) update(draft, true)
     const ok = await save({ scene_id: use.scene_id, participant_id: use.participant_id, item_id: use.item_id,
-      photo, retain: photo ? retain : undefined, bring: photo ? bring : undefined })
+      photo, retain: photo && !loan ? retain : undefined, bring: photo && !loan ? bring : undefined })
     setSaving(false)
     if (!ok) {
-      setError(photo ? t('项目定妆照已保存，本次出镜选用未确认。请重开方案，核对原位置和图片。若尚未选用，只需重新选图保存。')
+      setError(loan ? t('定妆照无法核实，请重新选择') : photo ? t('项目定妆照已保存，本次出镜选用未确认。请重开方案，核对原位置和图片。若尚未选用，只需重新选图保存。')
         : t('保存未确认，请核对正式稿'))
     } else if (latest.current === draft) {
+      setLoan(undefined)
       update(undefined, false)
       setOpen(false)
     } else if (latest.current) {
@@ -160,6 +167,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
   return <>
     {current && <Space wrap>
       <Image width={48} alt={use.look_photo_name ?? ''} src={buildFileDownloadUrl(current.file_id)} />
+      {current.borrowed && <span className="break-all">{t('借图')} · {current.character_id} · {current.look_image_id}</span>}
       {use.look_photo_name} · {current.purpose} · {t('参考顺序')} {current.order}
       {use.look_actor ? t('实际演员 · {{name}}', { name: use.look_actor.name }) : t('实际演员未记录')}
       {cast && use.look_actor && cast.id !== use.look_actor.id &&
@@ -170,7 +178,16 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
     {pending && !open && <Tag>{t('有未保存的选图或文字')}</Tag>}
     <Modal open={open} destroyOnHidden centered title={title} onCancel={() => void close()}
       styles={{ body: deriving ? {} : { maxHeight: retain ? 'min(50dvh, max(8rem, 100dvh - 26rem))' : '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
-      footer={deriving ? null : <>
+      footer={loan ? <Space wrap>
+        <Button className="min-h-9" disabled={saving} onClick={() => setLoan(undefined)}>{t('取消借图')}</Button>
+        <Button className="min-h-9" type="primary" loading={saving} disabled={disabled || !loan.choice || !loan.purpose.trim()}
+          onClick={() => {
+            const choice = loan.choice
+            if (choice) void submit({ borrowed: true, character_id: choice.source_character_id,
+              look_id: choice.look_id, look_image_id: choice.image_id, file_id: choice.file_id,
+              purpose: loan.purpose.trim(), order: 1 })
+          }}>{t('保存到本次出镜')}</Button>
+      </Space> : deriving ? null : <>
         {retain && source && cast && <Alert type="warning" className="mb-2 text-left"
           message={t('选角差异')} description={<div className="break-all">
             <div>{t('定妆时')} · {image?.actual_actor?.name} · {retain.actual_actor_id}</div>
@@ -183,17 +200,27 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
           </div>} />}
         <Space wrap>
         <Button className="min-h-9" disabled={saving} onClick={() => void close()}>{t('取消')}</Button>
-        {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled || stale || pending} onClick={() => void submit(null)}>{t('解除引用')}</Button>}
+        {(current || use.look_photo_unavailable) && <Button className="min-h-9" disabled={disabled || stale || pending} onClick={() => void submit(null)}>{t(current?.borrowed ? '撤借' : '解除引用')}</Button>}
         <Button className="min-h-9" type="primary" disabled={blocked || !!continued || !purpose.trim() || !validOrder} onClick={() => {
           if (characterId && image) void submit({ character_id: characterId, look_id: image.look_id,
             look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: Number(order) })
         }}>{t(retain ? '保留此图用于当前选角' : '保存到本次出镜')}</Button>
       </Space></>}>
+      {loan && characterId && <>
+        <p>{t('借用其他角色图片')} · {t('仅供本次出镜参考，不改变选角。')}</p>
+        <BorrowPicker scene projectId={projectId} characterId={characterId} disabled={disabled || saving}
+          draft={loan} onChange={setLoan} />
+        {error && <Alert type="error" message={error} />}
+      </>}
       {deriving && characterId ? <SceneLookDerivation projectId={projectId} characterId={characterId}
         name={use.character_name} disabled={disabled} onSaved={onSaved} onClose={() => setDeriving(false)}
         saving={savingLook} setSaving={setSavingLook} /> : null}
-      <Space direction="vertical" className="w-full" style={deriving ? { display: 'none' } : undefined}>
+      <Space direction="vertical" className="w-full" style={deriving || loan ? { display: 'none' } : undefined}>
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
+        {current?.borrowed && <Space wrap>
+          <Image width={64} src={buildFileDownloadUrl(current.file_id)} alt={use.look_photo_name ?? ''} />
+          <span className="break-all">{t('借图')} · {use.look_photo_name} · #{current.look_image_id}</span>
+        </Space>}
         {saving && <Tag>{t('保存中，可继续编辑')}</Tag>}
         {pending && !saving && <Alert type={failed || stale ? 'warning' : 'info'}
           message={t(failed ? '本机暂存失败，请保留窗口并重试保存' : '本机待保存')}
@@ -205,6 +232,8 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
         {retained && <Tag>{t('已保留此图')}</Tag>}
         {error && <div ref={revealError}><Alert type="error" message={error} /></div>}
         {!looks && !error && visual && characterId && <Spin />}
+        {characterId && visual && <Button disabled={disabled || pending || savingLook || saving}
+          onClick={() => { setError(''); setLoan({ purpose: current?.purpose ?? '' }) }}>{t('借用其他角色图片')}</Button>}
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
         {looks && characterId && <Button disabled={disabled} onClick={() => setDeriving(true)}>{t('衍生新套')}</Button>}
         {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}

@@ -195,7 +195,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
         use.scene_id === lookPhoto.scene_id && use.item_id === lookPhoto.item_id &&
         (!lookPhoto.retain || (use.look_retained && use.look_actor?.id === lookPhoto.retain.actual_actor_id)) &&
         use.participant_id === lookPhoto.participant_id && (!brought || use.look_id === brought.id) && !use.look_photo_unavailable &&
-        use.look_photo?.character_id === lookPhoto.photo?.character_id && use.look_photo?.look_id === lookPhoto.photo?.look_id &&
+        use.look_photo?.borrowed === lookPhoto.photo?.borrowed && use.look_photo?.character_id === lookPhoto.photo?.character_id && use.look_photo?.look_id === lookPhoto.photo?.look_id &&
         use.look_photo?.look_image_id === lookPhoto.photo?.look_image_id && use.look_photo?.file_id === lookPhoto.photo?.file_id &&
         use.look_photo?.purpose === lookPhoto.photo?.purpose && use.look_photo?.order === lookPhoto.photo?.order))) {
         throw new Error(t('保存失败'))
@@ -213,7 +213,7 @@ export function usePlanName(chapter: ChapterRead, initial?: PlanRead, scenes: Pl
       if (actorPhoto && !data.production_objects?.some(obj => obj.uses.some(use =>
         use.scene_id === actorPhoto.scene_id && use.item_id === actorPhoto.item_id &&
         use.participant_id === actorPhoto.participant_id && !use.photo_unavailable &&
-        use.actor_photo?.actor_id === actorPhoto.photo?.actor_id && use.actor_photo?.image_id === actorPhoto.photo?.image_id &&
+        use.actor_photo?.borrowed === actorPhoto.photo?.borrowed && use.actor_photo?.actor_id === actorPhoto.photo?.actor_id && use.actor_photo?.image_id === actorPhoto.photo?.image_id &&
         use.actor_photo?.file_id === actorPhoto.photo?.file_id && use.actor_photo?.purpose === actorPhoto.photo?.purpose))) {
         throw new Error(t('保存失败'))
       }

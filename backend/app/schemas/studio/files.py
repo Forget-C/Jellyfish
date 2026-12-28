@@ -140,6 +140,7 @@ class FilePlanLocation(BaseModel):
     chapter_title: str
     plan_id: str
     plan_name: str
+    borrowed: bool = Field(False, exclude_if=lambda v: not v)
     character_id: str | None = Field(None, exclude_if=lambda v: v is None)
     look_id: str | None = Field(None, exclude_if=lambda v: v is None)
     look_image_id: str | None = Field(None, exclude_if=lambda v: v is None)

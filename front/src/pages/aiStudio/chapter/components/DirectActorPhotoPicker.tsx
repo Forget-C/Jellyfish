@@ -12,6 +12,7 @@ export function DirectActorPhotoPicker({ projectId, place, use, disabled, save }
 }) {
   const t = useUiText()
   const [open, setOpen] = useState(false)
+  const [library, setLibrary] = useState(false)
   const [actor, setActor] = useState<AppendTarget>()
   const [imageId, setImageId] = useState<number>()
   const [purpose, setPurpose] = useState('')
@@ -27,25 +28,32 @@ export function DirectActorPhotoPicker({ projectId, place, use, disabled, save }
   const title = t('选用档案照')
   return <>
     {current && <Space wrap>
+      {current.borrowed && <span className="break-all">{t('借用库演员图片')} · {current.actor_id}</span>}
       <Image width={48} alt={t('档案照 #{{id}}', { id: current.image_id })} src={buildFileDownloadUrl(current.file_id)} />
       {t('档案照 #{{id}}', { id: current.image_id })} · {current.purpose}
     </Space>}
     {use.photo_unavailable && <span>{t('档案照无法核实，请重新选择')}</span>}
     <Button type="link" size="small" disabled={disabled} aria-label={title + ' · ' + place} onClick={() => {
-      setActor(undefined); setImageId(undefined); setFailed(false); setPurpose(current?.purpose ?? ''); setOpen(true)
+      setLibrary(!!current?.borrowed); setActor(undefined); setImageId(undefined); setFailed(false); setPurpose(current?.purpose ?? ''); setOpen(true)
     }}>{title}</Button>
     <Modal open={open} destroyOnHidden centered styles={{ body: { maxHeight: '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }} title={title + ' · ' + place} onCancel={() => setOpen(false)}
       footer={<Space wrap>
         <Button className="min-h-9" onClick={() => setOpen(false)}>{t('取消')}</Button>
-        {(current || use.photo_unavailable) && <Button className="min-h-9" disabled={disabled} onClick={() => void submit(null)}>{t('解除引用')}</Button>}
+        {(current || use.photo_unavailable) && <Button className="min-h-9" disabled={disabled} onClick={() => void submit(null)}>{t(current?.borrowed ? '撤借' : '解除引用')}</Button>}
         <Button className="min-h-9" type="primary" disabled={disabled || !actor || !selected || !purpose.trim()} onClick={() => {
-          if (selected?.file_id && actor) void submit({ actor_id: actor.id, image_id: selected.id,
+          if (selected?.file_id && actor) void submit({ borrowed: library || undefined, actor_id: actor.id, image_id: selected.id,
             file_id: selected.file_id, purpose: purpose.trim() })
         }}>{t('保存到本次出镜')}</Button>
       </Space>}>
       <Space direction="vertical" className="w-full">
         <p>{t('仅供本次出镜参考，不改变选角。')}</p>
-        <CandidateActorPicker projectId={projectId} disabled={disabled} value={actor} selectOnly
+        <Radio.Group disabled={disabled} value={library} onChange={event => {
+          setLibrary(event.target.value); setActor(undefined); setImageId(undefined); setFailed(false)
+        }}>
+          <Radio value={false}>{t('项目演员')}</Radio>
+          <Radio value={true}>{t('借用库演员图片')}</Radio>
+        </Radio.Group>
+        <CandidateActorPicker key={String(library)} projectId={library ? undefined : projectId} disabled={disabled} value={actor} selectOnly
           onChange={next => { setActor(next); setImageId(undefined); setFailed(false) }} />
         {actor && (photos.length ?
           <Radio.Group value={imageId} disabled={disabled} onChange={event => setImageId(event.target.value)}>

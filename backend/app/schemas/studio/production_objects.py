@@ -48,6 +48,7 @@ class SceneCharacter(BaseModel, extra="forbid"):
 
 
 class FixedActorPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
+    borrowed: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="仅借用库演员的档案照，不引入演员")
     actor_id: str = Field(min_length=1, max_length=64)
     image_id: int = Field(gt=0, strict=True, le=2147483647)
     file_id: str = Field(min_length=1, max_length=64)
@@ -63,6 +64,7 @@ class ActorPhotoChoice(BaseModel, extra="forbid"):
 
 class FixedLookPhoto(BaseModel, extra="forbid", str_strip_whitespace=True):
     """一处明确选用一张套内图片，顺序独立于套内展示顺序。"""
+    borrowed: bool = Field(False, strict=True, exclude_if=lambda v: not v, description="仅借用同项目另一角色的成员，不带入套别")
     character_id: str = Field(min_length=1, max_length=64)
     look_id: str = Field(min_length=1, max_length=36)
     look_image_id: str = Field(min_length=1, max_length=36)

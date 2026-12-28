@@ -7,7 +7,7 @@ from app.schemas.structured_script import AdoptedScript
 from app.schemas.studio.production_objects import FixedActorPhoto
 from app.services.chapters.production_objects import enumerate_objects
 from app.services.chapters.scene_character import pending_items
-from app.services.studio.asset_access import require_candidate_reference, verify_actor_member
+from app.services.studio.asset_access import require_asset_scope, require_candidate_reference, verify_actor_member
 from app.services.studio.character_looks import verify_image_storage
 from app.services.studio.files import require_available_file
 from app.services.studio.image_upload import require_readable_image
@@ -15,13 +15,15 @@ from app.services.studio.project_access import allows_chapter, require_project
 
 
 async def require_photo(db, chapter, photo, *, saving):
-    """与移除操作按演员、成员、原件顺序互斥。图片来自该项目演员，无需额外入库。"""
+    """与移除操作按演员、成员、原件顺序互斥。只有明确借图才接受库演员。"""
     await require_project(db, chapter.project_id, "read")
     actor = await db.get(Actor, photo.actor_id, with_for_update=saving, populate_existing=True)
-    if not actor or actor.id != photo.actor_id or actor.project_id != chapter.project_id:
-        raise HTTPException(409, "请重新选择本项目演员的档案照")
+    scope = None if photo.borrowed else chapter.project_id
+    if not actor or actor.id != photo.actor_id or actor.project_id != scope:
+        raise HTTPException(409, "请重新核对档案照来源")
+    await require_asset_scope(db, scope, "read")
     image = await db.get(ActorImage, photo.image_id, with_for_update=saving, populate_existing=True)
-    if not image or image.actor_id != actor.id or image.file_id != photo.file_id:
+    if not image or image.id != photo.image_id or image.actor_id != actor.id or image.file_id != photo.file_id:
         raise HTTPException(409, "档案照已变化，请重新选择")
     if saving:
         file = await require_candidate_reference(db, chapter.project_id, photo.file_id)
@@ -84,8 +86,9 @@ async def show_photos(db, chapter, plan, view):
                     use.photo_unavailable = True
                 elif row:
                     photo = FixedActorPhoto(actor_id=row["actor_id"], image_id=row["image_id"],
-                                            file_id=row["file_id"], purpose=row["purpose"])
-                    key = (photo.actor_id, photo.image_id, photo.file_id)
+                                            file_id=row["file_id"], purpose=row["purpose"],
+                                            borrowed=row.get("borrowed", False))
+                    key = (photo.actor_id, photo.image_id, photo.file_id, photo.borrowed)
                     if key not in checked:
                         try:
                             await require_photo(db, chapter, photo, saving=False)

@@ -23,7 +23,7 @@ export function FilePlanLocations({ detail }: { detail: FileDetailRead }) {
       <a target="_blank" rel="noopener noreferrer" href={'/projects/' + encodeURIComponent(row.project_id) + '?' + params + hash}>
         {[...title, t('场次') + ' ' + row.scene_id, t('参与者') + ' ' + row.participant_id,
           row.item_id, row.purpose, row.order && t('参考顺序') + ' ' + row.order,
-          row.look_image_id ? t('定妆照') : t('档案照'), asset && asset.asset_name, asset && asset.look_name,
+          row.borrowed && t('借图'), row.look_image_id ? t('定妆照') : t('档案照'), asset && asset.asset_name, asset && asset.look_name,
           asset && asset.view_angle && t(angleLabels[asset.view_angle] ?? asset.view_angle), '#' + member].filter(Boolean).join(' · ')}
       </a>
     </p>
