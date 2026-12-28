@@ -1,6 +1,7 @@
 """业务提供原生图及输入、反馈适配，共享执行规则裁决受理与结束。"""
 
 from collections.abc import Callable, Iterable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from graphlib import CycleError, TopologicalSorter
 from typing import Any
@@ -8,6 +9,31 @@ from typing import Any
 from langgraph.graph import StateGraph
 
 from app import agent_execution as ae
+
+
+@dataclass(frozen=True)
+class Origin:
+    """宿主交接的活动路径与原目标。无提交的独立图不提供操作键。"""
+
+    path: tuple[str, ...]
+    key: ae.OperationKey | None
+    operation_id: str
+    authorized_scope: frozenset[str]
+
+    def permits(self, context: ae.ExecutionContext) -> bool:
+        """调用方向改变不授予新目标或更大的授权范围。"""
+        return (self.operation_id == context.operation_id
+                and context.authorized_scope <= self.authorized_scope
+                and context.scope <= self.authorized_scope
+                and (self.key is None or self.key == ae.operation_key(context, self.key.intent)))
+
+
+_active: ContextVar[Origin | None] = ContextVar("active_workflows", default=None)
+
+
+def current_origin() -> Origin | None:
+    """仅在当前调用内捕获来源，交接时仍需对照可信原提交。"""
+    return _active.get()
 
 
 @dataclass(frozen=True)
@@ -22,6 +48,10 @@ class Workflow:
 
     def run(self, context: ae.ExecutionContext, policy: ae.ExecutionPolicy) -> ae.ExecutionDecision:
         """由宿主提供本次授权，业务从图结果汇总核验依据。"""
+        if (parent := current_origin()) and self.name in parent.path:
+            return ae.ExecutionDecision(context, policy, "reject", "recursive_workflow", frozenset())
+        if parent and not parent.permits(context):
+            return ae.ExecutionDecision(context, policy, "reject", "origin_mismatch", frozenset())
         accepted = ae.admit(context, policy)
         if accepted.action != "request":
             return accepted
@@ -30,8 +60,20 @@ class Workflow:
         return ae.verify(accepted, _evaluate(self, context))
 
 
-def _evaluate(flow: Workflow, context: ae.ExecutionContext, submission=None) -> ae.ExecutionFeedback:
+def _evaluate(flow: Workflow, context: ae.ExecutionContext, submission=None, *,
+              key: ae.OperationKey | None = None, source: Origin | None = None) -> ae.ExecutionFeedback:
     """仅在受理后执行图，原提交引用随本次调用传递，不进入图状态。"""
+    parent = current_origin() or source
+    origin = (replace(parent, path=(*parent.path, flow.name)) if parent else
+              Origin((flow.name,), key, context.operation_id, context.authorized_scope))
+    token = _active.set(origin)
+    try:
+        return _invoke_graph(flow, context, submission)
+    finally:
+        _active.reset(token)
+
+
+def _invoke_graph(flow, context, submission):
     try:
         inputs = flow.prepare(context)
     except ValueError as exc:
