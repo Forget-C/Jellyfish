@@ -35,7 +35,7 @@ async def require_photo(db, chapter, photo, *, saving):
         await verify_image_storage(db.access.storage, file, "档案照")
 
 
-def _visual(use, items):
+def visual_position(use, items):
     """人工方式优先。仅出声即使借助媒介也不使用视觉参考。"""
     detail = items[use.item_id].participation.get(use.participant_id)
     modes = use.modes if use.modes is not None else detail.modes if detail else []
@@ -57,7 +57,7 @@ async def choose_photo(db, chapter, plan, change):
                 design = next((row for row in plan.object_designs or []
                                if row["scene_id"] == use.scene_id and row["object_id"] == obj.id), {})
                 method = (design.get("choice") or {}).get("method")
-                if not _visual(use, items):
+                if not visual_position(use, items):
                     raise HTTPException(422, "请为实际出镜位置选用档案照")
                 if (use.scene_id not in plan.shooting_order or use.review_reason
                         or pending_items(plan.structured_script).intersection(target.values())
@@ -80,7 +80,7 @@ async def show_photos(db, chapter, plan, view):
         for obj in view.production_objects:
             for use in obj.uses:
                 row = photos.get((use.scene_id, use.participant_id, use.item_id))
-                if row and not _visual(use, items):
+                if row and not visual_position(use, items):
                     use.photo_unavailable = True
                 elif row:
                     photo = FixedActorPhoto(actor_id=row["actor_id"], image_id=row["image_id"],
