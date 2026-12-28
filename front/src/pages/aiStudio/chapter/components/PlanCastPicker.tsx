@@ -1,0 +1,131 @@
+import { Alert, Button, Image, Input, Modal, Pagination, Radio, Space, Spin, Tag } from 'antd'
+import { useEffect, useState } from 'react'
+import { StudioEntitiesService, type PlanActor, type PlanCast, type PlanRead, type ProductionUse } from '../../../../services/generated'
+import { apiErrorMessage } from '../../../../services/apiErrorMessage'
+import { useUiText } from '../../../../uiText'
+import { ActorProfile, type Actor } from '../../assets/components/DefaultActor'
+import { ResourceCardMetadata, resourceSources } from '../../assets/components/ResourceCardMetadata'
+import { resolveAssetUrl } from '../../assets/utils'
+
+type Props = {
+  projectId: string; plan: PlanRead; use: ProductionUse; characterId: string; participant: string
+  disabled: boolean; save: (value: PlanCast) => Promise<boolean>
+}
+
+const label = (actor: PlanActor) => actor.name + ' · ' + actor.id
+
+export function PlanCastPicker(props: Props) {
+  const t = useUiText()
+  const [open, setOpen] = useState(false)
+  const current = props.plan.plan_cast?.[props.characterId]
+  return <>
+    {current && <span>{t('本方案演员')} · {label(current)}</span>}
+    <Button type="link" size="small" disabled={props.disabled} onClick={() => setOpen(true)}>{t('方案选角')}</Button>
+    {open && <CastDialog {...props} close={() => setOpen(false)} />}
+  </>
+}
+
+function CastDialog({ projectId, plan, use, characterId, participant, save, disabled, close }: Props & { close: () => void }) {
+  const t = useUiText()
+  const current = plan.plan_cast?.[characterId]
+  const [usual, setUsual] = useState<PlanActor | null>()
+  const [query, setQuery] = useState('')
+  const [source, setSource] = useState<keyof typeof resourceSources | ''>('')
+  const [page, setPage] = useState(1)
+  const [choices, setChoices] = useState<Actor[]>()
+  const [total, setTotal] = useState(0)
+  const [profile, setProfile] = useState<Actor>()
+  const [selected, setSelected] = useState<Actor | null>()
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const get = StudioEntitiesService.getEntityApiV1StudioEntitiesEntityTypeEntityIdGet
+    const load = async () => {
+      const { data } = await get({ entityType: 'character', entityId: characterId })
+      if (!active || !data) return
+      const id = data.default_actor_id
+      const actor = id ? (await get({ entityType: 'actor', entityId: id })).data as Actor : null
+      if (active) setUsual(actor)
+    }
+    void load().catch(reason => { if (active) setError(apiErrorMessage(reason)) })
+    return () => { active = false }
+  }, [characterId])
+
+  useEffect(() => {
+    setChoices(undefined)
+    setSelected(undefined)
+    const request = StudioEntitiesService.listEntitiesApiV1StudioEntitiesEntityTypeGet({
+      entityType: 'actor', projectId, q: query, source: source ? [source] : undefined,
+      page, pageSize: 8, order: 'created_at', isDesc: true,
+    })
+    request.then(({ data }) => {
+      if (request.isCancelled) return
+      setChoices(data?.items as Actor[] ?? [])
+      setTotal(data?.pagination.total ?? 0)
+    }).catch(reason => { if (!request.isCancelled) setError(apiErrorMessage(reason)) })
+    return () => request.cancel()
+  }, [projectId, query, page, source])
+
+  const locked = disabled || saving || usual === undefined || selected === undefined || current?.id === selected?.id
+  const submit = async () => {
+    if (locked) return
+    setSaving(true)
+    try {
+      if (await save({ character_id: characterId, scene_id: use.scene_id, participant_id: participant, item_id: use.item_id,
+        actor_id: selected?.id ?? null, expected_actor_id: current?.id ?? null, expected_default_actor_id: usual?.id ?? null })) close()
+      else setError(t('保存失败，请重新打开核对选角。'))
+    } finally { setSaving(false) }
+  }
+  const dismiss = () => {
+    if (profile) setProfile(undefined)
+    else if (!saving) close()
+  }
+  return <Modal open centered title={t('选择本项目演员')} onCancel={dismiss}
+    modalRender={node => <div onKeyDown={event => {
+      // 档案刚打开时焦点仍可能在选择器。图片预览有自己的键盘处理。
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing ||
+        !(event.target instanceof Element && event.target.closest('.ant-modal-wrap'))) return
+      event.stopPropagation()
+      dismiss()
+    }}>{node}</div>}
+    styles={{ body: { maxHeight: '65dvh', overflowY: 'auto', overflowWrap: 'anywhere' } }}
+    onOk={submit} confirmLoading={saving} okButtonProps={{ disabled: locked }}
+    okText={t(selected === null ? '确认解除选角' : '确认方案选角')}>
+    <Space direction="vertical" className="w-full">
+      <strong>{plan.name} · {use.character_name}</strong>
+      <div>{t('项目默认演员')} · {usual === undefined ? <Spin size="small" /> : usual ? label(usual) : t('未选角')}</div>
+      <div>{t('本方案演员')} · {current ? label(current) : t('未选角')}</div>
+      <div>{t('应用于本方案该角色的全部出镜。保留项目默认、其他方案、已有定妆照和任务。')}</div>
+      <Input placeholder={t('搜索演员')} allowClear disabled={saving} value={query}
+        onChange={e => { setQuery(e.target.value); setPage(1) }} />
+      <select aria-label={t('全部来源')} className="w-full rounded border border-solid border-gray-300 bg-transparent p-1"
+        value={source} disabled={saving} onChange={e => { setSource(e.target.value as typeof source); setPage(1) }}>
+        <option value="">{t('全部来源')}</option>
+        {Object.entries(resourceSources).map(([key, text]) => <option key={key} value={key}>{t(text)}</option>)}
+      </select>
+      {error && <Alert type="error" message={error} />}
+      {!choices ? !error && <Spin /> : <Radio.Group className="w-full" style={{ fontSize: 14 }} disabled={saving}
+        value={selected === null ? null : selected?.id} onChange={e => setSelected(choices.find(row => row.id === e.target.value) ?? null)}>
+        <Space direction="vertical" className="w-full">
+          {choices.map(actor => <div key={actor.id} className="flex flex-wrap items-center gap-2">
+            {actor.thumbnail && <Image src={resolveAssetUrl(actor.thumbnail)} alt={actor.name} width={48} height={48} style={{ objectFit: 'contain' }} />}
+            <div className="min-w-0 flex-1">
+              <Radio value={actor.id} className="break-all">{label(actor)}</Radio>
+              {actor.id === current?.id && <Tag>{t('当前选角')}</Tag>}
+              <ResourceCardMetadata asset={actor} />
+            </div>
+            <Button disabled={saving} onClick={() => setProfile(actor)}>{t('查看档案')}</Button>
+          </div>)}
+          {!choices.length && t('没有可选演员')}
+          {current && <Radio value={null}>{t('解除选角')}</Radio>}
+        </Space>
+      </Radio.Group>}
+      <Pagination hideOnSinglePage size="small" current={page} pageSize={8} showSizeChanger={false} total={total}
+        disabled={saving} onChange={setPage} />
+      {selected !== undefined && <div role="status">{selected ? label(selected) : t('解除后本方案暂不选角。')}</div>}
+    </Space>
+    {profile && <ActorProfile actor={profile} onClose={() => setProfile(undefined)} />}
+  </Modal>
+}

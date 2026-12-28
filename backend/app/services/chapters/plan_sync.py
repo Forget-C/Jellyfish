@@ -287,6 +287,8 @@ def map_script(plan, current: ChapterRead, report: PlanSyncResult):
             row["item_id"], "本次定妆照", row["purpose"],
             row["participant_id"] in mapping.safe and row["item_id"] in mapping.safe)]
     retired = list((plan.design_data or {}).get("_retired_shots", []))
+    if cast := (plan.design_data or {}).get("_plan_cast"):
+        data["_plan_cast"] = cast
     if models := (plan.design_data or {}).get("_video_models"):
         data["_video_models"] = {key: value for key, value in models.items()
                                  if mapping.keep(key, "目标模型", value or "仅做设计", key in mapping.scenes)}

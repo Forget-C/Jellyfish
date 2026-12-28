@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { AdoptedScript } from './AdoptedScript';
 import type { ObjectDesignRead } from './ObjectDesignRead';
+import type { PlanActor } from './PlanActor';
 import type { PlanDirection } from './PlanDirection';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -24,6 +25,10 @@ export type PlanRead = {
     id: string;
     name: string;
     revision: number;
+    /**
+     * 按制作角色编号保存的本方案实际选角
+     */
+    plan_cast?: Record<string, PlanActor>;
     production_history?: (ProductionHistory | null);
     position_prompts?: Array<PositionPromptRead>;
     shot_issues?: Array<ShotIssue>;
