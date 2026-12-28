@@ -8,6 +8,7 @@ from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, 
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
+from app.schemas.studio.shooting_plans import AlternativeBridge, FollowStillBridge, OutputBridge, PendingBridge
 from app.schemas.studio.shooting_plans import ContinuityNote, PlanCarry, PlanRequirements, PlanShot, ShotDesign, ShotTiming, StillPosition, VideoPosition
 from app.schemas.structured_script import ScriptHeader
 from app.schemas.studio.production_position import ShotProductionPosition
@@ -956,6 +957,8 @@ class DeliveredShotBasis(BaseModel, extra="forbid"):
     continuity: list[ContinuityNote]
     carry: list[PlanCarry]
     still_positions: list[StillPosition] = Field(default_factory=list, exclude_if=lambda rows: not rows)
+    incoming_bridges: dict[str, PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge] = Field(
+        default_factory=dict, exclude_if=lambda rows: not rows, description="按后段位置固定视觉承接条件，独立于实际首帧输入")
     video_positions: list[VideoPosition] = Field(default_factory=list, exclude_if=lambda rows: not rows)
 
 

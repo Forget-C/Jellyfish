@@ -2,10 +2,14 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AlternativeBridge } from './AlternativeBridge';
 import type { ContinuityNote } from './ContinuityNote';
 import type { DeliveredAppearance } from './DeliveredAppearance';
 import type { DeliveredSceneRange } from './DeliveredSceneRange';
+import type { FollowStillBridge } from './FollowStillBridge';
 import type { InitialContinuity } from './InitialContinuity';
+import type { OutputBridge } from './OutputBridge';
+import type { PendingBridge } from './PendingBridge';
 import type { PlanCarry } from './PlanCarry';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -39,5 +43,9 @@ export type DeliveredShotBasis = {
     continuity: Array<ContinuityNote>;
     carry: Array<PlanCarry>;
     still_positions?: Array<StillPosition>;
+    /**
+     * 按后段位置固定视觉承接条件，独立于实际首帧输入
+     */
+    incoming_bridges?: Record<string, (PendingBridge | OutputBridge | AlternativeBridge | FollowStillBridge)>;
     video_positions?: Array<VideoPosition>;
 };

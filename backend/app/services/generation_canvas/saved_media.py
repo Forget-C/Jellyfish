@@ -32,6 +32,7 @@ class SavedMediaReference:
 def shot_reference_ids(basis):
     """按镜头卡保护实际采用的原件。参与者与动作片段分别留在交付依据中。"""
     images = {row.reference_file_id for row in basis.appearances if row.reference_file_id}
+    images.update(item.file_id for item in basis.incoming_bridges.values() if item.kind == "alternative")
     if basis.shot.staging:
         for player in basis.shot.staging.players:
             for slot in (player, *player.spans):

@@ -25,7 +25,8 @@ const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const deliverText = impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
-const deliverVideo = stunt || process.argv.includes('--deliver-video')
+const transition = ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
+const deliverVideo = transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
 const hiddenFace = process.argv.includes('--deliver-hidden')
@@ -81,6 +82,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
   ...(jointReview || jointConfig ? { prefix: 's09b42-', port: 37542, apiPort: 38542 } : replacePrompt ? { port: 37539, apiPort: 38539 } : resegment ? { port: 37546, apiPort: 38546 } : fillPrompt ? { port: 37538, apiPort: 38538 } : resolveConfig ? { port: 37537, apiPort: 38537 } : updateConfig ? { port: 37536, apiPort: 38536 } : deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(transition ? { prefix: 's09b24-', port: 37524, apiPort: 38524 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(hiddenFace ? { port: 37120, apiPort: 38120 } : {}),
@@ -144,9 +146,11 @@ journey: try {
     const settings = api + '/api/v1/llm/model-settings'
     const { default_text_model_id } = await send(settings)
     if (mixed || deliverVideo) await send(api + '/api/v1/llm/models', {
-      id: 'other-video', name: stunt ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
+      id: 'other-video', name: stunt || transition ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { ...((jointReview || jointConfig) && { max_prompt_chars: 20 }), video_modes: {
         text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
+        ...(transition ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
+          max_references: 1, duration_by_resolution: { '720p': [5] } } } : {}),
         ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': updateConfig ? [5, 6, 8] : [5] } } } : {}),
       } },
@@ -830,6 +834,7 @@ journey: try {
   assert.equal(result.shots.length, 1)
   assert.deepEqual(result.shots[0].item_ids, ['dawn'])
   await page.getByRole('button', { name: '手写一镜', exact: true }).waitFor()
+  if (transition === 'alternative') await planStills(['image'], await uploadStill())
   if (still || bridge) {
     const file = await uploadStill()
     const expected = result.shots
@@ -889,6 +894,8 @@ journey: try {
       await page.getByLabel('接点秒数').fill('7')
       await page.getByLabel('共享动作接点').fill('第三声已落，尚未转身')
       await page.getByLabel('承接方式').fill('保持姿态，不多敲或提前转身')
+      if (transition) await page.getByLabel('承接画面来源').selectOption(
+        transition === 'alternative' ? 'image:' + result.still_positions[0].file_id : transition)
       if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
       await page.getByLabel('声音起止').first().fill('第七秒结束第三声')
       await page.getByLabel('声音起止').last().fill('不重放第三声')
@@ -898,7 +905,7 @@ journey: try {
         await page.getByLabel('动作与运镜').first().fill('跟拍，敲门三声')
         await page.getByLabel('动作与运镜').last().fill(stunt ? '保持跟拍，转身翻窗' : '保持跟拍，转身')
         await page.getByRole('button', { name: '更换本段模型' }).last().click()
-        await click(stunt ? 'viduq3-turbo' : '第二模型')
+        await click(stunt || transition ? 'viduq3-turbo' : '第二模型')
         await page.getByText(/混用模型/).first().waitFor()
       }
       if (follow) {
@@ -2340,6 +2347,11 @@ journey: try {
         '第三声已落，尚未转身', '保持姿态，不多敲或提前转身', '不重放第三声', '保持跟拍，转身']) {
         assert.ok(text.includes(phrase), text)
       }
+      if (transition) {
+        assert.match(text, /计划使用终点 7 秒.*后段承接/s)
+        assert.ok(text.includes({ last_frame: '动态取文件末帧', manual: '等待人工选帧', alternative: '固定替代画面' }[transition]), text)
+        assert.ok(text.includes('未批准后段首帧输入'), text)
+      }
       assert.match(text, /story-video-model.*承担次数 3.*other-video.*承担次数 0/s)
       await basis.scrollIntoViewIfNeeded()
       assert.ok(await basis.evaluate(el => el.scrollWidth <= el.clientWidth))
@@ -2390,12 +2402,60 @@ journey: try {
         assert.deepEqual(original.plan_locations.filter(row => row.position_id === videoOwners[0].position_id)
           .map(row => row.participant_id).sort(), subjects ? ['player0', 'player1'] : ['player0', 'player0', 'player1', 'player1'])
       }
+    } else if (transition) {
+      const { cards, edges } = canvas.document
+      const source = cards.find(c => c.type === 'processor.last_frame' || c.type === 'content.image')
+      assert.equal(result.video_positions[0].segment.bridge.kind, transition)
+      assert.deepEqual(canvas.document.fixed_source.shot_basis[shot.id].incoming_bridges,
+        { [videoOwners[1].position_id]: result.video_positions[0].segment.bridge })
+      if (transition === 'manual') {
+        assert.equal(source, undefined)
+        assert.deepEqual(edges, [])
+      } else {
+        assert.ok(edges.some(e => e.source_card === source.id && e.target_card === videoOwners[1].model_card_id &&
+          e.target_port === 'first_frame'))
+        if (transition === 'last_frame') {
+          assert.equal(source.type, 'processor.last_frame')
+          assert.ok(edges.some(e => e.source_card === videoOwners[0].model_card_id && e.target_card === source.id && e.target_port === 'video'))
+        } else {
+          assert.equal(source.file_id, result.video_positions[0].segment.bridge.file_id)
+          const file = await read(studio + '/files/' + source.file_id)
+          console.log(source.file_id, file.canvas_locations)
+          assert.ok(file.canvas_locations.some(row => row.card_id === source.id))
+          assert.equal(runtime.current_outputs[source.id][0].file_id, source.file_id)
+        }
+      }
+      if (transition === 'manual') assert.deepEqual(runtime.current_outputs, {})
+      if (transition === 'last_frame') {
+        assert.deepEqual(Object.keys(runtime.current_outputs), [source.id])
+        const [waiting] = runtime.current_outputs[source.id]
+        assert.deepEqual([waiting.processing_status, waiting.available, waiting.file_id, waiting.token, waiting.result_set_id],
+          ['waiting', false, null, '', null])
+      }
     } else {
       assert.deepEqual(runtime.current_outputs, {})
       assert.deepEqual(canvas.document.edges, [])
       assert.deepEqual(canvas.document.input_order, {})
     }
     assert.deepEqual((await read(canvasUrl)).document, canvas.document)
+    if (transition === 'alternative') {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.reload()
+      const target = videoOwners[1].model_card_id
+      const rear = await openCanvasCard(page, target)
+      const saved = page.waitForResponse(r => r.url().includes('/generation-canvases/' + canvas.id + '?') && r.request().method() === 'PUT')
+      await rear.getByRole('region', { name: '视频实际输入' }).getByRole('button', { name: /^采用 .* 为首帧$/ }).click({ timeout: 5000 })
+      const response = await saved
+      assert.ok(response.ok(), await response.text())
+      const next = await read(canvasUrl)
+      const model = next.document.cards.find(c => c.id === target)
+      assert.equal(model.input_bindings[0].input_port, 'first_frame')
+      assert.equal(next.document.cards.find(c => c.id === model.input_bindings[0].source.card_id).file_id, result.still_positions[0].file_id)
+      assert.deepEqual(model.prompt, canvas.document.cards.find(c => c.id === target).prompt)
+      assert.deepEqual(next.document.cards.filter(c => c.id !== target), canvas.document.cards.filter(c => c.id !== target))
+      assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      console.log('主动采用首帧', next.revision, model.input_bindings)
+    }
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
     const after = await send(controls)
     for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])

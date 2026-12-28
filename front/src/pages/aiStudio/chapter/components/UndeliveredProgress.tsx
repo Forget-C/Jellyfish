@@ -126,8 +126,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     const videos = takes.flatMap(take => take.videos).filter(row => positions.has(positionKey(row)))
     const stills = main.stills.filter(row => positions.has(positionKey(row)))
     if (videos.some(row =>
-      !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]) ||
-      row.segment?.bridge)) return []
+      !plan.video_models?.[scene.id] || !videoSourceReady(row, shot, images[shot.id]))) return []
     return [{ shot_id: shot.id, scene_id: scene.id, image_choices: images[shot.id], other_scene_ids: others.map(row => row.id),
       position_ids: [...stills, ...videos].map(row => row.position.position_id) }]
   })

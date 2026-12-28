@@ -104,7 +104,20 @@ export function ShotBasis({ basis, cards, shared }: { shared?: DeliveredSharedDe
           file_id, source || (position.purpose === 'external' && t('来源待补'))].filter(Boolean).join(' · ')}
       </p>)}
       <DurationReview rows={basis.video_positions?.filter(row => row.approach_id === shot.id) ?? []} expected={shot.duration} />
-      {basis.video_positions?.map(row => <p key={row.position.position_id}>{row.approach_id !== shot.id && t('备选拍法') + ' · '}<VideoPositionReview row={row} /></p>)}
+      {basis.video_positions?.map(row => {
+        const bridge = basis.incoming_bridges?.[row.position.position_id]
+        return <p key={row.position.position_id}>
+          {row.approach_id !== shot.id && t('备选拍法') + ' · '}<VideoPositionReview row={row} />
+          {row.segment?.bridge && <><br />{t('计划使用终点')} {row.end_seconds} {t('秒')} · {t('文件末帧待核对')}</>}
+          {bridge && <>
+            <br />{t('后段承接')} · {'position_id' in bridge ? <>{t('动态取文件末帧')} · {bridge.position_id}</> :
+              'file_id' in bridge ? <>{t('固定替代画面')} · {bridge.file_id}<ReferenceImage fileId={bridge.file_id} /></> :
+                'still_id' in bridge ? <>{t('跟随图片位置')} · {bridge.still_id}</> : t('等待人工选帧')}
+            <br />{row.image_inputs?.some(image => image.role === 'start_frame')
+              ? t('首帧输入另有指定') : t('未批准后段首帧输入')}
+          </>}
+        </p>
+      })}
     </section>
   </details>
 }

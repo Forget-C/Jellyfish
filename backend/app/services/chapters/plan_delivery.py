@@ -17,7 +17,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, Can
 from app.schemas.generation_canvas import ShotAlternative, validate_alternatives
 from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction, VideoModelCard, VideoModelConfig
 from app.schemas.generation_canvas import InitialContinuity, DeliveredSceneRange, GenerationCanvasEdge, ImageContentCard, ShotExternalSource
-from app.schemas.generation_canvas import ModelCard, PromptInstruction, PromptReference, PromptText
+from app.schemas.generation_canvas import LastFrameCard, ModelCard, PromptInstruction, PromptReference, PromptText
 from app.services.studio.plan_references import player_images
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
@@ -322,15 +322,64 @@ def _prompt(document, plan, shot, row, model, *, preview=False):
             model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id, source=binding.source))
 
 
-def _videos(document, plan, shot, card, scene):
+def _incoming(plan):
+    """在裁剪范围之前找同一拍法内相邻的后段，不能跨越未选片段套用交接。"""
+    previous = {}
+    result = {}
+    for row in [*plan.video_positions, *(r for alt in plan.alternatives for r in alt.positions)]:
+        key = row.shot_id, row.approach_id
+        left = previous.get(key)
+        if left and left.end_seconds == row.start_seconds and left.segment and left.segment.bridge:
+            result[row.shot_id, row.position.position_id] = left.segment.bridge
+        previous[key] = row
+    return result
+
+
+def _connect_candidate(document, source, target, port, target_port):
+    edge = GenerationCanvasEdge(id=uuid4().hex, source_card=source, source_port=port,
+                                target_card=target, target_port=target_port)
+    document.edges.append(edge)
+    document.input_order.setdefault(target, {}).setdefault(target_port, []).append(edge.id)
+
+
+def _record_bridges(basis, incoming, rows):
+    for row in rows:
+        if bridge := incoming.get((row.shot_id, row.position.position_id)):
+            basis.incoming_bridges[row.position.position_id] = bridge
+
+
+async def _bridge(db, document, card, video, bridge):
+    """承接图只是候选。未批准输入时不写绑定，也不猜测尚未交付的来源。"""
+    if bridge.kind == "last_frame":
+        owners = [p.model_card_id for p in card.productions if p.position_id == bridge.position_id]
+        if len(owners) != 1:
+            return
+        source = LastFrameCard(id=uuid4().hex)
+        document.cards.append(source)
+        _connect_candidate(document, owners[0], source.id, "video", "video")
+    elif bridge.kind == "alternative":
+        source = next((c for c in document.cards if isinstance(c, ImageContentCard)
+                       and c.file_id == bridge.file_id and not c.uploading), None)
+        if source is None:
+            source = ImageContentCard(id=uuid4().hex, file_id=bridge.file_id)
+            document.cards.append(source)
+    else:
+        return
+    capability = (await get_video_planning_option(db, video.model_id)).capability
+    if capability and any(rule.supported for mode, rule in capability.video_modes.items()
+                          if mode in ("first_frame", "first_last_frames")):
+        _connect_candidate(document, source.id, video.id, "image", "first_frame")
+
+
+async def _videos(db, document, plan, shot, card, scene):
     """每段独立配置，使用范围只记录计划时长，不将生成余量计入剧情。"""
+    videos = []
     targets = _alternative_targets(plan, shot, card)
     for row in plan.video_positions:
         if row.shot_id != shot.id:
             continue
         position = row.position
-        if (not plan.video_models.get(scene.id) or row.approach_id not in targets
-                or (row.segment and row.segment.bridge)):
+        if not plan.video_models.get(scene.id) or row.approach_id not in targets:
             raise HTTPException(409, "请重新核对视频位置的模型、来源与正文")
         config = VideoModelConfig(seconds=row.seconds, ratio=row.ratio, resolution=row.resolution, audio=row.audio)
         video = VideoModelCard(id=uuid4().hex, model_id=row.model_id, config=config)
@@ -340,12 +389,15 @@ def _videos(document, plan, shot, card, scene):
             model_card_id=video.id, position_id=position.position_id, role="segment"))
         for image in row.image_inputs:
             _video_source(document, image, video)
+        if bridge := document.fixed_source.shot_basis[card.id].incoming_bridges.get(position.position_id):
+            await _bridge(db, document, card, video, bridge)
         _prompt(document, plan, shot, row, video)
-        yield video
+        videos.append(video)
     try:
         validate_alternatives(card.production_positions, card.alternatives)
     except ValueError as error:
         raise HTTPException(409, str(error)) from error
+    return videos
 
 
 def _shot_card(plan, shot, scene, index):
@@ -485,6 +537,7 @@ async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest)
         raise HTTPException(409, "请先核对原画布")
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     original = detail(row)
+    incoming = _incoming(original)
     plan = _scope(original, body)
     selected = list(_selected(plan, body))
     added = [_added(plan, scene, shot, card, body)
@@ -498,6 +551,8 @@ async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest)
     fixed = CanvasFixedSource(card_id=basis.id, chapter_id=chapter.id, whole_chapter=True,
                                chapter_version=sha256(text.encode()).hexdigest(), shooting_plan_id=plan_id)
     fixed.shot_basis = {card.id: _shot_basis(plan, shot, scene, fixed) for scene, shot, card in selected}
+    for item in fixed.shot_basis.values():
+        _record_bridges(item, incoming, item.video_positions)
     descriptions = appearance_cards(fixed, plan, selected)
     await _check_video_sources(db, selected, plan)
     await _check_images(db, chapter, fixed, selected)
@@ -510,7 +565,7 @@ async def _first_delivery(db, chapter, plan_id: str, body: FirstDeliveryRequest)
     for scene, shot, card in selected:
         document.cards.append(card)
         document.cards.extend(_images(plan, shot, card, originals, document))
-        videos = list(_videos(document, plan, shot, card, scene))
+        videos = await _videos(db, document, plan, shot, card, scene)
         plan_video_config.record_cards(records, card, videos)
         document.cards.extend(videos)
     document.cards.extend(descriptions)
@@ -691,6 +746,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
                for item in batch.added or [batch]}
     _check_structure(plan, canvas, document, history, body)
     order = _check_segments(plan, canvas, document, history, body)
+    incoming = _incoming(plan)
     plan = _scope(plan, body, paired=True)
     selected = list(_selected(plan, body))
     new = [(scene, shot, card) for scene, shot, card in selected if shot.id not in history]
@@ -708,7 +764,8 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     for scope, scene, shot, card in additions:
         await _check_video_sources(db, [(scene, shot, card)], scope)
         document.cards.extend(_images(scope, shot, card, originals, document))
-        videos = list(_videos(document, scope, shot, card, scene))
+        _record_bridges(fixed.shot_basis[card.id], incoming, [v for v in scope.video_positions if v.shot_id == shot.id])
+        videos = await _videos(db, document, scope, shot, card, scene)
         if order:
             card.production_positions.sort(key=lambda p: order.get(p.position_id, -1))
             fixed.shot_basis[card.id].video_positions.sort(key=lambda r: order.get(r.position.position_id, len(order)))
