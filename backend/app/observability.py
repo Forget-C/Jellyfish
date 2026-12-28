@@ -25,6 +25,7 @@ DELIVERY_ROUTES = tuple(
 )
 IDEA_ROUTE = "/text/idea/tasks"
 CHAPTER_TARGETS = (
+    "storyboard_objects", "storyboard_clues", "storyboard_organization",
     "storyboard_division", "directing_chapter",
     "chapter_idea", "script_simplification", "text_simplification", "chapter_draft_analysis", "chapter_analysis", "shooting_direction",
 )
@@ -48,6 +49,11 @@ def _safe_id(value):
 def _person_ids(**ids):
     """只接收业务 UUID，跳过任意客户端名称和旧标识。"""
     return {f"person.{key}": value for key, value in ids.items() if _safe_id(value)}
+
+
+def _storyboard_save(task_id, action):
+    if _safe_id(task_id):
+        trace.get_current_span().set_attributes({"task.id": task_id, "storyboard.action": action})
 
 
 def _candidate_save(task_id):
@@ -225,6 +231,11 @@ def _identifiers(task, request_id=None):
         view = task.input_snapshot.get("candidate_view") or {}
         if isinstance(view, dict):
             attributes.update(_person_ids(batch_id=view.get("batch_id"), creation_id=view.get("creation_id")))
+    if attributes.get("chapter.target") == "storyboard_objects":
+        inputs = task.input_snapshot.get("agent_input")
+        scene = inputs.get("sequence_id") if isinstance(inputs, dict) else None
+        if _safe_id(scene):
+            attributes["chapter.scene_id"] = scene
     if attributes.get("chapter.target") == "shooting_direction":
         source = (task.input_snapshot.get("agent_request") or {}).get("coordinate_from")
         if isinstance(source, str) and re.fullmatch(r"[a-f0-9]{32}", source):
@@ -282,7 +293,9 @@ def trace_receipt(task, reused):
     """Annotate replay requests without replacing the original execution parent."""
     if not _traced_task(task):
         return
-    trace.get_current_span().set_attributes({**_identifiers(task), "receipt.reused": reused})
+    # 同批会创建多项任务，不能用最后一项覆盖整次提交的身份。
+    if getattr(task, "target_type", None) not in ("storyboard_objects", "storyboard_clues", "storyboard_organization"):
+        trace.get_current_span().set_attributes({**_identifiers(task), "receipt.reused": reused})
     if reused:
         return
     carrier = {}
@@ -343,6 +356,8 @@ class RequestBatch(BatchSpanProcessor):
                 'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'division.analysis',
                 'chapter.reused_references', 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                "storyboard.review", "storyboard.recheck", "storyboard.repair", "storyboard.scope_size",
+                "storyboard.changes", "storyboard.outcome",
                 'design.coordinated_from', 'design.review_method', 'design.director', 'design.staging',
                 'design.recommendation', 'design.problem', 'design.text', 'design.review_dependencies',
                 'design.profession', 'design.status', 'design.suggestion', 'design.scene_requirement',
@@ -359,7 +374,9 @@ class RequestBatch(BatchSpanProcessor):
         if span.instrumentation_scope.name == "app.output_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "output.schema", "output.outcome",
+                "storyboard.change", "storyboard.before", "storyboard.after",
                 "output.errors", "output.location", "output.reason", "input.value", "output.value",
+                "organization.before", "organization.after", "organization.reused", "organization.independent",
                 "card.id", "shot.card_id", "segment.id", "production.model_id", "production.seconds",
                 "production.references", "production.bindings", "production.mode", "segment.number", "prompt.source",
                 "division.outcome", "chapter.location", "chapter.passage", "chapter.cursor",
@@ -388,7 +405,7 @@ class RequestBatch(BatchSpanProcessor):
             return
         if span.instrumentation_scope.name == "app.worker_tracing":
             safe = {key: attributes[key] for key in (
-                "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
+                "storyboard.stage", "framework.messages", "input.value", "model.output_format", "model.remote_continuation",
                 *(f"llm.tools.{index}.tool.json_schema" for index in range(16)),
                 "llm.prompt_template.template", "llm.prompt_template.variables", "output.value", "input.omitted",
                 "lab.purpose", "turn.id", "stream.outcome", "stream.first_text_ms", "stream.first_tool_ms",
@@ -414,6 +431,8 @@ class RequestBatch(BatchSpanProcessor):
         cancel = route.endswith(CANCEL_ROUTE) and "task.id" in attributes
         receipt = method == "GET" and route.endswith(RECEIPT_ROUTES)
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, PLAN_ROUTE + "direction-tasks", *DELIVERY_ROUTES,
+                   "/storyboards", "/storyboards/{task_id}/retry",
+                   "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/object-batch",
                    "/studio/chapters/{chapter_id}/storyboard-drafts/{draft_id}/analysis",
                    "/studio/projects/{project_id}/directing/chapters/{chapter_id}/division/tasks")
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
@@ -424,7 +443,8 @@ class RequestBatch(BatchSpanProcessor):
         design = method == "PUT" and route.endswith(PLAN_ROUTE.rstrip("/")) and "task.id" in attributes
         canvas = method == "POST" and route.endswith(("/generation-canvases/{canvas_id}/runs",
                                                        "/generation-canvases/{canvas_id}/run-selection"))
-        if not any((receipt, person, chapter, project, outline, script, design, canvas, "canvas.action" in attributes)):
+        storyboard = method == "PUT" and route.endswith("/generation-canvases/{canvas_id}") and "storyboard.action" in attributes
+        if not any((receipt, person, chapter, project, outline, script, design, storyboard, canvas, "canvas.action" in attributes)):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -463,8 +483,8 @@ class RequestBatch(BatchSpanProcessor):
         return {key: attributes[key] for key in (
             "canvas.check_id", "canvas.report_id", "canvas.file_id", "canvas.suggestion",
             "canvas.selected", "canvas.history", "canvas.revision", "canvas.prompt_changed",
-            "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
-            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
+            "storyboard.action", "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
+            "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "chapter.scene_id", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
             "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
             "person.look_id", "person.character_id", "person.source_image_id", "person.image_id", "person.source_look_id",
@@ -552,6 +572,8 @@ def start_api(app, endpoint):
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
     from functools import partial
+    from app.services.directing import storyboard_save
+    storyboard_save.trace_storyboard_save = _storyboard_save
     from app.services.generation_canvas import planning_tools, post_checks, runtime, store
     post_checks.trace_review = partial(_canvas_review, app.state.tracing)
     store.trace_canvas_save = _canvas_save

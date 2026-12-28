@@ -1191,6 +1191,9 @@ class TaskWorker:
                 'repair_details': checkpoint.get('repair_details'),
                 'rechecked_storyboard_shots': checkpoint.get('rechecked_storyboard_shots', []),
                 'structure_history': checkpoint.get('structure_history')}
+            if self.tracing:
+                from app.output_tracing import storyboard_result
+                storyboard_result(result)
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
             if task.target_type == 'storyboard_draft':
@@ -1828,6 +1831,9 @@ class TaskWorker:
             checkpoint['rechecked_storyboard_shots'] = inputs['recheck_shot_ids']
         elif checkpoint.get('approved_change_question'):
             checkpoint['rechecked_storyboard_shots'] = [shot['id'] for shot in inputs['storyboard_draft']['shots']]
+        if self.tracing:
+            from app.output_tracing import storyboard_review
+            storyboard_review(review.state, bool(repair))
         return review
 
     @staticmethod
@@ -2167,10 +2173,18 @@ class TaskWorker:
                     raise DirectingOutputError('任务已取消，停止结构纠错')
             args = {**args, 'structure_checkpoint': checkpoint}
         work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
-        if self.tracing and task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_divide"):
+        options = {}
+        if self.tracing and (task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_storyboard", "directing_divide")
+                             or task.target_type in ("storyboard_objects", "storyboard_clues", "storyboard_organization")):
+            if task.kind == "directing_storyboard":
+                options["storyboard_stage"] = {
+                    None: "draft", draft_storyboard: "draft",
+                    review_storyboard: "recheck" if "recheck_shot_ids" in args else "review",
+                    repair_storyboard: "repair",
+                }.get(execute)
             from app.worker_tracing import execute_thread
             work = (execute_thread, self.tracing, *work)
-        future = asyncio.wrap_future(self.text_pool.submit(*work))
+        future = asyncio.wrap_future(self.text_pool.submit(*work, **options))
         self.text_threads[task.id] = future
 
         def done(completed):

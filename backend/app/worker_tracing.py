@@ -209,12 +209,14 @@ class ModelCalls(BaseCallbackHandler):
         span.end()
 
 
-def execute_thread(provider, function, *args):
+def execute_thread(provider, function, *args, storyboard_stage=None):
     """Threading instrumentation restores the submitting task's context."""
     tracer = provider.get_tracer(__name__)
     with tracer.start_as_current_span(
         "thread.execute", attributes={"openinference.span.kind": "CHAIN"}, record_exception=False,
-    ):
+    ) as span:
+        if storyboard_stage:
+            span.set_attribute("storyboard.stage", storyboard_stage)
         token = _handler.set(ModelCalls(tracer))
         try:
             return function(*args)

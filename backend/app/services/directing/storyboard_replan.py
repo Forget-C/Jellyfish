@@ -177,6 +177,12 @@ def replan_storyboard(harness, args):
     """Regenerate an approved shot range while holding other design and evidence fixed."""
     prior = args['prior_draft']
     change = StoryboardChangeProposal.model_validate(args['approved_change'])
+    from app.output_tracing import storyboard_replan
+    with storyboard_replan(change):
+        return _replan(harness, args, change, prior)
+
+
+def _replan(harness, args, change, prior):
     targets = set(change.shot_ids)
     before = [shot for shot in prior['shots'] if shot['id'] in targets]
     previous_ids = [shot['id'] for shot in prior['shots']]

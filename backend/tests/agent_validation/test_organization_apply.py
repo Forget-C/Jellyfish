@@ -21,7 +21,7 @@ def test_split_images():
     run_organization(cancel=False, split=True)
 
 
-def run_organization(*, cancel, split=False, timing=None, edit=True):
+def run_organization(*, cancel, split=False, timing=None, edit=True, endpoint=None):
     entered, release = Event(), Event()
 
     def extract(request):
@@ -45,7 +45,7 @@ def run_organization(*, cancel, split=False, timing=None, edit=True):
 
     assert not (BACKEND / '.env').exists()
     replies = iter([('{"clues":[]}', 'stop')] + [(extract, 'chunks')] * 5 + [(organize, 'stop')])
-    with workload(replies, provider_handler=provider, isolated_images=split, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
+    with workload(replies, endpoint, endpoint, provider_handler=provider, isolated_images=split, mysql=bool(os.getenv(TARGET_ENV))) as (client, _, receipts, launch):
         path, body = prepare(client, '红伞落地。红伞举起。红伞收起。蓝帽落地。蓝帽飞走。')
         body['targets'] = dict.fromkeys('abcde')
         query = dict(project_id='project')
@@ -148,3 +148,4 @@ def run_organization(*, cancel, split=False, timing=None, edit=True):
         else:
             assert rows['d']['story_id'] and rows['d']['story_id'] == rows['e']['story_id']
             assert all(rows[s]['story_id'] is None for s in 'ab')
+            return task, outcome['result']['report']

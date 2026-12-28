@@ -1,6 +1,7 @@
 """分镜写入的可信证据：确认、普通保存准入和恢复共用回执规则。"""
 
 from dataclasses import dataclass
+from typing import Callable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,9 @@ from app.services.directing.storyboard_review import require_storyboard_review
 from app.services.directing.storyboard_review_basis import canvas_review_fingerprint, evidence_digest
 from app.services.generation_canvas.document_save import fixed_source_state
 from app.services.generation_canvas.errors import diagnostic
+
+
+trace_storyboard_save: Callable[[str, str], None] | None = None
 
 
 def _history_state(document: CanvasDocument) -> dict:
@@ -108,6 +112,8 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
         raise diagnostic('STORYBOARD_REVIEW_REQUIRED', '分镜检查只能通过确认应用或撤销恢复',
                          {'canvas_id': canvas.id}, status=409)
     if not storyboard or before and storyboard.task_id == before.task_id:
+        if trace_storyboard_save and storyboard and storyboard.task_id and document.cards != previous.cards:
+            trace_storyboard_save(storyboard.task_id, "edit")
         planned = planned_tail_predecessors(storyboard)
         modes = planned_frame_modes(storyboard)
         cards = {card.id for card in document.cards}
@@ -124,6 +130,8 @@ async def require_ordinary_save(db: AsyncSession, canvas: GenerationCanvas,
     if (not task or task.kind != STORYBOARD_KIND or task.project_id != canvas.project_id
             or task.target_id != canvas.sequence_id or task.input_snapshot.get('canvas_id') != canvas.id):
         raise diagnostic('INVALID_STORYBOARD_TASK', '分镜任务不属于此画布', {'canvas_id': canvas.id}, status=409)
+    if trace_storyboard_save:
+        trace_storyboard_save(task.id, "apply")
     require_storyboard_review(task, canvas.id)
     result = task.result or {}
     if result.get('review_state'):
