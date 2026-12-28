@@ -6,6 +6,7 @@ from uuid import uuid4
 from fastapi import HTTPException
 
 from app.core.contracts.generation_canvas import InputBinding, OutputIdentity, ReferenceDesignField
+from app.schemas.studio.shooting_plans import PromptFillReview, PromptFillTarget, PromptFillReceipt
 from app.schemas.studio.shooting_plans import DesignUpdateReceipt, VideoConfigReview, VideoConfigReceipt
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
@@ -259,7 +260,7 @@ def _alternative_targets(plan, shot, card):
     return targets
 
 
-def _prompt(document, plan, shot, row, model):
+def _prompt(document, plan, shot, row, model, *, preview=False):
     """只还原正式采用的有序引用。视频复用已核定输入，不能借正文改变模式或添加素材。"""
     location = row.position.position_id
     matches = [p for p in plan.position_prompts if p.shot_id == shot.id and p.approach_id == row.approach_id
@@ -272,7 +273,8 @@ def _prompt(document, plan, shot, row, model):
         raise HTTPException(409, f"{location} · 正文不唯一或制作位置已变，请重新核对")
     if re.search(r"R[0-9a-fA-F]{32}|\{\{设计:", prompt.text):
         raise HTTPException(409, f"{location} · 正文含未解析的素材代号或设计引用")
-    model.prompt.segments.append(PromptText(id=uuid4().hex, kind="text", text=prompt.text))
+    if not preview:
+        model.prompt.segments.append(PromptText(id=uuid4().hex, kind="text", text=prompt.text))
     video = isinstance(model, VideoModelCard)
     interval = (row.start_seconds, row.end_seconds) if video else None
     choices = list(player_images([shot.model_dump(mode="json")], interval=interval))
@@ -291,10 +293,13 @@ def _prompt(document, plan, shot, row, model):
             if len(bindings) != 1:
                 raise HTTPException(409, error)
             binding = bindings[0]
+        elif preview:
+            continue
         else:
             _bind_image(document, model, ref.file_id, "image")
             binding = model.input_bindings[-1]
-        model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id))
+        if not preview:
+            model.prompt.segments.append(PromptReference(id=uuid4().hex, kind="reference", binding_id=binding.id))
 
 
 def _videos(document, plan, shot, card, scene):
@@ -793,3 +798,99 @@ async def apply_video_config(db, chapter, plan_id, body):
     row.delivery_snapshot = dict(row.delivery_snapshot, video_cards=records)
     await db.flush()
     return VideoConfigReceipt(canvas_id=canvas.id, canvas_revision=result.revision, applied=applied)
+
+
+def _prompt_targets(document, plan, decisions):
+    """只列已交付位置的实际制作卡。同位置多卡须逐卡指定，正文不唯一时拒绝写入。"""
+    cards = {card.id: card for card in document.cards}
+    for key, basis in document.fixed_source.shot_basis.items():
+        shot_id = basis.shot.id
+        owner = cards.get(key)
+        shot = next((s for s in plan.shots if s.id == shot_id), None)
+        if not isinstance(owner, ShotDesignCard) or owner.shot_id != str(shot_id) or not shot:
+            continue
+        for link in owner.productions:
+            card = cards.get(link.model_card_id)
+            if not isinstance(card, (ImageModelCard, VideoModelCard)) or card.prompt.segments:
+                continue
+            rows = plan.video_positions if isinstance(card, VideoModelCard) else plan.still_positions
+            matches = [r for r in rows if r.shot_id == shot_id and r.position.position_id == link.position_id]
+            if len(matches) != 1:
+                continue
+            row = matches[0]
+            original = basis.video_positions if isinstance(card, VideoModelCard) else basis.still_positions
+            if not any(r.approach_id == row.approach_id and r.position.position_id == link.position_id
+                       and r.position.purpose == row.position.purpose for r in original):
+                continue
+            prompts = [p for p in plan.position_prompts if p.shot_id == shot_id and p.approach_id == row.approach_id
+                       and p.position_id == link.position_id and p.purpose == row.position.purpose]
+            if len(prompts) != 1:
+                continue
+            prompt = prompts[0]
+            blocked = decisions.get(card.id)
+            if not blocked:
+                try:
+                    _check_prompt_inputs(card, cards, row)
+                    _prompt(document, plan, shot, row, card, preview=True)
+                    _prompt(document, plan, basis.shot, row, card, preview=True)
+                except HTTPException as error:
+                    blocked = error.detail
+            yield PromptFillTarget(shot_card_id=key, card_id=card.id, position_id=link.position_id,
+                                   text=prompt.text, references=prompt.references, blocked=blocked), shot, row
+
+
+def _check_prompt_inputs(card, cards, row):
+    """视频按实际端口、主体、原件和顺序复用绑定。图片不覆盖已手调输入。"""
+    if card.prompt_basis or any(b.input_port == "text" for b in card.input_bindings):
+        raise HTTPException(409, "已有正文依据或文本输入，请核对")
+    if isinstance(card, ImageModelCard):
+        if card.input_bindings or row.source or row.file_id:
+            raise HTTPException(409, "图片来源已变化，请核对")
+        return
+    expected = [(plan_video_config.image_port(image), image.file_id) for image in row.image_inputs]
+    actual = [((b.input_port, b.subject_name), getattr(cards.get(b.source.card_id), "file_id", None))
+              for b in card.input_bindings]
+    if actual != expected or card.model_id != row.model_id:
+        raise HTTPException(409, "视频模型、素材用途或输入顺序已变化，请核对")
+
+
+async def review_prompt(db, chapter, plan_id):
+    """返回当前可对照的空白位置及需人工核对的决定。"""
+    row = await read(db, chapter.id, plan_id)
+    plan = detail(row)
+    if not plan.first_delivery:
+        raise HTTPException(409, "请先交付画布")
+    canvas = await CanvasStore(db, chapter.project_id).get(plan.first_delivery.canvas_id)
+    document = _paired_document(canvas, chapter, plan_id)
+    targets = _prompt_targets(document, plan, row.delivery_snapshot.get("prompt_decisions", {}))
+    return PromptFillReview(revision=row.revision, canvas_id=canvas.id, canvas_revision=canvas.revision,
+                            targets=[target for target, _, _ in targets])
+
+
+async def apply_prompt(db, chapter, plan_id, body):
+    """按双修订复核空白及正式采用内容，只填入选定的生成卡。"""
+    from app.services.studio.plan_references import require_plan_image
+
+    row = await _locked_plan(db, chapter, plan_id, body, paired=True)
+    plan = detail(row)
+    store = CanvasStore(db, chapter.project_id)
+    canvas = await store.get(plan.first_delivery.canvas_id, lock=True)
+    if canvas.revision != body.canvas_revision:
+        raise HTTPException(409, "画布已变化，请重新核对")
+    document = _paired_document(canvas, chapter, plan_id)
+    targets = _prompt_targets(document, plan, row.delivery_snapshot.get("prompt_decisions", {}))
+    matches = [(t, shot, pos) for t, shot, pos in targets if t.card_id == body.card_id and t.position_id == body.position_id]
+    if len(matches) != 1 or matches[0][0].blocked:
+        raise HTTPException(409, "请核对正文、输入及生成卡归属")
+    target, shot, position = matches[0]
+    for ref in target.references:
+        await require_plan_image(db, chapter, ref.file_id)
+    card = next(c for c in document.cards if c.id == body.card_id)
+    _prompt(document, plan, shot, position, card)
+    command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,
+                         document=document.model_dump(mode="json"))
+    result = await store.save_scene_application(
+        canvas, command, store.command_digest(command.document), chapter_version=document.fixed_source.chapter_version,
+        evidence=StoryboardSaveEvidence(scene_sources=fixed_source_state(document)))
+    return PromptFillReceipt(canvas_id=canvas.id, canvas_revision=result.revision,
+                             card_id=card.id, position_id=body.position_id)

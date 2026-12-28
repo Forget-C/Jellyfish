@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { TextComparison } from '../../../../components/TextComparison'
 import { Alert, Button, Checkbox } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService,
-  type VideoConfigChange, type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
+  type PromptFillTarget, type VideoConfigChange, type DesignChoice, type DesignUpdateRequest, type CanvasRead, type PlanRead, type PlanShot, type ShotTiming, type ShotDesignCard, type ReferenceDesignField } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { describe } from '../../shotDesignText'
 import { ShotStagingFields } from './ShotStagingFields'
@@ -15,7 +15,7 @@ type Translate = ReturnType<typeof useUiText>
 type Selected = DesignUpdateRequest['selected']
 type Key = Selected[string][number]
 type Choices = NonNullable<DesignUpdateRequest["choices"]>
-type Snapshot = { plan: PlanRead; canvas: CanvasRead; configs: VideoConfigChange[] }
+type Snapshot = { plan: PlanRead; canvas: CanvasRead; configs: VideoConfigChange[]; prompts: PromptFillTarget[] }
 const configLabels: Record<string, string> = { model_id: '模型', seconds: '生成时长（秒）', resolution: '分辨率', ratio: '画幅', audio: '声音开关', mode: '模式', references: '规划参考' }
 
 type ConfigAction = 'update' | 'keep' | 'adopt'
@@ -182,7 +182,9 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
   const [shot, setShot] = useState('')
   const [saving, setSaving] = useState(false)
   const [feedback, setFeedback] = useState('')
+  const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
   const load = async () => {
+    setPromptConflict(undefined)
     setChoices({})
     setSelected({})
     setResult('loading')
@@ -197,7 +199,12 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
         : { revision: latest.data.revision, canvas_id: canvas.data.id, canvas_revision: canvas.data.revision, changes: [] }
       if (review?.revision !== latest.data.revision || review.canvas_id !== canvas.data.id ||
           review.canvas_revision !== canvas.data.revision) throw new Error()
-      setResult({ plan: latest.data, canvas: canvas.data, configs: review.changes })
+      const prompts = latest.data.position_prompts?.length
+        ? (await StudioChaptersService.reviewPrompt({ planId: plan.id, chapterId: plan.chapter_id, projectId })).data
+        : { ...review, targets: [] }
+      if (prompts?.revision !== latest.data.revision || prompts.canvas_id !== canvas.data.id ||
+          prompts.canvas_revision !== canvas.data.revision) throw new Error()
+      setResult({ plan: latest.data, canvas: canvas.data, configs: review.changes, prompts: prompts.targets })
     } catch {
       setResult('failed')
     }
@@ -274,7 +281,39 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
       setSaving(false)
     }
   }
-  const filtered = shownConfigs.length + visible.length + decisions.filter(({ group, row }) => matches(group) && (!part || row.key === part)).length
+  const shownPrompts = data ? data.prompts.filter(item => (!part || part === 'prompt') &&
+    groups.some(group => group.id === item.shot_card_id && matches(group))) : []
+  const fillPrompt = async (item: PromptFillTarget) => {
+    if (!data || item.blocked || disabled || saving || count) return
+    setSaving(true)
+    setFeedback('')
+    try {
+      const { data: receipt } = await StudioChaptersService.applyPrompt({
+        chapterId: plan.chapter_id, projectId, planId: plan.id,
+        requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+          canvas_revision: data.canvas.revision, card_id: item.card_id, position_id: item.position_id },
+      })
+      if (!receipt || receipt.canvas_id !== data.canvas.id || receipt.card_id !== item.card_id) throw new Error()
+      setFeedback(t('已补入正文') + ' · ' + item.position_id)
+      await load()
+    } catch {
+      const latest = await StudioGenerationCanvasesService.canvasGet({ canvasId: data.canvas.id, projectId }).catch(() => undefined)
+      const card = latest?.data?.document.cards?.find(c => c.id === item.card_id)
+      if (card && 'prompt' in card && card.prompt?.segments?.length) {
+        const before = card.prompt.segments.map(segment => {
+          if (segment.kind === 'text') return segment.text
+          if (segment.kind === 'reference') return '[' + segment.binding_id + ']'
+          if (segment.kind === 'instruction') return '[' + segment.command + ']'
+          return '[' + segment.requirement_id + ']'
+        }).join('')
+        setPromptConflict({ before, after: item.text })
+      }
+      setFeedback(t('未能确认更新结果，请重新查看设计差异'))
+    } finally {
+      setSaving(false)
+    }
+  }
+  const filtered = shownPrompts.length + shownConfigs.length + visible.length + decisions.filter(({ group, row }) => matches(group) && (!part || row.key === part)).length
   const submit = async () => {
     if (!data || !count || invalid || saving || disabled) return
     setSaving(true)
@@ -314,10 +353,10 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>
       <p>{t('已保存方案')} · {data.plan.revision} · {t('当前画布')} · {data.canvas.revision}</p>
       {(!groups.length || groups.some(group => !('rows' in group))) ? <p>{t('无法核实部分镜头的交付对应')}</p>
-        : !configs.length && !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
+        : !data.prompts.length && !configs.length && !batches.length && groups.every(group => 'rows' in group && group.rows.every(row => !row.reason)) && <p>{t('没有差异')}</p>}
       <select aria-label={t('筛选专业')} value={part} onChange={event => setPart(event.target.value)}>
         <option value="">{t('全部专业')}</option>
-        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画', config: '生成卡配置' })
+        {Object.entries({ camera: '摄影与拍法', intent: '创作意图', picture: '画面', sound: '声音', duration: '预计时长', continuity: '配套声画', config: '生成卡配置', prompt: '补入正文' })
           .map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
       </select>
       <select aria-label={t('筛选场次')} value={scene} onChange={event => setScene(event.target.value)}>
@@ -329,7 +368,17 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
         <option value="">{t('全部镜头')}</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
       </select>
-      <p>{t('总计')} {decisions.length + batches.length + configs.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending + configs.filter(items => !items.some(item => item.kept)).length}</p>
+      <p>{t('总计')} {decisions.length + batches.length + configs.length + data.prompts.length} · {t('筛选结果')} {filtered} · {t('已选')} {count} · {t('未决')} {pending + data.prompts.length + configs.filter(items => !items.some(item => item.kept)).length}</p>
+      {promptConflict && <TextComparison compact title={t('补入正文')} beforeLabel={t('当前画布')}
+        afterLabel={t('当前方案')} state={promptConflict} />}
+      {shownPrompts.map(item => <article key={item.card_id}>
+        <strong>{groups.find(group => group.id === item.shot_card_id)?.name} · {t('空白生成卡')} · {item.position_id}</strong>
+        <p>{item.card_id}</p>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{item.text}</p>
+        {item.references.map((ref, index) => <p key={index}>{index + 1} · {ref.participant_id} · {ref.purpose} · {ref.file_id}</p>)}
+        {item.blocked ? <p>{t(item.blocked)}</p> :
+          <Button disabled={disabled || saving || !!count || !!promptConflict} onClick={() => fillPrompt(item)}>{t('补入正文')}</Button>}
+      </article>)}
       {shownConfigs.map(items => <article key={items[0].shot_card_id + '/' + items[0].position_id}>
         <strong>{groups.find(group => group.id === items[0].shot_card_id)?.name} · {t('生成卡配置')} · {items[0].position_id}</strong>
         <ConfigReview items={items} disabled={disabled || saving || !!count} save={updateConfig} />
