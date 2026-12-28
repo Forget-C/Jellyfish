@@ -32,6 +32,22 @@ from app.core.contracts.asset_prompts import AssetPromptReference
 router = APIRouter()
 
 
+class ActorNameSuggestion(BaseModel):
+    suggestion: str
+    conflict_id: str | None
+
+
+@router.get("/actor/name/suggestion", operation_id="suggest_actor_name")
+async def suggest_actor_name(
+    name: str, project_id: str | None = None, exclude_id: str | None = None,
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[ActorNameSuggestion]:
+    """核对目标项目或资产库中的演员名称，编辑时可排除当前演员。"""
+    from app.services.studio import entity_crud
+    result = await entity_crud.suggest_actor_name(db, name, project_id, exclude_id)
+    return success_response(ActorNameSuggestion.model_validate(result))
+
+
 @router.post("/actor/{entity_id}/derive", operation_id="derive_actor", status_code=201)
 async def derive_actor(
     entity_id: str, body: ActorDerive, db: AsyncSession = Depends(get_tenant_db, scope="function"),

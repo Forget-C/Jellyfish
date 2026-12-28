@@ -1,3 +1,4 @@
+import { useActorCopyName } from './useActorCopyName'
 import { photoAngles } from './ActorPhotoComparison'
 import { useLookSettings } from './useLookSettings'
 import { ActorLibraryReview, type ActorReviewEntry } from './ActorLibraryReview'
@@ -169,7 +170,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
   const [references, setReferences] = useState<AssetPromptReference[]>([])
   const [purpose, setPurpose] = useState<'subject' | 'costume' | 'prop'>('subject')
   const [pickerReturn, setPickerReturn] = useState<'editor' | 'generation'>('editor')
-  const [publishName, setPublishName] = useState('')
+  const [resourcePublishName, setPublishName] = useState('')
   const [adoptionIndex, setAdoptionIndex] = useState<number>()
   const [generation, setGeneration] = useState<AssetImagePromptRenderBody>({})
   const acceptedAngles = useRef(new Set<Angle>())
@@ -907,6 +908,8 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
     finally { if (epoch === loadEpoch.current) { setBusy(false); setSavingViewDefault(undefined) } }
   }
   const actorCopy = kind === 'actor'
+  const naming = useActorCopyName(actorCopy && page === 'publish' ? resourcePublishName : undefined)
+  const publishName = actorCopy ? naming.name : resourcePublishName
   const review = useActorCopyReview(actorCopy ? resource : undefined, actorCopy ? images : [])
   const actorMenu = useRef<HTMLButtonElement>(null)
   const [updatingCopy, setUpdatingCopy] = useState<{ libraryId: string; reverse: boolean }>()
@@ -932,6 +935,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
   const enterLibrary = () => {
     if (!resource) return
     rememberScroll()
+    naming.setName(undefined)
     publishReceipts.current.clear()
     review.reset()
     setPublishName(resource.name)
@@ -1000,6 +1004,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
         setLoadRetry(value => value + 1)
         return
       }
+      if (actorCopy) naming.recheck(cause)
       if (actorCopy) await review.refresh(resource.id, cause).catch(() => undefined)
       setError(reason)
     } finally { setBusy(false) }
@@ -1584,7 +1589,7 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
           <Button ref={actorMenu} disabled={controlsBusy}>{uiText('更多操作')}</Button>
         </Dropdown>}
         {libraryAction}</Space> : page === 'references' ? null : <Space wrap>{page === 'publish' ? <>{!isDrawer && <Button disabled={busy} onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
-        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{importedActor ? uiText('确认另建库演员') : uiText('确认入库')}</Button>
+        <Button type="primary" loading={busy} disabled={!!imageError || !publishName.trim() || (actorCopy ? naming.blocked || !review.valid : !images.some(image => image.file_id))} onClick={() => void publish()}>{importedActor ? uiText('确认另建库演员') : uiText('确认入库')}</Button>
       </> : (page === 'adopt' ? <>
         {!isDrawer && <Button onClick={() => setPage('editor')}>{uiText("返回编辑")}</Button>}
         <Button loading={busy} onClick={() => void (!assetId ? saveAndClose() : save())}>{resource ? uiText("保存不采用") : uiText("仅创建不采用")}</Button>
@@ -1624,7 +1629,8 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
           action={<Button onClick={() => void recover(entry)}>{uiText('恢复本机草稿')}</Button>} />)}
       {error && <Alert type="error" showIcon message={error} action={loadFailed && <Button onClick={() => setLoadRetry(value => value + 1)}>{uiText("重试读取对象")}</Button>} />}
       {fullDetail && page !== 'publish' ? detailBody : page === 'publish' ? <div className="resource-editor-fields"><h3>{uiText("进入资产库 · 独立副本")}</h3>
-        <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} onChange={event => setPublishName(event.target.value)} /></label>
+        <label>{uiText("副本名称")}<Input aria-label={uiText("副本名称")} maxLength={255} value={publishName} disabled={busy} onChange={event => actorCopy ? naming.setName(event.target.value) : setPublishName(event.target.value)} /></label>
+        {actorCopy && naming.notice}
         {actorCopy ? <>
           {importedActor && <Alert type="info" message={uiText('另建后独立维护，不会修改原库演员。如需修正原档，请返回并查看导入来源。')} />}
           <p>{uiText("从项目演员 {{name}} 复制所选资料到资产库，原档保留，双方独立维护。", { name: resource?.name })}</p>
@@ -1634,12 +1640,13 @@ function ResourceEditor({ initialLook, initialRemakeSource, initialTrialActorId,
             action={<Button disabled={busy} onClick={async () => {
               if (await save()) {
                 review.reset()
+                naming.setName(undefined)
                 setPublishName(savedResource.current?.name ?? '')
                 setPage('publish')
               }
             }}>{uiText('先保存再核对')}</Button>} />}
           <ActorCopyPhotos review={review} disabled={busy} publish previewOpen={copyPreview} onPreview={setCopyPreview} />
-          <ActorCopyReview review={review} name={publishName} disabled={busy} />
+          <ActorCopyReview review={review} disabled={busy} />
         </> : kind === 'character' ? <Alert type="info" message={uiText("将角色转为独立演员，只复制下列档案照并保留主图和各视角默认图。定妆照、角色设定、选角和生成记录留在项目中。")} />
           : <p>{uiText("原项目对象保留，副本后续分别维护。将复制名称和全部有效图片，保留主图及各视角默认图，不复制基础设定或生成历史。")}</p>}
         {!actorCopy && !busy && !imageError && !images.some(image => image.file_id) && <Alert type="warning" message={kind === 'character' ? uiText("角色档案照已停写，请前往演员详情维护档案照。") : uiText("请先添加或生成有效图片，再进入资产库。")} />}
