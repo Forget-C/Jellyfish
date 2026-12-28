@@ -22,3 +22,4 @@
 - 准备后任务 1、受控分析 1、媒体 0。交付和重开前后任务清单、受控请求、分析、专业、媒体和视频提交无增量。未用真实模型，未观测用量未知，不推断实际费用、供应商实收或模型质量。保留既有 CSS 嵌套、动态导入和 Node 弃用提示。
 - 隔离 FastAPI TestClient 导出 OpenAPI 并 `pnpm --dir front run openapi:gen`，确认仅范围、回执和补交说明变化。前端 `pnpm --dir front run typecheck`、两处 TSX 的 ESLint、`git diff --check` 通过。后端 `uv run pytest -q tests/test_tenant_access.py tests/test_tenant_requests.py tests/test_tenant_writes.py` 15 通过、2 跳过。
 - `bash /private/tmp/s09b29.sh front/tests/deliveryScope.browser.mjs --increment`（39708/39808）通过，方案 a3197df4，画布 6b6a7ae1，原有补镜、编辑权冲突与重试不回退。
+- 合入 26 后 `uv run pylint app` 10.00/10。d4af6819a 合入 34 至 35eccc833，重新导出 OpenAPI 并生成客户端，差异仅 add-shots 与三处范围和回执模型。前端 typecheck、`git diff codex-s09b-canvas-delivery --check`、隔离浏览器 --supplement 复验通过。章 b0d4c2d6、方案 9ce10822 修订 6、依据 95ee67c3、画布 f2fac8fd 修订 1 至 3、镜卡 bbbc2a2a、原件 cf9aee07 及 df267ca7，独立重读、调序与零增量结论一致。
