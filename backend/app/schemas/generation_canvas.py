@@ -4,10 +4,12 @@ from app.core.contracts.directing.scene_objects import ProductionMapping
 from app.core.contracts.generation_canvas import CanvasStoryboardMode, StoryboardBoundaryState, ReferenceDesignField, move_shot_scope
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal
-from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AfterValidator, PrivateAttr, BaseModel, ConfigDict, Field, field_serializer, field_validator, model_validator
 from app.core.contracts.directing.storyboard_prompt import GeneratedVideoPrompt
 from app.core.contracts.directing.storyboard_interaction import SceneContinuity
 from app.schemas.common import ApiResponse
+from app.schemas.studio.shooting_plans import ContinuityNote, PlanCarry, PlanRequirements, PlanShot, ShotDesign
+from app.schemas.structured_script import ScriptHeader
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.source_explanations import SourceIdentity, SourceClassification
 from app.core.contracts.media import VideoMediaInput
@@ -898,6 +900,18 @@ class ChapterCanvasBasis(BaseModel):
     understanding: dict[str, list[dict]]
 
 
+class DeliveredShotBasis(BaseModel, extra="forbid"):
+    """按画布卡号固定交付时采用的分场、条目与本镜决定。"""
+    scene: ScriptHeader
+    scene_number: int
+    items: dict[str, str]
+    shot: PlanShot
+    requirements: PlanRequirements | None = None
+    designs: list[ShotDesign]
+    continuity: list[ContinuityNote]
+    carry: list[PlanCarry]
+
+
 class CanvasFixedSource(BaseModel):
     """服务端建立的固定原文身份，适用于从任一入口打开的同一画布。"""
     model_config = ConfigDict(extra='forbid')
@@ -910,8 +924,14 @@ class CanvasFixedSource(BaseModel):
     source_classifications: list[SourceClassification] = Field(default_factory=list, exclude_if=lambda value: not value)
     shooting_notes: list[dict] = Field(default_factory=list, exclude_if=lambda value: not value)
     direct_understanding: dict[str, list[dict]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    shot_basis: dict[str, DeliveredShotBasis] = Field(default_factory=dict, exclude_if=lambda value: not value)
     shooting_plan_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
     delivery: CanvasDelivery | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_serializer("shot_basis")
+    def serialize_shot_basis(self, value):
+        """画布文档也用 Python 模式保存，镜头与决定的 UUID 统一写为字符串。"""
+        return {key: basis.model_dump(mode="json") for key, basis in value.items()}
 
 
 class CanvasStoryboard(BaseModel):

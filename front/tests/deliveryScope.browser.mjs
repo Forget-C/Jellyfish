@@ -74,6 +74,17 @@ try {
   const emptyPath = path + '/shooting-plans/' + crypto.randomUUID()
   const empty = await send(emptyPath, { ...base, name: '尚未分镜', revision: 0 }, 'PUT')
   await send(emptyPath + '/editor', { edit_token: base.edit_token, action: 'release' })
+  const singlePath = path + '/shooting-plans/' + crypto.randomUUID()
+  let single
+  if (partial) {
+    single = await send(singlePath, { ...base, name: '单镜首交', revision: 0 }, 'PUT')
+    for (const item of ['mist', 'a5']) {
+      single = await send(singlePath, { ...base, revision: single.revision, name: '单镜首交', add_shot: {
+        id: crypto.randomUUID(), item_ids: [item], intent: '单镜' + item, technique: '平视', picture: '场景', duration: 4,
+      } }, 'PUT')
+    }
+    await send(singlePath + '/editor', { edit_token: base.edit_token, action: 'release' })
+  }
   const before = await read(controls)
   assert.ok(before.analysis_calls.length > 0)
   const usages = await read(file)
@@ -115,10 +126,34 @@ try {
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     const canvas = await read(studio + '/generation-canvases/' + receipt.canvas_id + query)
     assert.equal(canvas.document.cards.length, 3)
+    assert.equal(receipt.basis_version, batch.basis_version)
+    const fixed = canvas.document.fixed_source
+    assert.equal(fixed.shooting_plan_id, batch.id)
+    assert.equal(fixed.whole_chapter, true)
+    assert.equal(canvas.document.cards.find(c => c.id === fixed.card_id).text, batch.structured_script.source_text)
+    assert.equal(Object.keys(fixed.shot_basis).length, 2)
     for (const item of receipt.added) {
       assert.equal(canvas.document.cards.find(c => c.id === item.card_id).shot_id, item.shot_id)
+      assert.equal(fixed.shot_basis[item.card_id].scene.id, item.scene_id)
+      assert.equal(fixed.shot_basis[item.card_id].shot.id, item.shot_id)
     }
     assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+    await page.goto(url + '&canvases=' + id)
+    await click(single.name)
+    for (const n of [1, 5]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    await delivery.getByLabel('纳入第 1 镜').uncheck()
+    await delivery.getByLabel('纳入第 2 镜').uncheck()
+    assert.equal(await button.count(), 0)
+    assert.deepEqual(await read(singlePath), single)
+    await delivery.getByLabel('纳入第 2 镜').check()
+    const saving = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await button.click()
+    const one = (await (await saving).json()).data
+    assert.deepEqual(one.added.map(row => row.scene_id), ['s5'])
+    await page.waitForURL('**/canvases/' + one.canvas_id)
+    assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
+    assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, 2)
+    console.log('单镜首交', single.id, one.canvas_id, one.card_id)
     scenes[4].items[0].text = '新稿开门'
     const updated = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
     assert.notEqual(updated.basis_version, batch.basis_version)
@@ -134,6 +169,11 @@ try {
     assert.equal(sync.status(), 409)
     assert.match(await sync.text(), /已固定剧本/)
     assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+    const old = await read(target)
+    assert.equal(old.structured_script.scenes.length, 20)
+    assert.equal(old.structured_script.scenes[4].items[0].text, '敲门 5')
+    assert.deepEqual(old.structured_script.identity_basis, batch.structured_script.identity_basis)
+    assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + query)).document, canvas.document)
     console.log('部分首交', receipt)
   } else {
     assert.match(await delivery.innerText(), /可纳入.*留存1.*仅设计.*等待前场分镜.*下车姿态.*留存3/s)

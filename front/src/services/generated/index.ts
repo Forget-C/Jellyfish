@@ -526,6 +526,7 @@ export type { DeliveredArtifact } from './models/DeliveredArtifact';
 export type { DeliveredArtifactPublishState } from './models/DeliveredArtifactPublishState';
 export type { DeliveredScene } from './models/DeliveredScene';
 export type { DeliveredShot } from './models/DeliveredShot';
+export type { DeliveredShotBasis } from './models/DeliveredShotBasis';
 export type { DeliveryRequest } from './models/DeliveryRequest';
 export type { DeliverySelection } from './models/DeliverySelection';
 export type { DependentProposal } from './models/DependentProposal';

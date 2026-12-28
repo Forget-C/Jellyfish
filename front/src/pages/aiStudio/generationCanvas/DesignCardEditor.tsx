@@ -1,3 +1,4 @@
+import { ShotBasis } from './ShotBasis'
 import { useContext, useEffect, useRef, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import { ConfigProvider, theme } from 'antd'
@@ -24,6 +25,7 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
   const uiText = useUiText()
   const { cardDefinitions } = useGraphRules()
   const card = raw as ShotDesignCard
+  const basis = document.fixed_source?.shot_basis?.[card.id]
   const fields = Object.fromEntries(designFieldEntries(card))
   const sources = document.storyboard?.origins[card.id]?.sources || []
   const excerpts = [...new Set(sources.map(source => source.excerpt?.trim()).filter(Boolean))]
@@ -63,6 +65,7 @@ export function DesignCardEditor({ card: raw, documentPending, savedRevision, de
       value={card.name} disabled={disabled}
       onChange={name => onChange({ ...card, name })} />
     {card.source_locator?.trim() && <DesignMetadataLine items={[{ label: uiText('卡片原始来源'), text: card.source_locator }]} />}
+    {basis && <ShotBasis basis={basis} />}
     {excerpts.length > 0 && <DesignMetadataLine items={[{ label: uiText('来源'), text: excerpts.join(' … ') }]} />}
     <section className="design-preset-advanced">
         <div className="design-preset-fields design-preset-fields-compact">
