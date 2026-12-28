@@ -54,7 +54,27 @@ _FINISH_REASONS = (
 )
 
 
-def _observe(span, *, body=None, response=None, result=None):
+def _reported_usage(span, endpoint, usage):
+    """Only adapter receipts preserve absent counts. Framework summaries can repeat or infer them."""
+    if not isinstance(usage, dict) or not span.is_recording():
+        return
+    counts = {key: usage.get(key + "_tokens") for key in ("prompt", "completion", "total")}
+    try:
+        from langchain_openai.chat_models.base import _create_usage_metadata, _create_usage_metadata_responses
+        # Normalize optional cache details alone. Invalid sibling counts must not hide a valid cache read.
+        if endpoint == "responses":
+            metadata = _create_usage_metadata_responses({"input_tokens_details": usage.get("input_tokens_details")})
+        else:
+            metadata = _create_usage_metadata({"prompt_tokens_details": usage.get("prompt_tokens_details")})
+        counts["prompt_details.cache_read"] = metadata.get("input_token_details", {}).get("cache_read")
+    except (ImportError, AttributeError, TypeError, ValueError):
+        pass
+    for name, value in counts.items():
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**63:
+            span.set_attribute("llm.token_count." + name, value)
+
+
+def _observe(span, endpoint, *, body=None, response=None, result=None):
     if body is not None:
         turn = current_turn.get()
         if isinstance(turn, str) and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", turn):
@@ -70,6 +90,7 @@ def _observe(span, *, body=None, response=None, result=None):
                 params[key] = value
         span.set_attribute("llm.invocation_parameters", json.dumps(params))
     if result is not None:
+        _reported_usage(span, endpoint, result.usage)
         _model(span, "gen_ai.response.model", response.get("model"))
         reasons = [choice.finish_reason for choice in result.choices[:16]]
         if reasons and all(reason in _FINISH_REASONS for reason in reasons):
@@ -96,7 +117,7 @@ def observe_call(tracer, endpoint):
         token = _active.set(True)
         try:
             span.set_attribute("model.protocol", endpoint)
-            yield partial(_observe, span) if span.is_recording() else None
+            yield partial(_observe, span, endpoint) if span.is_recording() else None
         except BaseException:
             span.set_status(trace.StatusCode.ERROR)
             raise
@@ -117,7 +138,7 @@ async def observe_stream(tracer, endpoint, stream, messages, options):
         if timeout:
             outcome = "timeout"
         else:
-            _observe(span, body=body)
+            _observe(span, endpoint, body=body)
 
     observe = report if span.is_recording() else None
     first_text = first_tool = False
@@ -134,6 +155,8 @@ async def observe_stream(tracer, endpoint, stream, messages, options):
                 if event is None:
                     break
                 if event.kind == "completed":
+                    if outcome != "completed":
+                        _reported_usage(span, endpoint, event.usage)
                     outcome = "completed"
                 elif event.kind == "error":
                     outcome = outcome or "interrupted"
@@ -174,25 +197,8 @@ class ModelCalls(BaseCallbackHandler):
 
     def on_llm_end(self, response, *, run_id, **kwargs):
         span, token = self.calls.pop(run_id)
-        try:
-            # Only optional cache details preserve absence in normalized usage metadata.
-            usage = (response.llm_output or {}).get("token_usage")
-            if isinstance(usage, dict):
-                counts = {key: usage.get(key + "_tokens") for key in ("prompt", "completion", "total")}
-                try:
-                    from langchain_openai.chat_models.base import _create_usage_metadata
-                    details = _create_usage_metadata(usage).get("input_token_details")
-                except (ImportError, AttributeError, TypeError, ValueError):
-                    # A changed adapter or malformed details must not discard valid totals.
-                    details = None
-                if isinstance(details, dict):
-                    counts["prompt_details.cache_read"] = details.get("cache_read")
-                for name, value in counts.items():
-                    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 2**63:
-                        span.set_attribute("llm.token_count." + name, value)
-        finally:
-            context.detach(token)
-            span.end()
+        context.detach(token)
+        span.end()
 
     def on_llm_error(self, error, *, run_id, **kwargs):
         span, token = self.calls.pop(run_id)
