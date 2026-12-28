@@ -1,3 +1,5 @@
+import { SceneLookDerivation } from './SceneLookDerivation'
+import { LookSource } from '../../assets/components/LookSource'
 import { BringPlanLook, type LookContext } from './BringPlanLook'
 import { Alert, Button, Image, Input, Modal, Radio, Space, Spin, Tag } from 'antd'
 import { useLossWarning, usePlanDraft } from './planDraft'
@@ -40,6 +42,8 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
   save: (choice: LookPhotoChoice) => Promise<boolean>
 }) {
   const t = useUiText()
+  const [deriving, setDeriving] = useState(false)
+  const [savingLook, setSavingLook] = useState(false)
   const { restored, failed, persist } = usePlanDraft<PhotoDraft>(draftKey, validDraft)
   const [draft, setDraft] = useState(restored)
   const [open, setOpen] = useState(false)
@@ -107,6 +111,11 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
     }
   }
   const close = async () => {
+    if (savingLook) return
+    if (deriving) {
+      setDeriving(false)
+      return
+    }
     if (saving || (pending && !await confirmPlanDiscard(t('放弃未保存的选图和文字？项目定妆照不受影响。')))) return
     if (pending) update(undefined, false)
     setOpen(false)
@@ -160,8 +169,8 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
     <Button type="link" size="small" disabled={disabled} aria-label={title} onClick={browse}>{t('选用定妆照')}</Button>
     {pending && !open && <Tag>{t('有未保存的选图或文字')}</Tag>}
     <Modal open={open} destroyOnHidden centered title={title} onCancel={() => void close()}
-      styles={{ body: { maxHeight: retain ? 'min(50dvh, max(8rem, 100dvh - 26rem))' : '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
-      footer={<>
+      styles={{ body: deriving ? {} : { maxHeight: retain ? 'min(50dvh, max(8rem, 100dvh - 26rem))' : '60dvh', overflowY: 'auto', scrollbarGutter: 'stable' } }}
+      footer={deriving ? null : <>
         {retain && source && cast && <Alert type="warning" className="mb-2 text-left"
           message={t('选角差异')} description={<div className="break-all">
             <div>{t('定妆时')} · {image?.actual_actor?.name} · {retain.actual_actor_id}</div>
@@ -180,7 +189,10 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
             look_image_id: image.id, file_id: image.file_id, purpose: purpose.trim(), order: Number(order) })
         }}>{t(retain ? '保留此图用于当前选角' : '保存到本次出镜')}</Button>
       </Space></>}>
-      <Space direction="vertical" className="w-full">
+      {deriving && characterId ? <SceneLookDerivation projectId={projectId} characterId={characterId}
+        name={use.character_name} disabled={disabled} onSaved={onSaved} onClose={() => setDeriving(false)}
+        saving={savingLook} setSaving={setSavingLook} /> : null}
+      <Space direction="vertical" className="w-full" style={deriving ? { display: 'none' } : undefined}>
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
         {saving && <Tag>{t('保存中，可继续编辑')}</Tag>}
         {pending && !saving && <Alert type={failed || stale ? 'warning' : 'info'}
@@ -194,6 +206,7 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
         {error && <div ref={revealError}><Alert type="error" message={error} /></div>}
         {!looks && !error && visual && characterId && <Spin />}
         {looks && characterId && <SceneLookEditor characterId={characterId} disabled={disabled} onSaved={onSaved} />}
+        {looks && characterId && <Button disabled={disabled} onClick={() => setDeriving(true)}>{t('衍生新套')}</Button>}
         {saved && <Alert type="success" message={[t('定妆照已保存到项目角色'), use.character_name, saved].join(' · ')} />}
         {looks?.length === 0 && <p>{t('暂无可用定妆照')}</p>}
         <Radio.Group value={selected} disabled={!editable} onChange={event => {
@@ -216,6 +229,9 @@ export function LookPhotoPicker({ draftKey, revision, writable, saveLook, contex
                   projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
+              {look.derived_from && <div className="text-sm">
+                <LookSource projectId={projectId} origin={look.derived_from} images={look.images} />
+              </div>}
               {!!cover && <div className="text-sm"><LookPerformers images={look.images} /></div>}
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {look.images.map((row, index) => {
