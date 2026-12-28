@@ -56,9 +56,37 @@ def _shot_scenes(plan, shot):
             if any(item.id in shot.item_ids for item in scene.items)]
 
 
-def _added(plan, scene, shot, card):
-    return AddedPlanShot(scene_id=scene.id, shot_id=shot.id, card_id=card.id,
+def _added(plan, scene, shot, card, body):
+    request = next(row for row in (body, *body.additional) if row.shot_id == shot.id)
+    return AddedPlanShot(image_choices=request.image_choices, scene_id=scene.id, shot_id=shot.id, card_id=card.id,
                          other_scene_ids=[s.id for s in _shot_scenes(plan, shot)[1:]])
+
+
+def _with_choices(plan, shot, choices):
+    """按参与者与片段共同定位，只在交付副本中覆盖。拒绝越位或重复的选择。"""
+    if not choices:
+        return shot
+    copy = shot.model_copy(deep=True)
+    slots = {}
+    for player in copy.staging.players if copy.staging else []:
+        slots[player.participant_id, None] = player
+        for span in player.spans:
+            slots[player.participant_id, span.id] = span
+    excluded = {(d.scene_id, d.object_id) for d in plan.object_designs or []
+                if d.choice and d.choice.method in {"exclude", "defer"}}
+    for choice in choices:
+        slot = slots.pop((choice.participant_id, choice.span_id), None)
+        if not slot:
+            raise HTTPException(409, "请核对本次用图的参与位置和片段")
+        image = choice.reference
+        if not isinstance(image, str):
+            matches = [(use.scene_id, obj.id) for obj in plan.production_objects or [] for use in obj.uses
+                       if use.participant_id == choice.participant_id and use.item_id in shot.item_ids]
+            if (image.source != "shot" or not matches or any(
+                    key in excluded or key[1] != image.object_id for key in matches)):
+                raise HTTPException(409, "请核对本次用图的制作对象")
+        slot.reference = image
+    return copy
 
 
 def _selected(plan, body):
@@ -82,6 +110,7 @@ def _selected(plan, body):
                    and set(shot.item_ids).issubset({item.id for s in involved for item in s.items}))
         if shot.id in planned or _blocked(plan, shot) or not allowed:
             raise HTTPException(409, "请重新核对本次交付的镜头和场次")
+        shot = _with_choices(plan, shot, row.image_choices)
         yield scene, shot, _shot_card(plan, shot, scene, index)
 
 
@@ -198,7 +227,7 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     row = await _locked_plan(db, chapter, plan_id, body, paired=False)
     plan = detail(row)
     selected = list(_selected(plan, body))
-    added = [_added(plan, scene, shot, card)
+    added = [_added(plan, scene, shot, card, body)
              for scene, shot, card in selected]
     chosen = {row.shot_id for row in added}
     omitted = [OmittedShot(shot_id=shot.id, reason=_blocked(plan, shot) or "本批未选")
@@ -265,7 +294,7 @@ async def add_shots(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Fi
     for scene, shot, card in new:
         document.cards.append(card)
         fixed.shot_basis[card.id] = _shot_basis(plan, shot, scene)
-        added.append(_added(plan, scene, shot, card))
+        added.append(_added(plan, scene, shot, card, body))
     document.cards.extend(appearance_cards(fixed, plan, new, document.cards))
     await _check_images(db, chapter, fixed, new)
     command = CanvasSave(request_id=uuid4().hex, expected_revision=canvas.revision,

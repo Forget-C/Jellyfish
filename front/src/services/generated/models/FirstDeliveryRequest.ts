@@ -2,11 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { DeliveryImageChoice } from './DeliveryImageChoice';
 import type { DeliverySelection } from './DeliverySelection';
 /**
  * 仅提交所见范围与依据，镜头和剧本都从正式方案取。
  */
 export type FirstDeliveryRequest = {
+    image_choices?: Array<DeliveryImageChoice>;
     scene_id: string;
     /**
      * 按剧本场序明确纳入同一镜头的其余场次

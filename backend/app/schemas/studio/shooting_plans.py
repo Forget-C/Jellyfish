@@ -10,7 +10,7 @@ from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
                                                   ParticipantArrangement, ProductionObject, SharedLook)
 from app.schemas.studio.projects import ProjectRequirements
-from app.schemas.studio.shot_content import FixedImage, ShotContent
+from app.schemas.studio.shot_content import FixedImage, PlayerImage, ShotContent
 from app.schemas.structured_script import AdoptedScript, ScriptContinuity
 
 
@@ -509,7 +509,15 @@ class PlanIdentity(BaseModel):
     revision: int
 
 
+class DeliveryImageChoice(BaseModel, extra="forbid"):
+    """只覆盖本次交付的一个参与位置，不改写方案原图。"""
+    participant_id: str = Field(min_length=1)
+    span_id: UUID | None = Field(None, exclude_if=lambda v: v is None)
+    reference: PlayerImage | Literal["none", "review"]
+
+
 class DeliverySelection(BaseModel, extra="forbid"):
+    image_choices: list[DeliveryImageChoice] = Field(default_factory=list, exclude_if=lambda v: not v)
     scene_id: str
     other_scene_ids: list[str] = Field(default_factory=list, exclude_if=lambda ids: not ids,
                                        description="按剧本场序明确纳入同一镜头的其余场次")

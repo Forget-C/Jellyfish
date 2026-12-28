@@ -249,7 +249,7 @@ function PreparationEditor({ directionTask, chapter, close, edit, initial, onSav
         }))}
       {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
-        <UndeliveredProgress key={plan.id} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
+        <UndeliveredProgress key={plan.id + ':' + plan.revision} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
           confirm={selection => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id} editToken={ownership.editToken}
             disabled={!ownership.writable || busy || changed || reviewing || risk || editingDirection}
             recordAddition={recordAddition}

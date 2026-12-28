@@ -11,7 +11,8 @@ const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
 const sharedImage = process.argv.includes('--deliver-shared')
 const splitImage = process.argv.includes('--deliver-split')
-const portraits = sharedImage || splitImage
+const overrideImage = process.argv.includes('--deliver-override')
+const portraits = sharedImage || splitImage || overrideImage
 const twins = portraits || process.argv.includes('--deliver-twins')
 const deliver = twins || deliverImages || pairedEntry || basisCheck || process.argv.includes('--first-delivery')
 const narrow = process.argv.includes('--narrow-layouts')
@@ -306,10 +307,37 @@ journey: try {
     assert.equal(await button.count(), 0)
     assert.deepEqual(await read(detail), result)
     await include.check()
+    let replacement
+    if (overrideImage) {
+      const area = page.getByRole('group', { name: /本次用图.*桌左/ })
+      const none = area.getByRole('button', { name: '明确不用图片' })
+      await none.click({ timeout: 5000 })
+      await area.getByRole('button', { name: '撤回本次指定' }).click()
+      assert.ok((await area.innerText()).includes(image))
+      await none.click()
+      const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
+        file: { name: 'trial.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+      } })
+      replacement = (await uploaded.json()).data
+      const right = page.getByRole('group', { name: /本次用图.*桌右/ })
+      await right.getByRole('button', { name: '指定本镜图片' }).click()
+      await page.getByRole('button', { name: '选用 ' + replacement.name, exact: true }).click()
+      await right.getByLabel('图片用途').fill('本次右侧参考')
+      assert.deepEqual((await read(studio + '/files/' + replacement.id)).canvas_locations, [])
+      assert.deepEqual(await read(detail), result)
+      assert.deepEqual((await read(studio + '/files/' + image)).canvas_locations, [])
+    }
     const endpoint = detail + '/first-delivery' + query
     const edit = (await receipt).request().postDataJSON().edit_token
     const body = { revision: result.revision, edit_token: edit, basis_version: result.basis_version,
       scene_id: 'mill', shot_id: result.shots[0].id }
+    if (overrideImage) {
+      const choice = { participant_id: 'player0', reference: 'none' }
+      for (const image_choices of [[choice, choice], [{ ...choice, participant_id: 'missing' }],
+        [{ ...choice, span_id: crypto.randomUUID() }]]) {
+        assert.equal((await page.request.post(endpoint, { data: { ...body, image_choices } })).status(), 409)
+      }
+    }
     for (const change of [{ revision: 1 }, { shot_id: crypto.randomUUID() }, { scene_id: 'other' }]) {
       assert.equal((await page.request.post(endpoint, { data: { ...body, ...change } })).status(), 409)
     }
@@ -405,7 +433,15 @@ journey: try {
       assert.equal(new Set(rows.map(a => a.object_id)).size, 1)
       assert.deepEqual(result.structured_script, initial.structured_script)
       assert.deepEqual(result.production_objects, initial.production_objects)
-      assert.deepEqual(basis.shot.staging, result.shots[0].staging)
+      const expected = structuredClone(result.shots[0].staging)
+      if (overrideImage) {
+        expected.players[0].reference = 'none'
+        expected.players[1].reference = { ...expected.players[1].reference, file_id: replacement.id, purpose: '本次右侧参考' }
+        const old = await read(studio + '/files/' + image)
+        assert.equal(old.plan_locations.length, 2)
+        assert.deepEqual(old.canvas_locations, [])
+      }
+      assert.deepEqual(basis.shot.staging, expected)
       const { players, transfer } = basis.shot.staging
       assert.deepEqual(players.map(p => [p.participant_id, p.alias, p.position, p.action]), [
         ['player0', '渡哥', '桌左', '递表松手'], ['player1', '渡哥', '桌右', '接住随后看表'],
@@ -422,20 +458,20 @@ journey: try {
       await details.getByText('交付依据', { exact: true }).click({ timeout: 5000 })
       const region = details.getByRole('region', { name: '交付依据' })
       if (portraits) {
-        const ids = new Set(players.map(p => p.reference.file_id))
-        assert.equal(ids.size, sharedImage ? 1 : 2)
+        const ids = new Set(players.map(p => p.reference.file_id).filter(Boolean))
+        assert.equal(ids.size, splitImage ? 2 : 1)
         if (splitImage) assert.equal(players[0].spans[0].reference.file_id, image)
         for (const file of ids) {
           const usage = await read(studio + '/files/' + file)
           console.log(file, usage.plan_locations.length, usage.canvas_locations)
-          assert.equal(usage.plan_locations.length, file === image ? 2 : 1)
+          assert.equal(usage.plan_locations.length, overrideImage ? 0 : file === image ? 2 : 1)
           assert.ok(usage.canvas_locations.some(row => row.canvas_id === canvas.id && row.card_id === card.id))
         }
       }
       for (const p of players) {
         const row = region.getByText(p.action, { exact: false })
         const text = await row.innerText({ timeout: 5000 })
-        if (portraits) assert.ok(text.includes(p.reference.file_id))
+        if (portraits) assert.ok(text.includes(p.reference === 'none' ? '明确不用图片' : p.reference.file_id))
         for (const value of [p.alias, p.position, p.interval, p.gaze, p.holding]) assert.ok(text.includes(value), value)
       }
       assert.equal(await region.getByText(/第二秒.*怀表.*渡哥.*桌左.*右手.*渡哥.*桌右.*左手/).count(), 1)

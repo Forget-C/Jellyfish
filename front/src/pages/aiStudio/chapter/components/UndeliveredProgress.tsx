@@ -7,8 +7,9 @@ import { promptKey } from './PromptComparison'
 import { ScriptLink, ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
 import { bridgeCondition } from './videoDraft'
-import { StudioGenerationCanvasesService, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
+import { StudioGenerationCanvasesService, type DeliveryImageChoice, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { PlayerReference } from './ShotStagingFields'
 import { purposes } from './ShotStill'
 
 // 不同拍法可重用位置代号。与正文按同一组正式标识匹配。
@@ -41,6 +42,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   plan: PlanRead; delivery?: string[]; locate: (focus: DesignFocus) => void
 }) {
   const t = useUiText()
+  const [images, setImages] = useState<Record<string, DeliveryImageChoice[]>>({})
   const [excluded, setExcluded] = useState(new Set<string>())
   const toggle = (keys: string[], included: boolean) => {
     const next = new Set(excluded)
@@ -102,7 +104,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     if (main.stills.some(row =>
       !positions.has(positionKey(row)) || row.file_id || row.source || row.position.purpose === 'external' ||
       hasSavedPrompt(plan, row))) return []
-    return [{ shot_id: shot.id, scene_id: scene.id, other_scene_ids: others.map(row => row.id) }]
+    return [{ shot_id: shot.id, scene_id: scene.id, image_choices: images[shot.id], other_scene_ids: others.map(row => row.id) }]
   })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
     {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
@@ -149,6 +151,29 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           takes[0].stills.length || takes[0].videos.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
+        {delivery && checked && projectId && !receipt && shot.staging?.players?.map(player => {
+          const choices = images[shot.id] ?? []
+          const selected = (spanId?: string) => choices.find(row =>
+            row.participant_id === player.participant_id && row.span_id === spanId)
+          const current = selected()?.reference ?? player.reference
+          return <fieldset key={player.participant_id} style={{ minWidth: 0 }}>
+            <legend>{[t('本次用图'), player.alias, player.position, player.participant_id].filter(Boolean).join(' · ')}</legend>
+            {[undefined, ...(player.spans ?? [])].map(span => {
+              const choice = selected(span?.id)
+              return <div key={span?.id ?? 'shot'}>
+                {span && <strong>{span.action} · {span.start_seconds}–{span.end_seconds}{t('秒')}</strong>}
+                <PlayerReference plan={plan} shot={shot} projectId={projectId}
+                  player={{ ...player, reference: current }} delivery={{ changed: !!choice }}
+                  span={span && { ...span, reference: choice?.reference ?? span.reference }}
+                  set={reference => {
+                    const next = choices.filter(row => row !== choice)
+                    if (reference) next.push({ participant_id: player.participant_id, span_id: span?.id, reference })
+                    setImages({ ...images, [shot.id]: next })
+                  }} />
+              </div>
+            })}
+          </fieldset>
+        })}
         {receipt && <div>
           {t('已交付')} · {t('修订')} {receipt.revision}
           {delivery && checked && projectId && (receipt.revision === plan.revision || typeof plan.renamed_canvas_revision === 'number'

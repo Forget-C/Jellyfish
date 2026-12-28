@@ -129,7 +129,8 @@ function PlayerSpans({ set, ...props }: PlayerProps & { set: (rows: ActionSpan[]
 }
 
 /** 本场图只作建议，采用后与本镜手选一样绑定原件。 */
-function PlayerReference({ projectId, plan, shot, player, span, set }: PlayerProps & {
+export function PlayerReference({ projectId, plan, shot, player, span, set, delivery }: PlayerProps & {
+  delivery?: { changed: boolean }
   span?: ActionSpan
   set: (value: ShotPlayer['reference']) => void
 }) {
@@ -148,8 +149,8 @@ function PlayerReference({ projectId, plan, shot, player, span, set }: PlayerPro
     && scene?.choice?.method !== 'exclude' && scene?.choice?.method !== 'defer'
   const inherited = span && !value && clear ? player.reference : undefined
   const suggestion = !value && !inherited && clear && scene?.reference_file_id
-  const playerNumber = (shot.staging?.players ?? []).indexOf(player) + 1
-  const number = span ? `${playerNumber}.${(player.spans ?? []).indexOf(span) + 1}` : playerNumber
+  const playerNumber = (shot.staging?.players ?? []).findIndex(row => row.participant_id === player.participant_id) + 1
+  const number = span ? `${playerNumber}.${(player.spans ?? []).findIndex(row => row.id === span.id) + 1}` : playerNumber
   const title = t(span ? '指定片段图片' : '指定本镜图片')
   return <>
     {image ? <>
@@ -157,12 +158,12 @@ function PlayerReference({ projectId, plan, shot, player, span, set }: PlayerPro
       <p style={{ overflowWrap: 'anywhere' }}>
         {t('图{{number}}', { number })} · {player.participant_id} · {image.object_id} · {image.file_id}
       </p>
-      {projectId ? <label>{t('图片输入顺序')}<Input type="number" min={1} max={2147483647} step={1}
+      {projectId && (!delivery || delivery.changed) ? <label>{t('图片输入顺序')}<Input type="number" min={1} max={2147483647} step={1}
         value={image.input_order ?? ''} onChange={event => set({ ...image,
           input_order: event.target.value ? Number(event.target.value) : undefined })} /></label>
         : image.input_order && <p>{t('输入顺序 {{order}}', { order: image.input_order })}</p>}
       <ReferenceImage key={image.file_id} fileId={image.file_id} />
-      {projectId ? <label>{t('图片用途')}<Input value={image.purpose}
+      {projectId && (!delivery || delivery.changed) ? <label>{t('图片用途')}<Input value={image.purpose}
         onChange={event => set({ ...image, purpose: event.target.value })} /></label> : <p>{image.purpose}</p>}
     </> : !inherited && <span>{t(value === 'none' ? '明确不用图片' : value === 'review' ? '图片待核对' : '尚未选图')}</span>}
     {inherited && (typeof inherited === 'object' && inherited.object_id === subject?.obj.id
@@ -171,12 +172,13 @@ function PlayerReference({ projectId, plan, shot, player, span, set }: PlayerPro
     {projectId && <>
       {suggestion && <ReferenceImage key={suggestion} fileId={suggestion} />}
       <Space wrap>
-        {suggestion && <Button onClick={() => set({ file_id: suggestion, object_id: subject.obj.id,
+        {suggestion && !delivery && <Button onClick={() => set({ file_id: suggestion, object_id: subject.obj.id,
           purpose: scene.reference_note || '人物形象', source: 'scene' })}>{t('固定本场选图')}</Button>}
         <Button disabled={!subject} onClick={() => setOpen(true)}>{title}</Button>
         <Button onClick={() => set('none')}>{t('明确不用图片')}</Button>
         <Button onClick={() => set('review')}>{t('图片待核对')}</Button>
-        {value && <Button onClick={() => set(undefined)}>{t(span ? '解除片段指定' : '解除本镜指定')}</Button>}
+        {delivery?.changed && <Button onClick={() => set(undefined)}>{t('撤回本次指定')}</Button>}
+        {!delivery && value && <Button onClick={() => set(undefined)}>{t(span ? '解除片段指定' : '解除本镜指定')}</Button>}
       </Space>
       <Modal title={title} open={open} onCancel={() => setOpen(false)} footer={null} destroyOnHidden>
         <FileLibraryImagePicker projectId={projectId} canvas currentScopeOnly disabled={false}

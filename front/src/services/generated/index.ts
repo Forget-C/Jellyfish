@@ -529,6 +529,7 @@ export type { DeliveredScene } from './models/DeliveredScene';
 export type { DeliveredSceneRange } from './models/DeliveredSceneRange';
 export type { DeliveredShot } from './models/DeliveredShot';
 export type { DeliveredShotBasis } from './models/DeliveredShotBasis';
+export type { DeliveryImageChoice } from './models/DeliveryImageChoice';
 export type { DeliveryRequest } from './models/DeliveryRequest';
 export type { DeliverySelection } from './models/DeliverySelection';
 export type { DependentProposal } from './models/DependentProposal';
