@@ -134,7 +134,7 @@ export function LookPhotoPicker({ context, projectId, actor, place, use, visual,
                 {cover ? <Image width={36} alt={t('套别封面')} src={buildFileDownloadUrl(cover.file_id)} />
                   : <Tag>{t('待制作')}</Tag>}
                 <strong className="text-sm">{look.name}</strong>{look.preferred && <Tag>{t('常用')}</Tag>}
-                {!cover && !look.derived_from && !look.tasks?.length && <SceneLookGeneration
+                {(cover || (!look.derived_from && !look.tasks?.length)) && <SceneLookGeneration
                   projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
