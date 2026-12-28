@@ -73,13 +73,15 @@ try {
     await send(path, { confirm_script_identities: adopted.structured_script.identity_basis.assignments.map(row => row.key) }, 'PATCH')
   }
   const url = project + '?tab=chapters&canvases=' + chapter.id
-  async function prepare(name) {
+  const prepare = async name => {
     await page.goto(url)
     await button('新建拍摄方案').click()
-    await page.getByRole('textbox', { name: '方案名称' }).fill(name)
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
-    await button('保存方案').click()
-    const target = (await saved).url()
+    await page.getByRole('textbox', { name: '方案名称' }).fill(name)
+    const createdPlan = await saved
+    assert.equal(createdPlan.status(), 200, await createdPlan.text())
+    assert.equal((await createdPlan.json()).data.name, name)
+    const target = createdPlan.url()
     await button(/选用制作角色.*林渡/).first().click({ timeout: 5000 })
     await page.getByRole('dialog').getByRole('radio', { name: /青年林渡/ }).check()
     const selected = page.waitForResponse(r => r.request().method() === 'PUT' && r.url() === target)
