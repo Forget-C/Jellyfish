@@ -4,6 +4,7 @@
 /* eslint-disable */
 import type { ContinuityNote } from './ContinuityNote';
 import type { DeliveredAppearance } from './DeliveredAppearance';
+import type { DeliveredSceneRange } from './DeliveredSceneRange';
 import type { PlanCarry } from './PlanCarry';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -16,6 +17,7 @@ import type { VideoPosition } from './VideoPosition';
 export type DeliveredShotBasis = {
     scene: ScriptHeader;
     scene_number: number;
+    cross_scenes?: Array<DeliveredSceneRange>;
     items: Record<string, string>;
     shot: PlanShot;
     appearances?: Array<DeliveredAppearance>;

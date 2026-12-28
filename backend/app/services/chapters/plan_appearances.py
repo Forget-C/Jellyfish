@@ -49,7 +49,9 @@ def appearance_cards(fixed, plan, selected, existing=()):
     for scene, shot, card in selected:
         basis = fixed.shot_basis[card.id]
         players = {p.participant_id: p for p in shot.staging.players} if shot.staging else {}
-        for obj, design, use, member in _uses(plan, scene, shot):
+        scenes = [s for s in plan.structured_script.scenes
+                  if any(row.id == s.id for row in basis.cross_scenes)] if basis.cross_scenes else [scene]
+        for obj, design, use, member in (use for s in scenes for use in _uses(plan, s, shot)):
             look_id = use.look_id or (design.look_id if design else None)
             key = (obj.id, str(look_id) if look_id else None)
             look = looks.get(key)

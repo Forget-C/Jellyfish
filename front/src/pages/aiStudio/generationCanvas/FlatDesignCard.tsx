@@ -53,7 +53,8 @@ export function FlatDesignCardBody({ card, document, outputs, sizing }: { card: 
   const metadata = [
     { label: uiText('镜号'), text: [number, basis?.shot.original_number].filter(Boolean).join(' · ') },
     ...(!basis || models.size || card.production_positions?.length ? [{ label: uiText('镜头制作'), text: production }] : []),
-    ...(basis ? [{ label: uiText('场次'), text: [uiText('第 {{count}} 场', { count: basis.scene_number }),
+    ...(basis ? [{ label: uiText('场次'), text: basis.cross_scenes?.map(row =>
+      uiText('第 {{count}} 场', { count: row.scene_number })).join('、') || [uiText('第 {{count}} 场', { count: basis.scene_number }),
       basis.scene.location || basis.scene.title || basis.scene.heading].filter(Boolean).join(' · ') }] : []),
     ...(basis?.designs.some(d => d.status === 'exception') ? [{ label: uiText('交付依据'), text: uiText('已确认例外') }] : []),
     ...(scenes.length ? [{ label: uiText('场次'), text: scenes.map(scene => scene.title).join('、') }] : []),
