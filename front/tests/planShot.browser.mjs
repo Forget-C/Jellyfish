@@ -111,7 +111,11 @@ journey: try {
     const { default_text_model_id } = await send(settings)
     if (mixed || deliverVideo) await send(api + '/api/v1/llm/models', {
       id: 'other-video', name: stunt ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
-      capability_profile: { video_modes: { ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'], max_references: 2, duration_by_resolution: { '720p': [5] } } } : {}), text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } } } },
+      capability_profile: { video_modes: {
+        text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
+        ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+          max_references: 2, duration_by_resolution: { '720p': [5] } } } : {}),
+      } },
     })
     if (uses || margin || mixed) {
       const input = (ratio, max_references) => ({
@@ -216,9 +220,12 @@ journey: try {
       await page.getByText('沿用本镜图片', { exact: false }).waitFor()
       await page.getByLabel('片段替身').fill('替身甲')
       assert.equal(await page.getByText('沿用本镜图片', { exact: false }).count(), 0)
-      if (stunt) stuntFile = (await (await page.request.post(studio + '/files/upload', { multipart: {
-        file: { name: 'window.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
-      } })).json()).data
+      if (stunt) {
+        await page.getByText('尚未选图', { exact: true }).waitFor({ timeout: 3000 })
+        stuntFile = (await (await page.request.post(studio + '/files/upload', { multipart: {
+          file: { name: 'window.png', mimeType: 'image/png', buffer: await page.screenshot() }, project_id: 'canvas-project',
+        } })).json()).data
+      }
       await click('指定片段图片')
       await page.getByRole('button', { name: '选用 ' + (stuntFile ?? uploaded).name, exact: true }).click({ timeout: 6000 })
       await page.getByLabel('图片用途').nth(1).fill('翻窗背影')
@@ -1026,6 +1033,7 @@ journey: try {
         await group.getByRole('button', { name: '撤回本次指定' }).click()
         await button.waitFor({ timeout: 5000 })
       }
+      let attempt
       const original = output + '/media/' + stuntFile.id + '.png'
       await rename(original, original + '.offline')
       try {
@@ -1034,9 +1042,18 @@ journey: try {
         assert.equal((await failed).status(), 409)
         assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
         assert.deepEqual(await read(detail), result)
+        attempt = (await failed).request()
         assert.deepEqual((await read(studio + '/files/' + stuntFile.id)).canvas_locations, [])
       } finally {
         await rename(original + '.offline', original)
+      }
+      const span = result.shots[0].staging.players[0].spans[0]
+      for (const reference of ['none', 'review', { ...span.reference, file_id: image }]) {
+        const image_choices = [{ participant_id: 'player0', span_id: span.id, reference }]
+        const invalid = await page.request.post(attempt.url(), { data: { ...attempt.postDataJSON(), image_choices } })
+        assert.equal(invalid.status(), 409)
+        assert.match(await invalid.text(), /范围或用图不一致/)
+        assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
       }
     }
     const included = page.getByLabel(/纳入视频位置 2/)
@@ -1112,18 +1129,21 @@ journey: try {
       const [span] = players[0].spans
       assert.deepEqual([span.performer, span.action, span.start_seconds, span.end_seconds], ['替身甲', '翻窗', 7, 12])
       assert.equal(span.reference.file_id, stuntFile.id)
-      const [edge] = canvas.document.edges
-      assert.equal(canvas.document.edges.length, 1)
+      // 保存会补齐同一对卡的兼容候选端口，实际采用仅认 input_bindings。
+      const edge = canvas.document.edges.find(e => e.target_port === 'reference_image')
+      assert.ok(canvas.document.edges.every(e => e.source_card === edge.source_card && e.target_card === edge.target_card))
       assert.deepEqual(Object.keys(runtime.current_outputs), [edge.source_card])
       const [originalOutput] = runtime.current_outputs[edge.source_card]
       assert.equal(originalOutput.file_id, stuntFile.id)
       assert.equal(originalOutput.result_set_id, null)
       assert.equal(edge.target_card, shot.productions[1].model_card_id)
       assert.equal(edge.target_port, 'reference_image')
-      assert.deepEqual(canvas.document.input_order, { [edge.target_card]: { reference_image: [edge.id] } })
+      assert.deepEqual(canvas.document.input_order[edge.target_card].reference_image, [edge.id])
       const file = await read(studio + '/files/' + stuntFile.id)
       console.log('翻窗', span, edge, file.canvas_locations, file.plan_locations)
-      assert.deepEqual(file.canvas_locations.map(row => row.card_id).sort(), [shot.id, edge.source_card].sort())
+      assert.deepEqual(file.canvas_locations.map(row => [row.card_id, row.kind]).sort(), [
+        [shot.id, 'card_content'], [edge.source_card, 'card_content'], [edge.target_card, 'ordinary_reference'],
+      ].sort())
       assert.equal(file.plan_locations.length, 2)
       assert.ok(file.plan_locations.every(row => row.span_id === span.id && row.participant_id === 'player0'))
       const original = await read(studio + '/files/' + image)
