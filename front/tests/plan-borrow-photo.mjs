@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 
 /** 同一参与者同时借用库图与另一角色定妆照，独立重读原件、使用位置和项目资料。 */
-export async function checkBorrow({ page, send, read, studio, controls, target, detail, role, button, output, writes }) {
+export async function checkBorrow({ scope, api, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
   const project_id = 'canvas-project'
   const actors = studio + '/entities/actor'
   const actor = crypto.randomUUID()
@@ -94,6 +94,11 @@ export async function checkBorrow({ page, send, read, studio, controls, target, 
   assert.deepEqual(position(saved).actor_photo, position(library).actor_photo)
   assert.equal(position(saved).character_id, role)
   assert.deepEqual(await resources(), original)
+  if (scope) {
+    const { checkScope } = await import('./plan-scope-look.mjs')
+    return checkScope({ api, page, send, read, studio, controls, target, button, capture, saved,
+      actors, actor, blue, images, project_id, files, looks, look, second, body, headers, before })
+  }
   await write(patch('look_photo', { borrowed: false }), 422)
   await write(patch('look_photo', { file_id: first.file_id }), 409)
   await write(patch('look_photo', { character_id: role }), 422)

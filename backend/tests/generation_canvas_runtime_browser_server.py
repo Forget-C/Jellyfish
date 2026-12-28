@@ -1681,6 +1681,7 @@ async def set_control(body: dict = Body(...)):
         control['membership_invalid'] = body.get('membership_invalid', False)
         control['denied_actions'] = body.get('denied_actions', [])
         control['unavailable_actions'] = body.get('unavailable_actions', [])
+        control['denied_task'] = body.get('denied_task')
         control['denied_chapter'] = body.get('denied_chapter')
         control['denied_execution'] = body.get('denied_execution')
     if os.getenv('STORY_ACCESS_TEST') and 'denied_story_project' in body:
@@ -2478,6 +2479,8 @@ if __name__ == '__main__':
                 if action in control.get("unavailable_actions", []):
                     control['unavailable_checks'] = control.get('unavailable_checks', 0) + 1
                     raise PermissionUnavailable
+                if action == 'execute' and resource.kind == 'task' and resource.resource_id == control.get('denied_task'):
+                    return False
                 if resource.kind == 'chapter':
                     if resource.resource_id == control.get('denied_chapter'):
                         return False
