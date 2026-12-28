@@ -45,5 +45,9 @@ export type CanvasDocument = {
     fixed_source?: (CanvasFixedSource | null);
     storyboard?: (CanvasStoryboard | null);
     design_requirements?: Record<string, string>;
+    /**
+     * 按方案镜头编号固定的动态文字局部值，仅用于显式共同要求引用
+     */
+    dynamic_requirements?: Record<string, Record<string, string>>;
     archived_sources?: Array<CanvasFixedSource>;
 };

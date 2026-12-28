@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
+from app.core.contracts.directing.common import Role
 from app.core.contracts.model_capabilities import VideoOperationMode
 from app.schemas.studio.production_position import ShotProductionPosition
 from app.schemas.studio.production_objects import (ManualObject, ObjectDecision, ObjectDesign, ObjectDesignRead,
@@ -721,6 +722,32 @@ class VideoConfigReceipt(BaseModel):
     canvas_revision: int
     applied: VideoConfigChange | None = None
     kept: VideoConfigChange | None = None
+
+
+class DynamicUpdateRequest(BaseModel, extra="forbid"):
+    """按当前方案的共同决定更新所选镜头的显式动态引用。"""
+    revision: int = Field(gt=0)
+    edit_token: UUID
+    basis_version: str = Field(min_length=64, max_length=64)
+    canvas_revision: int = Field(gt=0)
+    shared_index: int = Field(ge=0)
+    role: Role
+    shot_ids: list[UUID] = Field(min_length=1)
+    scene_ids: list[str] = Field(min_length=1)
+
+
+class DynamicExpansion(BaseModel):
+    """正式画布生成卡在当前与采用共同决定后的完整编译文字。"""
+    before: str
+    after: str
+
+
+class DynamicUpdateReceipt(BaseModel):
+    canvas_id: str
+    canvas_revision: int
+    shot_ids: list[UUID]
+    role: Role
+    text: str
 
 
 class DesignUpdateRequest(BaseModel, extra="forbid"):

@@ -25,6 +25,8 @@ from app.schemas.studio.shooting_plans import PromptReplaceRequest, PromptReplac
 from app.schemas.studio.shooting_plans import PromptFillRequest, PromptFillReview, PromptFillReceipt
 from app.schemas.studio.shooting_plans import VideoConfigReview, VideoConfigRequest, VideoConfigReceipt
 from app.schemas.studio.shooting_plans import FirstDeliveryRequest, FirstDeliveryReceipt, DesignUpdateRequest, DesignUpdateReceipt
+from app.schemas.studio.shooting_plans import DynamicExpansion, DynamicUpdateRequest, DynamicUpdateReceipt
+from app.core.contracts.directing.common import Role
 from app.services.chapters import plan_delivery
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
 from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
@@ -1024,6 +1026,29 @@ async def apply_video_config(
     chapter = await require_chapter(db, chapter_id, "read")
     await require_project(db, chapter.project_id, "read")
     return success_response(await plan_delivery.apply_video_config(db, chapter, str(plan_id), body))
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/dynamic", operation_id="review_dynamic")
+async def review_dynamic(
+    chapter_id: str, plan_id: UUID, revision: int, canvas_revision: int, role: Role, shared_index: int = Query(ge=0),
+    db: TenantAsyncSession = Depends(workbench_db("read", detail=True), scope="function"),
+) -> ApiResponse[dict[str, DynamicExpansion]]:
+    """按生成卡核对共同决定的动态引用展开，不修改画布。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.review_dynamic(
+        db, chapter, str(plan_id), revision, canvas_revision, role, shared_index))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/apply-dynamic", operation_id="apply_dynamic")
+async def apply_dynamic(
+    chapter_id: str, plan_id: UUID, body: DynamicUpdateRequest,
+    db: TenantAsyncSession = Depends(workbench_db("update", detail=True), scope="function"),
+) -> ApiResponse[DynamicUpdateReceipt]:
+    """只把获准范围内的共同决定写入画布，正文与共同来源保留。"""
+    chapter = await require_chapter(db, chapter_id, "read")
+    await require_project(db, chapter.project_id, "read")
+    return success_response(await plan_delivery.apply_dynamic(db, chapter, str(plan_id), body))
 
 
 @router.post("/{chapter_id}/shooting-plans/{plan_id}/apply-design", operation_id="apply_plan_design")

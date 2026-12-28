@@ -1,3 +1,4 @@
+import { DynamicReview } from './DynamicReview'
 import { useDeliveryRequest } from './useDeliveryRequest'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { SegmentReview, type SegmentDecision } from './SegmentReview'
@@ -384,6 +385,25 @@ export function PlanDesignComparison({ plan, projectId, editToken, disabled, rec
       : <Button disabled={result === 'loading'} onClick={load}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
+      <DynamicReview projectId={projectId} plan={data.plan} canvas={data.canvas} disabled={disabled || saving || !!count || !!selectedPrompts.length}
+        save={async choice => {
+          setSaving(true)
+          setFeedback('')
+          try {
+            const { data: receipt } = await StudioChaptersService.applyDynamic({
+              chapterId: plan.chapter_id, projectId, planId: plan.id,
+              requestBody: { edit_token: editToken, revision: data.plan.revision, basis_version: data.plan.basis_version,
+                canvas_revision: data.canvas.revision, ...choice },
+            })
+            if (receipt?.canvas_id !== data.canvas.id) throw new Error()
+            setFeedback(t('已更新') + ' · ' + receipt.text)
+            await load()
+          } catch (error) {
+            setFeedback(apiErrorMessage(error))
+          } finally {
+            setSaving(false)
+          }
+        }} />
       <SegmentReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count || !!selectedPrompts.length} />
       <StructureReview plan={data.plan} canvas={data.canvas} confirm={disabled ? undefined : addGroup} disabled={saving || !!count || !!selectedPrompts.length} />
       <p>{t('首次交付')} · {data.plan.first_delivery?.revision} · {data.plan.first_delivery?.basis_version}</p>

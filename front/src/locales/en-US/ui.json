@@ -1,4 +1,10 @@
 {
+  "动态文字范围": "Dynamic text scope",
+  "仅未交付场次": "Undelivered scenes only",
+  "全部适用处": "All applicable shots",
+  "尚无动态引用": "No dynamic references yet",
+  "跨场镜头无法拆分，同意扩大到": "This shot spans scenes. Include these additional scenes",
+  "确认动态文字": "Confirm dynamic text",
   "补入正文": "Fill prompt",
   "生成卡正文": "Generation card prompt",
   "保留当前全文": "Keep full text",

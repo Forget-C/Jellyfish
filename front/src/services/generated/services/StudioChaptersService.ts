@@ -12,9 +12,11 @@ import type { ApiResponse_CrossSceneOverview_ } from '../models/ApiResponse_Cros
 import type { ApiResponse_DeletionPreview_ } from '../models/ApiResponse_DeletionPreview_';
 import type { ApiResponse_DesignUpdateReceipt_ } from '../models/ApiResponse_DesignUpdateReceipt_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
+import type { ApiResponse_dict_str__DynamicExpansion__ } from '../models/ApiResponse_dict_str__DynamicExpansion__';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
 import type { ApiResponse_DraftAnalysis_ } from '../models/ApiResponse_DraftAnalysis_';
 import type { ApiResponse_DraftRead_ } from '../models/ApiResponse_DraftRead_';
+import type { ApiResponse_DynamicUpdateReceipt_ } from '../models/ApiResponse_DynamicUpdateReceipt_';
 import type { ApiResponse_EditorAccess_ } from '../models/ApiResponse_EditorAccess_';
 import type { ApiResponse_ExtractionPreview_ } from '../models/ApiResponse_ExtractionPreview_';
 import type { ApiResponse_FactUse_ } from '../models/ApiResponse_FactUse_';
@@ -72,6 +74,7 @@ import type { DirectionRequest } from '../models/DirectionRequest';
 import type { DivisionEdit } from '../models/DivisionEdit';
 import type { DraftAnalysisRequest } from '../models/DraftAnalysisRequest';
 import type { DuplicateChoice } from '../models/DuplicateChoice';
+import type { DynamicUpdateRequest } from '../models/DynamicUpdateRequest';
 import type { EditorCommand } from '../models/EditorCommand';
 import type { ExplanationSync } from '../models/ExplanationSync';
 import type { ExtractionSelection } from '../models/ExtractionSelection';
@@ -3041,6 +3044,82 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/video-config',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'project_id': projectId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Review Dynamic
+     * 按生成卡核对共同决定的动态引用展开，不修改画布。
+     * @returns ApiResponse_dict_str__DynamicExpansion__ Successful Response
+     * @throws ApiError
+     */
+    public static reviewDynamic({
+        chapterId,
+        planId,
+        revision,
+        canvasRevision,
+        role,
+        sharedIndex,
+        projectId,
+    }: {
+        chapterId: string,
+        planId: string,
+        revision: number,
+        canvasRevision: number,
+        role: 'direction' | 'performance' | 'staging' | 'cinematography' | 'continuity' | 'prompt',
+        sharedIndex: number,
+        projectId: string,
+    }): CancelablePromise<ApiResponse_dict_str__DynamicExpansion__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/dynamic',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            query: {
+                'revision': revision,
+                'canvas_revision': canvasRevision,
+                'role': role,
+                'shared_index': sharedIndex,
+                'project_id': projectId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Apply Dynamic
+     * 只把获准范围内的共同决定写入画布，正文与共同来源保留。
+     * @returns ApiResponse_DynamicUpdateReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static applyDynamic({
+        chapterId,
+        planId,
+        projectId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        projectId: string,
+        requestBody: DynamicUpdateRequest,
+    }): CancelablePromise<ApiResponse_DynamicUpdateReceipt_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/apply-dynamic',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,

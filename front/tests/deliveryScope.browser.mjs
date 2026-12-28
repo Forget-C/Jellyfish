@@ -6,7 +6,8 @@ import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 const retry = process.argv.includes('--retry')
 const restore = retry || process.argv.includes('--restore')
 const pendingWork = process.argv.includes('--pending-work')
-const shared = process.argv.includes('--shared')
+const dynamic = process.argv.includes('--dynamic')
+const shared = dynamic || process.argv.includes('--shared')
 const updateDesign = process.argv.includes('--update-design')
 const resolveDesign = process.argv.includes('--resolve-design')
 const compare = resolveDesign || updateDesign || process.argv.includes('--compare')
@@ -21,7 +22,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
-  ...(shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
+  ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
   ...(retry ? { prefix: 's09b59-', port: 39759, apiPort: 39859 } : {}),
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
@@ -177,16 +178,19 @@ journey: try {
   await page.goto(url + '&canvases=' + id)
   if (shared) {
     const { openCanvasCard } = await import('./generationCanvasWorkbench.browser-helpers.mjs')
-    const targets = ['s5', 's6', 's7']
+    const targets = dynamic ? ['yard', 'later', 's7', 's8', 's9'] : ['s5', 's6', 's7']
     const endpoint = path + '/shooting-plans/' + crypto.randomUUID()
     let plan
     const save = async body => {
       plan = await send(endpoint, { ...base, name: '走廊', revision: plan?.revision ?? 0, ...body }, 'PUT')
     }
     await save({ direction: { art: Object.fromEntries(targets.map(id => [id, { text: '走廊' + id }])),
-      shared: [{ targets, text: '摄影沿墙跟拍' }] } })
+      shared: [{ targets, text: dynamic ? '走廊冷白光' : '摄影沿墙跟拍' }] } })
     await save({ direction: { ...plan.direction, spaces: [{ targets, layout: '走廊两侧', passage: '向东通行' }] } })
-    for (const n of [5, 6, 7, 8]) await save({ add_shot: { id: crypto.randomUUID(), item_ids: ['a' + n],
+    for (const n of dynamic ? [1, 2, 7, 9] : [5, 6, 7, 8]) await save({ add_shot: { id: crypto.randomUUID(), item_ids: [n === 1 ? 'mist' : n === 2 ? 'end' : 'a' + n],
+      ...(dynamic && n === 7 ? { item_ids: ['a7', 'a8'], source_ranges: {
+        a7: { scope: '敲门', handoff: '穿过走廊' }, a8: { scope: '进屋' },
+      } } : {}),
       intent: '敲门' + n, technique: '平视', picture: '敲门 ' + n, duration: 4 } })
     for (const [shot_id, rows] of Object.entries(plan.shot_designs)) {
       for (const row of rows) await save({ apply_design: { shot_id, source: row.source, status: 'here', note: '在门前停下' } })
@@ -203,8 +207,8 @@ journey: try {
       assert.ok(response.ok(), await response.text())
       return (await response.json()).data
     }
-    await select(5)
-    await select(6)
+    await select(dynamic ? 1 : 5)
+    await select(dynamic ? 2 : 6)
     assert.match(await preview.innerText(), /本批未纳入.*第 7 场/)
     const first = await submit('交付并打开新画布', 'first-delivery')
     const canvas = studio + '/generation-canvases/' + first.canvas_id + query
@@ -213,6 +217,95 @@ journey: try {
     assert.equal(initial.document.fixed_source.shared_designs.length, 2)
     const history = studio + '/generation-canvases/' + first.canvas_id + '/runtime' + query
     const runs = (await read(history)).runs
+    if (dynamic) {
+      const document = structuredClone(initial.document)
+      document.design_requirements = { direction: '走廊冷白光' }
+      const modelIds = first.added.map(({ card_id }, i) => {
+        const model_card_id = 'light' + i
+        document.cards.find(c => c.id === card_id).productions = [{ model_card_id, role: 'text' }]
+        document.cards.push({ id: model_card_id, type: 'model.text', model_id: 'canvas-project-text',
+          prompt: { segments: [{ kind: 'text', text: '原文。', id: 'original' }, { kind: 'instruction', id: 'light',
+            command: '画布共同要求', parameters: { role: 'direction', canvas_id: document.id }, references: [] }] } })
+        return model_card_id
+      })
+      await send(canvas, { request_id: crypto.randomUUID(), expected_revision: initial.revision, document }, 'PUT')
+      const sample = await read(canvas)
+      const inputs = async () => Promise.all(modelIds.map(async key =>
+        (await read(studio + '/generation-canvases/' + first.canvas_id + '/cards/' + key + '/compile' + query)).text))
+      const cold = await inputs()
+      assert.deepEqual(cold, ['原文。走廊冷白光', '原文。走廊冷白光'])
+      assert.ok((await send(endpoint + '/editor', { edit_token: base.edit_token, action: 'open' })).writable)
+      await save({ direction: { ...plan.direction, shared: [{ targets, text: '走廊暖黄光' }] } })
+      await send(endpoint + '/editor', { edit_token: base.edit_token, action: 'release' })
+      await page.goto(url + '&canvases=' + id)
+      await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: plan.name, exact: true }) })
+        .getByRole('button', { name: '拍摄设计' }).click()
+      await click('查看设计差异')
+      const area = page.getByRole('region', { name: '动态文字范围' })
+      await area.getByLabel('应用范围').selectOption('scene:later', { timeout: 5000 })
+      assert.match(await area.innerText(), /第 1 场.*原文。走廊冷白光 → 原文。走廊冷白光.*第 2 场.*原文。走廊冷白光 → 原文。走廊暖黄光/s)
+      assert.deepEqual(await inputs(), cold)
+      let request
+      const apply = async () => {
+        const waiting = page.waitForResponse(r => r.url().includes('/apply-dynamic') && r.request().method() === 'POST')
+        await click('确认动态文字')
+        const response = await waiting
+        assert.ok(response.ok(), await response.text())
+        const receipt = (await response.json()).data
+        request = response.request().postDataJSON()
+        console.log(id, plan.id, first, receipt, file_id, before.analysis_calls.length, before.media_calls.length)
+        const latest = await read(canvas)
+        assert.equal(latest.revision, receipt.canvas_revision)
+        assert.deepEqual(latest.document.cards, sample.document.cards)
+        assert.deepEqual(latest.document.fixed_source, sample.document.fixed_source)
+        assert.deepEqual(latest.document.design_requirements, sample.document.design_requirements)
+        await area.waitFor()
+        return latest.document
+      }
+      await apply()
+      assert.deepEqual(await inputs(), [cold[0], '原文。走廊暖黄光'])
+      await area.getByLabel('应用范围').selectOption('scene:s7')
+      const expand = area.getByRole('checkbox', { name: /同意扩大到.*第 8 场/ })
+      await expand.waitFor({ timeout: 5000 })
+      assert.ok(await area.getByRole('button', { name: '确认动态文字' }).isDisabled())
+      const prior = await read(canvas)
+      for (const [patch, status] of [
+        [{}, 409], [{ canvas_revision: prior.revision, shot_ids: [plan.shots[2].id], scene_ids: ['s7'] }, 409],
+        [{ canvas_revision: prior.revision, shot_ids: [] }, 422],
+      ]) {
+        const invalid = await page.request.post(endpoint + '/apply-dynamic' + query, { headers: headers(), data: { ...request, ...patch } })
+        assert.equal(invalid.status(), status, await invalid.text())
+      }
+      await area.getByRole('button', { name: '取消预览' }).click()
+      assert.deepEqual(await read(canvas), prior)
+      await area.getByLabel('应用范围').selectOption('scene:s7')
+      await expand.check()
+      assert.ok(await area.getByRole('button', { name: '确认动态文字' }).isEnabled())
+      assert.equal((await apply()).dynamic_requirements[plan.shots[2].id].direction, '走廊暖黄光')
+      assert.deepEqual(request.scene_ids, ['s7', 's8'])
+      await area.getByLabel('应用范围').selectOption('future')
+      assert.equal((await apply()).dynamic_requirements[plan.shots[3].id].direction, '走廊暖黄光')
+      assert.deepEqual(request.scene_ids, ['s9'])
+      assert.deepEqual(await inputs(), [cold[0], '原文。走廊暖黄光'])
+      await area.getByLabel('应用范围').selectOption('shot:' + plan.shots[0].id)
+      await apply()
+      assert.deepEqual(await inputs(), ['原文。走廊暖黄光', '原文。走廊暖黄光'])
+      await area.getByLabel('应用范围').selectOption('all')
+      assert.ok(await area.getByRole('button', { name: '确认动态文字' }).isDisabled())
+      await click('收起设计差异')
+      base.edit_token = request.edit_token
+      await save({ direction: { ...plan.direction, shared: [{ targets, text: '走廊柔光' }] } })
+      await click('查看设计差异')
+      await area.getByLabel('应用范围').selectOption('all')
+      await apply()
+      assert.equal(request.shot_ids.length, 4)
+      assert.deepEqual(await inputs(), ['原文。走廊柔光', '原文。走廊柔光'])
+      assert.deepEqual((await read(history)).runs, runs)
+      assert.deepEqual(await read(endpoint), plan)
+      assert.deepEqual(await read(file), usages)
+      await verifyIdle()
+      break journey
+    }
     const edit = async value => {
       await openCanvasCard(page, first.card_id)
       await click('当前画布设计')
