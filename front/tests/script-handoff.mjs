@@ -327,11 +327,11 @@ async function verifyTextPlan({ device, page, send, path, controls, list, actual
   assert.deepEqual(end.direction_calls, initial.direction_calls)
   assert.deepEqual(end.analysis_calls, initial.analysis_calls)
   assert.deepEqual(end.media_calls, [])
-  if (process.argv.includes('--undelivered')) await verifyUndelivered(fresh, read, detail, controls, saved, scene)
+  if (process.argv.includes('--undelivered')) await verifyUndelivered(fresh, read, detail, controls, saved, scene, device)
   await fresh.close()
 }
 
-async function verifyUndelivered(page, read, detail, controls, saved, scene) {
+async function verifyUndelivered(page, read, detail, controls, saved, scene, device) {
   const api = new URL(detail).origin
   const canvases = api + '/api/v1/studio/generation-canvases'
   const before = await read(controls)
@@ -375,4 +375,31 @@ async function verifyUndelivered(page, read, detail, controls, saved, scene) {
   assert.deepEqual(after.video_posts, [])
   assert.deepEqual(after.media_calls, [])
   console.log('重开未交付', result.id, result.revision, prompt)
+  if (!process.argv.includes('--joint-delivery')) return
+  const { send: inspect } = storyboardRequests(await device(), controls)
+  const taskUrl = api + '/api/v1/film/tasks'
+  const tasks = await inspect(taskUrl)
+  await page.getByLabel('拟交付第 1 场').check()
+  const response = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+  await click('交付并打开新画布')
+  const delivered = await response
+  assert.ok(delivered.ok(), await delivered.text())
+  const receipt = (await delivered.json()).data
+  console.log('车间首交', receipt, tasks.items?.length ?? tasks.length, after.analysis_calls.length, after.direction_calls.length)
+  await page.waitForURL('**/canvases/' + receipt.canvas_id)
+  const path = canvases + '/' + receipt.canvas_id
+  const query = '?project_id=canvas-project'
+  assert.deepEqual(await inspect(detail), { ...result, first_delivery: receipt })
+  const canvas = await inspect(path + query)
+  assert.equal(canvas.revision, receipt.canvas_revision)
+  const card = canvas.document.cards.find(c => c.id === receipt.card_id)
+  assert.equal(card.shot_id, shot.shots[0].id)
+  const model = canvas.document.cards.find(c => c.type === 'model.video')
+  assert.equal(model.prompt.segments[0].text, prompt)
+  assert.equal(model.config.seconds, 5)
+  assert.deepEqual((await inspect(path + '/runtime' + query)).runs, [])
+  assert.deepEqual(await inspect(taskUrl), tasks)
+  const counts = await inspect(controls)
+  for (const key of ['calls', 'analysis_calls', 'direction_calls', 'check_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads'])
+    assert.deepEqual(counts[key], after[key])
 }
