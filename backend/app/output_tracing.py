@@ -64,3 +64,34 @@ def adoption_blocked(reason):
     """仅在现有拒绝分支记录固定原因码，提交结果单独记录。"""
     if context.get_value(_TRACER):
         trace.get_current_span().set_attribute('output.adoption_reason', reason)
+
+
+@contextmanager
+def chapter_read(start, end, authorized, reused=0):
+    """记录本轮读取的包围区间和授权片段，保留中间遮蔽的区别。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer:
+        yield
+        return
+    attributes = {'openinference.span.kind': 'CHAIN', 'chapter.start': start, 'chapter.end': end}
+    attributes['chapter.reused_segments'] = reused
+    if len(authorized) <= 32:
+        attributes['chapter.ranges'] = [value for pair in authorized for value in pair]
+    with tracer.start_as_current_span('chapter.read', attributes=attributes,
+                                      record_exception=False, set_status_on_exception=False):
+        yield
+
+
+@contextmanager
+def chapter_review(segments, reused):
+    """复核使用既有分段成果，恢复到复核时可全部沿用。"""
+    tracer = context.get_value(_TRACER)
+    if not tracer:
+        yield
+        return
+    with tracer.start_as_current_span(
+        'chapter.review', record_exception=False, set_status_on_exception=False,
+        attributes={'openinference.span.kind': 'CHAIN', 'chapter.segments': segments,
+                    'chapter.reused_segments': reused},
+    ):
+        yield
