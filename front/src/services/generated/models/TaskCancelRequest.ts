@@ -12,4 +12,3 @@ export type TaskCancelRequest = {
     queued_only?: boolean;
     reason?: (string | null);
 };
-

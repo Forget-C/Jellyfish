@@ -9,7 +9,8 @@ const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
 const subjects = process.argv.includes('--deliver-subjects')
 const multi = subjects || process.argv.includes('--deliver-multi')
-const stunt = multi || process.argv.includes('--deliver-stunt')
+const deliverText = process.argv.includes('--deliver-text')
+const stunt = deliverText || multi || process.argv.includes('--deliver-stunt')
 const deliverVideo = stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -57,6 +58,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
   ...(multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
+  ...(deliverText ? { port: 37527, apiPort: 38527 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
   ...(sources ? { port: 39723, apiPort: 39823 } : {}),
@@ -860,6 +862,31 @@ journey: try {
         assert.deepEqual(await send(detail), result)
       }
       result = await saveInputs(inputs)
+      if (deliverText) {
+        const shot_id = result.shots[0].id
+        const save = patch => send(detail, { ...edit, plan_video: undefined, revision: result.revision, ...patch }, 'PUT')
+        result = await save({ plan_still: { shot_id, approach_id: shot_id,
+          position: { position_id: 'opening', purpose: 'start_frame', intent: '清晨空厂' } } })
+        const ref = { ...span.reference }
+        delete ref.input_order
+        const references = [{ ...ref, participant_id: 'player0', span_id: span.id }]
+        const write = (row, text, refs = []) => save({ write_prompt: { shot_id, approach_id: shot_id,
+          position_id: row.position.position_id, purpose: row.position.purpose, text, references: refs } })
+        await assert.rejects(write(first, '越界', references), /422.*本位置/)
+        result = await write(first, '临时代号 R' + 'a'.repeat(32))
+        const stale = await page.request.post(detail + '/first-delivery' + query, { data: {
+          shot_id, scene_id: 'mill', revision: result.revision, basis_version: result.basis_version, edit_token: edit.edit_token,
+        } })
+        assert.equal(stale.status(), 409, await stale.text())
+        assert.match(await stale.text(), /未解析的素材代号/)
+        assert.equal((await send(path + '/canvases' + query)).pagination.total, 0)
+        const player = result.shots[0].staging.players[0]
+        const face = { ...player.reference, participant_id: player.participant_id }
+        delete face.input_order
+        result = await write(result.still_positions[0], '晨光落在厂房', [face])
+        result = await write(first, '敲三声后停住')
+        result = await write(second, '转身翻窗', references)
+      }
       await click('返回画布列表')
       await click(plan.name)
       await page.getByLabel('拟交付第 1 场', { exact: true }).waitFor({ timeout: 5000 })
@@ -1164,13 +1191,23 @@ journey: try {
     const shot = canvas.document.cards.find(c => c.id === receipt.card_id)
     assert.equal(shot.shot_id, result.shots[0].id)
     assert.match(shot.design_requirements.cinematography, /连续跟拍/)
-    assert.deepEqual(shot.production_positions.map(p => p.use_seconds), [7, 5])
-    assert.equal(new Set(shot.productions.map(p => p.model_card_id)).size, 2)
+    const videoOwners = shot.productions.filter(p => p.role === 'segment')
+    if (deliverText) {
+      for (const prompt of result.position_prompts) {
+        const owner = shot.productions.find(p => p.position_id === prompt.position_id)
+        const model = canvas.document.cards.find(c => c.id === owner.model_card_id)
+        assert.equal(model.prompt.segments[0].text, prompt.text)
+        assert.deepEqual(model.prompt.segments.slice(1).map(s => s.binding_id), model.input_bindings.map(b => b.id))
+        console.log(owner, model.prompt)
+      }
+    }
+    assert.deepEqual(shot.production_positions.filter(p => p.purpose === 'segment').map(p => p.use_seconds), [7, 5])
+    assert.equal(new Set(shot.productions.map(p => p.model_card_id)).size, deliverText ? 3 : 2)
     for (const [i, row] of result.video_positions.entries()) {
-      const owner = shot.productions[i]
+      const owner = videoOwners[i]
       assert.equal(owner.role, 'segment')
       assert.equal(owner.position_id, row.position.position_id)
-      const position = shot.production_positions[i]
+      const position = shot.production_positions.filter(p => p.purpose === 'segment')[i]
       assert.equal(position.position_id, owner.position_id)
       assert.equal(position.start, row.position.start)
       assert.equal(position.end, row.position.end)
@@ -1195,7 +1232,7 @@ journey: try {
         assert.equal(binding.input_port, 'reference_image')
         assert.equal(canvas.document.cards.find(c => c.id === binding.source.card_id).file_id, stuntFile.id)
       } else assert.deepEqual(model.input_bindings, [])
-      assert.deepEqual(model.prompt.segments, [])
+      if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     for (const pass of ['first', 'reopen']) {
@@ -1226,16 +1263,22 @@ journey: try {
       assert.deepEqual([span.performer, span.action, span.start_seconds, span.end_seconds], ['替身甲', '翻窗', 7, 12])
       assert.equal(span.reference.file_id, stuntFile.id)
       // 保存会补齐同一对卡的兼容候选端口，实际采用仅认 input_bindings。
-      const rear = canvas.document.edges.filter(e => e.target_card === shot.productions[1].model_card_id)
+      const rear = canvas.document.edges.filter(e => e.target_card === videoOwners[1].model_card_id)
       const edge = rear.find(e => e.target_port === 'reference_image')
       const ordered = rear.filter(e => e.target_port === 'reference_image')
-      const front = canvas.document.cards.find(c => c.id === shot.productions[0].model_card_id)
+      const front = canvas.document.cards.find(c => c.id === videoOwners[0].model_card_id)
       const sources = front.input_bindings.map(b => b.source.card_id)
-      assert.deepEqual(Object.keys(runtime.current_outputs).sort(), [...sources, ...ordered.map(e => e.source_card)].sort())
+      const still = canvas.document.cards.find(c => c.type === 'model.image')
+      const stillSources = still?.input_bindings.map(b => b.source.card_id) ?? []
+      if (deliverText) {
+        assert.equal(still.input_bindings[0].input_port, 'image')
+        assert.equal(runtime.current_outputs[stillSources[0]][0].file_id, image)
+      }
+      assert.deepEqual(Object.keys(runtime.current_outputs).sort(), [...sources, ...stillSources, ...ordered.map(e => e.source_card)].sort())
       const [originalOutput] = runtime.current_outputs[edge.source_card]
       assert.equal(originalOutput.file_id, stuntFile.id)
       assert.equal(originalOutput.result_set_id, null)
-      assert.equal(edge.target_card, shot.productions[1].model_card_id)
+      assert.equal(edge.target_card, videoOwners[1].model_card_id)
       assert.equal(edge.target_port, 'reference_image')
       assert.deepEqual(canvas.document.input_order[edge.target_card].reference_image, ordered.map(e => e.id))
       const file = await read(studio + '/files/' + stuntFile.id)
@@ -1243,16 +1286,16 @@ journey: try {
       assert.deepEqual(file.canvas_locations.map(row => [row.card_id, row.kind]).sort(), [
         [shot.id, 'card_content'], [edge.source_card, 'card_content'], [edge.target_card, 'ordinary_reference'],
       ].sort())
-      assert.equal(file.plan_locations.length, 2)
+      assert.equal(file.plan_locations.length, deliverText ? 3 : 2)
       assert.ok(file.plan_locations.every(row => row.span_id === span.id && row.participant_id === 'player0'))
       const original = await read(studio + '/files/' + image)
       assert.deepEqual([...new Set(original.canvas_locations.map(row => row.card_id))].sort(),
-        (multi ? [shot.id, ...sources, front.id, ordered[1].source_card, edge.target_card] : [shot.id]).sort())
+        (multi ? [shot.id, ...sources, front.id, ordered[1].source_card, edge.target_card] : deliverText ? [shot.id, ...stillSources, still.id] : [shot.id]).sort())
       if (multi) {
         console.log('前段', front.input_bindings, original.canvas_locations)
         assert.deepEqual(original.canvas_locations.filter(row => row.card_id === front.id).map(row => row.kind).sort(),
           subjects ? ['subject_reference'] : ['first_frame', 'last_frame'])
-        assert.deepEqual(original.plan_locations.filter(row => row.position_id === shot.productions[0].position_id)
+        assert.deepEqual(original.plan_locations.filter(row => row.position_id === videoOwners[0].position_id)
           .map(row => row.participant_id).sort(), subjects ? ['player0', 'player1'] : ['player0', 'player0', 'player1', 'player1'])
       }
     } else {

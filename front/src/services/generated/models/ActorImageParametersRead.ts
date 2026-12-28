@@ -14,4 +14,3 @@ export type ActorImageParametersRead = {
     execution_prompt?: (string | null);
     parameters?: Record<string, string>;
 };
-

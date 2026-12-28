@@ -21,4 +21,3 @@ export type ApiResponse_SceneObjectCandidateReceipt_ = {
      */
     meta?: (Record<string, any> | null);
 };
-

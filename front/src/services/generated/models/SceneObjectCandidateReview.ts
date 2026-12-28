@@ -20,4 +20,3 @@ export type SceneObjectCandidateReview = {
     modified: Array<SceneObjectCandidate>;
     retained_choices: Array<SceneObjectCandidate>;
 };
-
