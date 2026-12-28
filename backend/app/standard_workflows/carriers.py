@@ -237,11 +237,9 @@ class Result:
     deliverable: frozenset[str] = frozenset()
 
 
-def _unsettled(ledger, *, include_received=True):
+def _unsettled(ledger):
     return tuple(record for record in ledger.operation_calls()
-                 if record.status == "reserved" or record.pending
-                 or (include_received and record.ref.call_id in ledger.calls
-                     and record.status in {"success", "saved", "executed"}))
+                 if record.status == "reserved" or record.pending)
 
 
 def _delivery(accepted, feedback, calls):
@@ -444,7 +442,7 @@ class Actions:
         if decision.action == "continue" and current.paused:
             return replace(decision, action="wait", reason="paused")
         if decision.action == "continue":
-            for record in _unsettled(self.meter.rules().ledger, include_received=False):
+            for record in _unsettled(self.meter.rules().ledger):
                 if not record.ref.scope or step.object_ref in record.ref.scope:
                     return replace(decision, action="verify", reason=record.status)
         return decision
@@ -570,6 +568,8 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
     decision = rules.decide(host.eligibility, host.basis, feedback).decision
     calls = _unsettled(rules.ledger)
     delivery = _delivery(accepted, feedback, calls) if calls or decision.outcome else frozenset()
+    if decision.reason == "received":
+        delivery -= decision.scope
     if actions:
         # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
         for step, denied in actions.blocked:
