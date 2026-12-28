@@ -31,3 +31,44 @@ def test_long_text(monkeypatch, capfd):
         assert len(record.get("events") or []) <= 128
     out, err = capfd.readouterr()
     assert not any(value in str(received) + out + err for value in ("-marker", "cHJpdmF0ZS1tYXJrZXI=", "雨" * 100))
+
+
+def test_validation_limits(caplog):
+    """Check application projection at both SDK boundaries against Phoenix."""
+    from fastapi import FastAPI
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    from app.observability import instrument_api
+    from app.output_tracing import observe, validation
+
+    sdk = instrument_api(FastAPI(), OTLPSpanExporter(endpoint=HOST + "/v1/traces"))
+    try:
+        with observe(sdk), httpx.Client(base_url=HOST, trust_env=False) as client:
+            for extra in (0, 1):
+                source = "雨" * (131072 + extra)
+                with validation("Reading", source=source):
+                    span = trace.get_current_span()
+                    identity = trace.format_trace_id(span.get_span_context().trace_id)
+                    # Reserve the final outcome attribute before filling the SDK queue.
+                    for index in range(512 + extra - len(span.attributes) - 1):
+                        span.set_attribute(f"metadata.{index}", "Bearer capacity-marker")
+                    for _ in range(128 + extra):
+                        span.add_event("exception", {"exception.stacktrace": "capacity-marker"})
+                assert sdk.force_flush()
+                received = poll_trace(client, identity)
+                checks = [item for item in received if item["name"] == "output.validate"]
+                check, = checks
+                attributes = check["attributes"]
+                assert attributes["output.schema"] == "Reading"
+                assert not check.get("events")
+                assert not any(key.startswith("metadata") for key in attributes)
+                assert "capacity-marker" not in str(received) + caplog.text
+                if extra:
+                    assert "input.value" not in attributes
+                    assert "雨" not in str(received)
+                else:
+                    assert attributes["output.outcome"] == "valid"
+                    assert attributes["input.value"] == source
+    finally:
+        sdk.shutdown()
