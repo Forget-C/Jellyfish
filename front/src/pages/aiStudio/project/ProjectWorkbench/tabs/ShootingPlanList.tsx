@@ -1,3 +1,4 @@
+import { CopyCastPreview } from './CopyCastPreview'
 import { ProductionImpact } from '../../../chapter/components/ProductionImpact'
 import { Alert, Button, Checkbox, Input, Modal, Radio, Space } from 'antd'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -63,7 +64,10 @@ function CopyPlan({ chapterId, plan, open }: {
   const scenes = current?.structured_script?.scenes ?? source?.structured_script.scenes ?? []
   const order = source?.shooting_order.filter(id => scenes.some(scene => scene.id === id)) ?? []
   const [selected, setSelected] = useState<string[]>([])
-  const [verified, setVerified] = useState('')
+  const [objectIds, setObjectIds] = useState<string[]>([])
+  const [checked, setChecked] = useState<{ signature: string; plan: PlanRead }>()
+  const objects = source?.production_objects?.filter(obj => obj.uses.some(use => source.shooting_order.includes(use.scene_id))) ?? []
+  const includeObjects = selected.includes('objects')
   const shots = (source?.shots ?? []).filter(row => selected.includes(row.id))
   const choice = shots.length ? {
     shot_ids: shots.map(row => row.id),
@@ -73,8 +77,9 @@ function CopyPlan({ chapterId, plan, open }: {
         .filter(pos => pos.shot_id === row.id && selected.includes(pos.approach_id)).map(pos => pos.approach_id),
     ]),
   } : {}
-  const signature = JSON.stringify([target, script, selected, name])
-  const preview = shots.length > 0 && verified !== signature
+  const signature = JSON.stringify([target, script, selected, objectIds, name])
+  const verified = checked?.signature === signature ? checked.plan : undefined
+  const preview = (shots.length > 0 || includeObjects) && !verified
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const scope = { chapterId, planId: plan.id }
@@ -83,6 +88,8 @@ function CopyPlan({ chapterId, plan, open }: {
     setBusy(true)
     setTarget(crypto.randomUUID())
     setSelected([])
+    setObjectIds([])
+    setChecked(undefined)
     setScript(undefined)
     setChapter(undefined)
     setSource(undefined)
@@ -103,14 +110,14 @@ function CopyPlan({ chapterId, plan, open }: {
     setBusy(true)
     setError('')
     try {
-      await StudioChaptersService.copyShootingPlan({ ...scope, preview: preview || undefined, requestBody: {
+      const { data } = await StudioChaptersService.copyShootingPlan({ ...scope, preview: preview || undefined, requestBody: {
         ...choice,
         chapter_version: current?.basis_version,
         target_id: target, revision: source.revision, basis_version: source.basis_version, name: name.trim(),
         requirements: selected.includes('requirements'), statement: selected.includes('statement'),
-        designs: selected.includes('designs'), objects: selected.includes('objects'),
+        designs: selected.includes('designs'), objects: includeObjects, object_ids: includeObjects ? objectIds : undefined,
       } })
-      if (preview) { setVerified(signature); return }
+      if (preview) { if (data) setChecked({ signature, plan: data }); return }
       setTarget('')
       open(target)
     } catch (cause) { setError(apiErrorMessage(cause)) }
@@ -121,9 +128,10 @@ function CopyPlan({ chapterId, plan, open }: {
     if (target && event.key === 'Escape') { event.stopPropagation(); cancel() }
   }}>
     <Button type="text" aria-label={t('复制方案') + ' ' + plan.name} onClick={start}>{t('复制方案')}</Button>
-    <Modal open={!!target} title={t('复制拍摄方案')} okText={preview ? t('核对镜头和素材') : t('创建副本')} cancelText={t('取消')}
+    <Modal open={!!target} centered styles={{ body: { maxHeight: 'calc(100dvh - 180px)', overflowY: 'auto' } }}
+      title={t('复制拍摄方案')} okText={preview ? (shots.length ? t('核对镜头和素材') : t('核对造型与引用')) : t('创建副本')} cancelText={t('取消')}
       confirmLoading={busy} onOk={submit} onCancel={cancel}
-      okButtonProps={{ disabled: !source || !script || !name.trim() }}>
+      okButtonProps={{ disabled: !source || !script || !name.trim() || (includeObjects && !objectIds.length) }}>
       {error && <Alert type="error" message={error} />}
       {source && <Space direction="vertical" size="middle" style={{ width: '100%' }}>
         <strong>{plan.name} · {plan.current_script ? t('当前剧本') : t('较早剧本')}</strong>
@@ -176,6 +184,14 @@ function CopyPlan({ chapterId, plan, open }: {
             })}
           </Space>}
         </Checkbox.Group>
+        {includeObjects && <>
+          <Checkbox checked={objectIds.length === objects.length} indeterminate={!!objectIds.length && objectIds.length < objects.length}
+            onChange={event => setObjectIds(event.target.checked ? objects.map(obj => obj.id) : [])}>{t('全部制作对象')}</Checkbox>
+          <Checkbox.Group value={objectIds} onChange={setObjectIds} style={{ maxHeight: 144, overflowY: 'auto', overflowWrap: 'anywhere' }}>
+            {objects.map(obj => <Checkbox key={obj.id} value={obj.id} aria-label={obj.name}>{obj.name} · {obj.id.split(':').pop()?.slice(0, 8)}</Checkbox>)}
+          </Checkbox.Group>
+          {verified && <CopyCastPreview plan={verified} ids={objectIds} />}
+        </>}
         {!!shots.length && <span>{t('不带入提示词正文、候选和授权。')}</span>}
         {!!shots.length && !preview && <Alert type="success" message={t('剧本条目和已选素材核对通过')} />}
         <span>{t('只复制范围内已采用的内容。副本可独立修改，不带入任务和画布记录，不发起生成。')}</span>

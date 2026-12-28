@@ -634,6 +634,7 @@ class PlanCopy(BaseModel, extra="forbid", str_strip_whitespace=True):
     statement: bool
     designs: bool
     objects: bool
+    object_ids: list[str] | None = Field(None, min_length=1, description="勾选制作对象时仅带入这些对象的安排与适用造型，省略则取全部")
     shot_ids: list[UUID] | None = Field(None, description="按原顺序复用指定正式镜头")
     still_shot_ids: list[UUID] | None = Field(None, description="带入这些镜头的图片及外部位置")
     approach_ids: list[UUID] | None = Field(None, description="视频主拍法及所选备选，备选须同时选主拍法")
