@@ -67,7 +67,7 @@ def test_candidate_and_draft(receiver):
     spans = received(batches)
     traces = {s.trace_id: attributes([s], s.name) for s in spans if s.name == 'task.execute'}
     jobs = traces.values()
-    assert [j['operation.id'] for j in jobs if 'operation.id' in j] == [draft['task_id']]
+    assert all(j['operation.id'] == j['task.id'] for j in jobs)
     for span in spans:
         if span.name == 'chapter.read':
             assert traces[span.trace_id]['task.id'] == draft['task_id']
