@@ -2,13 +2,18 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { DeliverySelection } from './DeliverySelection';
 /**
  * 仅提交所见范围与依据，镜头和剧本都从正式方案取。
  */
 export type FirstDeliveryRequest = {
+    scene_id: string;
+    shot_id: string;
     revision: number;
     edit_token: string;
     basis_version: string;
-    scene_id: string;
-    shot_id: string;
+    /**
+     * 首镜之外明确纳入的文字镜头
+     */
+    additional?: Array<DeliverySelection>;
 };

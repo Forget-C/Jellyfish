@@ -7,7 +7,7 @@ import { promptKey } from './PromptComparison'
 import { ScriptLink, ShotLink } from './PlanLocation'
 import type { DesignFocus } from './designFocus'
 import { bridgeCondition } from './videoDraft'
-import { StudioGenerationCanvasesService, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
+import { StudioGenerationCanvasesService, type DeliverySelection, type FirstDeliveryReceipt, type PlanRead, type StillPosition, type VideoPosition } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { purposes } from './ShotStill'
 
@@ -37,7 +37,7 @@ function ExistingShot({ receipt, projectId, revision }: { revision: number; rece
 /** 正式成果独立于历史任务回执，缺正文时不采用编辑器内的规则预填。 */
 export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId }: {
   projectId?: string
-  confirm?: ReactNode
+  confirm?: (selection: DeliverySelection[]) => ReactNode
   plan: PlanRead; delivery?: string[]; locate: (focus: DesignFocus) => void
 }) {
   const t = useUiText()
@@ -87,7 +87,14 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
   const receipt = plan.first_delivery
   const heading = t(receipt ? '分镜成果' : '未交付成果')
-  const additions = included.filter(({ shot }) => receipt?.shot_id !== shot.id)
+  const delivered = new Map((receipt?.added?.length ? receipt.added : receipt ? [receipt] : [])
+    .map(item => [item.shot_id, item]))
+  const additions = included.filter(({ shot }) => !delivered.has(shot.id))
+  const selection = included.flatMap(({ shot, takes }) => {
+    if (shot.staging || takes.length > 1 || takes[0].keys.length) return []
+    const scene = plan.structured_script.scenes.find(row => shot.item_ids.every(id => row.items.some(item => item.id === id)))
+    return scene ? [{ shot_id: shot.id, scene_id: scene.id }] : []
+  })
   return <div aria-label={delivery ? undefined : heading} role={delivery ? undefined : 'region'}>
     {!delivery && <strong>{heading} · {t('整个方案')}</strong>}
     {delivery && plan.structured_script.scenes.map((scene, index) => {
@@ -115,6 +122,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
           {' '}{shot.source_ranges?.[id]?.handoff}</span>)}
       </p>
       const scenes = [...new Set(shot.item_ids.map(id => labels.get(id)))]
+      const item = delivered.get(shot.id)
       const checked = eligible && !excluded.has(shot.id)
       return <article key={shot.id}>
         {delivery && <>
@@ -128,10 +136,10 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         <b>{scenes.join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent} · {
           takes[0].stills.length || takes[0].videos.length ? t('已规划') : t('仅设计，可继续安排制作')
         }</b> <ShotLink id={shot.id} plan={plan} locate={locate} />
-        {receipt?.shot_id === shot.id && <div>
+        {receipt && item && <div>
           {t('已交付')} · {t('修订')} {receipt.revision}
-          {delivery && checked && projectId && (receipt.revision === plan.revision || plan.renamed_canvas_revision !== undefined
-            ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={receipt} projectId={projectId} />
+          {delivery && checked && projectId && (receipt.revision === plan.revision || plan.renamed_canvas_revision != null
+            ? <ExistingShot revision={plan.renamed_canvas_revision ?? receipt.canvas_revision} receipt={{ ...receipt, ...item }} projectId={projectId} />
             : <strong>{t('请核对原画布与方案差异')}</strong>)}
         </div>}
         {takes.map(({ stills, videos, keys }, take) => {
@@ -172,7 +180,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     {delivery && (included.length ? <>
       <DeliveryInputs plan={plan} labels={labels} positions={positions} />
       <p role="status">{t('拟新增 {{count}} 镜', { count: additions.length })} · {t('制作位置')} {positions.size}</p>
-      {confirm}
+      {selection.length === included.length && confirm?.(selection)}
     </> : <p role="status">{t(shots.some(row => row.eligible) ? '请选择要纳入的镜头' : '没有可独立交付的镜头，请回到文字分镜补充或核对。')}</p>)}
   </div>
 }

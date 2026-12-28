@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const partial = process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's09b03-', port: 39703, apiPort: 39803,
+  prefix: partial ? 's09b06-' : 's09b03-', port: partial ? 39706 : 39703, apiPort: partial ? 39806 : 39803,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -55,14 +56,14 @@ try {
   const file = studio + '/files/' + file_id
   const target = path + '/shooting-plans/' + crypto.randomUUID()
   const base = { edit_token: crypto.randomUUID(), name: '分批准备', basis_version: chapter.basis_version }
-  let batch = await send(target, { ...base, revision: 0, direction: { carry: [
+  let batch = await send(target, { ...base, revision: 0, direction: { carry: partial ? [] : [
     { source: 'end', target: 'a3', participant: 'guest', subject: '下车姿态', need: 'board', explanation: '' },
   ] } }, 'PUT')
   for (const n of [1, 3, 5, 8]) {
     const shot_id = crypto.randomUUID()
     batch = await send(target, { ...base, revision: batch.revision, add_shot: {
       id: shot_id, item_ids: [scenes[n - 1].items[0].id], intent: '留存' + n, technique: '平视',
-      picture: '场景', duration: 4, ...(n === 5 ? { limit_seconds: 2 } : {}),
+      picture: '场景', duration: 4, ...(!partial && n === 5 ? { limit_seconds: 2 } : {}),
     } }, 'PUT')
     if (n === 8) for (const intent of ['远景', '近景']) batch = await send(target, { ...base, revision: batch.revision, plan_still: {
       shot_id, approach_id: shot_id, position: { position_id: crypto.randomUUID(), purpose: 'image', intent },
@@ -73,52 +74,154 @@ try {
   const emptyPath = path + '/shooting-plans/' + crypto.randomUUID()
   const empty = await send(emptyPath, { ...base, name: '尚未分镜', revision: 0 }, 'PUT')
   await send(emptyPath + '/editor', { edit_token: base.edit_token, action: 'release' })
+  const singlePath = path + '/shooting-plans/' + crypto.randomUUID()
+  let single
+  if (partial) {
+    single = await send(singlePath, { ...base, name: '单镜首交', revision: 0 }, 'PUT')
+    for (const item of ['mist', 'a5']) {
+      single = await send(singlePath, { ...base, revision: single.revision, name: '单镜首交', add_shot: {
+        id: crypto.randomUUID(), item_ids: [item], intent: '单镜' + item, technique: '平视', picture: '场景', duration: 4,
+      } }, 'PUT')
+    }
+    await send(singlePath + '/editor', { edit_token: base.edit_token, action: 'release' })
+  }
   const before = await read(controls)
   assert.ok(before.analysis_calls.length > 0)
   const usages = await read(file)
   assert.equal(usages.plan_locations.length, 1)
   const tasks = await read(api + '/api/v1/film/tasks')
   await page.goto(url + '&canvases=' + id)
+  const editor = () => page.waitForRequest(r => r.url().includes(batch.id + '/editor') && r.postDataJSON()?.action === 'open')
+  const opening = editor()
   await click(base.name)
   for (const n of [1, 3, 5, 8]) await page.getByLabel('本次工作第 ' + n + ' 场', { exact: true }).check()
   for (const n of [1, 3]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
   await page.getByLabel('仅查阅第 2 场', { exact: true }).check()
   const delivery = page.getByRole('region', { name: '交付准备预览' })
-  assert.match(await delivery.innerText(), /可纳入.*留存1.*仅设计.*等待前场分镜.*下车姿态.*留存3/s)
-  assert.doesNotMatch(await delivery.innerText(), /留存5|留存8/)
-  assert.equal(await page.getByLabel('本次工作第 2 场', { exact: true }).isChecked(), false)
-  for (const n of [5, 8]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
-  assert.match(await delivery.innerText(), /超出时限.*等待前场分镜.*暂不纳入.*留存5.*可纳入.*留存8.*已规划.*缺正文/s)
-  await delivery.getByLabel('纳入第 1 镜').uncheck({ timeout: 3000 })
-  assert.match(await delivery.innerText(), /拟新增 1 镜/)
-  const eighth = delivery.getByRole('article').filter({ hasText: '留存8' })
-  await eighth.getByLabel('纳入图片位置 1').uncheck({ timeout: 3000 })
-  assert.match(await delivery.innerText(), /拟新增 1 镜.*制作位置 1/)
-  assert.ok(await eighth.getByLabel('纳入图片位置 2').isChecked())
-  await eighth.getByLabel('纳入图片位置 2').uncheck()
-  assert.match(await delivery.innerText(), /拟新增 1 镜.*制作位置 0/)
-  await eighth.getByLabel('纳入主拍法').check()
-  assert.match(await delivery.innerText(), /拟新增 1 镜.*制作位置 2/)
-  assert.match(await eighth.innerText(), /缺正文.*待素材/)
-  await page.getByLabel('拟交付第 8 场', { exact: true }).uncheck()
-  await page.getByLabel('拟交付第 1 场', { exact: true }).uncheck()
-  assert.match(await delivery.innerText(), /没有可独立交付的镜头/)
-  assert.ok(await delivery.getByLabel('纳入第 3 镜').isDisabled())
-  await click('取消拟交付')
-  assert.equal(await delivery.count(), 0)
-  await click('返回画布列表')
-  await click(empty.name)
-  await page.getByLabel('拟交付第 4 场', { exact: true }).check()
-  assert.match(await delivery.innerText({ timeout: 3000 }), /没有可独立交付的镜头/)
-  await delivery.getByRole('button', { name: '定位剧本条目' }).first().click()
-  const excerpt = page.getByRole('region', { name: '剧本位置', exact: true })
-  assert.equal(await excerpt.locator('mark').innerText(), '敲门 4')
-  await click('返回定位处')
-  await click('取消拟交付')
-  assert.deepEqual(await read(emptyPath), empty)
-  assert.deepEqual(await read(target), batch)
+  if (partial) {
+    assert.match(await delivery.innerText(), /拟新增 2 镜/)
+    const button = delivery.getByRole('button', { name: '交付并打开新画布' })
+    await button.waitFor({ timeout: 3000 })
+    const edit_token = (await opening).postDataJSON().edit_token
+    const first = { scene_id: 'yard', shot_id: batch.shots[0].id }
+    for (const invalid of [first, { scene_id: 'later', shot_id: batch.shots[1].id },
+      { scene_id: 's8', shot_id: batch.shots[3].id }]) {
+      const failed = await page.request.post(target + '/first-delivery' + query, { data: {
+        edit_token, revision: batch.revision, basis_version: batch.basis_version, ...first, additional: [invalid],
+      } })
+      assert.equal(failed.status(), 409)
+    }
+    await click('取消拟交付')
+    assert.deepEqual(await read(target), batch)
+    assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
+    for (const n of [1, 3]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await button.click()
+    const response = await delivered
+    assert.ok(response.ok(), await response.text())
+    const receipt = (await response.json()).data
+    assert.deepEqual(receipt.added.map(item => item.scene_id), ['yard', 's3'])
+    assert.deepEqual(receipt.omitted.map(item => item.shot_id), batch.shots.slice(2).map(item => item.id))
+    assert.ok(receipt.omitted.every(item => item.reason === '本批未选'))
+    await page.waitForURL('**/canvases/' + receipt.canvas_id)
+    const canvas = await read(studio + '/generation-canvases/' + receipt.canvas_id + query)
+    assert.equal(canvas.document.cards.length, 3)
+    assert.equal(receipt.basis_version, batch.basis_version)
+    const fixed = canvas.document.fixed_source
+    assert.equal(fixed.shooting_plan_id, batch.id)
+    assert.equal(fixed.whole_chapter, true)
+    assert.equal(canvas.document.cards.find(c => c.id === fixed.card_id).text, batch.structured_script.source_text)
+    assert.equal(Object.keys(fixed.shot_basis).length, 2)
+    for (const item of receipt.added) {
+      assert.equal(canvas.document.cards.find(c => c.id === item.card_id).shot_id, item.shot_id)
+      assert.equal(fixed.shot_basis[item.card_id].scene.id, item.scene_id)
+      assert.equal(fixed.shot_basis[item.card_id].shot.id, item.shot_id)
+    }
+    assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+    await page.goto(url + '&canvases=' + id)
+    await click(single.name)
+    for (const n of [1, 5]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    await delivery.getByLabel('纳入第 1 镜').uncheck()
+    await delivery.getByLabel('纳入第 2 镜').uncheck()
+    assert.equal(await button.count(), 0)
+    assert.deepEqual(await read(singlePath), single)
+    await delivery.getByLabel('纳入第 2 镜').check()
+    const saving = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await button.click()
+    const one = (await (await saving).json()).data
+    assert.deepEqual(one.added.map(row => row.scene_id), ['s5'])
+    await page.waitForURL('**/canvases/' + one.canvas_id)
+    assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
+    assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, 2)
+    console.log('单镜首交', single.id, one.canvas_id, one.card_id)
+    scenes[4].items[0].text = '新稿开门'
+    const updated = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
+    assert.notEqual(updated.basis_version, batch.basis_version)
+    const reopening = editor()
+    await page.goto(url + '&canvases=' + id)
+    const existing = page.getByRole('region', { name: '已有画布' })
+    const paired = existing.getByRole('listitem').filter({ has: page.getByRole('link', { name: base.name, exact: true }) })
+    const open = paired.getByRole('button', { name: '拍摄设计', exact: true })
+    await open.waitFor()
+    assert.equal(await existing.getByRole('listitem').count(), 3)
+    assert.equal(await existing.getByRole('button', { name: '拍摄设计' }).count(), 2)
+    const chapterAfter = await read(path)
+    assert.equal(chapterAfter.canvas_count, 3)
+    assert.equal(chapterAfter.undelivered_count, 1)
+    assert.equal(await page.getByRole('button', { name: base.name, exact: true }).count(), 0)
+    await open.click()
+    await page.getByLabel('拟交付第 5 场', { exact: true }).check()
+    assert.match(await delivery.innerText(), /留存5/)
+    const sync = await page.request.post(target + '/sync', { data: {
+      edit_token: (await reopening).postDataJSON().edit_token, revision: batch.revision, confirm: true,
+      basis_version: batch.basis_version, chapter_version: updated.basis_version,
+    } })
+    assert.equal(sync.status(), 409)
+    assert.match(await sync.text(), /已固定剧本/)
+    assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+    const old = await read(target)
+    assert.equal(old.structured_script.scenes.length, 20)
+    assert.equal(old.structured_script.scenes[4].items[0].text, '敲门 5')
+    assert.deepEqual(old.structured_script.identity_basis, batch.structured_script.identity_basis)
+    assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + query)).document, canvas.document)
+    console.log('部分首交', receipt)
+  } else {
+    assert.match(await delivery.innerText(), /可纳入.*留存1.*仅设计.*等待前场分镜.*下车姿态.*留存3/s)
+    assert.doesNotMatch(await delivery.innerText(), /留存5|留存8/)
+    assert.equal(await page.getByLabel('本次工作第 2 场', { exact: true }).isChecked(), false)
+    for (const n of [5, 8]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    assert.match(await delivery.innerText(), /超出时限.*等待前场分镜.*暂不纳入.*留存5.*可纳入.*留存8.*已规划.*缺正文/s)
+    await delivery.getByLabel('纳入第 1 镜').uncheck({ timeout: 3000 })
+    assert.match(await delivery.innerText(), /拟新增 1 镜/)
+    const eighth = delivery.getByRole('article').filter({ hasText: '留存8' })
+    await eighth.getByLabel('纳入图片位置 1').uncheck({ timeout: 3000 })
+    assert.match(await delivery.innerText(), /拟新增 1 镜.*制作位置 1/)
+    assert.ok(await eighth.getByLabel('纳入图片位置 2').isChecked())
+    await eighth.getByLabel('纳入图片位置 2').uncheck()
+    assert.match(await delivery.innerText(), /拟新增 1 镜.*制作位置 0/)
+    await eighth.getByLabel('纳入主拍法').check()
+    assert.match(await delivery.innerText(), /拟新增 1 镜.*制作位置 2/)
+    assert.match(await eighth.innerText(), /缺正文.*待素材/)
+    await page.getByLabel('拟交付第 8 场', { exact: true }).uncheck()
+    await page.getByLabel('拟交付第 1 场', { exact: true }).uncheck()
+    assert.match(await delivery.innerText(), /没有可独立交付的镜头/)
+    assert.ok(await delivery.getByLabel('纳入第 3 镜').isDisabled())
+    await click('取消拟交付')
+    assert.equal(await delivery.count(), 0)
+    await click('返回画布列表')
+    await click(empty.name)
+    await page.getByLabel('拟交付第 4 场', { exact: true }).check()
+    assert.match(await delivery.innerText({ timeout: 3000 }), /没有可独立交付的镜头/)
+    await delivery.getByRole('button', { name: '定位剧本条目' }).first().click()
+    const excerpt = page.getByRole('region', { name: '剧本位置', exact: true })
+    assert.equal(await excerpt.locator('mark').innerText(), '敲门 4')
+    await click('返回定位处')
+    await click('取消拟交付')
+    assert.deepEqual(await read(emptyPath), empty)
+    assert.deepEqual(await read(target), batch)
+  }
   assert.deepEqual(await read(trialUrl), original)
-  assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
+  if (!partial) assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
   assert.deepEqual(await read(file), usages)
   assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
   const after = await read(controls)

@@ -509,13 +509,26 @@ class PlanIdentity(BaseModel):
     revision: int
 
 
-class FirstDeliveryRequest(BaseModel, extra="forbid"):
+class DeliverySelection(BaseModel, extra="forbid"):
+    scene_id: str
+    shot_id: UUID
+
+
+class FirstDeliveryRequest(DeliverySelection):
     """仅提交所见范围与依据，镜头和剧本都从正式方案取。"""
     revision: int = Field(gt=0)
     edit_token: UUID
     basis_version: str = Field(min_length=64, max_length=64)
-    scene_id: str
+    additional: list[DeliverySelection] = Field(default_factory=list, description="首镜之外明确纳入的文字镜头")
+
+
+class AddedPlanShot(DeliverySelection):
+    card_id: str
+
+
+class OmittedShot(BaseModel):
     shot_id: UUID
+    reason: str
 
 
 class FirstDeliveryReceipt(BaseModel):
@@ -529,6 +542,8 @@ class FirstDeliveryReceipt(BaseModel):
     canvas_id: str
     canvas_revision: int
     card_id: str
+    added: list[AddedPlanShot] = Field(default_factory=list, description="含首镜的完整对应，旧回执沿用单镜字段")
+    omitted: list[OmittedShot] = Field(default_factory=list)
 
 
 class PlanSummary(PlanIdentity):
