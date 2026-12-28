@@ -208,6 +208,8 @@ class Host:
     requirements: Mapping[Step, tuple[Requirement, ...]] = field(default_factory=dict)
     gaps: Mapping[str, Gap] = field(default_factory=dict)
     replays: Mapping[str, Replay] = field(default_factory=dict)
+    # 原提交按固定依据核实的独立成果，供入口停止时列出仍有效部分。
+    retained_feedback: ae.ExecutionFeedback | None = None
 
 
 @dataclass(frozen=True)
@@ -228,6 +230,23 @@ class Result:
     conflicts: tuple[ae.CallRef, ...] = ()
     gaps: tuple[Gap, ...] = ()
     adoptions: tuple[ae.AdoptionReceipt, ...] = ()
+    pending_calls: tuple[ae.CallRecord, ...] = ()
+    deliverable: frozenset[str] = frozenset()
+
+
+def _unsettled(ledger, *, include_received=True):
+    return tuple(record for record in ledger.operation_calls()
+                 if record.status == "reserved" or record.pending
+                 or (include_received and record.ref.call_id in ledger.calls
+                     and record.status in {"success", "saved", "executed"}))
+
+
+def _delivery(accepted, feedback, calls):
+    outcome = ae.verify(accepted, feedback).outcome
+    valid = outcome.deliverable - feedback.dependencies if outcome else frozenset()
+    for record in calls:
+        valid -= record.ref.scope or accepted.context.scope
+    return valid
 
 
 class Actions:
@@ -421,6 +440,10 @@ class Actions:
         decision = ae.check_basis(self._accepted, kind, eligibility, current.basis).decision
         if decision.action == "continue" and current.paused:
             return replace(decision, action="wait", reason="paused")
+        if decision.action == "continue":
+            for record in _unsettled(self.meter.rules().ledger, include_received=False):
+                if not record.ref.scope or step.object_ref in record.ref.scope:
+                    return replace(decision, action="verify", reason=record.status)
         return decision
 
 
@@ -467,6 +490,11 @@ def execute(
     if current.action == "continue" and current.scope != context.scope:
         current = replace(current, action="stop", reason="unauthorized_scope")
     if current.action != "continue":
+        if current.reason in {"basis_changed", "target_deleted", "human_edit"}:
+            calls = _unsettled(operation.ledger(accepted))
+            kept = _delivery(accepted, host.retained_feedback, calls) if host.retained_feedback else frozenset()
+            return Result(current, submission, operation, host.next_actor, pending_calls=calls,
+                          deliverable=kept - current.scope)
         return Result(current, next_actor=host.next_actor)
     return _route(flow, accepted, submission, operation, host, replay, original, resume)
 
@@ -537,23 +565,27 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
         operation = actions.meter.operation
     rules = actions.meter.rules() if actions else ae.ExecutionRules(accepted, operation.ledger(accepted))
     decision = rules.decide(host.eligibility, host.basis, feedback).decision
+    calls = _unsettled(rules.ledger)
+    delivery = _delivery(accepted, feedback, calls) if calls or decision.outcome else frozenset()
     if actions:
         # 未获准的扩围不影响候选目标，原提交所需材料或已获准步骤受阻则不能宣告完成。
         for step, denied in actions.blocked:
             if replay or step in host.authorized or (step.source and step in submission.steps):
-                updated = operation if operation is not host.operations[submission.operation_id] else None
+                updated = operation if calls or operation is not host.operations[submission.operation_id] else None
                 return Result(denied, operation=updated, next_actor=host.next_actor,
                               receipts=tuple(actions.receipts), conflicts=tuple(actions.meter.conflicts),
                               advice=tuple(actions.advice) if denied.reason == "approval_denied" else (),
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
-                              dependencies=dependencies, gaps=gaps)
+                              dependencies=dependencies, gaps=gaps, pending_calls=calls,
+                              deliverable=delivery - denied.scope if calls else frozenset())
     done = decision.outcome and decision.outcome.goal_met
     owners = {gap.owner for gap in gaps}
     actor = owners.pop() if len(owners) == 1 else host.next_actor
     return Result(decision, submission, operation, None if done else actor, tasks,
                   tuple(actions.receipts) if actions else (), tuple(actions.blocked) if actions else (),
                   actions.reused if actions else (), tuple(actions.advice) if actions else (),
-                  tuple(actions.uses) if actions else (), dependencies, gaps=gaps)
+                  tuple(actions.uses) if actions else (), dependencies, gaps=gaps,
+                  pending_calls=calls, deliverable=delivery)
 
 
 def _verified_tasks(submission: Submission, host: Host) -> tuple[Task, ...] | None:
