@@ -3,7 +3,7 @@ import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35|37)\w*$/)
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -190,6 +190,17 @@ async function run() {
     row.request = response.request().postDataJSON()
     await modal.waitFor({ state: 'hidden' })
     console.log(JSON.stringify({ plan: receipt.id, revision: receipt.revision, cast: receipt.plan_cast ?? null }))
+  }
+  if (process.argv.includes('--remake-look')) {
+    const { checkRemake } = await import('./plan-remake-look.mjs')
+    try {
+      await checkRemake({ page, api, studio, read, send, device, output, button, first, role, usual, candidate, looks, controls, photo, url, cast, foreign })
+    } catch (error) {
+      console.error(error, await page.locator('body').innerText())
+      await page.screenshot({ path: output + '/failed.png' })
+      throw error
+    }
+    return
   }
   if (process.argv.includes('--append-look')) {
     const { checkAppend } = await import('./plan-append-look.mjs')

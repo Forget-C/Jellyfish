@@ -138,7 +138,7 @@ export async function checkMixedActors({ page, send, read, studio, controls, tar
   await radio(old).check()
   await dialog.getByText('选角差异', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: '前往重制' }).click()
-  await page.getByText('在原套试做', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '在原套试做', exact: true }).click()
   await page.locator('.asset-generation-fields').getByText('本次出镜演员 · 阿武 · ' + third.id, { exact: true }).waitFor()
   await page.waitForTimeout(600)
   await page.screenshot({ path: output + '/remake.png' })

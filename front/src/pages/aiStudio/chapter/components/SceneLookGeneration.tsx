@@ -2,6 +2,7 @@ import { Alert, Button } from 'antd'
 import { useEffect, useState } from 'react'
 import { StudioEntitiesService, type CharacterLookRead, type PlanActor } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { SceneLookRemake } from './SceneLookRemake'
 import { ResourceEditorDrawer } from '../../assets/components/ResourceEditorDrawer'
 
 /** 方案选角只用于对照，生成仍由人物流程确认本次演员，结果另行选用。 */
@@ -9,13 +10,17 @@ export function SceneLookGeneration({ projectId, look, actor, disabled, refresh,
   projectId: string; look: CharacterLookRead; actor?: PlanActor; disabled: boolean; refresh: () => void; remake?: boolean
 }) {
   const t = useUiText()
-  const [open, setOpen] = useState(false)
+  const [choosing, setChoosing] = useState(false)
+  const [target, setTarget] = useState<CharacterLookRead>()
   return <>
-    <Button disabled={disabled} onClick={() => setOpen(true)}>{t(remake ? '前往重制' : look.images.length ? '原套补图' : '生成新造型')}</Button>
-    {open && <ResourceEditorDrawer open drawer kind="character" assetId={look.character_id} projectId={projectId}
-      initialLook={look} initialTrialActorId={remake ? actor?.id : undefined}
+    <Button disabled={disabled} onClick={() => remake ? setChoosing(true) : setTarget(look)}>{t(remake ? '前往重制' : look.images.length ? '原套补图' : '生成新造型')}</Button>
+    {choosing && actor && <SceneLookRemake look={look} actor={actor} disabled={disabled}
+      close={() => setChoosing(false)} configure={value => { setChoosing(false); setTarget(value) }} />}
+    {target && <ResourceEditorDrawer open drawer kind="character" assetId={look.character_id} projectId={projectId}
+      initialLook={target} initialRemakeSource={remake ? look : undefined}
+      initialTrialActorId={remake && target.id === look.id ? actor?.id : undefined}
       generationContext={(id, count) => <Review id={id} actor={actor} count={count} remake={remake} />}
-      onClose={() => { setOpen(false); refresh() }} />}
+      onClose={() => { setTarget(undefined); refresh() }} />}
   </>
 }
 
