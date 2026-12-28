@@ -139,6 +139,24 @@ def chapter_location(outcome, index=None, cursor=None):
             span.set_attribute('chapter.cursor', cursor)
 
 
+def pending_outline():
+    """交付到待保存的章节理解，不能推断正式摘要已改变。"""
+    if context.get_value(_TRACER):
+        trace.get_current_span().set_attribute('outline.delivery', 'pending')
+
+
+def outline_inputs(payload):
+    """按本次核对输入顺序记录原文起点。大集合只保留数量，不导出任意正文。"""
+    if span := context.get_value(_EXECUTION):
+        for key in ('events', 'relations', 'features', 'questions'):
+            rows = payload[key]
+            span.set_attribute(f'outline.{key}_count', len(rows))
+            if rows and len(rows) <= 32:
+                starts = [row.get('start') for row in rows]
+                if all(type(start) is int for start in starts):
+                    span.set_attribute(f'outline.{key}', starts)
+
+
 def fact_outcome(result):
     """仅记录已提交目标及单一归属缺口的原判，避免以局部结论概括多项疑问。"""
     if not context.get_value(_TRACER):

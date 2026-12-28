@@ -118,6 +118,19 @@ def _traced_task(task):
     return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS
 
 
+def _outline_save(body, formal):
+    """只记录已校验的选用位置和回执摘要来源，提交结果另看 HTTP 状态和章节重读。"""
+    data = {"outline.summary_formal": formal}
+    if body.outline_edit and body.outline_edit.adopt:
+        positions = body.outline_edit.adopt
+        data["outline.adopt_count"] = len(positions)
+        if len(positions) <= 32:
+            data["outline.adopt"] = positions
+    if isinstance(body.request_id, str) and REQUEST_UUID.fullmatch(body.request_id):
+        data["request.id"] = body.request_id
+    trace.get_current_span().set_attributes(data)
+
+
 def trace_delivery(request_id, reused=None, *, found=None, receipt=None):
     """仅标记回执来源，事务仍可能回滚。"""
     span = trace.get_current_span()
@@ -196,6 +209,8 @@ class RequestBatch(BatchSpanProcessor):
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
                 'output.adoption', 'output.adoption_reason', 'task.recovery', 'task.call_id', 'task.receipt',
+                'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
+                'outline.events_count', 'outline.relations_count', 'outline.questions_count', 'outline.features_count',
                 'facts.stop', 'facts.review_stop', 'facts.goal',
                 'person.references', 'facts.coverage_action', 'facts.ownership', 'facts.ownership_action',
             ) if key in attributes})
@@ -258,10 +273,15 @@ class RequestBatch(BatchSpanProcessor):
         allowed = (IDEA_ROUTE, ROUTE, RETRY_ROUTE, ANALYSIS_ROUTE, CHAPTER_ROUTE, *DELIVERY_ROUTES)
         person = method in ("POST", "PUT") and ("person.action" in attributes or "person.target" in attributes)
         chapter = method == "POST" and (cancel or route.endswith(allowed))
-        if not (receipt or person or chapter):
+        outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes
+        if not (receipt or person or chapter or outline):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
+        if outline:
+            safe.update({key: attributes[key] for key in (
+                "outline.summary_formal", "outline.adopt", "outline.adopt_count",
+            ) if key in attributes})
         if route.endswith(DELIVERY_ROUTES):
             for key in ("delivery.shots", "delivery.omitted", "delivery.positions"):
                 if isinstance(attributes.get(key), int):
@@ -365,7 +385,7 @@ def start_worker(worker, endpoint):
 def start_api(app, endpoint):
     """Install once after the reload supervisor has forked."""
     from app.services import task_service
-    from app.services.chapters import plan_delivery
+    from app.services.chapters import history, plan_delivery
 
     if getattr(app.state, "tracing", None):
         return
@@ -374,6 +394,7 @@ def start_api(app, endpoint):
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
     app.state.trace_person = _person_choice
+    history.trace_outline_save = _outline_save
     plan_delivery.trace_delivery = trace_delivery
     task_service.trace_receipt = trace_receipt
     task_service.trace_decision = trace_decision

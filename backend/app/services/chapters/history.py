@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime
 from hashlib import sha256
+from typing import Callable
 from uuid import uuid4
 import json
 
@@ -33,6 +34,9 @@ from app.services.chapters.revision import relocate
 from app.services.chapters.project_recommendations import recommend
 from app.services.chapters.role_changes import apply_roles, assignment_options, match_project, plan_choices, recheck_restored_matches
 from app.services.chapters.source_lookup import summarize
+
+
+trace_outline_save: Callable[..., None] | None = None
 
 
 class ChapterContent(BaseModel):
@@ -1134,7 +1138,10 @@ async def update_chapter(db, chapter_id, body, readable_project=None):
         await flush_and_refresh(db, obj)
         return await record_result(db, obj, body)
     await save(db, obj, update, readable_project=readable_project, source_choice=body.source_choice)
-    return await record_result(db, obj, body)
+    result = await record_result(db, obj, body)
+    if trace_outline_save and (body.outline_edit or (result.understanding or {}).get('outline')):
+        trace_outline_save(body, result.summary_from_outline)
+    return result
 
 
 async def delete_chapter(db, chapter_id: str, choice=None):
