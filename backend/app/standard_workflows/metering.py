@@ -67,6 +67,15 @@ class Meter:
                 problem=action.retry.problem if action.retry else None,
                 evidence=action.retry.evidence if action.retry else None,
             )
+            if facts.joint_required is not None and result.decision.reason in {
+                "reserved", "protected", "verify", "exhausted",
+            }:
+                blocked = self._joint_limit(result.decision, action.work, facts.joint_required)
+            if not blocked and facts.unavailable and result.decision.reason == "reserved":
+                blocked = replace(result.decision, action="wait", reason=f"{facts.unavailable}_unavailable",
+                                  capacity=None)
+            if blocked:
+                return blocked
             if result.decision.action != "continue" or result.decision.reason != "reserved":
                 self.history = result.exploration
                 return result.decision
@@ -102,6 +111,20 @@ class Meter:
                 self.history = self.history.observe(action.work.exploration_step or ref.call_id, (query,))
                 self.reviewed.add(ref)
         return result.decision
+
+    def _joint_limit(self, decision, work, required):
+        """整体需求只试算，单次申请仍须通过原裁决才能真正预占。"""
+        unit = "requests" if work.ref.kind == "model" else "tools"
+        try:
+            capacity = self.rules().check(required, step=work.step)
+            if not required.get(unit):
+                raise ValueError("缺少本次申请")
+        except ValueError:
+            return replace(decision, action="stop", reason="invalid_requirement", capacity=None)
+        if capacity.reason == "allow":
+            return None
+        status = "verify" if capacity.reason == "verify" else "stop"
+        return replace(decision, action=status, reason=capacity.reason, capacity=capacity)
 
     def _receipt(self, action, event):
         ref = action.work.ref

@@ -218,6 +218,9 @@ class Facts:
     tool_value: str | None = None
     reviewed: frozenset[ae.CallRef] = frozenset()
     retry_actor: str = ""
+    # 必须共同生效的剩余申请总量（含当前申请，不含另列的必要预留）。
+    joint_required: dict[str, int] | None = None
+    unavailable: Literal["capacity", "service"] | None = None
 
 
 @dataclass(frozen=True)
@@ -326,6 +329,24 @@ class Result:
     exploration: ae.Exploration | None = None
     pending_calls: tuple[ae.CallRecord, ...] = ()
     deliverable: frozenset[str] = frozenset()
+
+    @property
+    def resource_action(self) -> str | None:
+        """仅提示下一步，等待和申请追加均不授予执行许可。"""
+        capacity = self.decision.capacity
+        if self.decision.reason == "exhausted" and capacity:
+            for (scope, resource), check in capacity.checks.items():
+                layer = capacity.budget.layers.get(scope)
+                if (layer and check.reason == "exhausted" and resource in layer.extendable
+                        and check.limit + check.gap <= layer.hard.get(resource, check.limit + check.gap)):
+                    return "request_extension"
+        return {
+            "capacity_unavailable": "wait_capacity",
+            "service_unavailable": "wait_service",
+            "protected": "complete_required_work",
+            "verify": "reconcile_calls",
+            "exhausted": "stop",
+        }.get(self.decision.reason)
 
 
 def _unsettled(ledger):
@@ -705,6 +726,10 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
         for step, denied in actions.blocked:
             if replay or step in host.authorized or (step.source and step in submission.steps):
                 updated = operation if calls or operation is not host.operations[submission.operation_id] else None
+                # 无在途调用时只保留业务重核的独立成果，排除所有受阻范围。
+                kept = delivery if calls else delivery & feedback.retained
+                for _, blocked in actions.blocked:
+                    kept -= blocked.scope
                 return Result(denied, operation=updated,
                               next_actor=None if denied.reason == "goal_met" else host.next_actor,
                               receipts=tuple(actions.receipts), conflicts=tuple(actions.meter.conflicts),
@@ -712,7 +737,7 @@ def _run(flow: Workflow, accepted: ae.ExecutionDecision, submission: Submission,
                               blocked=tuple(actions.blocked), reused=actions.reused, uses=tuple(actions.uses),
                               dependencies=dependencies, gaps=gaps, todos=todos, pending_calls=calls,
                               exploration=actions.meter.history,
-                              deliverable=delivery - denied.scope if calls else frozenset())
+                              deliverable=kept)
     done = decision.outcome and decision.outcome.goal_met
     owners = {gap.owner for gap in gaps} | {todo.gap.owner for todo in todos}
     actor = owners.pop() if len(owners) == 1 else host.next_actor
