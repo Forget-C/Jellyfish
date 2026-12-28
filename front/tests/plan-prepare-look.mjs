@@ -81,6 +81,7 @@ export async function checkPrepareLook({ device, assignment, page, read, send, c
   }
   await select('预览')
   await action(/取.*消/).click()
+  await button('放弃修改').click()
   assert.deepEqual(await read(target), detail)
   const put = () => page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/shooting-plans/'))
   const projectView = async tab => {
@@ -117,6 +118,7 @@ export async function checkPrepareLook({ device, assignment, page, read, send, c
     await projectView(project)
     await project.screenshot({ path: output + '/cancel.png' })
     await action(/取.*消/).click()
+    await button('放弃修改').click()
     await button('返回画布列表').click()
     await button(latest.name).click()
     await button(/选用定妆照.*#1 护士/).nth(1).click()
