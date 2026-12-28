@@ -1,3 +1,4 @@
+import { LookPhotoBasis } from './LookPhotoBasis'
 import { SelectiveLookUpdate } from './SelectiveLookUpdate'
 import { BorrowPicker, type BorrowDraft } from '../../assets/components/BorrowLook'
 import { SceneLookDerivation } from './SceneLookDerivation'
@@ -45,6 +46,7 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
 }) {
   const t = useUiText()
   const [loan, setLoan] = useState<BorrowDraft>()
+  const [basis, setBasis] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [deriving, setDeriving] = useState(false)
   const [savingLook, setSavingLook] = useState(false)
@@ -232,6 +234,11 @@ export function LookPhotoPicker({ plan, draftKey, revision, writable, saveLook, 
         saving={savingLook} setSaving={setSavingLook} /> : null}
       <Space direction="vertical" className="w-full" style={deriving || loan ? { display: 'none' } : undefined}>
         <strong>{t('本场制作角色 · {{name}}', { name: use.character_name })}</strong>
+        {current && <>
+          <Button onClick={() => setBasis(true)}>{t('查看选图依据')}</Button>
+          {basis && <LookPhotoBasis key={current.look_image_id} projectId={projectId} place={place}
+            photo={current} close={() => setBasis(false)} />}
+        </>}
         {current?.borrowed && <Space wrap>
           <Image width={64} src={buildFileDownloadUrl(current.file_id)} alt={use.look_photo_name ?? ''} />
           <span className="break-all">{t('借图')} · {use.look_photo_name} · #{current.look_image_id}</span>

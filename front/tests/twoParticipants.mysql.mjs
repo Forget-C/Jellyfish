@@ -1,11 +1,14 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
+import { selectImage } from './lookConfirmations.mjs'
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t22\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:22|31)\w*$/)
 
-const port = 31222
+const trace = process.argv.includes('--trace')
+const port = trace ? 31231 : 31222
 const lines = ['青年林渡向门右递出怀表。', '老年林渡拄着手杖接住怀表。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -16,12 +19,13 @@ const identities = [{
   ],
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
-const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device: newDevice, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's05b-two-', port, apiPort: port + 100,
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
+const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 async function run() {
-  const page = await device()
+  const page = await device({ hasTouch: trace })
   const controls = api + '/test/runtime-controls'
   const { send, headers } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
@@ -149,6 +153,13 @@ async function run() {
   await open('接表者')
   const repeated = await save('保存到本次出镜')
   assert.deepEqual(uses(repeated), uses(right))
+  if (trace) {
+    const url = studio + '/entities/character/' + young.character_id + '/looks'
+    const other = (await read(url))[0].images.find(row => row.id !== young.id)
+    await selectImage(send, url + '/' + young.look_id, young.id, 'primary')
+    await selectImage(send, url + '/' + young.look_id, other.id, 'primary')
+    assert.ok((await read(url))[0].images.find(row => row.id === other.id).is_primary)
+  }
   await button('返回画布列表').click()
   await page.setViewportSize({ width: 390, height: 844 })
   await button(right.name).click()
@@ -190,6 +201,24 @@ async function run() {
     await dialog.getByRole('radio', { name: angle, checked: true }).waitFor()
     assert.equal(await dialog.getByLabel('参考用途').inputValue(), purpose)
     assert.equal(await dialog.getByLabel('参考顺序').inputValue(), String(order))
+    if (trace && scene_id === 'mirror') {
+      await dialog.getByLabel('参考用途').fill('暂存' + purpose)
+      const entry = dialog.getByRole('button', { name: '查看选图依据' })
+      if (participant_id === 'left') await entry.tap()
+      else await entry.press('Enter')
+      const details = page.getByRole('dialog', { name: /选图依据/ })
+      await details.getByText(new RegExp(purpose + ' · 参考顺序 ' + order)).waitFor()
+      assert.ok((await details.getByRole('img', { name: '当时选图' }).getAttribute('src')).includes(member.file_id))
+      await details.getByRole('button', { name: '查看资料 · 青衣' }).click()
+      await button('返回编辑').click()
+      await page.screenshot({ path: output + '/trace-' + participant_id + '.png' })
+      await details.getByRole('button', { name: '返回选图' }).click()
+      await details.waitFor({ state: 'hidden' })
+      assert.equal(await dialog.getByLabel('参考用途').inputValue(), '暂存' + purpose)
+      await dialog.getByRole('radio', { name: angle, checked: true }).waitFor()
+      await dialog.getByLabel('参考用途').fill(purpose)
+      assert.deepEqual(await read(target), plan)
+    }
     await dialog.getByLabel('参考顺序').scrollIntoViewIfNeeded()
     await page.waitForTimeout(500) // 截图前等待弹窗动画结束。
     await page.screenshot({ path: output + '/' + participant_id + '.png' })
@@ -200,7 +229,8 @@ async function run() {
   for (const key of ['analysis_calls', 'direction_calls', 'media_calls']) assert.deepEqual(after[key], before[key])
   console.log({ plan: plan.id, actor: actor.id, shared, elder, revision: plan.revision })
 }
-try { await run() } finally {
+try { await run() } catch (error) { log(['exception', error.stack]); throw error } finally {
+  await Promise.all(tasks)
   try { writeFileSync(output + '/controls.json', await (await fetch(api + '/test/runtime-controls')).text()) }
   finally { await cleanup() }
 }

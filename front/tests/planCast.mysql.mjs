@@ -1,9 +1,10 @@
+import { recordLookTrace } from './recordLookTrace.mjs'
 import assert from 'node:assert/strict'
 import { storyRuntime } from './story-runtime.mjs'
 import { storyboardRequests } from './browser-runtime.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 
-assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|34|35|37|38|42|55)\w*$/)
+assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:12|31|34|35|37|38|42|55)\w*$/)
 const late = process.argv.includes('--late-look')
 if (late) assert.ok(['switch', 'cast', 'select', 'takeover', 'member'].includes(process.env.LATE_CASE))
 const lines = ['青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
@@ -16,10 +17,11 @@ const identities = [{
   ],
   role_questions: [{ unit: 3, excerpt: lines[2], reason: '转身者阶段不明' }],
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
-const { api, studio, origin, device, cleanup, output } = await storyRuntime({
+const { api, studio, origin, device: newDevice, cleanup, output } = await storyRuntime({
   prefix: 's05b-cast-', port: Number(process.env.CAST_PORT || 31212), apiPort: Number(process.env.CAST_PORT || 31212) + 100,
   env: { PORTRAIT_TEST_BILLING: late ? '1' : '0', PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
 })
+const { device, tasks, log } = recordLookTrace(newDevice, output, process.argv.includes('--trace'))
 async function run() {
   const page = await device({ viewport: { width: 1440, height: 900 } })
   page.setDefaultTimeout(30000)
@@ -280,7 +282,8 @@ async function run() {
   assert.equal(after.analysis_calls.length, count)
   console.log(JSON.stringify({ project_id, role, photo, usual: usual.id, candidate: candidate.id, twin: twin.id, look: look.id }))
 }
-try { await run() } catch (e) { console.error(e); throw e } finally {
+try { await run() } catch (e) { log(['exception', e.stack]); throw e } finally {
+  await Promise.all(tasks)
   try { console.log(JSON.stringify(await (await fetch(api + '/test/runtime-controls')).json())) }
   finally { await cleanup() }
 }
