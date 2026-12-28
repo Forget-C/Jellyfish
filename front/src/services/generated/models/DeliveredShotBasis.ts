@@ -5,6 +5,7 @@
 import type { ContinuityNote } from './ContinuityNote';
 import type { DeliveredAppearance } from './DeliveredAppearance';
 import type { DeliveredSceneRange } from './DeliveredSceneRange';
+import type { InitialContinuity } from './InitialContinuity';
 import type { PlanCarry } from './PlanCarry';
 import type { PlanRequirements } from './PlanRequirements';
 import type { PlanShot } from './PlanShot';
@@ -22,6 +23,7 @@ export type DeliveredShotBasis = {
     cross_scenes?: Array<DeliveredSceneRange>;
     items: Record<string, string>;
     shot: PlanShot;
+    initial_continuity?: (InitialContinuity | null);
     timing?: (ShotTiming | null);
     appearances?: Array<DeliveredAppearance>;
     requirements?: (PlanRequirements | null);

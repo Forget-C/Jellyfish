@@ -11,6 +11,6 @@ export type DesignUpdateRequest = {
     edit_token: string;
     basis_version: string;
     canvas_revision: number;
-    selected: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration'>>;
+    selected: Record<string, Array<'camera' | 'intent' | 'picture' | 'sound' | 'duration' | 'continuity'>>;
     choices?: Record<string, Record<string, DesignChoice>>;
 };

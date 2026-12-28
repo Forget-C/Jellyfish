@@ -657,6 +657,7 @@ export type { ImageModelCard } from './models/ImageModelCard';
 export type { ImageModelConfig } from './models/ImageModelConfig';
 export type { ImageSourceRequest } from './models/ImageSourceRequest';
 export type { ImpactScope } from './models/ImpactScope';
+export type { InitialContinuity } from './models/InitialContinuity';
 export type { InputBinding } from './models/InputBinding';
 export type { JsonValue } from './models/JsonValue';
 export type { KeptDesign } from './models/KeptDesign';

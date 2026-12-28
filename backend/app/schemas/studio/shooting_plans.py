@@ -597,7 +597,7 @@ class ProductionHistory(BaseModel):
     position_prompts: list[PositionPromptRead]
 
 
-DesignKey = Literal["camera", "intent", "picture", "sound", "duration"]
+DesignKey = Literal["camera", "intent", "picture", "sound", "duration", "continuity"]
 
 
 class DesignChoice(BaseModel, extra="forbid"):
@@ -638,6 +638,8 @@ class DesignUpdateRequest(BaseModel, extra="forbid"):
     @classmethod
     def validate_choices(cls, choices, info: ValidationInfo):
         selected = info.data.get("selected", {})
+        if any("continuity" in keys for keys in choices.values()):
+            raise ValueError("对白、说话人与交接只能整组采用")
         if any(not set(keys).issubset(selected.get(card, [])) for card, keys in choices.items()):
             raise ValueError("取舍必须属于所选字段")
         return choices
