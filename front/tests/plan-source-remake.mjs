@@ -7,6 +7,11 @@ export async function checkSourceRemake(context) {
   const { page, api, studio, read, button, first, role, usual, candidate, looks, output, url, actors } = context
   const profiles = () => Promise.all(actors.map(actor => read(studio + '/entities/actor/' + actor.id + '/images')))
   const originals = await profiles()
+  const actorUrl = studio + '/entities/actor/' + candidate.id
+  const actor = await read(actorUrl)
+  assert.equal(actor.name, '江涛')
+  const member = originals[actors.indexOf(candidate)].items.find(row => row.file_id === context.photo.file)
+  assert.ok(member)
   const switchCast = async plan => {
     assert.equal(plan.plan_cast[role].id, candidate.id)
     await button('方案选角').click()
@@ -28,6 +33,20 @@ export async function checkSourceRemake(context) {
     const old = (await list()).find(row => row.name === '工装')
     assert.equal(old.images.length, 3)
     for (const image of old.images) assert.equal(image.actual_actor.id, candidate.id)
+    const taskUrl = api + '/api/v1/film/tasks/' + old.tasks[0].task_id + '/result'
+    const { look_basis: basis } = await read(taskUrl)
+    assert.equal(basis.actual_actor.id, candidate.id)
+    assert.equal(basis.references[0].source_id, candidate.id)
+    assert.equal(basis.references[0].file_id, member.file_id)
+    assert.equal(basis.references[0].source_image_id, member.id)
+    const renamed = await context.send(actorUrl, { name: '江涛本人', expected_settings: { name: actor.name } }, 'PATCH')
+    assert.equal(renamed.id, candidate.id)
+    assert.equal(renamed.name, '江涛本人')
+    assert.deepEqual(await read(actorUrl), { ...actor, name: renamed.name })
+    assert.deepEqual((await list()).find(row => row.id === old.id), old)
+    assert.deepEqual(await read(first.target), first.plan)
+    assert.deepEqual((await read(taskUrl)).look_basis, basis)
+    console.log(JSON.stringify({ actor, renamed, old }))
     const portrait = (await read(studio + '/entities/actor/' + usual.id + '/images')).items.find(row => row.file_id)
     const open = () => button(/选用定妆照.*林渡/).first().click()
     await page.setViewportSize({ width: 1440, height: 900 })
