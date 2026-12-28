@@ -57,6 +57,7 @@ async def test_page(canvas_client, setup):
                for key, value in models[0].items() if key.startswith("llm.tools."))
     messages = json.loads(models[-1]["input.value"])
     assert messages[-2]["tool_calls"][0]["id"] == messages[-1]["tool_call_id"] == "call_1"
+    assert messages[-2]["tool_calls"][0]["function"] == {"name": "read_canvas"}
     assert all('private-marker' not in s.to_json() for s in spans)
 
 
