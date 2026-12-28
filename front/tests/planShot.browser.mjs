@@ -60,7 +60,7 @@ const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
   ...(deliver ? { port: 37502, apiPort: 38502 } : {}),
-  ...(deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
+  ...(partAlternative ? { port: 37630, apiPort: 38630 } : deliverAlternative ? { port: 37530, apiPort: 38530 } : {}),
   ...(deliverText ? { port: 37527, apiPort: 38527 } : supplement ? { port: 37529, apiPort: 38529 } : multi ? { port: 37526, apiPort: 38526 } : stunt ? { port: 37525, apiPort: 38525 } : deliverVideo ? { port: 37522, apiPort: 38522 } : {}),
   ...(portraits ? { port: 37519, apiPort: 38519 } : twins ? { port: 37518, apiPort: 38518 } : {}),
   ...(deliverImages ? { port: 37521, apiPort: 38521 } : {}),
@@ -1558,9 +1558,11 @@ journey: try {
         ...alt.positions].map(p => p.position.position_id))
       await page.reload()
       await openCanvasCard(page, receipt.card_id)
-      await page.getByRole('button', { name: /^备选 1 ·/ }).click({ timeout: 5000 })
-      await page.getByRole('button', { name: '视频片段 1', exact: true }).click()
-      assert.equal(await page.getByLabel('起始状态', { exact: true }).inputValue(), alt.positions[0].position.start)
+      const arrangement = partAlternative ? '备选 1 · 片段 1' : '备选 1 · 整镜 · 正式'
+      await page.getByRole('button', { name: arrangement, exact: true }).click({ timeout: 5000 })
+      const positions = page.getByRole('region', { name: '制作位置', exact: true })
+      await positions.getByRole('button', { name: '视频片段 1', exact: true }).click()
+      assert.equal(await positions.getByLabel('起始状态', { exact: true }).inputValue(), alt.positions[0].position.start)
       assert.deepEqual(await read(url), canvas)
       assert.deepEqual((await read(studio + '/generation-canvases/' + receipt.canvas_id + '/runtime' + query)).runs, [])
       assert.deepEqual((await read(detail)).first_delivery, receipt)

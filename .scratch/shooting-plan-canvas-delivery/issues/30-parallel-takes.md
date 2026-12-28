@@ -14,3 +14,12 @@
 - [ ] 在同一位置另建模型对比和参数试验卡，后续补入只针对明确对应目标。多个可能来源要求选择，不再添一张卡。
 - [ ] 一张生成卡最多归属一个镜头，借用另一镜头的输出不转移归属。已有其他归属时需先确认才可转移。
 - [ ] 重开后独立补拍、额外尝试、原选片及历史均可查，生成卡与实际使用不会按相同用途被合并。
+
+## Comments
+
+- 基点 6ef38677b，已含 29。真实浏览器首败为保存整镜备选、确认采用后勾选第一场，4 秒内未出现「交付并打开新画布」。46ecf0a87 移除按整镜排除的限制，按拍法保留主位置、整组备选、原接点和正式状态，复用画布的连续范围校验。3d4683ea1 合入 27 至 0163ed8bb，186094811 合入 35 至 ec3b5911b。已交位置保留全部尝试卡。画布已有多目标选择、复用与确认转移，沿用原实现。
+- 隔离 FastAPI TestClient 导出 OpenAPI，执行 `pnpm --dir front run openapi:gen`，保留原文件末尾空行格式。合入 35 后重新导出，对照集成分支仅 AddedPlanShot、DeliverySelection 和 FirstDeliveryRequest 的位置说明变化。前端 typecheck、两处 TSX 的 ESLint、git diff --check 通过。后端 `uv run --offline --frozen pytest -q tests/test_tenant_access.py tests/test_tenant_requests.py tests/test_tenant_writes.py` 15 通过 2 跳过，`uv run --offline --frozen pylint app` 10.00/10，均在合入 27 后执行。
+- 以下浏览器脚本均以 `bash /private/tmp/s09b30.sh front/tests/脚本名` 逐轮启动独立 MySQL 8.0.39、后端、受控端、浏览器与临时文件目录。S10a 回归 `shotPlanning.browser.mjs`（画布 b65e25bc）核实多卡先选更新目标，应用和撤销保留其他卡。`shotAttempts.browser.mjs`（cb7ed936）核实三张同位置尝试、独立读者重读、转移取消和确认、下游复用、验收及文件保护。`shotOfficial.browser.mjs`（58d8e7cd）用合成色块样片核对原片及备选选片，试看、切换、重开、撤销和原件保护通过。
+- `planShot.browser.mjs --alternatives`（37530/38530）通过。章 db8fcc63、方案 768d2ec9 修订 7、依据 2e5d28cf、镜 94a54b76、画布 f3d52537 修订 1、镜卡 5010e280。整镜正式备选含两个位置，主拍法与备选各 4.5 秒。独立浏览器会话读回原始回执、归属和正式选择。重开查看备选第一片段，画布不变。
+- `planShot.browser.mjs --partial-alternative`（37630/38630）通过。章 99c56e75、方案 1c8c8756 修订 5、依据 049f3e2e、镜 5990c241、画布 ba6f10b3、镜卡 293e74c1。修订 1 主线两段合计 4.5 秒。公开 API 保存同位置不同模型、种子两张试验卡和独立反应镜头，修订 3 补交只增加首段 3 秒范围内两个备选位置，原卡、归属及独立镜头逐项未变。无效位置返回 409。独立会话重读回执和画布，重开查看备选后主拍法仍正式。
+- 两次交付均观察到准备阶段任务 1、受控分析 1、媒体 0。交付前后任务、受控分析、专业、检查、媒体和视频提交无新增，画布运行历史为空。选片、文件保护和归属另用上述 S10a 样本联验，未在有历史运行的同一交付画布验证，未验真实模型、供应商制作实收、费用与未观测用量。保留既有 CSS 嵌套、动态导入和 Node 弃用提示。

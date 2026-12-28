@@ -97,11 +97,12 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
     const stills = plan.still_positions?.filter(row => row.shot_id === shot.id) ?? []
     const main = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
     const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
+    const replaced = new Set(alternatives.filter(alt => alt.selected).flatMap(alt => alt.source_ids))
     const takes = [
       { stills, videos: main, selected: false, keys: [...stills, ...main].map(positionKey) },
       ...alternatives.map(alt => ({ stills: [], videos: alt.positions, selected: alt.selected, keys: alt.positions.map(positionKey) })),
     ]
-    return [{ shot, index, truncated, missing, review, eligible, takes }]
+    return [{ shot, index, truncated, missing, review, eligible, takes, replaced }]
   })
   const included = shots.filter(({ eligible, shot }) => eligible && !excluded.has(shot.id))
   const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
@@ -142,7 +143,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
         <ScriptLink id={issue.target} plan={plan} locate={locate} />
       </div>
     })}
-    {shots.map(({ shot, index, truncated, missing, review, eligible, takes }) => {
+    {shots.map(({ shot, index, truncated, missing, review, eligible, takes, replaced }) => {
       if (truncated) return <p key={shot.id}>
         {t('跨场截断，暂不纳入。请缩小范围或另行授权扩大范围。')} · {t('第 {{count}} 镜', { count: index + 1 })}
         {shot.item_ids.map(id => <span key={id}> · {labels.get(id)} · {byItem.get(id)?.location} · {shot.source_ranges?.[id]?.scope}
@@ -218,11 +219,11 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
             {videos.map((row, i) => {
               const condition = bridgeCondition(plan, videos[i - 1])
               const key = positionKey(row)
-              const active = keys.includes(key)
+              const superseded = !take && replaced.has(row.position.position_id)
               return <div key={key}>
-                {delivery && !take && active && <Checkbox disabled={!checked} aria-label={label + ' · ' + t('纳入视频位置 {{count}}', { count: i + 1 })}
+                {delivery && !take && <Checkbox disabled={!checked} aria-label={label + ' · ' + t('纳入视频位置 {{count}}', { count: i + 1 })}
                   checked={positions.has(key)} onChange={event => toggle([key], event.target.checked)} />}
-                {!take && !active ? t('主拍法，已由备选替代') : label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
+                {superseded ? t('主拍法，已由备选替代') : label} · {t(row.position.purpose === 'segment' ? '视频片段' : '整镜视频')} · {
                   row.start_seconds}–{row.end_seconds} {t('秒')} · {body(row)}
                 {condition && <> · {t(condition.bound ? '已指定素材' : '待素材')} · {t(condition.label)}</>}
                 {!!row.image_inputs?.length && <> · {t('视频图片输入')} {row.image_inputs.length}</>}
