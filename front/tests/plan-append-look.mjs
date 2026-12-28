@@ -61,7 +61,7 @@ export async function checkAppend({ late, page, api, studio, read, send, device,
     const { task_id } = (await response.json()).data
     if (late) {
       const { changeDuringDelivery } = await import('./plan-late-look.mjs')
-      plan = await changeDuringDelivery({ page, api, studio, send, read, plan, controls, count, task_id, first, candidate, usual, portrait, url, open, button, output, prompt })
+      plan = await changeDuringDelivery({ device, page, api, studio, send, read, plan, controls, count, task_id, first, candidate, usual, portrait, url, open, button, output, prompt })
     } else await page.getByText('生成成功', { exact: true }).first().waitFor({ timeout: 30000 })
     const fresh = await list()
     const look = fresh.find(row => row.id === target.id)
@@ -104,7 +104,7 @@ export async function checkAppend({ late, page, api, studio, read, send, device,
     if (await claim.isVisible()) await claim.click()
     await open()
     await page.locator('figure img[src*="' + image.file_id + '"]').first().evaluate(img => img.decode())
-    const changed = late && process.env.LATE_CASE === 'select'
+    const changed = late && ['select', 'takeover'].includes(process.env.LATE_CASE)
     const selected = changed
       ? page.locator('figure').filter({ hasText: '多人' }).filter({ hasText: candidate.id }).getByRole('radio')
       : page.getByRole('radio', { name: /工装.*正面/ })
