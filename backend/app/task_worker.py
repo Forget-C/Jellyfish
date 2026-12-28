@@ -458,8 +458,8 @@ class TaskWorker:
                 if await self._load(task_id) is None:
                     return
                 if self.tracing:
-                    from app.observability import person_references
-                    person_references(task, snapshot)
+                    from app.observability import media_references
+                    media_references(task, snapshot)
                 tracks_external_id = _tracks_kling_external_id(task)
                 if task.target_type == 'canvas_node' or task.execution_mode == "remote":
                     async with self.sessions.begin() as db:

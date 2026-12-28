@@ -92,6 +92,9 @@ def _require_current_capability(basis: CanvasBasis, previous: dict) -> None:
         raise diagnostic('PREVIEW_STALE', message, {**target, 'capability': name}, status=409, blocks=['run'])
 
 
+trace_submission = None
+
+
 class CanvasRuntime:
     """画布受理与观察边界；范围调度沿用真实 Submitter 和 Task 生命周期。"""
     def __init__(self, db: AsyncSession, project_id: str | None):
@@ -221,7 +224,9 @@ class CanvasRuntime:
         for file_id in known_files:
             await upsert_file_usage(self.db, file_id=file_id, project_id=self.project_id,
                 chapter_id=None, usage_kind='canvas_run', source_ref=f'{canvas_id}:{node.id}')
-        await start_node(self.db, node, basis, operation_source=operation_source)
+        from contextlib import nullcontext
+        with trace_submission(node, basis, selection_card) if trace_submission else nullcontext():
+            await start_node(self.db, node, basis, operation_source=operation_source)
         await append_event(self.db, head, 'node.updated', node=node, payload={
             'node': CanvasNodeRead.model_validate(node).model_dump(),
             'accepted_at': _accepted_at(run).isoformat().replace('+00:00', 'Z'),

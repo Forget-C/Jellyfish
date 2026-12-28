@@ -40,10 +40,13 @@ def _identity(context):
     return SpanContext(context.trace_id, context.span_id, context.is_remote, context.trace_flags)
 
 
+def _safe_id(value):
+    return isinstance(value, str) and (REQUEST_UUID.fullmatch(value) or re.fullmatch("[a-f0-9]{32}", value))
+
+
 def _person_ids(**ids):
     """只接收业务 UUID，跳过任意客户端名称和旧标识。"""
-    return {f"person.{key}": value for key, value in ids.items() if isinstance(value, str)
-            and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", value)}
+    return {f"person.{key}": value for key, value in ids.items() if _safe_id(value)}
 
 
 def _candidate_save(task_id):
@@ -86,8 +89,12 @@ def _scene_look(view, choice):
                 return
 
 
-def person_references(task, snapshot):
+def media_references(task, snapshot):
     """按实际图片输入顺序记录文件与用途，不读取传输内容。"""
+    if task.target_type == "canvas_node" and hasattr(snapshot.media, "references"):
+        refs = sorted(snapshot.media.references, key=lambda ref: ref.ordinal)
+        trace.get_current_span().set_attributes(_canvas_images(refs))
+        return
     if task.target_type not in PERSON_TARGETS or not snapshot.media:
         return
     ordered = sorted(snapshot.media.references, key=lambda ref: ref.ordinal)
@@ -106,6 +113,45 @@ def person_references(task, snapshot):
         items.append("+".join(roles) + ":" + ref.file_id)
     if items:
         trace.get_current_span().set_attribute("person.references", items)
+
+
+def _canvas_images(refs):
+    """保留整个有序参考列表，无法安全表示时不截断或跳项。"""
+    if not refs or len(refs) > 32 or any(not _safe_id(item.file_id) for item in refs):
+        return {}
+    return {"canvas.references": ["image:reference:" + item.file_id for item in refs]}
+
+
+def _canvas_input(canvas_id, compiled, action, prompt_basis):
+    data = {"canvas.action": action}
+    for key, value in (("canvas.id", canvas_id), ("canvas.card_id", compiled.card_id)):
+        if _safe_id(value):
+            data[key] = value
+    sources = [item.card_id for item in prompt_basis]
+    if 0 < len(sources) <= 32 and all(map(_safe_id, sources)):
+        data["canvas.prompt_basis"] = sources
+    if not compiled.video_media and all(item.modality == "image" for item in compiled.media):
+        data.update(_canvas_images(compiled.media))
+    return data
+
+
+def _prompt_candidates(groups):
+    cards = [edit.card_id for group in groups for edit in group.edits if edit.prompt_preview]
+    if 0 < len(cards) <= 32 and all(map(_safe_id, cards)):
+        trace.get_current_span().set_attribute("canvas.prompt_candidates", cards)
+
+
+def _canvas_preview(canvas_id, compiled):
+    trace.get_current_span().set_attributes(_canvas_input(canvas_id, compiled, "precheck", compiled.prompt_basis_status))
+
+
+def _canvas_submission(provider, node, basis, selection_card):
+    """每张卡单独交接，避免集中提交时后一个任务覆盖前一个。"""
+    action = "selection" if selection_card else "single"
+    data = _canvas_input(node.canvas_id, basis.compiled, action, basis.card.prompt_basis)
+    data["canvas.run_id"] = node.run_id
+    return provider.get_tracer(__name__).start_as_current_span(
+        "canvas.submit", attributes=data, record_exception=False, set_status_on_exception=False)
 
 
 def _person_output(task, outputs):
@@ -159,7 +205,7 @@ def _identifiers(task, request_id=None):
 
 
 def _traced_task(task):
-    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS
+    return task.kind == "script_simplify" or task.target_type in CHAPTER_TARGETS + PERSON_TARGETS + ("canvas_node",)
 
 
 def _outline_save(body, formal):
@@ -249,7 +295,8 @@ class RequestBatch(BatchSpanProcessor):
     def on_end(self, span):
         attributes = span.attributes
         method = attributes.get("http.request.method", attributes.get("http.method"))
-        if span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute":
+        submission = span.name == "canvas.submit" and span.instrumentation_scope.name == __name__
+        if submission or (span.kind == trace.SpanKind.CONSUMER and span.name == "task.execute"):
             safe = self._identifiers(attributes)
             safe.update({key: attributes[key] for key in (
                 'outline.delivery', 'outline.events', 'outline.relations', 'outline.questions', 'outline.features',
@@ -280,6 +327,7 @@ class RequestBatch(BatchSpanProcessor):
         if span.instrumentation_scope.name == "app.tool_tracing":
             safe = {key: attributes[key] for key in (
                 "openinference.span.kind", "tool.name", "tool.call.id", "tool.outcome",
+                "canvas.prompt_candidates",
                 "tool.output.characters", "tool.feedback.characters", "project.lookup",
                 "specialist.index", "specialist.outcomes",
                 "output.value", "specialist.role", "specialist.cards", "specialist.attachments", "specialist.prerequisites",
@@ -329,7 +377,9 @@ class RequestBatch(BatchSpanProcessor):
         project = method == "POST" and "project.decision" in attributes
         outline = method == "PATCH" and route.endswith("/studio/chapters/{chapter_id}") and "outline.summary_formal" in attributes
         design = method == "PUT" and route.endswith(PLAN_ROUTE.rstrip("/")) and "task.id" in attributes
-        if not (receipt or person or chapter or project or outline or script or design):
+        canvas = method == "POST" and route.endswith(("/generation-canvases/{canvas_id}/runs",
+                                                       "/generation-canvases/{canvas_id}/run-selection"))
+        if not any((receipt, person, chapter, project, outline, script, design, canvas, "canvas.action" in attributes)):
             return
         safe = {"http.route": route, "http.request.method": method}
         safe.update(self._identifiers(attributes))
@@ -366,7 +416,7 @@ class RequestBatch(BatchSpanProcessor):
     @staticmethod
     def _identifiers(attributes):
         return {key: attributes[key] for key in (
-            "chapter.scope",
+            "canvas.prompt_basis", "canvas.id", "canvas.run_id", "canvas.card_id", "canvas.action", "canvas.references", "chapter.scope",
             "task.id", "task.retry_of_id", "operation.id", "operation.name", "request.id", "chapter.target", "person.target", "person.batch_id",
             "person.creation_id", "person.actor_id", "person.action", "person.file_id",
             "person.plan_id", "person.scene_id", "person.participant_id", "person.item_id",
@@ -454,6 +504,11 @@ def start_api(app, endpoint):
 
     app.state.tracing = instrument_api(app, _exporter(endpoint))
     install_hooks(app.state.tracing)
+    from functools import partial
+    from app.services.generation_canvas import planning_tools, runtime
+    planning_tools.trace_prompt_preview = _prompt_candidates
+    runtime.trace_submission = partial(_canvas_submission, app.state.tracing)
+    app.state.trace_canvas_preview = _canvas_preview
     app.state.trace_project = _project_choice
     app.state.trace_person = _person_choice
     history.trace_outline_save = _outline_save

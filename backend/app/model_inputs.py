@@ -4,7 +4,7 @@ import json
 import re
 
 KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas", "load_canvas_skill", "delegate_canvas_tasks",
-               "search_source", "submit_facts", "identity_clues")
+               "search_source", "submit_facts", "identity_clues", "preview_canvas_changes")
 
 
 def approved_call_id(value):
