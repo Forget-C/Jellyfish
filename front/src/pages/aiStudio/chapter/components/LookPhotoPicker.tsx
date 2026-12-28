@@ -28,13 +28,16 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
   const characterId = use.character_id
   const image = looks?.flatMap(row => row.images).find(row => row.id === selected)
   const title = t('选用定妆照') + ' · ' + place
-  const browse = async () => {
+  const browse = () => {
     setPurpose(current?.purpose ?? '')
     setSelected(current?.look_image_id)
+    setOpen(true)
+    void refresh()
+  }
+  const refresh = async () => {
     setError('')
     setSaved('')
     setLooks(undefined)
-    setOpen(true)
     if (!characterId || !visual) return
     try {
       const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId, includePending: true })
@@ -81,7 +84,7 @@ export function LookPhotoPicker({ projectId, actor, place, use, visual, disabled
                   : <Tag>{t('待制作')}</Tag>}
                 <strong className="text-sm">{look.name}</strong>{look.preferred && <Tag>{t('常用')}</Tag>}
                 {!cover && !look.derived_from && !look.tasks?.length && <SceneLookGeneration
-                  projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={browse} />}
+                  projectId={projectId} look={look} actor={actor} disabled={disabled} refresh={refresh} />}
                 {(cover || !look.derived_from?.remake_actor_id) && <SceneLookUpload look={look} disabled={disabled} onSaved={onSaved} />}
               </Space>
               <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3">
