@@ -29,12 +29,14 @@ const increment = dual || oldScript || progress || placement || compare || separ
 const pairDelete = process.argv.includes('--pair-delete')
 const naming = pairDelete || process.argv.includes('--naming')
 const protectCopy = process.argv.includes('--protect-copy')
-const copyPlan = protectCopy || process.argv.includes('--copy-delivered')
+const deleteChapter = process.argv.includes('--delete-chapter')
+const copyPlan = deleteChapter || protectCopy || process.argv.includes('--copy-delivered')
 const partial = copyPlan || naming || increment || process.argv.includes('--partial')
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: increment ? 's09b08-' : partial ? 's09b06-' : 's09b03-', port: increment ? 39708 : partial ? 39706 : 39703, apiPort: increment ? 39808 : partial ? 39806 : 39803,
   ...(dual ? { prefix: 's09b55-', port: 39755, apiPort: 39855 } : {}),
   ...(copyPlan ? { prefix: 's09b51-', port: 39751, apiPort: 39851 } : {}),
+  ...(deleteChapter ? { prefix: 's09b54-', port: 39754, apiPort: 39854 } : {}),
   ...(protectCopy ? { prefix: 's09b53-', port: 39753, apiPort: 39853 } : {}),
   ...(oldScript ? { prefix: 's09b10-', port: 39710, apiPort: 39810 } : {}),
   ...(naming ? { prefix: 's09b17-', port: 39717, apiPort: 39817 } : {}),
@@ -1535,6 +1537,63 @@ journey: try {
       console.log(candidate, before.direction_calls.length)
       console.log(id, batch.id, batch.revision, receipt, copy.id, copy.revision, next, file_id, tasks.items.length, before.analysis_calls.length, before.media_calls.length)
       await verifyIdle()
+      if (deleteChapter) {
+        const sibling = crypto.randomUUID()
+        await send(studio + '/chapters', { id: sibling, project_id: 'canvas-project', index: 3, title: '傍晚', raw_text: '日落。' })
+        const kept = await send(studio + '/chapters/' + sibling + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+        const keptUrl = studio + '/generation-canvases/' + kept.id + query
+        const doc = structuredClone(kept.document)
+        doc.cards.push({ id: 'shared', type: 'content.image', file_id })
+        await send(keptUrl, { request_id: crypto.randomUUID(), expected_revision: kept.revision, document: doc }, 'PUT')
+        const preserved = await read(keptUrl)
+        const used = await read(file)
+        await page.goto(url)
+        await page.getByRole('button', { name: /清晨 · 编辑章节/ }).click()
+        await click('故事理解')
+        const dialog = page.getByRole('dialog', { name: '删除章节' })
+        const inspect = async () => {
+          const response = page.waitForResponse(r => r.url().includes('/deletion-preview'))
+          await click('预览删章')
+          const preview = (await (await response).json()).data
+          await dialog.waitFor({ timeout: 5000 })
+          const text = await dialog.innerText()
+          for (const label of ['原画布手动补镜', '画布手改', '尚未分镜', '剧本', '共享引用', candidate.slice(0, 8),
+            ...[receipt.canvas_id, next.canvas_id, trial.id, file_id].map(key => key.slice(0, 8))]) assert.ok(text.includes(label), text)
+          assert.equal(preview.canvases.length, 3)
+          assert.equal(preview.plans.length, 4)
+          return preview
+        }
+        const prior = await inspect()
+        await dialog.getByRole('button', { name: /取\s*消/ }).click()
+        assert.deepEqual(await read(file), used)
+        assert.deepEqual(await read(sourceUrl), sourceCanvas)
+        const changed = structuredClone(original.document)
+        changed.cards[0].name = '更新试拍'
+        await send(trialUrl, { request_id: crypto.randomUUID(), expected_revision: original.revision, document: changed }, 'PUT')
+        assert.equal((await page.request.post(path + '/deletion', { data: { token: prior.token, settings: [] } })).status(), 409)
+        assert.deepEqual(await read(file), used)
+        await verifyIdle()
+        const current = await inspect()
+        assert.notEqual(current.token, prior.token)
+        const deleting = page.waitForResponse(r => r.url().endsWith('/deletion'))
+        await click('确认删除章节')
+        const done = await deleting
+        assert.ok(done.ok(), await done.text())
+        const fresh = await device()
+        const { send: check } = storyboardRequests(fresh, controls)
+        for (const endpoint of [path, path + '/history', target, copiedPath, emptyPath, singlePath, sourceUrl, destination + query, trialUrl])
+          assert.equal((await fresh.request.get(endpoint)).status(), 404, endpoint)
+        assert.deepEqual(await check(keptUrl), preserved)
+        const remaining = await check(file)
+        assert.deepEqual(remaining.canvas_locations.map(row => row.canvas_id), [kept.id])
+        assert.deepEqual(remaining.plan_locations, [])
+        assert.deepEqual(remaining.projects, used.projects)
+        assert.deepEqual(await (await fresh.request.get(file + '/download')).body(), Buffer.from(image, 'base64'))
+        tasks = await check(api + '/api/v1/film/tasks')
+        assert.equal(tasks.items.length, 0)
+        await verifyIdle()
+        console.log('删章', prior.token, current.token, done.status(), sibling, kept.id)
+      }
       if (protectCopy) {
         const fresh = await device()
         const { send: check } = storyboardRequests(fresh, controls)
