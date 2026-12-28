@@ -4,7 +4,8 @@ import json
 import re
 
 KNOWN_TOOLS = ("event_progress", "edit_event", "submit_events", "read_canvas", "load_canvas_skill", "delegate_canvas_tasks",
-               "search_source", "submit_facts", "identity_clues", "preview_canvas_changes")
+               "search_source", "submit_facts", "identity_clues", "preview_canvas_changes",
+               "simplify_script", "read_tool_result", "inspect_artifact")
 
 
 def approved_call_id(value):
@@ -74,6 +75,8 @@ def _ordered(span, key, messages):
         item = _item(message)
         if len(item) != len(message):
             span.set_attribute("input.omitted", True)
+        if "tool_call_id" in item and isinstance(message.get("content"), str):
+            item["characters"] = len(message["content"])
         value = json.dumps(item, ensure_ascii=False)
         size += len(value) + 1
         if size > 131072:

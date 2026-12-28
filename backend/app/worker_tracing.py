@@ -15,7 +15,7 @@ from opentelemetry import context, trace
 from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 from opentelemetry.instrumentation.threading import ThreadingInstrumentor
 
-from app.turn_context import current_turn
+from app.turn_context import current_turn, lab_purpose
 from app.model_inputs import adapted_inputs, approved_prose, framework_inputs
 
 _handler = ContextVar("worker_model_handler", default=None)
@@ -77,6 +77,8 @@ def _reported_usage(span, endpoint, usage):
 def _observe(span, endpoint, *, body=None, response=None, result=None):
     if body is not None:
         turn = current_turn.get()
+        if (purpose := lab_purpose.get()) in ("history_compaction", "runtime_summary"):
+            span.set_attribute("lab.purpose", purpose)
         if isinstance(turn, str) and re.fullmatch(r"[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", turn):
             span.set_attribute("turn.id", turn)
         adapted_inputs(span, body)
