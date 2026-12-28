@@ -32,7 +32,9 @@ export function FirstPlanDelivery({ plan, selection, projectId, editToken, disab
     }
   }
   return <>
-    <p>{t('首次交付将固定整套剧本。文字镜头加入新画布，原方案可继续编辑。')}</p>
+    <p>{t('首次交付将固定整套剧本。所选镜头加入新画布，原方案可继续编辑。')}</p>
+    {plan.still_positions?.some(row => selection.some(item => item.shot_id === row.shot_id)) &&
+      <p>{t('每个图片位置将新增一张生成卡。正文待补，交付不会生成图片。')}</p>}
     {error && <Alert type="error" message={error} />}
     <Button type="primary" disabled={disabled} loading={sending} onClick={submit}>{t('交付并打开新画布')}</Button>
   </>

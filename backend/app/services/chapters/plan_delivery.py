@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from app.models.studio_projects import ShootingPlan
 from app.schemas.studio.shooting_plans import AddedPlanShot, FirstDeliveryReceipt, FirstDeliveryRequest, OmittedShot
 from app.schemas.generation_canvas import CanvasDocument, CanvasFixedSource, CanvasSave, CreativeBasisCard, DeliveredShotBasis, ShotDesignCard
+from app.schemas.generation_canvas import CanvasProductionPosition, ImageModelCard, ShotProduction
 from app.schemas.structured_script import ScriptHeader
 from app.services.chapters.canvases import DELIVERY_RECEIPT
 from app.services.chapters.plan_editor import require_editor
@@ -46,25 +47,43 @@ def _blocked(plan, shot):
 
 
 def _selected(plan, body):
-    """首交只支持场内独立文字镜头。未选资料和未选镜头的制作规划留在方案。"""
+    """首交只支持场内独立镜头和主拍法图片位置。未选资料和未选镜头的制作规划留在方案。"""
     script = plan.structured_script
     requested = [body, *body.additional]
     scenes = {s.id: s for s in script.scenes if s.id in plan.shooting_order}
     shots = {s.id: (i, s) for i, s in enumerate(plan.shots, 1)}
-    planned = {row.shot_id for row in [*plan.video_positions, *plan.still_positions]}
+    planned = {row.shot_id for row in plan.video_positions}
     planned.update(row.shot_id for alt in plan.alternatives for row in alt.positions)
     if not script.identity_basis or script.identity_basis.status != "confirmed" or len({
             row.shot_id for row in requested}) != len(requested):
-        raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
+        raise HTTPException(409, "请重新核对本次交付的镜头和场次")
     for row in requested:
         scene = scenes.get(row.scene_id)
         index, shot = shots.get(row.shot_id, (None, None))
         if not scene or not shot:
-            raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
+            raise HTTPException(409, "请重新核对本次交付的镜头和场次")
         if (shot.staging or shot.id in planned or _blocked(plan, shot)
                 or not set(shot.item_ids).issubset({item.id for item in scene.items})):
-            raise HTTPException(409, "请重新核对本次交付的文字镜头和场次")
+            raise HTTPException(409, "请重新核对本次交付的镜头和场次")
         yield scene, shot, _shot_card(plan, shot, scene, index)
+
+
+def _images(plan, shot, card):
+    """主拍法沿用镜头身份。归属通过位置记录，不建立素材输入或生成任务。"""
+    for row in plan.still_positions:
+        if row.shot_id != shot.id:
+            continue
+        position = row.position
+        if (row.file_id or row.source or row.approach_id != shot.id
+                or position.purpose not in {"image", "start_frame", "end_frame", "key_frame"}
+                or any(p.shot_id == shot.id and p.position_id == position.position_id for p in plan.position_prompts)):
+            raise HTTPException(409, "请重新核对图片位置的来源与正文")
+        image = ImageModelCard(id=uuid4().hex)
+        card.production_positions.append(CanvasProductionPosition(**position.model_dump()))
+        card.productions.append(ShotProduction(
+            model_card_id=image.id, position_id=position.position_id,
+            role="image" if position.purpose == "key_frame" else position.purpose))
+        yield image
 
 
 def _shot_card(plan, shot, scene, index):
@@ -128,7 +147,9 @@ async def deliver(db, chapter, plan_id: str, body: FirstDeliveryRequest) -> Firs
     canvas = await store.create(chapter.allocate_canvas_name(), scene=SceneCanvasSeed(
         sequence_id=None, basis=basis, fixed_source=fixed))
     document = CanvasDocument.model_validate(canvas.document)
-    document.cards.extend(card for _, _, card in selected)
+    for _, shot, card in selected:
+        document.cards.append(card)
+        document.cards.extend(_images(plan, shot, card))
     result = await store.save(canvas.id, CanvasSave(request_id="plan-first-shot", expected_revision=0,
                                                    document=document.model_dump(mode="json")))
     receipt = FirstDeliveryReceipt(
