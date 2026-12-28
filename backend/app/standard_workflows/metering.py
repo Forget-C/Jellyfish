@@ -40,7 +40,9 @@ class Meter:
             blocked = self._prepare(action, facts)
             if blocked:
                 return blocked
-            result = self.rules().decide(facts.eligibility, facts.basis, action.feedback, work=action.work)
+            result = self.rules().decide(
+                facts.eligibility, facts.basis, action.feedback, work=action.work, reviewed=facts.reviewed,
+            )
             if result.decision.action != "continue" or result.decision.reason != "reserved":
                 return result.decision
             if action.assignment:
@@ -92,13 +94,15 @@ class Meter:
             self.diverged = True
         if self.diverged:
             return replace(self.accepted, action="verify", reason="ledger_conflict")
+        if action.work.ref.kind == "tool" and action.work.tool_value != facts.tool_value:
+            return replace(self.accepted, action="stop", reason="unknown_tool_value")
         return self._replan(action, facts) if facts.plan is not None else None
 
     def _replan(self, action, facts):
         """先核未决回执，避免同一份计划再次占用已启动的份额。"""
         rules = self.rules()
         if rules.ledger.calls:
-            prior = rules.decide(facts.eligibility, facts.basis, action.feedback).decision
+            prior = rules.decide(facts.eligibility, facts.basis, action.feedback, reviewed=facts.reviewed).decision
             if prior.action == "verify" and prior.reason != "review_goal":
                 return prior
         try:

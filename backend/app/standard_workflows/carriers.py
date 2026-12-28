@@ -160,6 +160,9 @@ class Facts:
     operation: ae.Operation | None = None
     # 当前载体仍需启动的完整计划。None 沿用原计划，空表释放全部计划预留。
     plan: dict[str, ae.NecessaryStep] | None = None
+    # 宿主按实际业务动作核实工具用途，申请自身不能证明可独立交付。
+    tool_value: str | None = None
+    reviewed: frozenset[ae.CallRef] = frozenset()
 
 
 @dataclass(frozen=True)
