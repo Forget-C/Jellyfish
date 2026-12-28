@@ -83,6 +83,9 @@ export async function checkLookPhoto({ script, device, page, send, read, studio,
   if (process.argv.includes('--dynamic-look')) return (await import('./plan-dynamic-look.mjs')).checkDynamic({
     device, page, send, read, studio, controls, target, role, button, output, before, saved, second, third, other, base, url, add, capture,
   })
+  if (process.argv.includes('--atomic-look')) return (await import('./plan-atomic-look.mjs')).checkAtomic({
+    page, read, send, studio, controls, target, url, base, second, third, buffers, response, saved, capture, button,
+  })
   await send(url + '/preferred', { look_id: other.id, expected_look_id: look.id }, 'PUT')
   await selectImage(send, base, third.id, 'view-default')
   await selectImage(send, base, third.id, 'primary')
