@@ -11,6 +11,7 @@ from langchain_core.messages import ToolMessage
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.schemas.canvas_checks import CanvasCheckReportRead
 from app.schemas.canvas_assistant import CanvasAssistantReadContext
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantEditGroup, CanvasAssistantProposal, CanvasAssistantProposalIssue, PromptDraftPreview, ProposedCanvasBatchGroup,
@@ -69,6 +70,22 @@ class CanvasPlanningPreview(BaseModel):
 class _PlanningSnapshot:
     result: CanvasPlanningPreview
     candidates: dict[str, CanvasDocument]
+
+
+def _report_summary(report: CanvasCheckReportRead, card_id: str, targets: list[str]) -> dict:
+    """只在原验收卡和两侧均为本轮目标时提供接缝明细，避免借用材料扩大历史范围。"""
+    fields = {'outcome', 'message', 'boundary'}
+    summary = {'report_id': report.id, 'run_id': report.product.run_id if report.product else None,
+               'position': report.product.position if report.product else None,
+               'checks': [item.label for item in report.items]}
+    if (report.joint_products and card_id == report.check_card_id
+            and all(product.source.card_id in targets for product in report.joint_products)):
+        summary['joint_products'] = [product.model_dump(mode='json', include={
+            'source', 'run_id', 'node_id', 'position', 'revision', 'file_id', 'result_set_id',
+        }) for product in report.joint_products]
+        summary['requirements'] = [item.requirement for item in report.items]
+        fields.update({'item_id', 'observed_media'})
+    return {**summary, 'results': [item.model_dump(mode='json', include=fields) for item in report.results]}
 
 
 class CanvasPlanningTools:
@@ -155,10 +172,7 @@ class CanvasPlanningTools:
                         and (card['type'].startswith('model.') or card['type'] == 'review.check')):
                     reports = await CanvasChecks(db, self.project_id).reports(self.canvas_id, card['id'])
                     card = {**card, 'recent_reports': [
-                        {'report_id': report.id, 'run_id': report.product.run_id if report.product else None,
-                         'position': report.product.position if report.product else None,
-                         'checks': [item.label for item in report.items], 'results': [item.model_dump(include={'outcome', 'message', 'boundary'})
-                                                            for item in report.results]} for report in reports[:3]]}
+                        _report_summary(report, card['id'], self.context.target_card_ids) for report in reports[:3]]}
                 enriched.append(card)
         return enriched
 
