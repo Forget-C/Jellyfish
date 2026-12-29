@@ -189,6 +189,8 @@ try {
   for (const suffix of ['&search=missing', '&tag=围', '&file_type=audio', '&usage_status=unused', '&canvas_id=' + canvas.id]) {
     assert.equal((await get(files + '?' + scope + suffix)).pagination.total, 0, suffix)
   }
+  const histories = await get(files + query + '&canvas_id=' + canvas.id + '&usage_status=unused')
+  assert.deepEqual(histories.items.map(row => [row.id, row.usage_status]), [[original.m[1].file_id, 'history']])
   const protectedFile = await get(files + '/' + file)
   assert.equal(protectedFile.usage_count, 1)
   assert.equal(protectedFile.can_request_deletion, false)
