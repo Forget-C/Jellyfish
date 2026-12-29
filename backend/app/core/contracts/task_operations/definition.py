@@ -67,10 +67,12 @@ class OperationDefinition(Generic[InputT]):
             raise ValueError(f"unsupported_action: {action}")
         return self.actions[action]
 
-    def validate_input(self, payload: dict[str, object]) -> InputT:
-        """按登记版本解析业务输入，不触发执行。"""
+    def validate_input(self, payload: dict[str, object], *, target: str | None = None) -> InputT:
+        """校验上下文仅传可信目标，由业务模型解释，不混入提交资料。"""
         try:
-            data = self.input_model.model_validate(payload, strict=True, extra="forbid")
+            data = self.input_model.model_validate(
+                payload, strict=True, extra="forbid", context=target
+            )
         except ValidationError as exc:
             # 不向调用方暴露业务原值或自定义校验消息。
             reason = exc.errors(include_input=False, include_context=False)[0]["type"]
@@ -78,16 +80,17 @@ class OperationDefinition(Generic[InputT]):
         return data
 
     def run_validated(
-        self, payload: dict[str, object], feedback: FeedbackBinding | None = None
+        self, payload: dict[str, object], feedback: FeedbackBinding | None = None,
+        *, target: str | None = None,
     ) -> object:
         """只向执行器传递符合本版约定的输入。"""
-        data = self.validate_input(payload)
+        data = self.validate_input(payload, target=target)
         if self.feedback:
             if feedback is None:
                 raise ValueError("missing_feedback")
             scope = feedback.claim.context
-            if (scope.operation_key, scope.operation_version) != (
-                self.operation_key, self.operation_version
+            if (scope.operation_key, scope.operation_version, scope.target) != (
+                self.operation_key, self.operation_version, target
             ):
                 raise ValueError("feedback_denied")
             callbacks = feedback.bind(self.feedback)
