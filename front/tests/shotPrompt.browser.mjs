@@ -9,7 +9,8 @@ const stalled = process.argv.includes('--stalled')
 const once = process.argv.includes('--once')
 const rebind = process.argv.includes('--rebind')
 const unsupported = process.argv.includes('--bound-frame')
-const writingReference = rebind || process.argv.includes('--writing-reference')
+const rejectDraft = process.argv.includes('--reject-draft')
+const writingReference = rejectDraft || rebind || process.argv.includes('--writing-reference')
 const reference = process.argv.includes('--reference')
 const correct = stalled || once || reference || process.argv.includes('--correct')
 const adjacent = correct || process.argv.includes('--adjacent')
@@ -135,6 +136,14 @@ async function exercise() {
   }
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft, ...(review || multi ? [next] : [])] } }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  if (rejectDraft) {
+    await page.getByRole('button', { name: '打开画布助手' }).click()
+    const assistantPanel = page.getByRole('complementary', { name: '画布助手' })
+    await assistantPanel.getByRole('combobox', { name: '审批模式' }).click()
+    await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
+    await assistantPanel.locator('.ant-select-content').filter({ hasText: '自动审批' }).waitFor()
+    await assistantPanel.getByRole('button', { name: '关闭画布助手' }).click()
+  }
   if (multi) {
     await page.getByRole('button', { name: '打开画布助手', exact: true }).click()
     const assistantPanel = page.getByRole('complementary', { name: '画布助手' })
@@ -424,10 +433,30 @@ async function exercise() {
     }
   }
   await comparison.first().waitFor({ timeout: 5000 })
-  if (writingReference) assert.match(await comparison.first().textContent(), /敲门声/)
+  if (writingReference) assert.match(await comparison.first().textContent(), /@文本1.*foley.*noise.*敲门声/)
   assert.match(await comparison.first().textContent(), /手写雨夜/)
   assert.match(await comparison.first().textContent(), /雨夜的街道/)
   await comparison.first().getByRole('button', { name: '下一处' }).click()
+  if (rejectDraft) {
+    assert.equal((await send(path)).revision, 1)
+    await panel.getByRole('button', { name: '拒绝', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    await page.reload()
+    await button('打开画布助手').click()
+    await panel.getByText('已准备雨夜初稿', { exact: true }).waitFor()
+    const snapshot = await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')
+    assert.equal(snapshot.history.turns.find(item => item.proposal).proposal.state, 'rejected')
+    assert.equal(await approve.count(), 0)
+    const saved = await send(path)
+    assert.equal(saved.revision, 1)
+    const unchanged = saved.document.cards.find(card => card.id === 'draft')
+    assert.equal(unchanged.prompt.segments[0].text, '手写雨夜')
+    assert.equal(unchanged.input_bindings[0].source.card_id, 'noise')
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
+    console.log('Rejected prompt preserved', id)
+    return
+  }
   const revoke = process.argv.includes('--revoke')
   const conflict = process.argv.includes('--manual-conflict')
   const manual = conflict || revoke || process.argv.includes('--edit')

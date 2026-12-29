@@ -40,10 +40,15 @@ try {
   const binding = { id: 'start', input_port: 'first_frame', source: { canvas_id: id, card_id: 'frame', port_id: 'image', position: 0 } }
   const blank = { ...clip, config: { seconds: 5 }, prompt: { segments: [] } }
   shot.productions.push({ model_card_id: 'bound', role: 'segment', position_id: 'p2' })
-  document.cards.push(unresolved, { ...blank, id: 'waiting' }, { id: 'empty', type: 'direction.shot' }, shot, clip,
-    { ...clip, id: 'attempt' }, { ...clip, id: 'free' }, { ...blank, id: 'draft' }, frame, { ...blank, id: 'bound', input_bindings: [binding] })
-  document.edges = [{ id: 'start', source_card: 'frame', source_port: 'image', target_card: 'bound', target_port: 'first_frame' }]
-  document.input_order = { bound: { first_frame: ['start'] } }
+  shot.productions.push({ model_card_id: 'late', role: 'segment', position_id: 'p2' })
+  document.cards.push({ ...clip, id: 'late', config: { seconds: 5 } }, unresolved, { ...blank, id: 'waiting' }, { id: 'empty', type: 'direction.shot' }, shot, clip,
+    { ...clip, id: 'attempt', config: { seconds: 5 },
+      prompt: { segments: [...clip.prompt.segments, { id: 'sound', kind: 'reference', binding_id: 'foley' }] },
+      input_bindings: [{ id: 'foley', input_port: 'text', source: { canvas_id: id, card_id: 'noise', port_id: 'text', position: 0 } }] },
+    { id: 'noise', type: 'content.text', text: '敲门声' }, { ...clip, id: 'free' }, { ...blank, id: 'draft' }, frame, { ...blank, id: 'bound', input_bindings: [binding] })
+  document.edges = [{ id: 'foley', source_card: 'noise', source_port: 'text', target_card: 'attempt', target_port: 'text' },
+    { id: 'start', source_card: 'frame', source_port: 'image', target_card: 'bound', target_port: 'first_frame' }]
+  document.input_order = { attempt: { text: ['foley'] }, bound: { first_frame: ['start'] } }
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document }, 'PUT')
   const original = await send(path)
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
@@ -78,7 +83,7 @@ try {
   await page.getByRole('region', { name: '关联区' }).getByText(/雨停.*制作片段/).waitFor()
   await button('提示词操作').click()
   await page.getByRole('menuitem', { name: '按设计编写' }).click({ timeout: 5000 })
-  await design.getByText('已有正文或引用，请先手动核对').waitFor()
+  await design.getByText('请在镜头卡中指定唯一制作位置').waitFor()
   await design.getByRole('button', { name: /Close|关闭/ }).click()
   assert.equal(await editor.textContent(), text)
   await button('提示词操作').click()
@@ -134,14 +139,42 @@ try {
   await button('按镜头编写').waitFor()
   await button('重做操作').click()
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await openShot('attempt')
+  for (const decision of ['保留原稿', '采用整份提示词']) {
+    await button('提示词操作').click()
+    await page.getByRole('menuitem', { name: '按设计编写' }).click()
+    const before = design.getByRole('textbox', { name: '当前正文' })
+    await before.waitFor({ timeout: 4000 })
+    assert.equal(await before.textContent(), text + '〔@文本1 · foley · noise · 敲门声〕')
+    assert.equal(await design.getByRole('textbox', { name: '候选正文' }).textContent(), expected + '〔@文本1 · foley · noise · 敲门声〕')
+    assert.equal((await send(path)).document.cards.find(card => card.id === 'attempt').prompt.segments[0].text, text)
+    await design.getByRole('button', { name: decision }).click()
+    await design.waitFor({ state: 'hidden' })
+  }
+  await button('撤销操作').click()
+  assert.ok((await editor.textContent()).includes(text))
+  await button('重做操作').click()
+  assert.match(await editor.textContent(), /敲三次/)
+  await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await openShot('draft')
   await button('预检运行').press('Enter')
   const run = page.getByRole('dialog', { name: '运行预检', exact: true })
   await run.getByText(/敲三次后转身/).first().waitFor()
   await button('返回画布').click()
+  await openShot('late')
+  await button('提示词操作').click()
+  await page.getByRole('menuitem', { name: '按设计编写' }).click()
+  await design.getByRole('textbox', { name: '当前正文' }).waitFor()
+  const remote = await send(path)
+  remote.document.cards.find(card => card.id === 'late').prompt.segments[0].text = '等待时另存的新稿'
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: remote.revision, document: remote.document }, 'PUT')
+  await design.getByRole('button', { name: '采用整份提示词' }).click()
+  await page.getByRole('dialog', { name: '核对画布内容' }).waitFor()
   await send(controls, { subject: ['default', 'reader'] })
   const other = await device({ viewport: { width: 390, height: 844 } })
   const saved = await storyboardRequests(other, controls).send(path)
   assert.equal(saved.document.cards.find(card => card.id === 'clip').prompt.segments[0].text, '雨停后回望')
+  assert.equal(saved.document.cards.find(card => card.id === 'late').prompt.segments[0].text, '等待时另存的新稿')
   const drafted = saved.document.cards.find(card => card.id === 'draft')
   assert.deepEqual(drafted.prompt.segments.map(part => [part.kind, part.text]), [['text', expected]])
   assert.deepEqual(drafted.input_bindings ?? [], [])
@@ -151,7 +184,10 @@ try {
   }
   assert.deepEqual(saved.document.edges, original.document.edges)
   assert.equal(saved.document.cards.find(card => card.id === 'rain').name, '雨停')
-  assert.equal(saved.document.cards.find(card => card.id === 'attempt').prompt.segments[0].text, text)
+  const adopted = saved.document.cards.find(card => card.id === 'attempt')
+  assert.equal(adopted.prompt.segments[0].text, expected)
+  assert.equal(adopted.prompt.segments[1].binding_id, 'foley')
+  assert.equal(adopted.input_bindings[0].source.card_id, 'noise')
   assert.equal(saved.document.cards.find(card => card.id === 'free').prompt.segments[0].text, text)
   await other.goto(page.url())
   await other.locator('article[data-card-id="clip"]').press('Enter')
