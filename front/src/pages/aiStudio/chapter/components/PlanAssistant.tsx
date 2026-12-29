@@ -1,3 +1,4 @@
+import { BorrowMaterial } from './BorrowMaterial'
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { bindChatSession } from '../../../../services/chatSession'
 import { DiscussionText, pairedConversation } from './PairedConversation'
@@ -23,6 +24,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const [focus, setFocus] = useState('')
   const [position, setPosition] = useState('')
   const [details, setDetails] = useState(false)
+  const [borrow, setBorrow] = useState<PlanDiscussion['borrow']>()
   const [page, setPage] = useState(0)
   const scope = { chapterId: plan.chapter_id, planId: plan.id }
   const scenes = plan.structured_script.scenes
@@ -48,6 +50,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const visible = positions.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
   const available = index >= 0 && order.includes(sceneId) && plan.shooting_order.includes(sceneId) && (!position || !!selected)
   const open = async () => {
+    setBorrow(undefined)
     setBusy(true)
     setError('')
     try {
@@ -68,15 +71,16 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     finally { setBusy(false) }
   }
   const send = async () => {
-    if (!available || !history || busy || !text.trim()) return
+    if (borrow === null || !available || !history || busy || !text.trim()) return
     setBusy(true)
     setError('')
     try {
       const { data } = await StudioChaptersService.discussShootingPlan({ ...scope, requestBody: {
-        request_id: crypto.randomUUID(), revision: plan.revision, department: selectedDepartment, scene_id: sceneId, text,
+        request_id: crypto.randomUUID(), revision: plan.revision, department: selectedDepartment, scene_id: sceneId, text, borrow,
         role_reference: selected && { participant_id: selected.participant_id, item_id: selected.item_id, details },
       } })
       if (data) {
+        setBorrow(undefined)
         setHistory([...history, data])
         setText('')
       }
@@ -96,7 +100,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
       <label>@{t('专业与场次')} <select aria-label="@专业与场次" value={topic} disabled={busy}
-        onChange={event => { setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
+        onChange={event => { setBorrow(undefined); setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
         {(['camera', 'art'] as const).flatMap(key => scenes.map((row, i) =>
           order.includes(row.id) && plan.shooting_order.includes(row.id) &&
           <option key={key + ':' + row.id} value={key + ':' + row.id}>
@@ -106,7 +110,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label="@角色与造型" style={{ maxWidth: '100%' }}
           value={position} disabled={busy} onChange={event => {
-            setFocus(topic); setPosition(event.target.value); setDetails(false)
+            setBorrow(undefined); setFocus(topic); setPosition(event.target.value); setDetails(false)
           }}>
           <option value="">{t('整场讨论')}</option>
           {position && !selected && <option value={position}>{t('引用已过期，请重新选择')}</option>}
@@ -124,10 +128,11 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
         </Checkbox>}
         {selected && <span>{details ? t('仅发送本次动作、选角与造型文字，不发送图片。') : t('仅发送选中位置摘要，其他位置与正文未读。')}</span>}
       </>}
+      {!position && <BorrowMaterial key={topic + history.length} chapterId={plan.chapter_id} busy={busy} choose={setBorrow} />}
       <span>{t('只讨论已保存内容，不修改设计、不交付或生成媒体。')}</span>
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
-      <Button loading={busy} disabled={!available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
+      <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
     </Space>}
   </>
 }
