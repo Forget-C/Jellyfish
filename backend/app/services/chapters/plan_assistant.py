@@ -69,6 +69,13 @@ async def _turns(db, chapter_id, plan_id):
         .order_by(PlanAssistantTurn.sequence))).all()
 
 
+async def _generation(db, chapter_id, plan_id):
+    plan = await db.get(ShootingPlan, (chapter_id, plan_id))
+    delivery = plan and plan.first_delivery
+    session = await db.get(CanvasAssistantSession, delivery["canvas_id"]) if delivery else None
+    return session.conversation_generation if session else 0
+
+
 async def borrow_basis(db, chapter, ref, *, dispatch=True):
     """每次外发重新定位源对象，回读旧回复只要求当前可读。"""
     unavailable = HTTPException(409, "引用已失效，请移除引用继续讨论本场或重新选择")
@@ -81,7 +88,8 @@ async def borrow_basis(db, chapter, ref, *, dispatch=True):
         turn = await db.scalar(select(PlanAssistantTurn).filter_by(
             chapter_id=source.id, plan_id=str(ref.plan_id), initiator=request_initiator(db),
             request_id=str(ref.request_id)))
-        if not turn or not turn.reply or PlanExchange.model_validate(turn).command.has_reference:
+        if (not turn or not turn.reply or PlanExchange.model_validate(turn).command.has_reference
+                or turn.pending_request.get("canvas_generation", 0) != await _generation(db, source.id, turn.plan_id)):
             raise unavailable
         return {"来源": f"{source.title} · {turn.label} · 历史问答 {ref.request_id}",
                 "提问": turn.command["text"], "回复": turn.reply}
@@ -109,9 +117,16 @@ async def borrow_basis(db, chapter, ref, *, dispatch=True):
     raise unavailable
 
 
-async def history(db, chapter_id, plan_id):
+def _current_exchanges(turns, generation):
+    return [PlanExchange.model_validate(row) for row in turns
+            if row.pending_request.get("canvas_generation", 0) == generation]
+
+
+async def history(db, chapter_id, plan_id, *, generation=None):
     """保留原场次、版本与专业，未核实完成的请求不当作回复。"""
-    exchanges = [PlanExchange.model_validate(row) for row in await _turns(db, chapter_id, plan_id)]
+    if generation is None:
+        generation = await _generation(db, chapter_id, plan_id)
+    exchanges = _current_exchanges(await _turns(db, chapter_id, plan_id), generation)
     if any(item.command.borrow for item in exchanges):
         chapter = await require_chapter(db, chapter_id, "read")
         visible = []
@@ -165,10 +180,10 @@ def _selected_discussion(source, exchanges, card_ids, text):
 
 
 async def paired_history(db, canvas, session, *, accepting=False, selection=None):
-    """只有真实交付、双向指向且未重置的画布才接续本人讨论。"""
+    """只有真实交付、双向指向的画布才接续本人本轮会话。"""
     source = canvas.document.get("fixed_source") or {}
     plan_id = source.get("shooting_plan_id")
-    if not plan_id or canvas.kind != "scene" or (session and session.conversation_generation):
+    if not plan_id or canvas.kind != "scene":
         return None
     chapter_id = source["chapter_id"]
     try:
@@ -190,7 +205,7 @@ async def paired_history(db, canvas, session, *, accepting=False, selection=None
             .where(PlanAssistantTurn.pending_until > assistant_lease_now()).limit(1).with_for_update())
         if pending is not None:
             raise HTTPException(409, "请等待上一轮回复")
-    exchanges = await history(db, chapter_id, plan_id)
+    exchanges = await history(db, chapter_id, plan_id, generation=session.conversation_generation if session else 0)
     if selection is not None:
         return _selected_discussion(source, exchanges, *selection)
     return exchanges
@@ -199,15 +214,21 @@ async def paired_history(db, canvas, session, *, accepting=False, selection=None
 def own_canvas_discussion(db, turns):
     """交接可读文字，不跨入口带走外部素材、工具状态或待确认操作。"""
     user = request_initiator(db)
-    return [turn for turn in turns if (turn.execution_progress or {}).get("initiator") == user
-            and not (turn.stopped or turn.attachments or turn.canvas_references or turn.confirmation_submission
-                     or turn.confirmation_feedback_intent or turn.proposal)]
+    safe = []
+    for turn in turns:
+        # 后续普通回复可能转述已借用的内容，不能只跳过借用当轮。
+        if turn.attachments or turn.canvas_references:
+            break
+        if (turn.execution_progress or {}).get("initiator") == user and not (
+                turn.stopped or turn.confirmation_submission or turn.confirmation_feedback_intent or turn.proposal):
+            safe.append(turn)
+    return safe
 
 
 async def canvas_discussion(db, plan, project_id):
     """从方案反查首交固定来源，按画布读取权限取本人文字。"""
     if not plan.first_delivery:
-        return 0, []
+        return 0, 0, []
     canvas_id = plan.first_delivery["canvas_id"]
     await require_project(db, project_id, "read")
     store = await delivered_store(db, project_id, plan.chapter_id, canvas_id)
@@ -216,13 +237,13 @@ async def canvas_discussion(db, plan, project_id):
     if (source["chapter_id"], source.get("shooting_plan_id")) != (plan.chapter_id, plan.id):
         raise HTTPException(409, "方案与交付画布不匹配")
     session = await db.get(CanvasAssistantSession, canvas_id, with_for_update=True, populate_existing=True)
-    if not session or session.conversation_generation:
-        return 0, []
+    if not session:
+        return 0, 0, []
     if session.pending_request:
         raise HTTPException(409, "请等待上一轮回复")
     turns = await db.scalars(select(CanvasAssistantTurn).filter_by(canvas_id=canvas_id)
                              .order_by(CanvasAssistantTurn.sequence))
-    return session.sequence, own_canvas_discussion(db, turns)
+    return session.conversation_generation, session.sequence, own_canvas_discussion(db, turns)
 
 
 def discussion_messages(exchanges, canvas_turns=()):
@@ -326,9 +347,11 @@ async def discuss(db, chapter, plan_id, command):
     if not plan:
         raise HTTPException(404, "找不到该拍摄方案")
     turns = await _turns(db, *key)
-    exchanges = [PlanExchange.model_validate(item) for item in turns]
-    for item in exchanges:
-        if item.command.request_id == command.request_id:
+    for previous in turns:
+        if previous.request_id == str(command.request_id):
+            if previous.pending_request.get("canvas_generation", 0) != await _generation(db, *key):
+                raise HTTPException(409, "对话已重置，请重新核对")
+            item = PlanExchange.model_validate(previous)
             if item.command != command:
                 raise HTTPException(409, "同一请求不能更换内容")
             if command.borrow:
@@ -336,7 +359,7 @@ async def discuss(db, chapter, plan_id, command):
             if _uses_project(command):
                 await require_project(db, chapter.project_id, "read")
             return item
-    if exchanges:
+    if turns:
         last = turns[-1]
         if last.pending_until and last.pending_until > assistant_lease_now():
             raise HTTPException(409, "请等待上一轮回复")
@@ -363,7 +386,7 @@ async def discuss(db, chapter, plan_id, command):
         required.add("script-planning")
     if required.difference(skill_catalog()):
         raise HTTPException(409, "指定的专业技能不可用，无法按该方法讨论。可在专业区手动编辑，或调整要求后重试。")
-    after, canvas_turns = await canvas_discussion(db, plan, chapter.project_id)
+    generation, after, canvas_turns = await canvas_discussion(db, plan, chapter.project_id)
     assistant = CanvasAssistant(db, chapter.project_id)
     model_info = await assistant.resolve_model(None)
     model, _, capability = model_info
@@ -377,11 +400,12 @@ async def discuss(db, chapter, plan_id, command):
                             label=label, model_id=model.id, initiator=user,
                             pending_until=assistant_lease_now() + timedelta(seconds=MODEL_DEADLINE_SECONDS))
     execution = accept_turn(access, row, request, model.id, capability, MODEL_DEADLINE_SECONDS, None)
-    row.pending_request = {"command": request, "execution_progress": execution, "after_canvas_sequence": after}
+    row.pending_request = {"command": request, "execution_progress": execution,
+                           "after_canvas_sequence": after, "canvas_generation": generation}
     db.add(row)
     await db.commit()
 
-    messages = [] if reference else discussion_messages(exchanges, canvas_turns)
+    messages = [] if reference else discussion_messages(_current_exchanges(turns, generation), canvas_turns)
     messages.append(HumanMessage(content=command.text))
     try:
         reply, skills, _ = await assistant.discuss_plan(messages, basis, model_info, access)

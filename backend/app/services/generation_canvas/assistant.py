@@ -305,13 +305,16 @@ class CanvasAssistant:
         """Reclaim conversation data under the canvas and session locks, retaining business outcomes."""
         from app.services.generation_canvas.runtime import active_canvas_task
 
-        await self.store.get(canvas_id, lock=True)
+        canvas = await self.store.get(canvas_id, lock=True)
+        if self.store.project_id:
+            await lock_paired_plan(self.db, canvas)
         if await self.db.get(CanvasAssistantSession, canvas_id) is None:
             self.db.add(CanvasAssistantSession(canvas_id=canvas_id))
             await self.db.flush()
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         await require_assistant_idle(self.db, canvas_id, action='reset')
+        await paired_history(self.db, canvas, session, accepting=True)
         if await active_canvas_task(self.db, [canvas_id], include_checks=False):
             raise diagnostic('CANVAS_TASK_BUSY', '画布仍有活动任务，请等待任务结束后再重置对话',
                              {'canvas_id': canvas_id}, status=409, blocks=['reset'])

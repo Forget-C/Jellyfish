@@ -1840,7 +1840,7 @@ function ChapterEditor({
       })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [uiText, open, chapterId, projectId, retry, local, trackAnalysis, creating, draftKey, prefix, instance, clearSubmittedScript])
+  }, [uiText, open, chapterId, projectId, retry, local, trackAnalysis, creating, draftKey, prefix, instance, clearSubmittedScript, showIdentities])
 
   const rememberSimplification = (request?: SimplificationSubmission) => {
     setUnverifiedSimplify(request)

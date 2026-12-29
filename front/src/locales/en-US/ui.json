@@ -10001,6 +10001,7 @@
   "重复使用": "Reused",
   "重名": "Same filename",
   "缺项": "Missing",
+  "暂时无法核对原件，请重试。": "Could not verify the original. Try again.",
   "无权下载，请恢复权限后返回选择并重新核对。": "Download denied. Once access is restored, return to selection and review again.",
   "原件不可用或下载已失效，请返回选择并重新核对。": "The original is unavailable or the download has expired. Return to selection and review again.",
   "下载中断，请重试下载原件。": "Download interrupted. Retry downloading the original.",

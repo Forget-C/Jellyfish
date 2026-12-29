@@ -24,6 +24,13 @@ export async function checkBorrowDiscussion({ page, button, send, read, studio, 
   const snapshot = await read(endpoint)
   await button('编辑摄影方向').click()
   await button('打开方案助手').click()
+  await page.getByLabel('摄影场次').selectOption('s1')
+  await page.getByLabel('给方案助手发消息').fill('切换场次')
+  await page.getByLabel('借用资料').selectOption('scene')
+  assert.ok(await button('发送消息').isDisabled())
+  await page.getByLabel('摄影场次').selectOption('s2')
+  assert.equal(await page.getByLabel('借用资料').inputValue(), '')
+  assert.ok(await button('发送消息').isEnabled())
   await page.getByLabel('@专业与场次').selectOption('camera:s1')
   const ask = async (text, borrow) => {
     const picker = page.getByLabel('借用资料')

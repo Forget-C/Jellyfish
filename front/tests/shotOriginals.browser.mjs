@@ -58,11 +58,16 @@ try {
   const alt = panel.getByRole('checkbox', { name: /备选 1/ })
   assert.equal(await alt.isChecked(), false)
   await alt.check()
+  await page.route(url => url.pathname === '/api/v1/studio/files/' + cards[1].file_id,
+    route => route.fulfill({ status: 503, json: {} }), { times: 1 })
   await click('核对原件')
   const review = page.getByRole('region', { name: '核对原件' })
   await review.waitFor()
   assert.equal(await review.getByText('重复使用', { exact: true }).count(), 3)
   assert.equal(await review.getByText('缺项', { exact: true }).count(), 2)
+  await review.getByText('暂时无法核对原件，请重试。').first().waitFor({ timeout: 4000 })
+  await review.getByRole('button', { name: '重试', exact: true }).first().click()
+  await review.getByText('暂时无法核对原件，请重试。').first().waitFor({ state: 'hidden' })
   const downloads = review.getByRole('button', { name: '下载原件' })
   assert.equal(await downloads.count(), 4)
   if (process.argv.includes('--narrow')) await page.setViewportSize({ width: 390, height: 844 })
@@ -110,7 +115,7 @@ try {
   assert.deepEqual(denied.request().postDataJSON().file_ids, [cards[1].file_id])
   // A 403 also triggers the global project access recheck, which can close the entire canvas.
   await Promise.race([
-    review.getByText('缺项', { exact: true }).nth(2).waitFor({ timeout: 4000 }),
+    review.getByText('无权下载，请恢复权限后返回选择并重新核对。').first().waitFor({ timeout: 4000 }),
     panel.waitFor({ state: 'hidden', timeout: 4000 }),
   ])
   assert.ok(await panel.evaluateAll(nodes => nodes.every(node => !node.getClientRects().length ||

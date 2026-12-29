@@ -113,12 +113,15 @@ def _appearance_input_state():
         (output.where(TaskOutput.delivery_status == "conflicted").exists(), "recoverable"),
         (or_(output.exists(), Task.status == "cancelled", transferred), "history"),
         (Task.error_code.in_(("archive_expired", "archive_missing")), "history"),
-        (or_(Task.remote_status == "succeeded", Task.error_code.in_(("generation_rejected", "provider_failed")),
+        (or_(Task.remote_status == "succeeded",
              Task.input_snapshot["archive_source"].as_string().is_not(None),
              select(TaskEvent.task_id).where(
                  TaskEvent.task_id == Task.id, TaskEvent.type == TASK_STATUS_EVENT,
                  TaskEvent.payload["stage"].as_string() == "saving",
              ).exists()), "recoverable"),
+        (and_(Task.error_code.in_(("generation_rejected", "provider_failed")),
+              Task.input_snapshot["candidate_view"]["edit_source"].as_string().is_not(None)), "history"),
+        (Task.error_code.in_(("generation_rejected", "provider_failed")), "recoverable"),
         else_="unknown",
     )
 

@@ -88,20 +88,36 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
         setSelected(next)
       }}>{label}</Checkbox>
   }
+  const inspect = async (fileId: string) => {
+    const unavailable = t('原件不可用或下载已失效，请返回选择并重新核对。')
+    try {
+      const { data } = await Files.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
+      if (!data || data.deleted || data.deletion_status) return { failure: unavailable }
+      return { sourceName: data.name, failure: undefined }
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : undefined
+      if (status === 403) return { failure: t('无权下载，请恢复权限后返回选择并重新核对。') }
+      return { failure: status === 404 || status === 409 ? unavailable : t('暂时无法核对原件，请重试。') }
+    }
+  }
   const prepare = async () => {
     setBusy('review')
-    const available = new Map<string, string>()
+    const results = new Map<string, Awaited<ReturnType<typeof inspect>>>()
     for (const fileId of new Set(chosen.map(row => row.fileId))) {
-      if (!fileId) continue
-      try {
-        const { data } = await Files.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
-        if (data && !data.deleted && !data.deletion_status) {
-          available.set(fileId, data.name)
-        }
-      } catch { /* 无法核实的原件按缺项展示，不替换为其他结果。 */ }
+      if (fileId) results.set(fileId, await inspect(fileId))
     }
-    setReview(chosen.map(row => ({ ...row, sourceName: row.fileId && available.get(row.fileId), filename: row.fileId && available.has(row.fileId)
-      ? row.stem : undefined })))
+    setReview(chosen.map(row => {
+      const result = row.fileId ? results.get(row.fileId) : undefined
+      return { ...row, ...result, filename: result && !result.failure ? row.stem : undefined }
+    }))
+    setBusy(undefined)
+  }
+  const retry = async (fileId?: string) => {
+    if (!fileId) return
+    setBusy('review')
+    const result = await inspect(fileId)
+    setReview(list => list?.map(row => row.fileId !== fileId || row.received ? row
+      : { ...row, ...result, filename: result.failure ? undefined : row.stem }))
     setBusy(undefined)
   }
   const download = async ({ fileId, filename, key, stem }: Reviewed) => {
@@ -162,7 +178,8 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
         {row.failure && <div role="alert">{row.failure}</div>}
         {row.filename ? <Flex wrap align="center" gap="small">{row.filename}
           <Button size="small" disabled={!!busy} loading={busy === row.key} onClick={() => download(row)}>{t('下载原件')}</Button>
-        </Flex> : <strong>{t('缺项')}</strong>}
+        </Flex> : row.fileId ? <Button size="small" disabled={!!busy} onClick={() => retry(row.fileId)}>{t('重试')}</Button>
+          : <strong>{t('缺项')}</strong>}
       </article>)}
     </section> : <>
       <Button disabled={!chosen.length} loading={!!busy} onClick={prepare}>{t('核对原件')}</Button>

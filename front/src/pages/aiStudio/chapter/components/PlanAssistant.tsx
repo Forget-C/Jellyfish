@@ -38,6 +38,11 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const scope = { chapterId: plan.chapter_id, planId: plan.id }
   const scenes = plan.structured_script.scenes
   const topic = focus || department + ':' + target
+  const [borrowTopic, setBorrowTopic] = useState(topic)
+  if (borrowTopic !== topic) {
+    setBorrowTopic(topic)
+    setBorrow(undefined)
+  }
   const selectedDepartment = topic.startsWith('art:') ? 'art' : 'camera'
   const sceneId = topic.slice(topic.indexOf(':') + 1)
   const index = scenes.findIndex(scene => scene.id === sceneId)
@@ -135,7 +140,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
           <DiscussionText key={'command' in item ? 'plan:' + item.command.request_id : item.request_id} item={item} />)}
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
-      <label>@{t('专业与场次')} <select aria-label="@专业与场次" value={topic} disabled={busy}
+      <label>@{t('专业与场次')} <select aria-label={"@" + t('专业与场次')} value={topic} disabled={busy}
         onChange={event => { setBorrow(undefined); setCompare(false); setSource(undefined); setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
         {(['camera', 'art'] as const).flatMap(key => scenes.map((row, i) =>
           order.includes(row.id) && plan.shooting_order.includes(row.id) &&
@@ -144,7 +149,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
           </option>))}
       </select></label>
       {(positions.length > 0 || position) && <>
-        <label>@{t('角色与造型')} <select aria-label="@角色与造型" style={{ maxWidth: '100%' }}
+        <label>@{t('角色与造型')} <select aria-label={"@" + t('角色与造型')} style={{ maxWidth: '100%' }}
           value={position} disabled={busy || !!source} onChange={event => {
             setBorrow(undefined); setFocus(topic); setPosition(event.target.value); setDetails(false)
           }}>

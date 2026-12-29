@@ -365,6 +365,23 @@ async function run() {
       const resumed = await checkSelection('只核对当前选区，沿用刚才的摄影建议')
       assert.match(resumed, /建议贴近门框/)
       assert.doesNotMatch(resumed, /第一场呢|第一场也可沿用/)
+      const reset = await page.request.post(session + '/reset')
+      assert.ok(reset.ok(), await reset.text())
+      assert.deepEqual((await reread(session + '/snapshot')).history.plan_turns, [])
+      const calls = received.length
+      const stale = await page.request.post(a + '/assistant', { data: turn.command })
+      assert.equal(stale.status(), 409)
+      const expired = await page.request.post(a + '/assistant', { data: {
+        ...turn.command, request_id: crypto.randomUUID(), revision: current.revision,
+        borrow: { kind: 'exchange', chapter_id: current.chapter_id, plan_id: current.id, request_id: turn.command.request_id },
+      } })
+      assert.equal(expired.status(), 409, await expired.text())
+      assert.equal(received.length, calls)
+      const fresh = await send(a + '/assistant', { ...turn.command, request_id: crypto.randomUUID(),
+        revision: current.revision, text: '重置后第一场呢' })
+      assert.doesNotMatch(received.at(-1), /只讨论机位|建议贴近门框|延续门框构图/)
+      assert.deepEqual((await reread(session + '/snapshot')).history.plan_turns, [fresh])
+      assert.equal(fresh.after_canvas_sequence, 0)
     }
     return
   }

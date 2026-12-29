@@ -43,3 +43,20 @@ def test_history_identifies_one_exchange_without_client_supplied_reply():
     assert PlanDiscussion(**common, borrow=ref).borrow.request_id == ref["request_id"]
     with pytest.raises(ValidationError):
         PlanDiscussion(**common, borrow={**ref, "reply": "伪造"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["attachments", "canvas_references"])
+async def test_followups_cannot_republish_borrowed_material(tmp_path, source):
+    from app.models.canvas_assistant import CanvasAssistantTurn
+    from app.services.chapters.plan_assistant import own_canvas_discussion
+    from tests.directing.test_store import scoped_database
+
+    async with scoped_database(tmp_path) as sessions, sessions() as db:
+        turns = [CanvasAssistantTurn(sequence=i, execution_progress={"initiator": "admin"},
+                                     text="问题", reply=reply)
+                 for i, reply in enumerate(["普通讨论", "借用内容", "转述借用内容"], 1)]
+        setattr(turns[1], source, [{"id": "private"}])
+        safe = own_canvas_discussion(db, turns)
+        assert safe == turns[:1]
+        assert [msg.content for msg in discussion_messages([], safe)] == ["画布讨论 · 仅供参考\n问题", "普通讨论"]

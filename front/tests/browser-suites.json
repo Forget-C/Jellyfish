@@ -716,6 +716,7 @@
     "chapterRelationSuggestions.browser.mjs": "由 chapterSingle.browser.mjs 加载的辅助模块，复跑该入口的对应专项场景。",
     "chapterPublication.browser.mjs": "由 chapterSingle.browser.mjs 加载的辅助模块，复跑该入口的对应专项场景。",
     "chapterGroup.browser.mjs": "由 chapterSingle.browser.mjs 加载的辅助模块，复跑该入口的对应专项场景。",
+    "standaloneShot.browser.mjs": "S11 需一次性 MySQL、实际 Worker 与受控提供方，独立执行。",
     "fileSearch.browser.mjs": "仅在 S12a 一次性 MySQL 与私有存储中运行，需受控主体和独立授权文件。",
     "projectFileOwnership.browser.mjs": "仅在 S12a 一次性 MySQL 与私有存储中创建合成项目并上传文件。",
     "shellAcceptance.browser.mjs": "存量未登记；本批保留现状，接入状态尚未核验。",

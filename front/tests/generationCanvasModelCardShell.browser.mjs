@@ -131,7 +131,12 @@ try {
       assert.ok(Math.min(Math.abs(endpoint.x-endpoint.left),Math.abs(endpoint.x-endpoint.right))<1,`${endpoint.id}: edge touches the card side`)
       assert.ok(Math.abs(endpoint.y-endpoint.middle)<1,`${endpoint.id}: edge follows the card center`)
     }
-    const layout=await page.evaluate(key=>JSON.parse(localStorage.getItem(key)),layoutKey)
+    const key = `jellyfish:canvas:v1:owner:default:admin::${canvas.id}:layout:view:canvas`
+    assert.equal(await page.evaluate(k => localStorage.getItem(k), layoutKey), null)
+    const draft = await page.evaluate(k => JSON.parse(localStorage.getItem(k)), key)
+    assert.equal(draft.draftVersion, 1)
+    assert.equal(draft.draftKey, key)
+    const layout = draft.value
     for (const [id, point] of Object.entries(positions)) assert.deepEqual(layout.positions[id],point)
     for (const [id, expected] of [['content',{width:400,height:172}],['description',{width:400,height:172}],['basis',{width:400,height:172}],['voice',{width:300,height:172}],['clip',{width:300,height:234}]]) {
       assert.deepEqual(layout.sizes[id],expected)
