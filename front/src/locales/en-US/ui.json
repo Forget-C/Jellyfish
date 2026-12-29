@@ -3387,6 +3387,7 @@
   "任务历史响应缺少数据": "Task history response contained no data",
   "任务已停止执行。": "Task stopped.",
   "任务已取消": "Task cancelled",
+  "执行完成": "Execution complete",
   "任务已执行完成。": "Task completed.",
   "任务执行失败，请稍后重试。": "Task failed. Try again later.",
   "任务未受理": "Task not accepted",

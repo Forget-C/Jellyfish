@@ -12,7 +12,8 @@ const background = process.argv.includes('--background-camera')
 const single = background || process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
-const standard = process.argv.includes('--standard-camera')
+const compareProgress = process.argv.includes('--compare-progress')
+const standard = compareProgress || process.argv.includes('--standard-camera')
 const openGoal = standard || art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
 const handoff = process.argv.includes('--handoff')
@@ -50,7 +51,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -246,8 +247,30 @@ async function run() {
       await panel.getByText('已受理本场摄影 · ' + task).waitFor({ timeout: 5000 })
       await panel.getByText(/第 2 场.*缺项.*已排队/).waitFor({ timeout: 5000 })
       assert.equal((await reread(api + '/api/v1/film/tasks/' + task + '/result')).status, 'queued')
+      let observer
+      if (compareProgress) {
+        observer = await device()
+        await observer.goto(url)
+        await observer.getByRole('button', { name: '任务中心', exact: true }).click()
+        const card = observer.getByRole('dialog', { name: '任务中心' }).getByRole('group', { name: task })
+        await card.getByText(task.slice(0, 8), { exact: true }).waitFor({ timeout: 8000 })
+        await card.getByText('排队中', { exact: true }).waitFor()
+      }
       await send(controls, { pause_worker: false })
       await panel.getByText(/第 2 场.*摄影候选待核对/).waitFor()
+      if (observer) {
+        const center = observer.getByRole('dialog', { name: '任务中心' })
+        const card = center.getByRole('group', { name: task })
+        await card.getByText('执行完成', { exact: true }).waitFor({ timeout: 8000 })
+        assert.doesNotMatch(await card.innerText(), /%/)
+        await center.getByRole('button', { name: /历\s*史/ }).click()
+        const history = observer.getByRole('dialog', { name: '任务历史' })
+        await history.getByRole('row').filter({ hasText: '执行完成' }).getByText('查看结果').click()
+        const result = observer.getByRole('dialog', { name: '任务结果' }).locator('p').filter({ hasText: task })
+        assert.match(await result.innerText({ timeout: 5000 }), /执行完成/)
+        assert.doesNotMatch(await result.innerText(), /%/)
+        await observer.close()
+      }
       await click('收起方案助手')
     }
     let followup

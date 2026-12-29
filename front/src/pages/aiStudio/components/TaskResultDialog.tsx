@@ -1,3 +1,4 @@
+import { directionTaskLabel } from './taskCopy'
 import { StoryboardTaskDialogue } from './StoryboardTaskDialogue'
 import type { TaskListItemRead } from '../../../services/generated'
 import { LookRegeneration } from '../assets/components/LookRegeneration'
@@ -154,6 +155,7 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification,
     })
     return () => { active = false; request.cancel() }
   }, [taskId, revision])
+  const taskKind = task?.task_id === result?.task_id ? task?.task_kind : undefined
   const portrait = result?.metadata?.legacy_portrait
   const candidate = result?.metadata?.appearance_candidate
   const sections = result?.presentation?.sections.map((section) => renderResultSection(section, result, () => setRevision(value => value + 1))).filter(Boolean) ?? []
@@ -161,9 +163,9 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification,
     {failed ? <Alert type="error" showIcon message={uiText("任务结果加载失败")} /> : null}
     {!failed && !result ? <Spin /> : null}
     {result ? <div className="max-h-[65vh] overflow-y-auto">
-      <p style={{ overflowWrap: 'anywhere' }}>#{result.task_id} · <strong>{uiText({
+      <p style={{ overflowWrap: 'anywhere' }}>#{result.task_id} · <strong>{directionTaskLabel({ taskKind, status: result.status, stage: result.stage }) ?? uiText({
         queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
-      }[result.status])}</strong>{typeof result.progress === 'number' && ` · ${result.progress}%`}</p>
+      }[result.status])}</strong>{taskKind !== 'shooting_direction' && typeof result.progress === 'number' && ` · ${result.progress}%`}</p>
       {result.initiator_user_id || result.operation_source || result.decision_user_id ? <Descriptions size="small" column={1}>
         {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}

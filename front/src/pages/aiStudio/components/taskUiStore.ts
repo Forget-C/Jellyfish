@@ -73,7 +73,9 @@ export function mergeTaskUiItems(
         resolveTaskSourceLabel(server?.target_type, server?.target_id),
       status: server?.status ?? optimistic?.status ?? 'queued',
       stage: server?.stage ?? optimistic?.stage,
-      progress: server ? server.progress ?? null : optimistic?.progress ?? null,
+      // 专业设计没有可计数的总量，任务的初始 0 和终态 100 不能表示场次或采用进度。
+      progress: (server?.task_kind ?? optimistic?.taskKind) === 'shooting_direction' ? null
+        : server ? server.progress ?? null : optimistic?.progress ?? null,
       cancelRequested: !!(server?.cancel_requested ?? optimistic?.cancelRequested),
       remoteCancellation: server?.remote_cancellation ?? optimistic?.remoteCancellation,
       startedAtTs: server?.started_at_ts ?? optimistic?.startedAtTs,

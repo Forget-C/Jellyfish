@@ -16,7 +16,8 @@ const choices = process.argv.includes('--choices')
 const retry = process.argv.includes('--retry')
 const correct = process.argv.includes('--correct')
 const inspect = replay || takeover || process.argv.includes('--inspect')
-const wait = process.argv.includes('--wait')
+const compareWait = process.argv.includes('--compare-wait')
+const wait = compareWait || process.argv.includes('--wait')
 const adopt = replay || takeover || process.argv.includes('--adopt')
 const multi = process.argv.includes('--multi')
 const carry = multi || process.argv.includes('--carry')
@@ -35,6 +36,7 @@ const provider = assistant && await startAssistant(async messages => {
 })
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-draft-', port: takeover ? 37170 : choices ? 37128 : retry ? 37127 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: takeover ? 38170 : choices ? 38128 : retry ? 38127 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
+  ...(compareWait ? { port: 39160, apiPort: 38160 } : {}),
   ...(assistant ? { port: 39129, apiPort: 38129 } : {}),
   ...(omission ? { port: 39230, apiPort: 38230 } : {}),
   ...(restructure ? { port: 39130, apiPort: 38130 } : {}),
@@ -321,6 +323,22 @@ journey: try {
   if (wait) {
     await progress.getByRole('button', { name: '撤销等待授权' }).waitFor({ timeout: 6000 })
     assert.deepEqual((await send(controls)).direction_calls, before.direction_calls)
+    if (compareWait) {
+      const tab = await device()
+      await tab.goto(url)
+      await tab.getByRole('button', { name: '任务中心', exact: true }).click()
+      const center = tab.getByRole('dialog', { name: '任务中心' })
+      const card = center.getByRole('group', { name: task })
+      await card.waitFor({ timeout: 8000 })
+      assert.match(await card.innerText(), /等待前场正式分镜/)
+      assert.doesNotMatch(await card.innerText(), /排队中|运行中|%/)
+      await center.getByRole('button', { name: /历\s*史/ }).click()
+      const history = tab.getByRole('dialog', { name: '任务历史' })
+      const row = history.getByRole('row').filter({ hasText: '生成分镜草案' })
+      await row.getByText('等待前场正式分镜').waitFor({ timeout: 5000 })
+      assert.doesNotMatch(await row.innerText(), /排队中|运行中|%/)
+      await tab.close()
+    }
     if (process.argv.includes('--withdraw')) {
       const second = await send(detail + '/direction-tasks', { ...response.request().postDataJSON(),
         target: 'later', request_id: crypto.randomUUID() })
