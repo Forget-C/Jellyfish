@@ -231,6 +231,8 @@ try {
     await page.getByRole('button', { name: '集中核对' }).click({ timeout: 5000 })
     for (const detail of await details.all()) await detail.click()
     const text = '第一项同意，第二项改慢'
+    const submitted = page.waitForResponse(response => response.request().method() === 'POST' &&
+      response.url().includes('/proposals/' + source.request_id))
     await speak(text)
     const result = await completed(scene.id, 1)
     assert.equal(result.text, text)
@@ -242,6 +244,11 @@ try {
     const session = studio + '/chat/sessions/canvas/' + scene.id
     const snapshot = async () => (await read(session + '/snapshot')).history.turns
     assert.deepEqual((await snapshot())[0].proposal.groups.map(group => group.state), ['applied', 'superseded'])
+    const request = (await submitted).request()
+    const replay = await reader.request.post(request.url(), { data: request.postDataJSON() })
+    assert.equal(replay.status(), 200, await replay.text())
+    assert.equal((await snapshot()).length, 3)
+    assert.equal((await snapshot())[0].approval_audit.filter(item => item.outcome === 'applied').length, 1)
     const attempt = await reader.request.post(session + '/proposals/' + source.request_id, { data: {
       action: 'approve', group_ids: [source.proposal.groups[1].id], decision_id: crypto.randomUUID(),
       expected_revision: (await read(scene.url)).revision,
@@ -250,6 +257,7 @@ try {
     await open(scene.id)
     const latest = page.locator('summary[title="' + revision.request_id + '"]')
     await latest.click({ timeout: 5000 })
+    await latest.locator('..').getByText('疾雨', { exact: true }).waitFor({ timeout: 3000 })
     await page.locator('details[open] dd').filter({ hasText: '缓慢飘雨' }).first().waitFor({ timeout: 5000 })
     await speak('同意')
     const written = await completed(scene.id, 3)

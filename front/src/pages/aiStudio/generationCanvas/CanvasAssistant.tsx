@@ -1278,6 +1278,8 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
             }}>
           {proposalActions(turn)}
           {previewBatches.has(turn.request_id) ? null : turn.proposal?.groups?.length ? <AssistantEditGroups groups={turn.proposal.groups} versionOf={() => turn.request_id} audit={turn.approval_audit}
+            previousGroup={turn.revises_group_id ? turns?.find(source => source.request_id === turn.revises)
+              ?.proposal?.groups?.find(group => group.id === turn.revises_group_id) : undefined}
             placement={decisionPlacement('approval:' + turn.request_id, true)}
             reviewStorageKey={reviewKey(projectId, canvasId, 'card', turn.request_id)}
             onReviewScopeChange={scope => {
