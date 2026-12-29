@@ -2540,13 +2540,19 @@ if __name__ == '__main__':
 
         if not database_url or parsed.host != '127.0.0.1':
             raise ValueError('Private browser storage requires isolated local MySQL')
-        bucket = 'jf20-' if parsed.port == 33220 else 'jf17-'
-        if (not ((parsed.port in (27401, 27411) and re.fullmatch(r'jellyfish_check_s10b74_\w+', parsed.database))
-                 or (parsed.port == 33220 and re.fullmatch(r'jellyfish_check_s12b20_\d+', parsed.database)))
-                or settings.s3_endpoint_url != f'http://127.0.0.1:{parsed.port + 4}'
-                or settings.s3_bucket_name != bucket + parsed.database.split('_')[-1].lower()
+        # 既有演员和多图旅程保留原端口。其余文件保护旅程按票号隔离两段端口。
+        if parsed.port in (27401, 27411) and re.fullmatch(r'jellyfish_check_s10b74_\w+', parsed.database):
+            ticket, storage_port = 17, parsed.port + 4
+        else:
+            sample = re.fullmatch(r'jellyfish_check_s12b(1[89]|[2-6][0-9])_[0-9]+', parsed.database)
+            if not sample or parsed.port != 33200 + int(sample[1]):
+                raise ValueError('Expected a dedicated file protection database and port')
+            ticket = int(sample[1])
+            storage_port = 33224 if ticket == 20 else 39300 + ticket
+        if (settings.s3_endpoint_url != f'http://127.0.0.1:{storage_port}'
+                or settings.s3_bucket_name != f"jf{ticket}-{parsed.database.split('_')[-1].lower()}"
                 or settings.s3_orphan_cleanup_scope):
-            raise ValueError('Only a dedicated loopback casting fixture bucket is allowed')
+            raise ValueError('Only a dedicated loopback fixture bucket is allowed')
         Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE']).mkdir(parents=True, exist_ok=True)
     elif os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
         from app.core import storage
