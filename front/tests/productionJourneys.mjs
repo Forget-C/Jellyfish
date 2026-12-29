@@ -47,6 +47,7 @@ const shotTickets = {
   'manual-seven': server(33),
   'pending-frame': server(34),
   'frame-versions': server(35),
+  'frame-versions assistant-handoff': server(35),
   'replace-frame': server(36),
   'actual-continuity': server(38),
   'redeliver-trial': server(39),
