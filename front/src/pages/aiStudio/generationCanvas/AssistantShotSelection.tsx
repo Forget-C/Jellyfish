@@ -1,3 +1,4 @@
+import { AssistantFileList } from './AssistantFileList'
 import { StudioFilesService } from '../../../services/generated'
 import { frameOriginals } from './frameOriginals'
 import { useState } from 'react'
@@ -49,12 +50,15 @@ export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs
   const read = new Set(turn.read_cards?.filter(card => card.canvas_id === canvas.id &&
     (turn.context?.scope !== 'selection' || turn.context.target_card_ids.includes(card.card_id))).map(card => card.card_id))
   const accepted = new Map(runs?.map(run => [run.id, run.accepted_at]))
+  const results = new Set<string>()
   const handoff: JSX.Element[] = []
   const frames = open ? frameOriginals(canvas, t) : []
   const positions = canvas.cards?.filter((shot): shot is ShotDesignCard => shot.type === 'direction.shot').flatMap(shot =>
     arrangedPositions(shot).flatMap(item => {
       const choices = candidates(canvas, shot, item, runs ?? []).filter(choice => read.has(shot.id) || read.has(choice.card_id))
       if (open && read.has(shot.id)) {
+        choices.forEach(choice => results.add(choice.file_id))
+        if (item.selection) results.add(item.selection.file_id)
         handoff.push(<div key={JSON.stringify([shot.id, item.position_id])}>
           {shot.name || shot.id} · {positionText(t, item)} · {item.selection?.file_id || t('缺项')}
           {item.selection && usageButton(item.selection.file_id)}
@@ -96,6 +100,7 @@ export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs
         aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('画布成果')} → {t('原件交接')}</strong>
         {handoff}
+        <AssistantFileList canvas={canvas} read={read} results={results} onPrepare={() => setUsage(undefined)} />
       </section>}
     </div>}
   </>
