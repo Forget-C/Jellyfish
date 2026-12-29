@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-export async function verifyQueueFile({ archiveFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
+export async function verifyQueueFile({ archiveFile, cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
   console.log('保留雨夜，天亮占槽，开门仅用红图，关门取消勾选。撤去两图后只保护红图，不补发。')
   if (targetExit) console.log('开门停止后才收编号，天亮重做待核实时收编号再取消，关门撤镜并确认取消后移除生成卡。旧结果不发布、不改选片。')
   await calls()
@@ -122,7 +122,28 @@ export async function verifyQueueFile({ archiveFile, recovery, targetExit, page,
   for (const file of [red, blue]) assert.ok(!JSON.stringify(target).includes(file.id))
   await inspect('queued')
   assert.deepEqual((await read(controls)).media_calls.map(c => c.body.prompt), ['雨夜', '天亮'])
-  if (archiveFile) {
+  if (cancelFile) {
+    const status = () => read(api + '/api/v1/film/tasks/' + queued.task_ids[0] + '/status')
+    const node = async () => (await runs()).find(r => r.id === queued.run_id).nodes[0]
+    await send(controls, { media_hold: false, media_hold_prompts: [], media_submit_reply: 'hold',
+      media_cancel_reply: cancelFile, media_poll_reply: 'hold_cancelled' })
+    await wait(async () => (await read(controls)).media_calls.length === 3)
+    await send(b('/runs/' + queued.run_id + '/cancel'), undefined, 'POST')
+    assert.ok((await status()).cancel_requested)
+    assert.deepEqual((await read(controls)).video_cancellations, initial.video_cancellations)
+    await inspect('running')
+    await send(controls, { media_hold: false })
+    if (cancelFile === 'accepted') {
+      await wait(async () => (await status()).remote_cancellation === 'accepted')
+      assert.equal((await node()).stage, 'cancelling')
+      await inspect('running')
+      await send(controls, { media_poll_reply: 'success' })
+    }
+    await wait(async () => (await node()).status === 'cancelled')
+    console.log(cancelFile, (await status()).remote_cancellation, (await node()).error_message)
+    assert.equal((await status()).remote_cancellation, cancelFile === 'accepted' ? 'unconfirmed' : 'confirmed')
+    if (cancelFile === 'accepted') assert.match((await node()).error_message, /远端生成已完成/)
+  } else if (archiveFile) {
     await send(controls, { media_hold: false })
     await wait(async () => (await read(controls)).video_queries.some(q => q.includes('held-video-3')))
     await wait(async () => (await runs()).find(r => r.id === receipts[0].run_id).lifecycle === 'finished')
@@ -196,7 +217,7 @@ export async function verifyQueueFile({ archiveFile, recovery, targetExit, page,
     const { request_id, preview_token } = commands[i]
     assert.deepEqual(await read(b('/run-receipt'), { request_id, preview_token }), receipt)
     const { nodes } = finished.find(run => run.id === receipt.run_id)
-    if (targetExit && i) {
+    if ((targetExit || cancelFile) && i) {
       const [node] = nodes
       assert.deepEqual([node.status, node.card_id, node.task_id], ['cancelled', receipt.card_id, receipt.task_ids[0]])
       assert.deepEqual(node.outputs, [])
@@ -219,6 +240,15 @@ export async function verifyQueueFile({ archiveFile, recovery, targetExit, page,
       assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
     }
     assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
+    if (targetExit) {
+      const detail = await read(files + file)
+      assert.ok(detail.canvas_locations.some(row => row.canvas_id === first.canvas_id &&
+        row.card_id === ids[0] && row.kind === 'current_output'))
+      assert.equal(detail.can_request_deletion, false)
+      assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
+      assert.equal((await read(files + file)).deletion_status, null)
+      assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
+    }
     console.log(request_id, receipt.run_id, node.task_id, node.result_set_id, file)
   }
   const state = await read(controls)
@@ -229,15 +259,17 @@ export async function verifyQueueFile({ archiveFile, recovery, targetExit, page,
   const { images } = state.media_calls[2].body
   assert.equal(images.length, 1)
   assert.deepEqual(Buffer.from(images[0].split(',')[1], 'base64'), red.buffer)
-  assert.equal(state.video_posts.length, targetExit ? 7 : 3)
-  assert.equal(state.video_downloads.length, targetExit ? 2 : 3)
+  assert.equal(state.video_posts.length, targetExit ? 7 : cancelFile ? 4 : 3)
+  assert.equal(state.video_downloads.length, targetExit || cancelFile ? 2 : 3)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls'])
     assert.deepEqual(state[key], initial[key])
   if (targetExit) {
     assert.deepEqual(state.video_cancellations, ['storyboard-video-4', 'storyboard-video-5'])
     assert.deepEqual(state.video_queries, ['', '-2', '-4', '-4', '-5'].map(s => '/ent/v2/tasks/storyboard-video' + s + '/creations'))
   } else {
-    assert.deepEqual(state.video_cancellations, initial.video_cancellations)
+    assert.deepEqual(state.video_cancellations, cancelFile ? ['storyboard-video-3'] : initial.video_cancellations)
+    if (cancelFile) assert.equal(state.video_queries.filter(q => q.includes('storyboard-video-3')).length,
+      cancelFile === 'accepted' ? 1 : 0)
     assert.deepEqual((await read(b())).document, document)
   }
   assert.deepEqual(await read(a()), original)
