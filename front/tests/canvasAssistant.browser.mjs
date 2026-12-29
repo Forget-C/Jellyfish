@@ -3602,7 +3602,7 @@ try {
         assert.equal(response.status(), 202)
         const { turn_id } = (await response.json()).data
         const outcome = panel.getByRole('status', { name: '画布执行结果' }).last()
-        await outcome.getByText(reviewFailure ? /^等待人工审批$/ : /已写入 1/).waitFor()
+        await outcome.getByText(reviewFailure ? /^等待人工审批$/ : /已写入 1/).waitFor({ timeout: 30000 })
         assert.equal(approvalReviews.length, 1)
         const [review] = approvalReviews
         assert.equal(review.evidence.authority, 'canvas_edit')
