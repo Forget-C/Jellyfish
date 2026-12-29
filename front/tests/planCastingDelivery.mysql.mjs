@@ -8,11 +8,14 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const librarySource = process.argv.includes('--library')
 const windowTrial = process.argv.includes('--window')
-const produce = process.argv.includes('--produce')
+const withdraw = process.argv.includes('--withdraw')
+const produce = withdraw || process.argv.includes('--produce')
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  windowTrial
+  withdraw
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21201\/jellyfish_check_s10b12_\w+$/
+    : windowTrial
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:214[01]1\/jellyfish_check_s10b14_\w+$/
     : produce
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:204[01]1\/jellyfish_check_s10b04_\w+$/
@@ -20,7 +23,7 @@ assert.match(
 )
 
 const trace = process.argv.includes('--trace')
-const port = windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = withdraw ? 21202 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -65,7 +68,8 @@ const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
   if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
-  if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
+  if (withdraw) console.log('分析一次、建档一次。保留青年林渡演员和原件，只发本次、片段、镜头、本场各一图，明确不用仅发文字，解除后先主图，再选同名套别的右侧默认，预检和重读不增加任务。')
+  else if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
   const page = await device({ viewport: { width: 1366, height: 768 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -329,6 +333,7 @@ async function run() {
       'PATCH',
     )
   }
+  let choices
   const buffers = new Map()
   const prepare = async (name, colors, view_angle, id = crypto.randomUUID()) => {
     const roles = studio + '/entities/character'
@@ -363,6 +368,7 @@ async function run() {
       })
     }
     const look = await send(url + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
+    if (withdraw && name === '青衣' && !choices) choices = look.images
     return { ...look.images[1], character_id: id }
   }
   const youngRole = crypto.randomUUID()
@@ -496,6 +502,18 @@ async function run() {
         await button('安排对白').click()
         await page.getByLabel('持续秒数', { exact: true }).fill('3')
       }
+      if (withdraw && id === 'give') {
+        await button('新增动作片段').first().click()
+        await page.getByLabel('片段动作').fill('递表')
+        await page.getByLabel('起始秒').fill('1')
+        await page.getByLabel('结束秒').fill('3')
+        for (const [name, member] of [['指定本镜图片', choices[2]], ['指定片段图片', choices[3]]]) {
+          await button(name).first().click()
+          const file = await read(studio + '/files/' + member.file_id)
+          await button('选用 ' + file.name).click()
+          await page.getByLabel('图片用途').last().fill(name)
+        }
+      }
       if (id === 'land') {
         await button('指定本镜图片').click()
         const file = await read(studio + '/files/' + young.file_id)
@@ -539,6 +557,12 @@ async function run() {
     assert.equal(rec.omitted.length, 0)
     const cv = await read(canvasUrl)
     const rows = Object.values(cv.document.fixed_source.shot_basis).flatMap((b) => b.appearances ?? [])
+    if (withdraw) {
+      const { withdrawCasting } = await import('./withdrawCasting.mjs')
+      return withdrawCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
+        callsBefore, tasksBefore, young, actor, buffers, choices, button, save, open, prepare,
+        list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
+    }
     const common = rows.filter((r) => r.casting?.photo?.file_id === young.file_id)
     assert.equal(common.length, 3)
     assert.ok(common.every((row) => row.casting.photo.look_image_id === young.id && row.casting.photo_actor_id === actor.id))

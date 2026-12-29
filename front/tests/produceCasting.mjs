@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+// 通过键盘逐层展开详情，避免正式输出出现后管理区滚出可点击范围。
+export async function openCastingCard(page, id) {
+  await page.locator(`[data-card-id="${id}"]`).press('Enter')
+  const detail = page.locator('.wb-details:visible')
+  for (const summary of [detail.getByLabel('管理候选与采用', { exact: true }),
+    detail.locator('summary').filter({ hasText: '运行状态与正式输出' })]) {
+    await summary.waitFor()
+    if (await summary.locator('..').getAttribute('open') === null) await summary.press('Enter')
+  }
+  return detail
+}
 
 // 从首交的出镜依据明确选用原件，不改变镜头、制作位置或演员。
 export async function produceCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec, librarySource,
@@ -73,11 +83,11 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + cv.id)
-  const detail = await openCanvasCard(page, model.id)
+  const detail = await openCastingCard(page, model.id)
   const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
-  const preview = pending('/precheck')
-  await detail.getByRole('button', { name: '预检运行' }).click()
-  const check = (await (await preview).json()).data
+  const [responsePreview] = await Promise.all([pending('/precheck'),
+    detail.getByRole('button', { name: '预检运行' }).press('Enter')])
+  const check = (await responsePreview.json()).data
   console.log('预检', JSON.stringify(check.input))
   assert.ok(check.can_run, JSON.stringify(check.diagnostics))
   const files = members.map(m => m.file_id)
@@ -85,7 +95,7 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   assert.equal(check.input.text, prompt)
   assert.equal(check.model.id, 'story-image-model')
   assert.equal(check.revision, ready.revision)
-  assert.deepEqual(check.input.mapping.map(m => m.media_position), [1, 2])
+  assert.deepEqual(check.input.mapping.filter(m => m.source).map(m => m.media_position), members.map((_, i) => i + 1))
   const dialog = page.getByRole('dialog', { name: '运行预检' })
   await dialog.waitFor()
   assert.ok((await dialog.innerText()).includes(prompt), await dialog.innerText())
@@ -121,11 +131,11 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   const after = await read(controls)
   assert.equal(after.media_calls.length, media.length + 1)
   const { path, body, digest } = after.media_calls.at(-1)
-  assert.equal(path, '/v1/images/edits')
+  assert.equal(path, members.length ? '/v1/images/edits' : '/v1/images/generations')
   assert.equal(body.model, 'gpt-image-1')
   assert.equal(body.n, 1)
   assert.equal(body.prompt, prompt)
-  assert.deepEqual(body.images, members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
+  assert.deepEqual(body.images ?? [], members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
   assert.equal(node.outputs.length, 1)
   assert.ok(node.result_set_id && node.current_output_updated)
   const file = node.outputs[0].file_id
@@ -133,7 +143,7 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   assert.equal(createHash('sha256').update(await result.body()).digest('hex'), digest)
   console.log('成果', node.result_set_id, file, digest)
   await page.reload()
-  await openCanvasCard(page, model.id)
+  await openCastingCard(page, model.id)
   await page.getByRole('region', { name: '当前正式输出', exact: true }).waitFor()
   assert.deepEqual(await read(endpoint('/run-receipt'), command), receipt)
   assert.deepEqual((await read(endpoint('/runtime'))).runs, state.runs)

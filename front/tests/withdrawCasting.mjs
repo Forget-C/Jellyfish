@@ -1,0 +1,132 @@
+import { selectImage } from './lookConfirmations.mjs'
+import assert from 'node:assert/strict'
+import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openCastingCard, runCasting } from './produceCasting.mjs'
+
+export async function withdrawCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
+  callsBefore, tasksBefore, young, actor, buffers, choices, button, save, open, prepare, list }) {
+  await page.setViewportSize({ width: 1920, height: 1200 })
+  const endpoint = path => canvasUrl.replace('?', path + '?')
+  const plan = await read(target)
+  assert.equal(callsBefore.analysis_calls.length, 1)
+  assert.equal(callsBefore.media_calls.length, 1)
+  assert.equal(rec.canvas_revision, cv.revision)
+  assert.equal(rec.plan_id, plan.id)
+  assert.equal(rec.revision, plan.revision)
+  const [{ shot_id, position }] = plan.still_positions
+  const entry = rec.added.find(row => row.shot_id === shot_id)
+  const document = structuredClone(cv.document)
+  const shot = document.cards.find(c => c.id === entry.card_id)
+  const model = document.cards.find(c => c.id === shot.productions[0].model_card_id)
+  const text = '青年林渡门左递表'
+  model.model_id = 'story-image-model'
+  model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text })
+  const order = []
+  for (const member of choices) {
+    const image = { id: crypto.randomUUID(), type: 'content.image', file_id: member.file_id }
+    document.cards.push(image)
+    const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
+    document.edges.push(edge)
+    order.push(edge.id)
+    if (member === choices[0]) model.input_bindings.push({ id: crypto.randomUUID(), input_port: 'image', prompt_owned: false,
+      source: { canvas_id: cv.id, card_id: image.id, port_id: 'image', position: 0 } })
+  }
+  document.input_order[model.id] = { image: order }
+  await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: cv.revision, document }, 'PUT')
+  let previous = [], media = callsBefore.media_calls, tasks = tasksBefore
+  async function take(name, member) {
+    await page.goto(list)
+    await page.getByRole('link', { name: '打开画布', exact: true }).click()
+    await page.waitForURL('**/canvases/' + cv.id)
+    const detail = await openCastingCard(page, model.id)
+    if (name) {
+      await detail.getByText('按出镜位置选图', { exact: true }).press('Enter')
+      const group = detail.getByRole('group', { name: /青年林渡.*门左.*递表/ })
+      if (name === '采用主图' || name === '采用视角默认图') await group.getByRole('button', { name: '核对默认参考' }).press('Enter')
+      if (name === '采用视角默认图') {
+        const look = group.getByRole('combobox', { name: '选择定妆套别' })
+        await look.waitFor()
+        assert.equal(await group.getByRole('button', { name }).count(), 0)
+        await look.selectOption(young.look_id)
+      }
+      const select = group.getByRole('button', { name, exact: true })
+      await select.waitFor()
+      assert.ok(await select.isEnabled())
+      await select.press('Enter')
+      await closeCanvasDetails(page)
+      await button('保存画布').click()
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+    }
+    const ready = await read(canvasUrl)
+    const basis = ready.document.fixed_source.shot_basis[shot.id]
+    const row = basis.appearances.find(a => a.participant_id === 'young')
+    assert.equal(row.casting.actor_id, actor.id)
+    console.log('范围', name, ready.revision, JSON.stringify(row), JSON.stringify(basis.shot.staging.players[0]))
+    if (!member) {
+      assert.equal(row.casting.omitted, true)
+      assert.equal(row.reference_file_id, null)
+      const allowText = supported => send(api + '/api/v1/llm/models/story-image-model', {
+        capability_profile: { image_modes: { text_to_image: { supported } } },
+      }, 'PATCH')
+      await allowText(false)
+      const blocked = await read(endpoint('/precheck'), { card_id: model.id })
+      console.log('必需图', JSON.stringify(blocked.diagnostics))
+      assert.equal(blocked.can_run, false)
+      assert.match(JSON.stringify(blocked.diagnostics), /不支持文生图/)
+      assert.deepEqual(blocked.input.media, [])
+      await allowText(true)
+    }
+    const result = await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+      members: member ? [member] : [], prompt: text, media, previous, beforeRun: async () => {
+        assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+      } })
+    previous = result.runs
+    media = result.media
+    tasks = await read(api + '/api/v1/film/tasks')
+  }
+  async function update(action) {
+    await page.goto(list)
+    await button('拍摄设计').click()
+    await button('接管方案').or(page.locator('button[aria-label^="选用定妆照"]:enabled')).first().waitFor()
+    if (await button('接管方案').isVisible()) await button('接管方案').click()
+    if (action.startsWith('解除片段') || action.startsWith('解除本镜')) {
+      await page.getByRole('region', { name: '文字分镜' }).getByRole('article').first().getByRole('button', { name: '编辑镜头', exact: true }).click()
+      await button(action).click()
+      await save('保存镜头')
+    } else {
+      await open('青年林渡')
+      if (action === '本次不用定妆照') {
+        await save('解除引用')
+        await open('青年林渡')
+      }
+      await save(action)
+    }
+    await button('查看设计差异').click()
+    await page.getByRole('checkbox', { name: '一起采用配套声画' }).check()
+    const applied = page.waitForResponse(r => r.url().includes('/apply-design?'))
+    await button('更新画布').click()
+    const response = await applied
+    assert.ok(response.ok(), await response.text())
+    console.log('更新', action, await response.text())
+    await button('返回画布列表').click()
+    await button('拍摄设计').waitFor()
+  }
+  await take(null, choices[0])
+  await take('采用片段指定', choices[3])
+  await update('解除片段指定')
+  await take('采用本镜指定', choices[2])
+  await update('解除本镜指定')
+  await take('采用本场选图', young)
+  await update('本次不用定妆照')
+  await take('明确不用图片', null)
+  await update('解除不用决定')
+  const url = studio + '/entities/character/' + young.character_id + '/looks/' + young.look_id
+  await selectImage(send, url, choices[2].id, 'view-default')
+  await take('采用主图', choices[0])
+  await prepare('青衣', ['cyan', 'pink'], 'FRONT', young.character_id)
+  await take('采用视角默认图', choices[2])
+  assert.equal(media.length, callsBefore.media_calls.length + 7)
+  const after = await read(controls)
+  for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
+    assert.deepEqual(after[key], callsBefore[key])
+}
