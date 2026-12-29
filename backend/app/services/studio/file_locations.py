@@ -281,25 +281,34 @@ async def _ordinary_history_output(db, detail, usages):
         and detail.task_locations
         and all(task.state == "history" for task in detail.task_locations)
         and any(task.role == "output" for task in detail.task_locations)
-        and await _only_report_inputs(db, detail)
         and any(row.usage_kind == "canvas_history" for row in usages)
         and all(row.usage_kind == "canvas_history" or ordinary_ownership(row) for row in usages)
+        and await _verified_history_inputs(db, detail)
     )
 
 
-async def _only_report_inputs(db, detail):
-    """送验输入必须来自本次逐文件核对的报告，其余任务输入仍受保护。"""
+async def _verified_history_inputs(db, detail):
+    """只允许已核实的派生源视频和本次逐文件核对的报告输入。"""
     from app.models.task import Task
     from app.services.generation_canvas.checks import CHECK_REPORT_TARGET
+    from app.services.task_service import CANVAS_MEDIA_PROCESSING
 
     inputs = {task.task_id for task in detail.task_locations if task.role == "input"}
     if not inputs:
         return True
-    rows = await db.scalars(select(TaskInput.task_id).join(Task, Task.id == TaskInput.task_id).where(
-        TaskInput.file_id == detail.id, TaskInput.role_path == "check_product", Task.kind == "canvas_check",
-        Task.target_type == CHECK_REPORT_TARGET, Task.target_id.in_([row.report_id for row in detail.report_impacts]),
-    ))
-    return set(rows) == inputs
+    reports = {item.report_id for item in detail.report_impacts}
+    rows = await db.execute(select(
+        TaskInput.task_id, TaskInput.role_path, TaskInput.ordinal, Task.kind, Task.target_type, Task.target_id,
+    ).join(Task, Task.id == TaskInput.task_id).where(TaskInput.file_id == detail.id))
+    verified = set()
+    for task_id, role, ordinal, kind, target_type, target_id in rows:
+        processing = kind == CANVAS_MEDIA_PROCESSING and role == "source_video" and ordinal == 0
+        check = (kind == "canvas_check" and role == "check_product"
+                 and target_type == CHECK_REPORT_TARGET and target_id in reports)
+        if not (processing or check):
+            return False
+        verified.add(task_id)
+    return verified == inputs
 
 
 async def _ordinary_history_input(db, detail, usages):
