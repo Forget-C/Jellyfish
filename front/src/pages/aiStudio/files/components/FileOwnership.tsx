@@ -95,7 +95,11 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <p>{detail.deletion_project_id
       ? uiText('可在所属项目核对删除')
       : detail.can_request_deletion
-        ? uiText('可在全局文件管理核对删除')
+        ? projectId || canvasFilesHref
+          ? <a target="_blank" rel="noopener noreferrer" href={`/files?file=${encodeURIComponent(fileId)}`}>
+            {uiText('可在全局文件管理核对删除')}
+          </a>
+          : uiText('可在全局文件管理核对删除')
         : uiText('暂不可删除文件')}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
@@ -103,7 +107,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
-      <FileDeletion key={projectId} file={detail} projectId={projectId} onAccepted={onRemoved} />}
+      <FileDeletion key={JSON.stringify(detail.projects)} file={detail} projectId={projectId} onAccepted={onRemoved} />}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

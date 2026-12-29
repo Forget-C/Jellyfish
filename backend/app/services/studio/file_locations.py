@@ -249,23 +249,25 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         admin and detail.usage_status == "unused"
         and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
     )
-    if admin and detail.usage_status == "unused" and len(projects) == 1:
-        project_id = next(iter(projects))
-        if project_id in detail.removal_project_ids and await _ordinary_upload(db, view.id, project_id, usages):
-            detail.deletion_project_id = project_id
+    if (admin and detail.usage_status == "unused" and projects and len(detail.removal_project_ids) == len(projects)
+            and await _ordinary_upload(db, view.id, projects, usages)):
+        if len(projects) == 1:
+            detail.deletion_project_id = next(iter(projects))
+        else:
+            detail.can_request_deletion = True
     return detail
 
 
-async def _ordinary_upload(db, file_id, project_id, usages):
+async def _ordinary_upload(db, file_id, projects, usages):
     """仅允许解除普通上传归属。后补加入的项目不能单独证明原件来源。"""
-    if not all(row.project_id == project_id and row.usage_kind in {"upload", "generation_upload"}
+    if not all(row.project_id in projects and row.usage_kind in {"upload", "generation_upload"}
                and not row.source_ref for row in usages):
         return False
-    joined = await db.scalar(select(FileProjectReceipt.id).where(
-        FileProjectReceipt.file_id == file_id, FileProjectReceipt.project_id == project_id,
+    joined = await db.scalars(select(FileProjectReceipt.project_id).where(
+        FileProjectReceipt.file_id == file_id, FileProjectReceipt.project_id.in_(projects),
         FileProjectReceipt.action == "join", FileProjectReceipt.changed.is_(True),
-    ).limit(1))
-    return not joined or bool(await db.scalar(known_upload_ids([file_id])))
+    ))
+    return bool(projects.keys() - set(joined)) or bool(await db.scalar(known_upload_ids([file_id])))
 
 
 def usage_status(active, complete, tasks):
@@ -339,11 +341,18 @@ async def verified_registrations(db, canvases, fixed, usages, assets=()):
     return True
 
 
-async def request_file_deletion(db: TenantAsyncSession, file_id: str, project_id: str | None) -> None:
+async def request_file_deletion(
+    db: TenantAsyncSession, file_id: str, project_id: str | None, confirmed_project_ids: list[str] | None = None,
+) -> None:
     """锁内核实来源与实际画布。仅有历史时仍须经过原删除保护，不新增释放入口。"""
     from app.services.studio.files import build_file_service
 
-    if project_id is not None:
+    if confirmed_project_ids is not None:
+        if project_id is not None or len(confirmed_project_ids) < 2 or len(set(confirmed_project_ids)) != len(confirmed_project_ids):
+            raise FileConflict("请重新核对文件归属和使用")
+        for pid in sorted(confirmed_project_ids):
+            await require_project(db, pid, "delete", lock=True)
+    elif project_id is not None:
         await require_project(db, project_id, "delete", lock=True)
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
@@ -354,8 +363,11 @@ async def request_file_deletion(db: TenantAsyncSession, file_id: str, project_id
     service = build_file_service(db)
     view, usages = await service.get_file(file_id)
     detail = await file_usage_detail(db, view, usages)
-    if project_id is not None:
-        if detail.deletion_project_id != project_id:
+    if project_id is not None or confirmed_project_ids is not None:
+        if confirmed_project_ids is not None:
+            if not detail.can_request_deletion or set(confirmed_project_ids) != detail.projects.keys():
+                raise FileConflict("请重新核对文件归属和使用")
+        elif detail.deletion_project_id != project_id:
             raise FileConflict("请重新核对文件归属和使用")
         # 同一事务内仅解除核实过的上传归属。最终全局保护拒绝时一起回滚。
         await metadata.remove_upload_retention(tuple(row.id for row in usages))
@@ -364,7 +376,7 @@ async def request_file_deletion(db: TenantAsyncSession, file_id: str, project_id
     historical_output = detail.usage_status == "history" and all(
         task.role == "output" for task in detail.task_locations
     )
-    if not detail.can_request_deletion and not historical_output:
+    if (detail.projects or not detail.can_request_deletion) and not historical_output:
         # 保留可见长期参考的解除说明，未知或隐藏依赖不附带位置。
         await metadata.require_unreferenced(record)
         raise FileConflict("原件来源或依赖未核清，请保留文件")
