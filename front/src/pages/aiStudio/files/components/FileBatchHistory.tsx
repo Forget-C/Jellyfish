@@ -4,6 +4,13 @@ import { StudioFilesService, type FileBatchReceipt } from '../../../../services/
 import { useUiText } from '../../../../uiText'
 import { FileDeletionProgress } from './FileDeletionProgress'
 
+export function FileReviewLink({ id }: { id: string }) {
+  const uiText = useUiText()
+  return <a target="_blank" rel="noopener noreferrer" href={`/files?file=${encodeURIComponent(id)}`}>
+    {uiText('重新核对影响')}
+  </a>
+}
+
 function FileSpaceSummary({ receipt }: { receipt: FileBatchReceipt }) {
   const uiText = useUiText()
   const rows = Object.values(receipt.accounting)
@@ -70,6 +77,7 @@ export function FileBatchHistory({ projectId }: { projectId?: string }) {
           <Button onClick={() => show({ id: receipt.batch_id, newer: target?.newer ?? [] })}>{uiText('刷新统计')}</Button>
           {Object.entries(receipt.results).map(([id, status]) => <article key={id}>
             <div>{uiText(status === 'accepted' ? '已受理' : status === 'rejected' ? '未受理' : '待核实')} · #{id}</div>
+            {status === 'rejected' && <FileReviewLink id={id} />}
             {status === 'accepted' && <FileDeletionProgress fileId={id} />}
           </article>)}
         </div>}

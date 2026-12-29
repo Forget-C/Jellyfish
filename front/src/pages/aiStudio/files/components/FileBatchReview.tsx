@@ -2,7 +2,7 @@ import { localChoice } from '../../../../components/localChoice'
 import { useEffect, useState } from 'react'
 import { Button, Checkbox, Modal, Spin } from 'antd'
 import { hasFileDraft } from '../fileDraft'
-import { FileBatchHistory } from './FileBatchHistory'
+import { FileBatchHistory, FileReviewLink } from './FileBatchHistory'
 import { FileDeletionProgress } from './FileDeletionProgress'
 import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -155,9 +155,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
         {receipts.map(({ id, result, draft }) => <article key={id}>
           <div>{uiText(result)} · #{id}</div>
           {draft && <p>{uiText('请先保存或放弃其他标签页中未保存的选图，再重新核对删除。')}</p>}
-          {result === '未受理' && !draft && <a target="_blank" rel="noopener noreferrer" href={`/files?file=${encodeURIComponent(id)}`}>
-            {uiText('重新核对影响')}
-          </a>}
+          {result === '未受理' && !draft && <FileReviewLink id={id} />}
           {result !== '未受理' && <FileDeletionProgress fileId={id} />}
         </article>)}
       </div> : <>

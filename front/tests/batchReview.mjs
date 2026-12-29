@@ -6,8 +6,13 @@ export async function verifyBatchReview({ files, versions, page, read, file, rep
   const current = versions.at(-1).file_id
   const estimate = process.argv.includes('--estimates')
   const replay = process.argv.includes('--replay-batch')
-  const submit = replay || process.argv.includes('--accept-batch')
-  if (replay) {
+  const mixed = process.argv.includes('--mixed-recovery')
+  const submit = mixed || replay || process.argv.includes('--accept-batch')
+  if (mixed) {
+    assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33266\/jellyfish_check_s12b66_\d+$/)
+    assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39366')
+    assert.equal(process.env.S3_BUCKET_NAME, 'jf66-' + process.env.CANVAS_BROWSER_DATABASE_URL.split('_').at(-1))
+  } else if (replay) {
     assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33257\/jellyfish_check_s12b57_\d+$/)
     assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39357')
     assert.match(process.env.S3_BUCKET_NAME, /^jf57-\d+$/)
@@ -31,6 +36,16 @@ export async function verifyBatchReview({ files, versions, page, read, file, rep
   const uncertain = submit && await upload(await download(note))
   const copies = estimate ? [await upload(bytes), await upload(bytes), await upload(Buffer.alloc(0)), await upload(bytes)] : []
   const deniedProject = 'other-' + crypto.randomUUID().slice(0, 8)
+  if (mixed) {
+    const project = await page.request.post(new URL('/api/v1/studio/projects', file(note)).href, {
+      data: { id: deniedProject, name: deniedProject, style: '真人都市' },
+    })
+    assert.ok(project.ok(), await project.text())
+    for (const id of ['canvas-project', deniedProject]) {
+      const joined = await page.request.put(file(uncertain) + '/projects/' + id + '?request_id=' + crypto.randomUUID())
+      assert.ok(joined.ok(), await joined.text())
+    }
+  }
   let denied, incomplete
   if (estimate) {
     const project = await page.request.post(new URL('/api/v1/studio/projects', file(note)).href, {
@@ -127,6 +142,12 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
   assert.equal(await check(note).isChecked(), true)
   assert.equal(await check(report).isChecked(), false)
   if (submit) {
+    if (mixed) {
+      await check(report).check()
+      const { mixedRecovery } = await import('./mixedRecovery.mjs')
+      return mixedRecovery({ page, files, read, file, download, b, save, versions, controls, reports, evidence,
+        shared: uncertain, idle: omitted, deniedProject, click, dialog, check, upload })
+    }
     await check(omitted).uncheck()
     await check(report).check()
     const changed = await read(b())
