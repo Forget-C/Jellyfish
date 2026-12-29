@@ -523,18 +523,21 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
           canvas_revision: data.canvas.revision, selected: fields, choices },
       }))
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
+      const kept: string[] = []
       const labels = groups.flatMap(group => 'rows' in group ? group.rows.flatMap(row => {
         const key = row.update ?? row.conflict
         if (!key) return []
         const label = group.name + ' · ' + row.label
         if (receipt.applied[group.id]?.includes(key)) return [label]
-        return receipt.kept?.[group.id]?.includes(key) ? [label + ' · ' + t('已保留画布')] : []
+        if (receipt.kept?.[group.id]?.includes(key)) kept.push(label + ' · ' + t('已保留画布'))
+        return []
       }) : [])
       for (const batch of batches) {
         if (batch.every(item => receipt.applied[item.id]?.includes('continuity')))
           labels.push(t('配套声画') + ' · ' + batch.map(item => item.name).join('、'))
       }
-      setFeedback(labels.length ? t('已更新') + ' · ' + labels.join('、') : t('没有差异'))
+      const updated = labels.length ? t('已更新') + ' · ' + labels.join('、') : ''
+      setFeedback([updated, ...kept].filter(Boolean).join(' / ') || t('没有差异'))
       await load()
     } catch (error) {
       await refreshConflict(error)
