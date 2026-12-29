@@ -3,12 +3,13 @@ import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 export async function verifyVersions({ page, versions, path, ffmpeg, pixel, generate, b, read, save, runtime, precheck, rear,
   download, controls, after, image, check, position, api }) {
+  const history = process.argv.includes('--history-check')
   const segments = process.argv.includes('--segment-check')
   const [first, second, third] = versions
   const draft = await read(b())
   const { cards, input_order, edges } = draft.document
   cards.push({ id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
-    acceptance_requirements: [{ id: 'light', ...(segments ? { content: '确认画面光线' } : { content: '确认黄色画面', scope: '首帧' }), stage: 'post' }] })
+    acceptance_requirements: [{ id: 'light', ...(segments || history ? { content: '确认画面光线' } : { content: '确认黄色画面', scope: '首帧' }), stage: 'post' }] })
   edges.push({ id: 'check-video', source_card: first.card_id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
   input_order.check = { check_basis: ['check-video'] }
   await save(b, draft)
@@ -19,6 +20,10 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
     else versions.push({ ...first, run_id: run.id, file_id: run.nodes[0].outputs[0].file_id })
   }
   await publish('yellow')
+  if (history) {
+    const { verifyHistoryCheck } = await import('./historyCheck.mjs')
+    return verifyHistoryCheck({ page, versions, b, read, save, runtime, download, controls, api, precheck, check })
+  }
   await page.reload()
   await openCanvasCard(page, 'check')
   await page.getByRole('tab', { name: '产物验收' }).click()
