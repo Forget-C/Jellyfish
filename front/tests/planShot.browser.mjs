@@ -2544,7 +2544,9 @@ async function run(layout, index) {
         }
         assert.deepEqual(final.document.edges, selected.document.edges)
         assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
-        assert.deepEqual((await read(studio + '/files/' + file_id)).canvas_locations, usage.canvas_locations)
+        const moved = usage.canvas_locations.map(row => row.kind === 'selection'
+          ? { ...row, alternative_id: updated.alternatives[0].alternative_id } : row)
+        assert.deepEqual((await read(studio + '/files/' + file_id)).canvas_locations, moved)
         if (protectSegments) {
           if (journey) return journey.finish({ final, owner, frame, reports, evidence, counts, tasks, observed })
           assert.equal(counts.video_posts.length, 2)

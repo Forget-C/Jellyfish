@@ -2569,7 +2569,7 @@ if __name__ == '__main__':
             raise ValueError('Only a dedicated loopback fixture bucket is allowed')
         Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE']).mkdir(parents=True, exist_ok=True)
 
-        if ticket == 30:
+        if ticket in (30, 65):
             from app.core import storage
             from botocore.exceptions import ClientError
 
@@ -2583,6 +2583,8 @@ if __name__ == '__main__':
                     control['archive_faults'].append('upload')
                     raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'PutObject')
                 await put(key=key, **kwargs)
+                if generated and ticket == 65 and interrupt_archive("save"):
+                    raise TimeoutError("archive acknowledgement lost")
                 if generated and control.pop('media_upload_loss', False):
                     control['pause_worker'] = True
                     control['archive_faults'].append('save')
