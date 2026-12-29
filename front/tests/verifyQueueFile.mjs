@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-export async function verifyQueueFile({ archiveFile, cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
+export async function verifyQueueFile({ queueRace, archiveFile, cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
   console.log('保留雨夜，天亮占槽，开门仅用红图，关门取消勾选。撤去两图后只保护红图，不补发。')
   if (targetExit) console.log('开门停止后才收编号，天亮重做待核实时收编号再取消，关门撤镜并确认取消后移除生成卡。旧结果不发布、不改选片。')
   await calls()
@@ -74,7 +74,17 @@ export async function verifyQueueFile({ archiveFile, cancelFile, recovery, targe
   await wait(async () => (await read(controls)).media_calls.length === 2)
   const { preview_token } = await send(b('/precheck'), { card_id: ids[1] })
   const command = { request_id: crypto.randomUUID(), preview_token }
-  const queued = await send(b('/runs'), command)
+  const stale = queueRace && await send(b('/precheck'), { card_id: ids[2] })
+  const compete = async () => {
+    assert.ok(stale.can_run && stale.preview_token)
+    const { queuedWrites } = await import('./personLockRace.mjs')
+    const [receipt, blocked] = await queuedWrites('file', red.id,
+      () => send(b('/runs'), command),
+      () => reader.request.delete(files + red.id + '?project_id=' + project_id))
+    assert.equal(blocked.status(), 409)
+    return receipt
+  }
+  const queued = queueRace ? await compete() : await send(b('/runs'), command)
   commands.push(command)
   const receipts = [results[0].receipt, queued]
   console.log(first.canvas_id, red.id, blue.id, receipts)
@@ -267,6 +277,20 @@ export async function verifyQueueFile({ archiveFile, cancelFile, recovery, targe
       assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
     }
     console.log(request_id, receipt.run_id, node.task_id, node.result_set_id, file)
+  }
+  if (queueRace) {
+    const { queuedWrites } = await import('./personLockRace.mjs')
+    const previous = await runs()
+    const [rejected, accepted] = await queuedWrites('canvas', first.canvas_id,
+      () => reader.request.post(b('/runs'), { data: { request_id: crypto.randomUUID(), preview_token: stale.preview_token } }),
+      () => reader.request.delete(files + blue.id + '?project_id=' + project_id))
+    console.log('旧预检', rejected.status(), await rejected.text(), '删除', accepted.status())
+    assert.equal(accepted.status(), 200)
+    assert.equal(rejected.status(), 409)
+    assert.equal((await rejected.json()).data.code, 'PREVIEW_STALE')
+    assert.deepEqual(await runs(), previous)
+    assert.deepEqual((await read(files + blue.id)).task_locations, [])
+    assert.equal((await reader.request.get(files + blue.id + '/download')).status(), 410)
   }
   const state = await read(controls)
   console.log(state.video_queries, state.video_downloads)
