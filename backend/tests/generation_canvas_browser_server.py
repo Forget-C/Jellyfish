@@ -62,8 +62,10 @@ async def prepare():
         db.add(Project(tenant_id='default', id='canvas-project', name='独立画布项目', style='真人都市'))
         db.add(Project(tenant_id='default', id='other-project', name='其他项目', style='真人都市'))
         if provider_url := os.environ.get('CANVAS_BROWSER_ASSISTANT_PROVIDER'):
+            # 非 ASCII 请求头使真实 HTTP 客户端在预占后、本地构建请求时失败。
+            unsent = os.environ.get('CANVAS_ASSISTANT_DISPATCH_ONLY') == 'unsent'
             db.add(Provider(tenant_id='default', id='browser-assistant-provider', provider_key='openai', name='画布助手测试',
-                            base_url=provider_url, api_key='browser-test-key'))
+                            base_url=provider_url, api_key='未发' if unsent else 'browser-test-key'))
             await db.flush()
             db.add(Model(id='browser-assistant-model', name='browser-assistant-model', category='text',
                          provider_id='browser-assistant-provider',
