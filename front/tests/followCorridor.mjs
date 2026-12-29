@@ -150,6 +150,13 @@ async function optimizeAndExport(context) {
       [versions[4].file_id, joined.file_id].includes(id) || ![front, rear].includes(source))
     if (picks.some(pick => pick.file_id === id)) assert.ok(usage.some(row => row.card_id === shot.id))
   }
+  if (process.argv.includes('--desktop-production')) {
+    const { matrix } = await import('./productionMatrix.mjs')
+    await matrix({ ...context, picks, fixed, originals })
+    assert.deepEqual((await runtime()).runs, state.runs)
+    assert.deepEqual(await reports(), [report])
+    assert.deepEqual(await read(b('/checks/check/reports')), [report, history])
+  }
   assert.deepEqual(await tasks(), baseline)
   const final = await read(controls)
   for (const key of ['calls', 'analysis_calls', 'direction_calls', 'check_calls', 'media_calls', 'video_posts',

@@ -40,7 +40,8 @@ const impact = process.argv.includes('--input-impact')
 const raceCard = process.argv.includes('--race-card')
 const compareEntries = raceCard || process.argv.includes('--compare-entries')
 const effectiveSettings = process.argv.includes('--effective-settings')
-const corridor = process.argv.includes('--corridor-first')
+const desktop = process.argv.includes('--desktop-production')
+const corridor = desktop || process.argv.includes('--corridor-first')
 const joint = corridor ? '第三声已落，尚未转身，保持姿态，不多敲或提前转身' : '第三声已落，尚未转身'
 const produceStunt = corridor || effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
@@ -56,7 +57,7 @@ const historyCheck = process.argv.includes('--history-check')
 const replaceCheck = process.argv.includes('--replace-check')
 if (replaceCheck && !historyCheck) throw new Error('--replace-check 需配合 --history-check 使用')
 if (historyCheck && !fiveVersions) throw new Error('--history-check 需配合 --five-versions 使用')
-const optimize = (corridor || process.argv.includes('--optimize-check')) && await (await import('./optimizeCheck.mjs')).fixture(corridor ? 27204 : undefined)
+const optimize = (corridor || process.argv.includes('--optimize-check')) && await (await import('./optimizeCheck.mjs')).fixture(desktop ? 27004 : corridor ? 27204 : undefined)
 const redoCheck = process.argv.includes('--redo-check')
 if (redoCheck && !process.argv.includes('--judgment-check')) throw new Error('--redo-check 需配合 --judgment-check 使用')
 const judgmentCheck = !!optimize || process.argv.includes('--judgment-check')
@@ -193,6 +194,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
   ...(redoCheck && { prefix: 's10b60-', port: 26002, apiPort: 26003 }),
   ...(corridor && { prefix: 's10b72-', port: 27202, apiPort: 27203 }),
+  ...(desktop && { prefix: 's10b70-', port: 27002, apiPort: 27003 }),
   env: { ...(redoCheck && { CANVAS_REDO_CHECK: '1' }), ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
