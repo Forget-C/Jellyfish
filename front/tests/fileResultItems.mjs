@@ -116,6 +116,10 @@ export async function verifyResultItems({ page, read, send, endpoint, controls, 
   await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: last.revision, document: last.document }, 'PUT')
   await verify(used)
   await verify(saved, held)
+  if (process.argv.includes('--file-report')) {
+    const { verifyFileReport } = await import('./fileReport.mjs')
+    return verifyFileReport({ page, endpoint, read, send, file, controls, copy, saved, verify, held })
+  }
   const files = await page.context().browser().newPage({ locale: 'zh-CN' })
   await files.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
   await page.reload()

@@ -164,6 +164,7 @@ async def canvas_usage_chapter(db, canvas) -> Chapter | None:
 
 async def canvas_locations(
     db, scopes: dict[str, set[str]], *, notes: dict[str, dict[str, str]] | None = None,
+    visible: dict[str, GenerationCanvas] | None = None,
 ) -> tuple[dict[str, list[FileCanvasLocation]], set[str]]:
     """只在已获准的范围内重算卡片用途。旧文档无法核实时保留未知状态。"""
     projects = defaultdict(set)
@@ -185,6 +186,8 @@ async def canvas_locations(
         except (HTTPException, ValidationError):
             incomplete.update(ids)
             continue
+        if visible is not None:
+            visible[canvas.id] = canvas
         if notes is not None:
             for file_id, text in material_notes(canvas.document).items():
                 if file_id in ids:

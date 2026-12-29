@@ -139,7 +139,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...production.server,
-  env: { ...production.env, ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((fileResultItems || comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...production.env, ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((fileResultItems || comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments || process.argv.includes('--file-report')) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },

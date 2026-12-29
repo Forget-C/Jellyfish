@@ -19,6 +19,7 @@ from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixe
 from app.services.directing.store import CONTRACTS
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_access import file_read_basis
+from app.services.studio.file_history_impacts import report_impacts
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_USAGE, mcp_upload_origin
@@ -225,12 +226,15 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
     )).all()) if ids else {}
     notes = {}
-    locations, incomplete = await canvas_locations(db, {view.id: set(projects)}, notes=notes)
+    visible = {}
+    scope = {pid for pid in projects if await allows_project(db, pid, "read")}
+    locations, incomplete = await canvas_locations(db, {view.id: scope}, notes=notes, visible=visible)
+    reports, restricted = await report_impacts(db, view.id, visible)
     canvases = locations[view.id]
     assets, blocked = await asset_locations(db, view.id)
     fixed, unverified = await fixed_locations(db, view.id, usages)
     plans, hidden = await visible_plan_references(db, {view.id}, projects)
-    blocked = blocked or bool(hidden)
+    blocked = blocked or bool(hidden) or restricted or scope != projects.keys()
     count = len(plans) + len(assets) + len(fixed) + len(canvases) + sum(task.state != "history" for task in tasks)
     admin = db.access.principal.membership.is_tenant_admin
     measurements = await file_measurements(db, {view.id: generation_task_id})
@@ -241,13 +245,13 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         plan_locations=plans, fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
         removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],
         canvas_locations=canvases if canvases or view.id not in incomplete else None,
-        material_notes=notes.get(view.id, {}), task_locations=tasks, generation_task_id=generation_task_id,
+        report_impacts=reports, material_notes=notes.get(view.id, {}), task_locations=tasks, generation_task_id=generation_task_id,
         asset_locations=assets, visible_usage_count=count,
     )
     complete = admin and not blocked and ids == projects.keys() and view.id not in incomplete and not unverified and not view.deleted
     if complete and await _verified_dependencies(db, detail, usages):
         detail.usage_count = count
-    detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks or detail.material_notes)
+    detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks or detail.material_notes or reports)
     detail.can_request_deletion = (
         admin and detail.usage_status == "unused"
         and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
@@ -400,7 +404,7 @@ async def request_file_deletion(
         await metadata.remove_upload_retention(tuple(row.id for row in usages))
         await service.request_delete(file_id)
         return
-    historical_output = not detail.material_notes and detail.usage_status == "history" and all(
+    historical_output = not detail.report_impacts and not detail.material_notes and detail.usage_status == "history" and all(
         task.role == "output" for task in detail.task_locations
     )
     if (detail.projects or not detail.can_request_deletion) and not historical_output:
