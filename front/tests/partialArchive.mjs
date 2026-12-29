@@ -31,6 +31,24 @@ export async function verifyPartialArchive({ page, node, receipt, read, send, en
   assert.equal(createHash('sha256').update(await download.body()).digest('hex'), call.digest)
   console.log('部分归档', node.task_id, output.file_id, node.error_message)
 
+  // 任务失败不抹去已保存项。另存后按真实内容卡核对，失败项不占用该文件。
+  const verifyFile = async card => {
+    const url = studio + '/files/' + output.file_id
+    const detail = await read(url)
+    console.log('部分成果', detail.task_locations, detail.canvas_locations, detail.usage_status)
+    assert.deepEqual(detail.task_locations, [{ task_id: node.task_id, role: 'output', state: 'history' }])
+    assert.deepEqual(detail.canvas_locations.map(row => [row.canvas_id, row.card_id, row.kind]),
+      card ? [[receipt.canvas_id, card.id, 'card_content']] : [])
+    assert.equal(detail.usage_status, card ? 'in_use' : 'history')
+    assert.equal(detail.usage_count, card ? 1 : 0)
+    if (card) {
+      assert.equal((await page.request.delete(url + '?project_id=canvas-project')).status(), 409)
+      const original = await page.request.get(url + '/download')
+      assert.equal(createHash('sha256').update(await original.body()).digest('hex'), call.digest)
+    }
+  }
+  await verifyFile()
+
   // 人工另行授权第二次尝试，整批被拒，仍可从原记录取出第一张。
   await send(controls, { media_fail_next: true })
   const command = { request_id: crypto.randomUUID(), preview_token: (await preview()).preview_token }
@@ -73,6 +91,7 @@ export async function verifyPartialArchive({ page, node, receipt, read, send, en
     assert.deepEqual(run.nodes.map(n => [n.task_id, n.status, n.result_set_id, n.outputs.map(o => o.file_id)]),
       [[attempt.task_ids[0], 'failed', null, files]])
   }
+  await verifyFile(copies[0])
   assert.deepEqual(await task(node.task_id), partial)
   assert.deepEqual(await task(rejected.task_ids[0]), failed)
   const after = await read(controls)
