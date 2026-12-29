@@ -3,13 +3,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { chromium, request } from 'playwright'
 import { storyboardRequests } from './browser-runtime.mjs'
+import { isolatedFileEnvironment } from './fileEnvironment.mjs'
 import { createImageProvider } from './fileGeneration.helpers.mjs'
 import { editLook } from './lookConfirmations.mjs'
 
-const { S12A_FRONT: web, S12A_API: baseURL, SYNTH_GRANTS: grants } = process.env
-assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
-assert.match(baseURL, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
-assert.match(grants, /^(?:\/private)?\/tmp\/t\d{2}\.\w+\/grants\.json$/)
+const { web, baseURL } = isolatedFileEnvironment()
 const studio = baseURL + '/api/v1/studio'
 const files = studio + '/files/'
 const roles = studio + '/entities/character'

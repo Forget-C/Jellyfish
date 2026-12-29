@@ -4,12 +4,10 @@ import { writeFile, rename } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, request } from 'playwright'
 import { appearanceSelection } from './appearance-selection.mjs'
+import { isolatedFileEnvironment } from './fileEnvironment.mjs'
 import { createImageProvider } from './fileGeneration.helpers.mjs'
 
-const { S12A_FRONT: web, S12A_API: api, SYNTH_GRANTS: grants } = process.env
-assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
-assert.match(api, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
-assert.match(grants ?? '', /^(?:\/private)?\/tmp\/t\d{2}\.\w+\/grants\.json$/)
+const { web, baseURL: api, grants } = isolatedFileEnvironment()
 const studio = api + '/api/v1/studio'
 const client = await request.newContext({ baseURL: api })
 const browser = await chromium.launch()

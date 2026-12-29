@@ -69,6 +69,10 @@ export type FileDetailRead = {
      */
     deletion_project_id?: (string | null);
     /**
+     * 归属核对版本，非空时须随删除申请提交
+     */
+    deletion_revision?: (string | null);
+    /**
      * 可在全局核对无归属或多项目原件，多项目申请须确认全部归属
      */
     can_request_deletion?: boolean;
