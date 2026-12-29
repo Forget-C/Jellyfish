@@ -6,11 +6,13 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
+const selection = process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
+  ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
   env: { CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
@@ -49,7 +51,7 @@ async function run() {
   const order = ['road', 'yard']
   const model_id = 'story-video-model'
   const keys = names.map(() => crypto.randomUUID())
-  if (!dynamic) console.log('拍摄', order, '呈现', names, '首交 1、3，再补 2、4，交付重放无制作，各位置只运行一次，保留试验及手改', keys)
+  if (!dynamic && !selection) console.log('拍摄', order, '呈现', names, '首交 1、3，再补 2、4，交付重放无制作，各位置只运行一次，保留试验及手改', keys)
   let plan = { revision: 0 }
   const update = async data => { plan = await send(target, { ...base, revision: plan.revision, ...data }, 'PUT') }
   await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
@@ -169,7 +171,7 @@ async function run() {
     await page.getByLabel('拟交付第 ' + scene + ' 场', { exact: true }).check({ timeout: 5000 })
     const tasks = api + '/api/v1/film/tasks'
     const baseline = await read(tasks)
-    if (first) await page.getByLabel('纳入第 2 镜', { exact: true }).uncheck({ timeout: 5000 })
+    if (first && !selection) await page.getByLabel('纳入第 2 镜', { exact: true }).uncheck({ timeout: 5000 })
     const pending = page.waitForResponse(r => r.url().includes(first ? '/first-delivery?' : '/add-shots?'))
     await click(first ? '交付并打开新画布' : '加入原画布')
     const response = await pending
@@ -187,6 +189,10 @@ async function run() {
     return receipt
   }
   const first = await deliver(1, true)
+  if (selection) {
+    const { verifySelection } = await import('./verifySelection.mjs')
+    return verifySelection({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls, studio, trialPick, a, original, history })
+  }
   assert.deepEqual(first.omitted.map(r => r.shot_id), [keys[1], keys[3]])
   const b = endpoint(first.canvas_id)
   const rows = []
