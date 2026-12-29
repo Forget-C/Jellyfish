@@ -18,6 +18,8 @@
   "正在应用画布设置": "Applying canvas settings",
   "请先保存或取消提示词编辑": "Save or cancel prompt edits first",
   "请先保存并确认画布更改": "Save and confirm canvas changes first",
+  "选择拍法、位置和版本": "Choose a setup, position and version",
+  "要选用哪一版？请核对当前画布的具体成果。": "Which version should be used? Check the exact result on the current canvas.",
   "选片固定帧": "Frame extracted from selected footage",
   "已有验收报告只适用于原材料。请核对下游引用，新段需重新验收。": "Existing reports apply only to the original material. Review downstream references and check the new segments separately.",
   "请先连接唯一可用的原图": "Connect a single available source image first",

@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
+import { execFileSync } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
+assert.equal(db.hostname, '127.0.0.1')
+assert.equal(db.protocol, 'mysql+aiomysql:')
+assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+const fixture = join(process.env.JELLYFISH_BROWSER_OUTPUT, 'sample.mp4')
+const received = []
+const provider = await startAssistant(messages => {
+  received.push(messages)
+  const calls = [['load_canvas_skill', { skill_id: 'shot-staging' }], ['read_canvas', { view: 'detail', include_history: true }]]
+  const next = calls.find(([name]) => !messages.some(m => m.tool_call_id === name))
+  return next ? { role: 'assistant', tool_calls: [{ id: next[0], index: 0, type: 'function',
+    function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { role: 'assistant', content: '请核对补镜版本' }
+})
+const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+  prefix: 'assistant-selection-', port: 37546, apiPort: 38546,
+  env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
+    CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
+}).catch(error => { provider.close(); throw error })
+try {
+  const page = await device()
+  const controls = api + '/test/runtime-controls'
+  const { send } = storyboardRequests(page, controls)
+  const query = '?project_id=canvas-project'
+  await send(studio + '/chapters', { id: 'trial', project_id: 'canvas-project', title: '旧雨', index: 1, raw_text: '雨停。' })
+  const { id, document } = await send(studio + '/chapters/trial/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
+  const path = (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
+  const save = ({ revision, document }) => send(path(), { request_id: crypto.randomUUID(), expected_revision: revision, document }, 'PUT')
+  const shot = { id: 'door', name: '补镜', type: 'direction.shot',
+    production_positions: [{ position_id: 'full', purpose: 'video' }],
+    alternatives: [{ alternative_id: 'night', replaces: 'whole', production_positions: [{ position_id: 'rain', purpose: 'segment' }] }],
+    productions: [{ model_card_id: 'sun', position_id: 'full', role: 'segment' }, { model_card_id: 'night', position_id: 'rain', role: 'segment' }] }
+  document.cards.push(shot, ...shot.productions.map(({ model_card_id }) => ({ id: model_card_id, type: 'model.video',
+    model_id: 'story-video-model', config: { seconds: 5, resolution: '720p', ratio: '16:9' },
+    prompt: { segments: [{ kind: 'text', id: 't', text: '雨夜' }] } })))
+  await save({ revision: 0, document })
+  const versions = []
+  const runtime = () => send(path('/runtime'))
+  for (const color of ['blue', 'yellow', 'green', 'red']) {
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:d=5', '-c:v', 'libx264', fixture])
+    const card_id = versions.length ? 'night' : 'sun'
+    const { preview_token, diagnostics } = await send(path('/precheck'), { card_id })
+    assert.ok(preview_token, JSON.stringify(diagnostics))
+    const { run_id } = await send(path('/runs'), { request_id: crypto.randomUUID(), preview_token })
+    let run
+    for (let i = 0; i < 120; i++) {
+      run = (await runtime()).runs.find(item => item.id === run_id)
+      if (run?.lifecycle === 'finished') break
+      await page.waitForTimeout(250)
+    }
+    assert.equal(run.production.position_id, versions.length ? 'rain' : 'full')
+    assert.equal(run.nodes[0].status, 'succeeded')
+    const download = await page.request.get(studio + '/files/' + run.nodes[0].outputs[0].file_id + '/download')
+    assert.deepEqual(await download.body(), await readFile(fixture))
+    versions.push({ card_id, run_id, position: 0, modality: 'video', file_id: run.nodes[0].outputs[0].file_id })
+  }
+  const [whole, second, third, fourth] = versions
+  const node = (await runtime()).runs.find(run => run.id === third.run_id).nodes[0]
+  const frame = await send(path('/video-frames'), { request_id: crypto.randomUUID(), source_card_id: third.card_id,
+    source_file_id: third.file_id, at_ms: 0, result: { run_id: third.run_id, node_id: node.id, position: 0 } })
+  const initial = await send(path())
+  initial.document.cards.push(frame)
+  await save(initial)
+  await send(path('/assistant/model'), { model_id: 'canvas-project-text' }, 'PATCH')
+  await page.goto(origin + '/projects/canvas-project/chapters/trial/canvases/' + id)
+  const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 30000 })
+  await click('打开画布助手')
+  await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('当前画布 · 帮我给补镜选片')
+  await click('发送消息')
+  await page.getByText('请核对补镜版本').first().waitFor()
+  const current = async () => (await send(path())).document.cards.find(c => c.id === 'door')
+  assert.ok(!(await current()).alternatives[0].production_positions[0].selection)
+  await page.getByRole('button', { name: '选择拍法、位置和版本' }).click({ timeout: 4000 })
+  const saved = () => page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
+  await click('选用 · ' + second.file_id)
+  await saved()
+  assert.deepEqual((await current()).alternatives[0].production_positions[0].selection, second)
+  await click('选用 · ' + whole.file_id)
+  await saved()
+  await click('替换 · ' + third.file_id)
+  await saved()
+  assert.deepEqual((await current()).alternatives[0].production_positions[0].selection, third)
+  await click('替换 · ' + second.file_id)
+  await saved()
+  const verify = async official => {
+    const shot = await current()
+    assert.equal(!!shot.alternatives[0].is_official, official)
+    assert.deepEqual(shot.production_positions[0].selection, whole)
+    assert.deepEqual(shot.alternatives[0].production_positions[0].selection, second)
+    assert.equal((await runtime()).current_outputs.night[0].file_id, fourth.file_id)
+    assert.equal((await send(path())).document.cards.find(c => c.id === frame.id).frame_origin.source_file_id, third.file_id)
+  }
+  await verify(false)
+  await page.getByRole('button', { name: '查看运行 · ' + third.run_id }).click({ timeout: 3000 })
+  await page.locator('[data-history-node="' + node.id + '"]').waitFor()
+  await verify(false)
+  await page.reload()
+  await click('画布成果')
+  await click('镜头选片')
+  await click('试看 · ' + fourth.file_id.slice(0, 8))
+  await verify(false)
+  await click('结束试看')
+  await click('切换为备选 1')
+  await click('确认切换')
+  await saved()
+  await verify(true)
+  await page.reload()
+  await click('设计预览')
+  await click('全画布')
+  await click('正式连播')
+  await page.waitForFunction(file => document.querySelector('[aria-label="实际成果"] video')?.currentSrc.includes(file), second.file_id)
+  await verify(true)
+  await page.reload()
+  await click('画布成果')
+  await click('镜头选片')
+  await click('切回原拍法')
+  await click('确认切换')
+  await saved()
+  await page.reload()
+  await click('画布成果')
+  await click('镜头选片')
+  await page.getByText(/已选用 night/).waitFor()
+  await verify(false)
+  const actual = await send(controls)
+  assert.equal(actual.video_posts.length, 4)
+  assert.equal(actual.check_calls.length, 0)
+  assert.equal(received.length, 3)
+  const [turn] = (await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')).history.turns
+  assert.deepEqual(turn.read_cards.map(c => c.card_id), ['door'])
+  console.log(id, turn.request_id, versions, frame.file_id, received.length, actual.video_posts.length, actual.check_calls.length)
+} finally { await cleanup().finally(() => provider.close()) }
