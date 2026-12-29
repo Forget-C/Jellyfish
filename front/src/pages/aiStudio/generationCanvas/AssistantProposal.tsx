@@ -223,13 +223,12 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
   const activeCardId = activeReview?.[0]
   const activeGroups = activeReview?.[1] ?? []
   const activeFeedback = batch.feedback
-  // 只拆分原本就独立成组的要求，跨字段和连线仍按整卡确认。
-  const selectable = activeGroups.length > 1 && activeGroups.every(group =>
-    group.edits.length === 1 && group.edits[0].target.kind === 'acceptance_requirement')
   const [excluded, setExcluded] = useState<string[]>([])
   const prompts = activeGroups.filter(group => group.edits.length === 1
     && group.edits[0].card_id === activeCardId && wholePrompt(group.edits[0], document))
   const alternatives = prompts.length > 1
+  // 只允许取舍服务端划分的整组。多份正文仍走互斥选择。
+  const selectable = activeGroups.length > 1 && !alternatives
   const independent = alternatives ? activeGroups.filter(group => !prompts.includes(group)) : []
   const [included, setIncluded] = useState<string[]>([])
   const [choice, setChoice] = useState<string>()
@@ -442,13 +441,14 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
           ? undefined : 'canvas-assistant-confirmation-summary'}>{activeGroups.find(group => group.suggestion)?.suggestion
           || proposalSuggestion(activeGroups.flatMap(group => group.edits), uiText)}</p>
         {selectable && <>
-          <small>{uiText('仅采用或修订勾选的要求，未勾选的要求将被拒绝。')}</small>
+          <small>{uiText('仅采用或修订勾选的改动组，未勾选的组将被拒绝。')}</small>
           {activeGroups.map(group => <div key={group.id}>
             <Checkbox disabled={editDisabled || !!activeFeedback} checked={!excluded.includes(group.id)}
               onChange={event => setExcluded(event.target.checked ? excluded.filter(id => id !== group.id) : [...excluded, group.id])}>
               {uiText('采用{{title}}', { title: group.title })}
             </Checkbox>
-            <DraftPreview edit={group.edits[0]} document={document} />
+            {group.edits.map(item => <DraftPreview key={JSON.stringify([item.card_id, item.target])}
+              edit={item} document={document} changes={group.edits} />)}
           </div>)}
         </>}
         {alternatives && <Radio.Group value={choice} disabled={editing || editDisabled || !!activeFeedback}
