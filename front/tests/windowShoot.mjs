@@ -14,10 +14,11 @@ export function windowShoot({ page, read, send, studio, canvasUrl, controls, api
     const [{ shot_id, position }] = plan.still_positions
     const entry = plan.first_delivery.added.find(r => r.shot_id === shot_id)
     assert.equal(entry.scene_id, 'mirror')
-    assert.deepEqual(entry.position_ids, [position.position_id])
+    const videos = (plan.video_positions ?? []).filter(v => v.shot_id === shot_id)
+    assert.deepEqual([...entry.position_ids].sort(), [position.position_id, ...videos.map(v => v.position.position_id)].sort())
     const document = structuredClone(cv.document)
     const shot = document.cards.find(c => c.id === entry.card_id)
-    const [owner] = shot.productions
+    const owner = shot.productions.find(p => p.position_id === position.position_id)
     assert.equal(owner.position_id, position.position_id)
     const model = document.cards.find(c => c.id === owner.model_card_id)
     assert.equal(model.type, 'model.image')
@@ -68,7 +69,10 @@ export function windowShoot({ page, read, send, studio, canvasUrl, controls, api
   }
 
   return {
-    preview: () => take(young, true),
+    async preview(previous) {
+      history = previous
+      await take(young, true)
+    },
     async shoot(photo) {
       assert.notDeepEqual(buffers.get(young.id), buffers.get(photo.look_image_id))
       history = await take({ ...young, id: photo.look_image_id, file_id: photo.file_id })
@@ -76,6 +80,7 @@ export function windowShoot({ page, read, send, studio, canvasUrl, controls, api
       assert.equal(changed.canvas_locations.length, 1)
       console.log('撤销前', JSON.stringify(changed.canvas_locations))
       history.tasks = await read(tasksUrl)
+      return history
     },
     async retake() {
       assert.deepEqual((await read(endpoint('/runtime'))).runs, history.runs)
