@@ -17,7 +17,9 @@ const restore = shrink || recover || retry || process.argv.includes('--restore')
 const scriptCopy = process.argv.includes('--script-copy')
 const shootMixed = scriptCopy || process.argv.includes('--shoot-mixed')
 const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy)
-const prepareMixed = shootMixed || process.argv.includes('--prepare-mixed')
+const promptChoice = process.argv.includes('--prompt-choice')
+const assistant = promptChoice && await (await import('./promptChoice.mjs')).provider()
+const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
 const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
 const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
@@ -54,6 +56,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(taskFocus ? { prefix: 's09b66-', port: 39766, apiPort: 39866 } : {}),
   ...(mixedFirst ? { prefix: 's09b28-', port: prepareMixed ? 20301 : 39728, apiPort: prepareMixed ? 20302 : 39828 } : {}),
+  ...(promptChoice ? { prefix: 's10b15-', port: 21502, apiPort: 21503 } : {}),
   ...(shootMixed ? { prefix: 's10b05-', port: 20502, apiPort: 20503 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
@@ -70,11 +73,12 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
   ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+    ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
     ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
       text: '夜幕降临。终场。', edited: { ANALYSIS: { identities: [], empty: [{ unit: 1, excerpt: '夜幕降临。终场。', reason: '没有具体人物' }] } },
     }) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
-})
+}).catch(error => { if (assistant) assistant.close(); throw error })
 journey: try {
   if (copyPlan || increment || naming || pendingWork || restore || shared) console.log(output)
   const page = await device()
@@ -801,6 +805,7 @@ journey: try {
       } else {
         const { prepareDelivered } = await import('./prepareDelivered.mjs')
         await prepareDelivered(page, url + '&canvases=' + id, canvas, () => read(canvasPath))
+        if (assistant) await assistant.exercise(page, () => read(canvasPath))
         verifyTraffic(await read(controls))
         assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
         assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
@@ -2614,6 +2619,7 @@ journey: try {
   await verifyIdle()
   console.log('分批准备', batch.id, batch.revision, file_id, before.analysis_calls.length, before.media_calls.length)
 } finally {
+  if (assistant) assistant.close()
   await cleanup()
   if (fixture) await fixture.cleanup()
 }
