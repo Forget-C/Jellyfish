@@ -41,6 +41,7 @@ try {
     input_order: { ref: { image_source: ['link'] } },
   } : {}
   const cards = [note, { id: 'pic', type: 'content.image', file_id: original.id }]
+  if (paired) cards.push({ id: 'spare', type: 'content.text', text: '旁注' })
   if (paired) cards.push({ id: 'ref', type: 'reference.character', name: '林渡', image_binding: { file_id: original.id, source } })
   await data(await admin.put(endpoint, { data: {
     expected_revision: canvas.revision, request_id: randomUUID(),
@@ -85,9 +86,17 @@ try {
     await textCard.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
     await page.getByRole('button', { name: '确认删除', exact: true }).click()
     await textCard.waitFor({ state: 'detached' })
-    await page.getByRole('button', { name: '撤销操作', exact: true }).click()
-    await textCard.waitFor()
-    assert.ok(await redoButton.isEnabled())
+    const restoreNote = async () => {
+      const pending = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(endpoint))
+      await page.getByRole('button', { name: '保存画布', exact: true }).click()
+      await data(await pending)
+      assert.ok(!(await read()).document.cards.some(c => c.id === 'note'))
+      await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+      await textCard.waitFor()
+      assert.equal(await save(), undefined)
+    }
+    await restoreNote()
+    await page.getByRole('button', { name: '重做操作', exact: true, disabled: false }).waitFor()
     const saved = await read()
     const writes = []
     page.on('request', r => {
@@ -100,17 +109,17 @@ try {
     assert.equal(await ref.count(), 0)
     assert.ok(await undoButton.isEnabled())
     assert.deepEqual(writes, [])
+    assert.equal((await read()).revision, saved.revision)
     await redoButton.click()
     await textCard.waitFor({ state: 'detached' })
-    await undoButton.click()
-    await textCard.waitFor()
+    await restoreNote()
     await page.reload()
     await page.locator('[data-card-id="note"]').waitFor()
     assert.equal(await card.count(), 0)
     assert.equal(await ref.count(), 0)
     const reopened = await read()
-    assert.equal(reopened.revision, saved.revision)
-    assert.deepEqual(reopened.document.cards.map(c => c.id), ['note'])
+    assert.deepEqual(reopened.document, saved.document)
+    assert.deepEqual(reopened.document.cards.map(c => c.id), ['note', 'spare'])
     assert.deepEqual(reopened.document.edges, [])
     assert.ok(!JSON.stringify(reopened.document).includes(original.id))
   } else {
