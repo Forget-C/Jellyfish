@@ -20,12 +20,17 @@ export async function reopenProduction({ page, device, read, send, b, save, cont
   const [task] = receipt.task_ids
   console.log('在途', command.request_id, receipt.run_id, task, fixed)
   assert.equal(receipt.production.position_id, position)
+  const tasks = api + '/api/v1/film/tasks'
+  const pending = () => read(tasks + '/' + task + '/result')
+  assert.equal((await pending()).status, 'queued')
   const changed = await read(b())
   assert.deepEqual(changed.document, draft.document)
   changed.document.cards.reverse()
   for (const id of [rear, made.card_id]) changed.document.display_titles['card:' + id] = '同名重拍'
+  const empty = { purpose: 'design', source_locator: '', state: 'empty', text: '' }
   changed.document.cards.push({ id: 'extra', type: 'direction.shot', type_version: 1, name: '补镜',
-    production_positions: [{ position_id: 'gap', purpose: 'segment' }] })
+    shot_id: 'extra', source_locator: '', input_bindings: [], visible_result: empty, narrative_role: empty, estimated_duration: empty,
+    production_positions: [{ position_id: 'gap', purpose: 'segment', start: '', end: '', handoff: '', intent: '' }] })
   await save(b, changed)
   const saved = await read(b())
   assert.deepEqual(saved.document, changed.document)
@@ -74,6 +79,8 @@ export async function reopenProduction({ page, device, read, send, b, save, cont
     assert.deepEqual(await read(b('/run-receipt'), command), receipt)
     assert.deepEqual(await read(b()), saved)
     assert.deepEqual((await read(controls)).media_calls, after.media_calls)
+    assert.equal((await pending()).status, 'queued')
+    assert.deepEqual((await p.request.get(b()).then(r => r.json())).data.document, saved.document)
     console.log('定位', p === same ? '同机' : '异机', rear)
   }
   await click(other, '画布成果')
@@ -103,12 +110,14 @@ export async function reopenProduction({ page, device, read, send, b, save, cont
   assert.deepEqual(await download(fixed), image)
   assert.equal((await runtime()).runs.length, 2)
   assert.deepEqual(await read(b()), saved)
-  assert.ok((await read(api + '/api/v1/film/tasks')).items.some(t => t.task_id === task))
+  assert.ok((await read(tasks)).items.some(t => t.task_id === task))
   const now = await read(controls)
   for (const key of ['media_calls', 'video_posts', 'video_queries', 'video_downloads']) assert.equal(now[key].length, after[key].length + 1)
   console.log('完成', run.nodes[0].outputs[0].file_id)
   const { body, path } = now.media_calls.at(-1)
   assert.equal(path, '/ent/v2/img2video')
+  assert.equal(body.model, 'viduq3-turbo')
+  assert.equal(body.images.length, 1)
   assert.equal(body.prompt, '保持跟拍，转身')
   assert.equal(body.duration, 5)
   assert.deepEqual(Buffer.from(body.images[0].split(',')[1], 'base64'), image)
