@@ -79,6 +79,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<Item[]>()
+  const [submittedId, setSubmittedId] = useState<string>()
   const [receipts, setReceipts] = useState<Receipt[]>()
   const [saving, setSaving] = useState(false)
   const [choices, setChoices] = useState(new Map<string, boolean>())
@@ -111,6 +112,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
     setSaving(true)
     const results: Receipt[] = []
     const batchId = crypto.randomUUID()
+    setSubmittedId(batchId)
     const revisions = Object.fromEntries(items.flatMap(({ id, detail }) =>
       included.has(id) && detail?.batch_revision ? [[id, detail.batch_revision]] : []))
     try {
@@ -129,6 +131,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
   const cancel = () => {
     if (saving) return
     if (receipts) refresh()
+    setSubmittedId(undefined)
     setReceipts(undefined)
     setOpen(false)
     setItems(undefined)
@@ -136,7 +139,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
     onCancel()
   }
   return <>
-    <FileBatchHistory projectId={projectId} />
+    <FileBatchHistory key={projectId} projectId={projectId} />
     <Button danger disabled={disabled || !ids.size} onClick={() => setOpen(true)}>{uiText('删除文件')}</Button>
     <Modal open={open} title={uiText('删除文件')} onCancel={cancel} width={760}
       closable={!saving}
@@ -146,6 +149,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
           onClick={submit}>{uiText('确认永久删除')}</Button>}
       </>}>
       {receipts ? <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+        <p>#{submittedId}</p>
         <p>{uiText('受理后由后台清理，未受理项请重新核对。')}</p>
         {receipts.map(({ id, result, draft }) => <article key={id}>
           <div>{uiText(result)} · #{id}</div>

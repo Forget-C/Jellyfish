@@ -49,23 +49,23 @@ export class StudioFilesService {
     }
     /**
      * Read File Batch
-     * 从新到旧查回本人在此入口发起的申请。
+     * 按批号查回本人在此入口发起的申请，省略时返回最新一单。
      * @returns ApiResponse_FileBatchReceipt_ Successful Response
      * @throws ApiError
      */
     public static readFileBatch({
         projectId,
-        offset,
+        batchId,
     }: {
         projectId?: (string | null),
-        offset?: number,
+        batchId?: (string | null),
     }): CancelablePromise<ApiResponse_FileBatchReceipt_> {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/api/v1/studio/files/deletion/batches',
             query: {
                 'project_id': projectId,
-                'offset': offset,
+                'batch_id': batchId,
             },
             errors: {
                 422: `Validation Error`,

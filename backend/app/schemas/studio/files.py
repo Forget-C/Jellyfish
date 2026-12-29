@@ -239,4 +239,5 @@ class FileBatchManifest(BaseModel):
 
 class FileBatchReceipt(BaseModel):
     batch_id: str
+    older_batch_id: str | None
     results: dict[str, Literal["accepted", "rejected", "unknown"]]

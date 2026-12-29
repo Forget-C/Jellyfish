@@ -84,13 +84,13 @@ async def register_file_batch(
 
 @router.get("/deletion/batches", operation_id="read_file_batch")
 async def read_file_batch(
-    project_id: str | None = Query(None, min_length=1), offset: int = Query(0, ge=0),
+    project_id: str | None = Query(None, min_length=1), batch_id: UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileBatchReceipt]:
-    """从新到旧查回本人在此入口发起的申请。"""
+    """按批号查回本人在此入口发起的申请，省略时返回最新一单。"""
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可读取删除申请")
-    return success_response(await batch_receipt(db, project_id, offset))
+    return success_response(await batch_receipt(db, project_id, str(batch_id) if batch_id else None))
 
 
 @router.get("/selection", operation_id="file_selection")

@@ -26,7 +26,7 @@ async def register_batch(db: TenantAsyncSession, batch_id: str, body: FileBatchM
         raise HTTPException(409, "请查回原申请") from error
 
 
-async def batch_receipt(db: TenantAsyncSession, project_id: str | None, offset: int):
+async def batch_receipt(db: TenantAsyncSession, project_id: str | None, batch_id: str | None):
     """按本人及入口重读，不从其他申请造成的文件状态推断受理结果。"""
     if project_id:
         await require_project(db, project_id, "read")
@@ -34,10 +34,14 @@ async def batch_receipt(db: TenantAsyncSession, project_id: str | None, offset: 
                                 Batch.project_id == project_id)
     if project_id:
         query = query.where(cast(Batch.project_id, LargeBinary) == project_id.encode())
-    batch = await db.scalar(query.order_by(Batch.id.desc()).offset(offset).limit(1))
+    target = query.where(Batch.batch_id == batch_id) if batch_id else query
+    batch = await db.scalar(target.order_by(Batch.id.desc()).limit(1))
     if not batch:
         return None
-    return {"batch_id": batch.batch_id, "results": {
+    older = await db.scalar(query.with_only_columns(Batch.batch_id).where(
+        Batch.id < batch.id,
+    ).order_by(Batch.id.desc()).limit(1))
+    return {"batch_id": batch.batch_id, "older_batch_id": older, "results": {
         key: "unknown" if key not in batch.results else "accepted" if batch.results[key] else "rejected"
         for key in batch.revisions
     }}
@@ -47,8 +51,9 @@ async def submit_batch_item(db: TenantAsyncSession, batch_id: str, file_id: str,
                             revision: str | None, **confirmation) -> bool:
     """锁定本人原单。已处理项拒绝再次执行，拒绝时回滚解除归属等中间写入。"""
     batch = await db.scalar(select(Batch).where(Batch.batch_id == batch_id).with_for_update())
-    if (not batch or batch.initiator_user_id != request_initiator(db)
-            or (batch.project_id and batch.project_id != project_id)
+    if not batch or batch.initiator_user_id != request_initiator(db):
+        raise FileConflict("请查回原申请")
+    if ((batch.project_id and batch.project_id != project_id)
             or not revision or batch.revisions.get(file_id) != revision or file_id in batch.results):
         raise FileConflict("请查回原申请")
     try:
