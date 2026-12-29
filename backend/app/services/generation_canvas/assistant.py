@@ -21,6 +21,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chat.admission import command_digest
+from app.services.chapters.plan_assistant import discussion_messages, own_canvas_discussion, paired_history
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.execution_budget import ExecutionBudget
@@ -337,17 +338,18 @@ class CanvasAssistant:
 
     async def history(self, canvas_id: str) -> CanvasAssistantHistory:
         """Read the current conversation without initializing a model or session."""
-        await self.store.get(canvas_id)
+        canvas = await self.store.get(canvas_id)
         cursor_query = select(CanvasAssistantSession.event_cursor).where(CanvasAssistantSession.canvas_id == canvas_id)
         for _ in range(4):
             session = await self.db.get(CanvasAssistantSession, canvas_id, populate_existing=True)
-            snapshot = await self._history_at(canvas_id, session)
+            plan_turns = await paired_history(self.db, canvas, session)
+            snapshot = await self._history_at(canvas_id, session, plan_turns)
             # A commit during projection could mix the old cursor with new turns.
             if snapshot.cursor == (await self.db.scalar(cursor_query) or 0):
                 return snapshot
         raise HTTPException(503, 'Canvas conversation changed while reading its snapshot')
 
-    async def _history_at(self, canvas_id: str, session: CanvasAssistantSession | None) -> CanvasAssistantHistory:
+    async def _history_at(self, canvas_id: str, session: CanvasAssistantSession | None, plan_turns) -> CanvasAssistantHistory:
         turns = await self._turns(canvas_id, refresh=True)
         events_by_turn = await archived_turn_events(self.db, canvas_id) if turns else {}
         pending = session.pending_request['command'] if session and session.pending_request else None
@@ -358,6 +360,9 @@ class CanvasAssistant:
             pending_calls = close_unconfirmed_calls(pending_calls)
         return CanvasAssistantHistory(
             session_id=canvas_id,
+            plan_turns=plan_turns,
+            plan_canvas_sequences=([turn.sequence for turn in own_canvas_discussion(self.db, turns)]
+                                   if plan_turns is not None else []),
             cursor=session.event_cursor if session else 0,
             capabilities=('snapshot', 'send', 'events', 'stop', 'approval', 'question', 'queue', 'compact', 'reset'),
             conversation_generation=session.conversation_generation if session else 0,
@@ -1050,6 +1055,10 @@ class CanvasAssistant:
             turns = []
         # 停止轮次只供查阅，不能为新请求携带半截回答、工具结果或审批依据。
         turns = [turn for turn in turns if not turn.stopped]
+        plan_turns = None
+        if selected is None and explanation is None and not command.confirmation_feedback:
+            plan_turns = await paired_history(self.db, await self.store.get(canvas_id), session)
+
         history, dependencies, history_media = await reusable_history(self.store, turns, selected)
         compaction = (usable_canvas_summary(session.compaction, history)
                       if len(turns) == len(history) and selected is None else None)
@@ -1073,7 +1082,10 @@ class CanvasAssistant:
         operation = ((origin or {}).get('execution_progress') or {}).get('operation_id')
         if retry and command.retry.mode != 'independent':
             operation = retry['operation_id']
+        pending_plan = list(reversed((plan_turns or [])[-RECENT_COMPLETE_TURNS:]))
         for turn in history:
+            while pending_plan and pending_plan[-1].after_canvas_sequence < turn.sequence:
+                messages.extend(discussion_messages([pending_plan.pop()]))
             if turn.tool_results:
                 read_history[turn.request_id] = (turn.context, turn.tool_results,
                                                  {task['id']: task for task in turn.subtasks or ()}, turn.layout)
@@ -1095,6 +1107,7 @@ class CanvasAssistant:
             messages.append(HumanMessage(content=turn.text))
             if not turn.confirmation_submission:
                 messages.append(AIMessage(content=reply))
+        messages.extend(discussion_messages(pending_plan[::-1]))
         if command.confirmation_feedback:
             for followup in await recent_confirmation_followups(self.db, canvas_id, command.confirmation_feedback):
                 messages.extend((HumanMessage(content=followup.text), AIMessage(content=followup.reply)))

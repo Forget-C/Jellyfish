@@ -11,17 +11,17 @@ from langchain_core.messages import AIMessage, HumanMessage
 from sqlalchemy import select
 
 from app.core.tenant_access import TenantAccess, request_initiator
-from app.models.canvas_assistant import PlanAssistantTurn
+from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn, PlanAssistantTurn
 from app.models.studio_projects import ShootingPlan
 from app.schemas.plan_assistant import PlanExchange
 from app.services.chapters import shooting_plans
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS
-from app.services.generation_canvas.assistant import CanvasAssistant, MODEL_DEADLINE_SECONDS
+from app.services.chapters.canvases import delivered_store
 from app.services.generation_canvas.assistant_access import AssistantDispatch
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.assistant_execution import accept_turn, require_new_intent
 from app.services.generation_canvas.assistant_skills import skill_catalog, skill_mentions
-from app.services.studio.project_access import require_chapter
+from app.services.studio.project_access import require_chapter, require_project
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,69 @@ async def _turns(db, chapter_id, plan_id):
 async def history(db, chapter_id, plan_id):
     """保留原场次、版本与专业，未核实完成的请求不当作回复。"""
     return [PlanExchange.model_validate(row) for row in await _turns(db, chapter_id, plan_id)]
+
+
+async def paired_history(db, canvas, session):
+    """只有真实交付、双向指向且未重置的画布才接续本人讨论。"""
+    source = canvas.document.get("fixed_source") or {}
+    plan_id = source.get("shooting_plan_id")
+    if not plan_id or canvas.kind != "scene" or (session and session.conversation_generation):
+        return None
+    chapter_id = source["chapter_id"]
+    try:
+        await delivered_store(db, canvas.project_id, chapter_id, canvas.id)
+        await require_chapter(db, chapter_id, "read")
+    except HTTPException as error:
+        if error.status_code in (403, 404):
+            return None
+        raise
+    plan = await db.get(ShootingPlan, (chapter_id, plan_id))
+    receipt = plan and plan.first_delivery
+    if not receipt or (receipt["chapter_id"], receipt["plan_id"], receipt["canvas_id"]) != (
+            chapter_id, plan_id, canvas.id):
+        return None
+    return await history(db, chapter_id, plan_id)
+
+
+def own_canvas_discussion(db, turns):
+    """交接可读文字，不跨入口带走外部素材、工具状态或待确认操作。"""
+    user = request_initiator(db)
+    return [turn for turn in turns if (turn.execution_progress or {}).get("initiator") == user
+            and not (turn.stopped or turn.attachments or turn.canvas_references or turn.confirmation_submission
+                     or turn.confirmation_feedback_intent or turn.proposal)]
+
+
+async def canvas_discussion(db, plan, project_id):
+    """从方案反查首交固定来源，按画布读取权限取本人文字。"""
+    if not plan.first_delivery:
+        return 0, []
+    canvas_id = plan.first_delivery["canvas_id"]
+    await require_project(db, project_id, "read")
+    store = await delivered_store(db, project_id, plan.chapter_id, canvas_id)
+    canvas = await store.get(canvas_id)
+    source = canvas.document["fixed_source"]
+    if (source["chapter_id"], source.get("shooting_plan_id")) != (plan.chapter_id, plan.id):
+        raise HTTPException(409, "方案与交付画布不匹配")
+    session = await db.get(CanvasAssistantSession, canvas_id, with_for_update=True)
+    if not session or session.conversation_generation:
+        return 0, []
+    if session.pending_request:
+        raise HTTPException(409, "请等待上一轮回复")
+    turns = await db.scalars(select(CanvasAssistantTurn).filter_by(canvas_id=canvas_id)
+                             .order_by(CanvasAssistantTurn.sequence))
+    return session.sequence, own_canvas_discussion(db, turns)
+
+
+def discussion_messages(exchanges, canvas_turns=()):
+    """只沿用已完成的问答，不携带工具、任务或确认权限。"""
+    dialogue = [(item.after_canvas_sequence, 1, item.label + "\n" + item.command.text, item.reply)
+                for item in exchanges if item.reply]
+    dialogue.extend((turn.sequence, 0, "画布讨论 · 仅供参考\n" + turn.text, turn.reply) for turn in canvas_turns)
+    dialogue.sort(key=lambda item: item[:2])
+    messages = []
+    for _, _, question, reply in dialogue[-RECENT_COMPLETE_TURNS:]:
+        messages.extend([HumanMessage(content=question), AIMessage(content=reply)])
+    return messages
 
 
 def _opening_count(text):
@@ -121,6 +184,8 @@ def _basis(plan, command):
 
 async def discuss(db, chapter, plan_id, command):
     """短事务串行受理，重送只查回原请求。模型执行期间释放方案锁。"""
+    from app.services.generation_canvas.assistant import CanvasAssistant, MODEL_DEADLINE_SECONDS
+
     key = (chapter.id, plan_id)
     plan = await db.get(ShootingPlan, key, with_for_update=True)
     if not plan:
@@ -143,6 +208,7 @@ async def discuss(db, chapter, plan_id, command):
         required.add("script-planning")
     if required.difference(skill_catalog()):
         raise HTTPException(409, "指定的专业技能不可用，无法按该方法讨论。可在专业区手动编辑，或调整要求后重试。")
+    after, canvas_turns = await canvas_discussion(db, plan, chapter.project_id)
     assistant = CanvasAssistant(db, chapter.project_id)
     model_info = await assistant.resolve_model(None)
     model, _, capability = model_info
@@ -156,14 +222,11 @@ async def discuss(db, chapter, plan_id, command):
                             label=label, model_id=model.id, initiator=user,
                             pending_until=assistant_lease_now() + timedelta(seconds=MODEL_DEADLINE_SECONDS))
     execution = accept_turn(access, row, request, model.id, capability, MODEL_DEADLINE_SECONDS, None)
-    row.pending_request = {"command": request, "execution_progress": execution}
+    row.pending_request = {"command": request, "execution_progress": execution, "after_canvas_sequence": after}
     db.add(row)
     await db.commit()
 
-    messages = []
-    for item in exchanges[-RECENT_COMPLETE_TURNS:]:
-        if item.reply:
-            messages.extend([HumanMessage(content=item.label + "\n" + item.command.text), AIMessage(content=item.reply)])
+    messages = discussion_messages(exchanges, canvas_turns)
     messages.append(HumanMessage(content=command.text))
     try:
         reply, skills, _ = await assistant.discuss_plan(messages, basis, model_info, access)
