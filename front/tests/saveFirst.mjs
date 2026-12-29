@@ -25,7 +25,7 @@ export async function saveFirstTrial({ page, list, canvas, shot, studio, query, 
   page.on('request', r => {
     if (r.method() === 'POST' && /\/(precheck|runs|run-selection)$/.test(new URL(r.url()).pathname)) attempts.push(r.url())
   })
-  console.log(mode, canvas.id, id, title, '保存失败留住模型，不预检不发。换图拒旧确认，移动和改回等值后仅新图一次')
+  console.log(mode, canvas.id, id, title, '保存失败留住模型，不预检不发。换图或撤模型拒旧确认，排除唯一项不可发，移动和改回等值后仅新图一次')
   const before = await read(controls)
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto(list)
@@ -70,9 +70,10 @@ export async function saveFirstTrial({ page, list, canvas, shot, studio, query, 
   const replacement = await uploadStill()
   const bytes = await (await other.request.get(studio + '/files/' + replacement + '/download')).body()
   const source = canvas.document.cards.find(c => c.type === 'content.image' && c.file_id === image)
-  const swap = async file => {
+  const swap = async (file, modelId = 'story-image-model') => {
     const { document, revision } = await current()
     document.cards.find(c => c.id === source.id).file_id = file
+    document.cards.find(c => c.id === id).model_id = modelId
     await read(path(''), { document, request_id: crypto.randomUUID(), expected_revision: revision }, 'PUT')
     assert.deepEqual((await current()).document, document)
   }
@@ -88,19 +89,38 @@ export async function saveFirstTrial({ page, list, canvas, shot, studio, query, 
   }
   await other.goto(page.url())
   await openCanvasCard(other, id)
+  const reject = async preview => {
+    const stale = await submit(preview)
+    if (single) {
+      assert.equal(stale.response.status(), 409)
+      assert.equal(stale.data.code, 'PREVIEW_STALE')
+    } else assert.equal(stale.data[0].status, 'stale')
+    await page.getByText(single ? /重新预检/ : /输入过期/).first().waitFor()
+    assert.deepEqual((await runtime()).runs, [])
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
+    assert.deepEqual((await read(controls)).media_calls, [])
+  }
+  const reopen = async () => {
+    await page.reload()
+    await openCanvasCard(page, id)
+    return check(replacement, true)
+  }
   await swap(replacement)
-  const stale = await submit(old)
-  if (single) {
-    assert.equal(stale.response.status(), 409)
-    assert.equal(stale.data.code, 'PREVIEW_STALE')
-  } else assert.equal(stale.data[0].status, 'stale')
-  await page.getByText(single ? /重新预检/ : /输入过期/).first().waitFor()
-  assert.deepEqual((await runtime()).runs, [])
-  assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
-  assert.deepEqual((await read(controls)).media_calls, [])
-  await page.reload()
-  await openCanvasCard(page, id)
-  const fresh = await check(replacement, true)
+  await reject(old)
+  const changed = await reopen()
+  await swap(replacement, null)
+  await reject(changed)
+  const blocked = await read(path('/precheck'), { card_id: id })
+  assert.equal(blocked.can_run, false)
+  assert.ok(blocked.diagnostics.some(issue => issue.code === 'MODEL_REQUIRED'))
+  await swap(replacement)
+  const fresh = await reopen()
+  if (!single) {
+    const included = drawer.getByRole('checkbox', { name: '本次提交 ' + title })
+    await included.uncheck()
+    assert.ok(await button('确认生成就绪项').isDisabled())
+    await included.check()
+  }
   const card = other.locator('article[data-card-id="' + id + '"]')
   const x = (await card.boundingBox()).x
   await card.getByRole('button', { name: /^移动布局：/ }).press('Shift+ArrowRight')
@@ -142,6 +162,8 @@ export async function saveFirstTrial({ page, list, canvas, shot, studio, query, 
   assert.equal(used, 'gpt-image-1')
   assert.equal(images.length, 1)
   assert.ok(Buffer.from(images[0].image_url.split(',')[1], 'base64').equals(bytes))
-  assert.equal(attempts.length, 4)
+  assert.equal(node.basis.input.text, prompt)
+  assert.deepEqual(node.basis.input.media.map(item => item.file_id), [replacement])
+  assert.equal(attempts.length, 6)
   console.log('改回后', saved.revision, command.request_id, receipt.run_id, node.task_id, node.outputs)
 }
