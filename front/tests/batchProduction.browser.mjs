@@ -6,15 +6,23 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
+const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10b06-', port: 20602, apiPort: 20603,
+  prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   env: { CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 try {
+  await run()
+} finally {
+  await cleanup()
+  await rm(fixture, { recursive: true })
+}
+
+async function run() {
   const page = await device()
   page.setDefaultNavigationTimeout(90000)
   const controls = api + '/test/runtime-controls'
@@ -29,10 +37,10 @@ try {
   const saved = page.waitForResponse(r => r.url().endsWith('/chapters/' + id) && r.request().method() === 'PATCH')
   await click('保存')
   assert.ok((await saved).ok())
-  const names = ['天亮', '开门', '关门', '车走']
+  const names = dynamic ? ['开门', '车走'] : ['天亮', '开门', '关门', '车走']
   const items = names.map((text, i) => ({ id: 'item' + i, kind: 'action', text }))
-  const scenes = [{ id: 'yard', location: '空院', items: items.slice(0, 3) },
-    { id: 'road', location: '公路', items: items.slice(3) }]
+  const scenes = [{ id: 'yard', location: '空院', items: items.slice(0, dynamic ? 1 : 3) },
+    { id: 'road', location: '公路', items: items.slice(dynamic ? 1 : 3) }]
   const chapter = await send(path, { structured_script: { scenes } }, 'PATCH')
   const query = '?project_id=canvas-project'
   const list = url + '&canvases=' + id
@@ -41,21 +49,31 @@ try {
   const order = ['road', 'yard']
   const model_id = 'story-video-model'
   const keys = names.map(() => crypto.randomUUID())
-  console.log('拍摄', order, '呈现', names, '首交 1、3，再补 2、4，交付重放无制作，各位置只运行一次，保留试验及手改', keys)
+  if (!dynamic) console.log('拍摄', order, '呈现', names, '首交 1、3，再补 2、4，交付重放无制作，各位置只运行一次，保留试验及手改', keys)
   let plan = { revision: 0 }
   const update = async data => { plan = await send(target, { ...base, revision: plan.revision, ...data }, 'PUT') }
   await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
     text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [8] } },
   } } }, 'PATCH')
   await update({ shooting_order: order })
+  if (dynamic) await update({ direction: { art: { yard: { text: '墙上刻字' }, road: { text: '路边石碑' } },
+    shared: [{ targets: order, text: '冷白光' }] } })
   for (const scene_id of order) await update({ video_selection: { scene_id, model_id } })
   for (const [i, shot_id] of keys.entries()) {
     const owner = { shot_id, approach_id: shot_id }
     const position_id = 'segment' + i
     await update({ add_shot: { id: shot_id, item_ids: [items[i].id], intent: names[i], technique: '平视', picture: names[i], duration: 8 } })
+    if (dynamic && !i) {
+      await update({ plan_still: { ...owner, position: { purpose: 'start_frame', position_id: 'opening', intent: '院门' } } })
+      await update({ write_prompt: { ...owner, purpose: 'start_frame', position_id: 'opening', text: '院门特写' } })
+      await update({ plan_still: { ...owner, position: { purpose: 'audio', position_id: 'sound', intent: '门外雨声' } } })
+    }
     await update({ plan_video: [{ ...owner, position: { position_id, purpose: 'video', start: '静止', end: names[i], intent: names[i] },
       segment: {}, start_seconds: 0, end_seconds: 8, model_id, mode: 'text_to_video', resolution: '720p', ratio: '16:9', seconds: 8 }] })
     await update({ write_prompt: { ...owner, position_id, purpose: 'video', text: names[i] } })
+  }
+  if (dynamic) for (const [shot_id, rows] of Object.entries(plan.shot_designs)) {
+    for (const row of rows) await update({ apply_design: { shot_id, source: row.source, status: 'here', note: '保留墙面纹理' } })
   }
   await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
   assert.deepEqual(plan.shooting_order, order)
@@ -76,6 +94,8 @@ try {
     for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_cancellations'])
       assert.deepEqual(state[key], initial[key])
     assert.deepEqual(state.media_calls.map(row => row.body.prompt), expected)
+    if (dynamic) assert.deepEqual(state.media_calls, expected.map(prompt => ({ path: '/ent/v2/text2video',
+      body: { model: 'viduq2', prompt, aspect_ratio: '16:9', duration: 8, resolution: '720p' } })))
     assert.equal(state.video_posts.length, expected.length)
     if (expected.length) {
       assert.equal(state.video_queries.length, expected.length)
@@ -83,14 +103,20 @@ try {
     }
   }
   await calls()
-  console.log('准备', initial.analysis_calls.length, initial.direction_calls?.length, '独立试拍一次')
-  const make = async (url, card_id, text, color, row) => {
+  console.log('准备', initial.analysis_calls.length, initial.direction_calls?.length)
+  const make = async (url, card_id, text, color, row, positionId = row?.position_ids[0]) => {
     execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8', '-c:v', 'libx264', movie])
     const before = (await read(url('/runtime'))).runs
     let receipt
     if (row) {
       const editor = await openCanvasCard(page, card_id)
+      const preview = dynamic && page.waitForResponse(r => r.url().includes('/precheck?'))
       await editor.getByRole('button', { name: '预检运行', exact: true }).click()
+      if (preview) {
+        const { input } = (await (await preview).json()).data
+        assert.equal(input.text, text)
+        assert.deepEqual(input.media, [])
+      }
       const dialog = page.getByRole('dialog', { name: '运行预检' })
       assert.ok((await dialog.innerText()).includes(text))
       await calls()
@@ -100,7 +126,7 @@ try {
       assert.ok(response.ok(), await response.text())
       receipt = (await response.json()).data
       assert.equal(receipt.production.shot_card_id, row.card_id)
-      assert.equal(receipt.production.position_id, row.position_ids[0])
+      assert.equal(receipt.production.position_id, positionId)
     } else {
       const { preview_token } = await send(url('/precheck'), { card_id })
       receipt = await send(url('/runs'), { request_id: crypto.randomUUID(), preview_token })
@@ -112,6 +138,7 @@ try {
       if (run?.lifecycle === 'finished') {
         assert.equal(runs.length, before.length + 1)
         assert.deepEqual(run.nodes.map(n => [n.card_id, n.status]), [[card_id, 'succeeded']])
+        if (dynamic) assert.equal(run.nodes[0].basis.input.text, text)
         const file_id = run.nodes[0].outputs[0].file_id
         const download = await reader.request.get(studio + '/files/' + file_id + '/download')
         assert.deepEqual(await download.body(), await readFile(movie))
@@ -122,6 +149,10 @@ try {
       await page.waitForTimeout(200)
     }
     assert.fail(receipt.run_id)
+  }
+  if (dynamic) {
+    const { verifyLighting } = await import('./dynamicProduction.mjs')
+    return verifyLighting({ page, list, click, base, target, plan, update, send, read, endpoint, save, calls, make, names, keys })
   }
   const trial = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
   const a = endpoint(trial.id)
@@ -243,7 +274,4 @@ try {
   assert.deepEqual(await read(b()), arranged)
   assert.deepEqual(await read(target), { ...plan, first_delivery: first, additions })
   console.log('独立', trial.id, '配对', first.canvas_id, arranged.revision, expected)
-} finally {
-  await cleanup()
-  await rm(fixture, { recursive: true })
 }
