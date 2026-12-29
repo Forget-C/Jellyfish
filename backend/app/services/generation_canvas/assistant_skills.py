@@ -53,9 +53,23 @@ def requested_skills(text: str) -> list[ProductSkill]:
     return [catalog[mention] for mention in mentions if mention in catalog]
 
 
+def conversation_mode(text: str) -> str | None:
+    """Identify turns restricted to reading and replying within the current conversation."""
+    if re.fullmatch(r'(?:请|帮我|请帮我)?(?:把这些|把它们)?全部完成[。！!]?', text.strip()):
+        return 'scope'
+    if re.search(r'(?:先|只|仅)(?:列|给|看|做)?(?:我)?(?:一份|个)?计划', text):
+        return 'plan'
+    if re.search(r'(?:仅|只|先)讨论|暂不执行', text):
+        return 'discussion'
+    if re.fullmatch(r'[^，,。；;！？?\n]*(?:正文|提示词|标题|时长|模型|状态)(?:是什么|是多少|是几秒)[？?。]?', text.strip()):
+        return 'query'
+    return None
+
+
 def planning_request(text: str) -> bool:
     """Honor explicit read-only planning before making proposal tools available."""
-    return re.search(r'(?<![\w/])/plan(?![\w-])', text) is not None or '先给方案' in text
+    return (conversation_mode(text) is not None or '先给方案' in text
+            or re.search(r'(?<![\w/])/plan(?![\w-])', text) is not None)
 
 
 def text_skill_context(text: str, *, planning: bool) -> list[ProductSkill]:

@@ -970,6 +970,10 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const previewBatches = new Map(turns?.flatMap(turn =>
     (turn.conflict_preview_versions ?? []).map(versionId => [versionId, turn.request_id] as const)))
   const previewFailures = turns?.flatMap(turn => turn.confirmation_issues ?? []).filter(issue => issue.source_id && issue.decision_id)
+  // 只按实际审批记录计数。不同版本会复用组号，自动复核要求人工确认也不代表已批准。
+  const approvedGroups = new Set(turns?.flatMap(turn => (turn.approval_audit ?? []).flatMap(entry =>
+    entry.action === 'approve' && entry.outcome !== 'manual_required' && entry.decision_id
+      ? entry.group_ids?.map(id => entry.source_id + ':' + id) ?? [] : [])))
   const renderedConfirmationSources = new Set(turns?.flatMap(turn => turn.confirmation_outcomes?.length
     ? [turn.confirmation_source_id, ...turn.confirmation_outcomes.map(outcome => outcome.source_id)] : []))
 
@@ -1096,7 +1100,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
             ...(turn.confirmation_outcomes?.length ? [{
               key: 'confirmation-result', role: 'ai' as const, variant: 'borderless' as const,
               styles: { content: { padding: '8px 12px', background: 'var(--wb-inset)', color: 'var(--wb-text)' } },
-              content: <AssistantConfirmationResult outcomes={turn.confirmation_outcomes} undone={assistantUndone} />,
+              content: <AssistantConfirmationResult outcomes={turn.confirmation_outcomes} undone={assistantUndone}
+                approvedGroups={approvedGroups} />,
             }] : []),
             ...(!turn.confirmation_submission ? [{
               key: 'assistant', role: 'ai' as const, variant: 'borderless' as const, streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,

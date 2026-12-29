@@ -12,7 +12,8 @@ const labels = {
   undone: '{{count}} 张曾写入，后已撤销',
 } as const
 
-export function AssistantConfirmationResult({ outcomes, undone }: {
+export function AssistantConfirmationResult({ outcomes, undone, approvedGroups }: {
+  approvedGroups: ReadonlySet<string>
   outcomes: CanvasAssistantConfirmationOutcome[]
   undone: string[]
 }) {
@@ -28,7 +29,9 @@ export function AssistantConfirmationResult({ outcomes, undone }: {
     for (const id of card_ids) cards.add(id)
     counts.set(status, cards)
   }
+  const approved = rows.filter(row => approvedGroups.has(row.source_id + ':' + row.group_id)).length
   return <div role="status" aria-label={uiText('画布执行结果')}>
+    {approved > 0 && <small>{uiText('原提案已批准 {{count}} 组', { count: approved })}</small>}
     <p>{Array.from(counts, ([status, cards]) => uiText(labels[status], { count: cards.size })).join(' · ')}</p>
     <details className="canvas-assistant-evidence">
       <summary>{uiText('查看详情')}</summary>

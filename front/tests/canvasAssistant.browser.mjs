@@ -74,6 +74,7 @@ const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
 const namedEdit = '把窗边特写的推近放慢，先给我看改动'
 const readCoverageOnly = process.env.CANVAS_ASSISTANT_READ_ONLY
+const groupsOnly = process.env.CANVAS_ASSISTANT_GROUPS_ONLY
 const singleCard = process.env.CANVAS_ASSISTANT_SINGLE_ONLY
 const reviewFailure = singleCard === 'automatic' && process.env.CANVAS_ASSISTANT_REVIEW_FAILURE === '1'
 let reviewResult
@@ -86,6 +87,13 @@ const failedCompletion = videoCompletion === 'failure'
 const stopCompletion = videoCompletion === 'stop'
 const proposalOnly = videoCompletion || singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
+const dialogue = new Map([
+  ['只讨论把这张卡的推近放慢', '放慢推近能延长窗边的停顿。'],
+  ['先列计划，把这张卡的推近放慢', '复用窗边特写，缺少推近速度说明。只需修改一处正文，停在核对差异，未提交制作。'],
+  ['这张卡的正文是什么？', '当前正文是已保存正文。'],
+  ['全部完成', '目前只讨论了放慢窗边特写，是否仅修改这处正文？本轮仅有对话推理，未提交独立模型任务或媒体制作。'],
+])
+const dialogueTools = []
 function slowPush(read) {
   assert.deepEqual(read.cards.map(card => card.id), ['target'])
   const [card] = read.cards
@@ -159,7 +167,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) assert.doesNotMatch(JSON.stringify(messages), /无关背景配色/)
-  if (proposalOnly || raceConflicts || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
+  if (proposalOnly || groupsOnly || raceConflicts || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
     if (stopCompletion) await new Promise(resolve => replyGates.set('writer', resolve))
@@ -457,6 +465,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   if (model === 'browser-tool-model' || combined) {
     const names = tools.map(tool => tool.function.name)
+    if (process.env.CANVAS_ASSISTANT_DIALOGUE_ONLY) dialogueTools.push(names)
     assert.ok(names.includes('read_canvas'))
     assert.ok(names.includes('load_canvas_skill'))
     assert.ok(!names.includes('write_file'))
@@ -562,6 +571,12 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
+    } else if (dialogue.has(draftText)) {
+      assert.deepEqual(draft.cards.map(card => card.id), ['target'])
+      const content = draftText === '这张卡的正文是什么？'
+        ? '当前正文是' + draft.cards[0].prompt.segments[0].text + '。'
+        : dialogue.get(draftText)
+      answer = { role: 'assistant', content }
     } else if (videoCompletion) {
       answer = { role: 'assistant', content: '分镜方案：雨巷缓慢推近 8 秒。' }
       if (stopCompletion && draftText === '请按方案创建视频卡') {
@@ -960,7 +975,7 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (proposalOnly || refreshOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
+  if (proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
     process.env.CANVAS_ASSISTANT_PARAMETER_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
@@ -2055,6 +2070,109 @@ try {
     await page.locator('[data-card-id="target"]').waitFor()
     assert.deepEqual((await read()).document.cards.slice(1).map(card => card.prompt.segments[0].text), ['雨中缓慢推近。', '雨中快速推近。'])
     console.log('PASS scoped prompt review and reopen')
+  } else if (groupsOnly) {
+    const url = canvasApi + '/' + free.id
+    const session = canvasChatApi + '/' + free.id
+    const observer = await browser.newContext()
+    const read = async () => (await (await observer.request.get(url)).json()).data
+    const history = async () => (await (await observer.request.get(session + '/snapshot')).json()).data.history.turns
+    const initial = await read()
+    const seeded = await page.request.put(url, { data: { expected_revision: initial.revision, request_id: 'linked-fixture',
+      document: { ...initial.document, display_titles: { 'card:shared-field-review': '原有卡名' },
+        cards: ['layout-left', 'layout-right', 'shared-field-review'].map(id => ({ id, type: 'content.text', text: '原稿' })) } } })
+    assert.ok(seeded.ok(), await seeded.text())
+    assert.ok((await page.request.patch(url + '/assistant/model', { data: { model_id: 'browser-tool-model' } })).ok())
+    await page.reload()
+    await open()
+    const send = async text => {
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+      await panel.getByRole('button', { name: '发送消息' }).click()
+    }
+    const seed = await read()
+    const left = () => page.locator('[data-card-id="layout-left"]').evaluate(el => Number.parseFloat(el.style.left))
+    const x = await left()
+    await send('把布局卡分组并向右移，位置增加 70，对象是 layout-left 与 layout-right')
+    const layout = panel.getByRole('region', { name: '布局建议' }).last()
+    await layout.getByText('分组 片头').waitFor()
+    assert.equal(await layout.locator('li').filter({ hasText: /layout-.*→/ }).count(), 2)
+    assert.deepEqual((await read()).document, seed.document)
+    await layout.getByRole('button', { name: '确认布局' }).click()
+    await layout.getByText('布局已执行').waitFor()
+    const before = await read()
+    assert.deepEqual(before.document.groups[0].card_ids, ['layout-left', 'layout-right'])
+    assert.deepEqual(before.document.edges, seed.document.edges)
+    assert.equal(await left(), x + 70)
+    const request = '关联卡审批验收 本卡修订：新建孙悟空角色参考和图片卡，连线，再独立加两张笔记。'
+    await send(request)
+    const review = activeDecision(approvalTitle)
+    await review.getByText('第 1 / 3 张', { exact: true }).waitFor()
+    await review.locator('summary').filter({ hasText: '查看差异' }).click()
+    assert.equal(await review.getByText('新建卡片', { exact: true }).count(), 2)
+    const details = await review.innerText()
+    await review.screenshot({ path: join(output, 'linked-desktop.png') })
+    assert.match(details, /原值[\s\S]*拟议值[\s\S]*孙悟空｜角色参考/)
+    assert.match(details, /建立候选连线[\s\S]*image → .*image_source/)
+    assert.match(details, /关联操作需整组决定/)
+    const preview = (await history()).find(turn => turn.text === request)
+    const [linked] = preview.proposal.groups
+    const edge = linked.edits.find(edit => edit.target.kind === 'connect_cards').target
+    const split = await page.request.post(session + '/proposals/' + preview.request_id, { data: {
+      action: 'approve', expected_revision: before.revision, decision_id: 'one-end', group_ids: [edge.source_card],
+    } })
+    assert.equal(split.status(), 422)
+    assert.match(await split.text(), /改动组/)
+    const reviewOneEnd = await page.request.post(session + '/proposals/' + preview.request_id, { data: {
+      action: 'approve', expected_revision: before.revision, decision_id: 'review-source', group_ids: [linked.id],
+      review_card_id: edge.source_card,
+    } })
+    assert.ok(reviewOneEnd.ok(), await reviewOneEnd.text())
+    const partial = (await history()).find(turn => turn.request_id === preview.request_id)
+    assert.deepEqual(partial.proposal.groups[0].reviewed_cards, [edge.source_card])
+    assert.equal(partial.proposal.groups[0].state, 'pending')
+    assert.ok(!partial.approval_audit?.length)
+    const decide = name => review.getByRole('button', { name, exact: true }).click()
+    await decide('同意')
+    await review.getByText('第 2 / 3 张', { exact: true }).waitFor()
+    await decide('同意')
+    await review.getByText('第 3 / 3 张', { exact: true }).waitFor()
+    assert.deepEqual((await read()).document, before.document)
+    assert.equal((await read()).revision, before.revision)
+    await decide('拒绝')
+    const result = panel.getByRole('status', { name: '画布执行结果' }).last()
+    await result.getByText(/已拒绝 1 张/).first().waitFor()
+    await page.reload()
+    await open()
+    const turns = await history()
+    console.log('linked groups', preview.request_id, seed.revision, before.revision)
+    assert.deepEqual(turns.find(t => t.confirmation_submission).confirmation_outcomes.map(row => row.status),
+      ['applied', 'applied', 'rejected'])
+    await result.locator('summary').click()
+    assert.match(await result.innerText(), /独立笔记[\s\S]*暂缓笔记/)
+    const saved = await read()
+    assert.equal(saved.revision, before.revision + 2)
+    assert.equal(saved.document.cards.length, 6)
+    assert.ok(saved.document.cards.some(card => card.text === '独立笔记已写入'))
+    assert.deepEqual(saved.document.edges.map(e => [e.source_card, e.target_card]), [[edge.source_card, edge.target_card]])
+    assert.match(await result.innerText(), /已批准 2 组[\s\S]*已写入 3 张/)
+    await send('独立字段组审批验收：分别修改 shared-field-review 的正文和名称')
+    await review.getByText('共 2 组改动', { exact: false }).waitFor()
+    await page.setViewportSize({ width: 390, height: 960 })
+    await review.getByRole('checkbox', { name: '采用名称独立组' }).uncheck()
+    await review.screenshot({ path: join(output, 'independent-narrow.png') })
+    const submit = page.waitForResponse(response => new URL(response.url()).pathname.startsWith(new URL(session).pathname + '/proposals/') && response.request().method() === 'POST')
+    await decide('同意')
+    const response = await submit
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().confirmation_choices.map(item => item.action), ['approve', 'reject'])
+    await result.locator(':scope > p').filter({ hasText: /^已写入 1 张 · 已拒绝 1 张$/ }).waitFor()
+    const edited = await read()
+    assert.equal(edited.document.cards.find(card => card.id === 'shared-field-review').text, '批次批准的正文')
+    assert.equal(edited.document.display_titles['card:shared-field-review'], '原有卡名')
+    assert.equal(edited.revision, saved.revision + 1)
+    assert.equal(videoRequests.length, 0)
+    assert.equal(proposalRequests.length, 9)
+    console.log('Verified linked and independent groups', saved.revision, edited.revision)
+    await observer.close()
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVISION_ONLY || process.env.CANVAS_ASSISTANT_TEXT_APPROVAL_ONLY) {
     const textApproval = !!process.env.CANVAS_ASSISTANT_TEXT_APPROVAL_ONLY
     for (const canvas of [free, scene]) {
@@ -3384,6 +3502,41 @@ try {
         await panel.getByRole('combobox', { name: '审批模式' }).click()
         await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
         await panel.locator('.ant-select-content').filter({ hasText: '自动审批' }).waitFor()
+      }
+      if (savedScope && process.env.CANVAS_ASSISTANT_DIALOGUE_ONLY) {
+        for (const [text, reply] of dialogue) {
+          dialogueTools.length = 0
+          proposalRequests.length = 0
+          await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+          await panel.getByRole('button', { name: '发送消息' }).click()
+          await panel.getByText(reply, { exact: true }).waitFor()
+          assert.equal(proposalRequests.length, 2)
+          assert.equal(dialogueTools.length, 2)
+          assert.deepEqual(dialogueTools.flat().filter(name => /preview_|submit_|request_canvas_check|delegate_canvas_tasks/.test(name)), [])
+          const turn = (await readCanvasChat(canvas.id)).turns.find(item => item.text === text)
+          assert.equal(turn.reply, reply)
+          const system = proposalRequests[0].find(item => item.role === 'system').content
+          if (text === '这张卡的正文是什么？') {
+            assert.deepEqual(turn.skills, [])
+            assert.match(system, /简单查询直接回答/)
+          }
+          if (text === '全部完成') {
+            assert.match(system, /已展示.*范围/)
+            assert.match(system, /对话推理.*独立模型任务.*媒体制作/)
+          }
+          if (text.startsWith('先列计划')) {
+            assert.ok(turn.skills.some(skill => skill.id === 'script-planning'))
+            assert.match(system, /复用.*缺口.*工作量.*终点/)
+          }
+          assert.ok(!turn.proposal && !turn.generation && !turn.subtasks?.length)
+          assert.deepEqual(await observe(url), { revision: before.revision, document: before.document })
+          const runtime = new URL(url)
+          runtime.pathname += '/runtime'
+          assert.deepEqual((await (await fetch(runtime)).json()).data.runs, [])
+          assert.equal(videoRequests.length, 0)
+          assert.deepEqual((await (await observer.request.get(api + '/api/v1/film/tasks')).json()).data.items, [])
+          console.log(canvas.id, turn.request_id, text, turn.skills.map(item => item.id))
+        }
       }
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
