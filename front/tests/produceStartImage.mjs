@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings }) {
+export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings, archiveRecovery }) {
   const still = canvas.document.cards.find(c => c.type === 'model.image')
   const card_id = still.id
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
@@ -79,6 +79,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   console.log('起始图修订', canvas.revision, first, current, fresh.input.text, fresh.model)
   check(fresh, current)
   assert.deepEqual((await read(controls)).media_calls, [])
+  if (archiveRecovery) await send(controls, { truncate_second_image: true })
   const submitted = response('/runs')
   await page.getByRole('button', { name: /^(?:仍然)?生成图片$/ }).click()
   const accepted = await submitted
@@ -103,6 +104,10 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   assert.equal(state.runs.length, 1)
   assert.equal(state.runs[0].id, receipt.run_id)
   const [node] = state.runs[0].nodes
+  if (archiveRecovery) {
+    const { verifyPartialArchive } = await import('./partialArchive.mjs')
+    return verifyPartialArchive({ page, node, receipt, read, send, endpoint, api, studio, controls, before, preview, sameContent })
+  }
   assert.equal(node.status, 'succeeded', node.error_message)
   assert.equal(node.task_id, receipt.task_ids[0])
   assert.equal(node.outputs.length, paramsWanted.count)

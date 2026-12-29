@@ -6,13 +6,13 @@ import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.
 const prompt = text => ({ segments: [{ kind: 'text', id: crypto.randomUUID(), text }] })
 
 // 先固定 A 的文件、选片和运行，再将首交回执绑定到事前登记的两个位置。
-export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture }) {
+export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, archive }) {
   const endpoint = id => (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
   const save = (url, { revision, document }) => send(url(), {
     request_id: crypto.randomUUID(), expected_revision: revision, document,
   }, 'PUT')
   const finish = async (url, run_id, card_id, position) => {
-    for (let attempt = 0; attempt < 120; attempt++) {
+    for (let attempt = 0; attempt < (archive ? 260 : 120); attempt++) {
       const runs = (await read(url('/runtime'))).runs
       if (runs[0]?.lifecycle === 'finished') {
         assert.deepEqual(runs.map(r => r.id), [run_id])
@@ -127,6 +127,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     const confirm = dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ })
     const rival = raceCard && { card_id: card, request_id: crypto.randomUUID(),
       preview_token: (await read(b('/precheck'), { card_id: card })).preview_token }
+    if (archive) await send(controls, { archive_interruptions: true })
     const clicks = []
     const observe = request => {
       if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/runs')) {
@@ -180,8 +181,14 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.deepEqual(after.media_calls, [...prepared.media_calls, { path: '/ent/v2/text2video',
       body: { model: 'viduq2', prompt: text, aspect_ratio: '16:9', duration: 8, resolution: '720p' } }])
     assert.equal(after.video_posts.length, prepared.video_posts.length + 1)
-    assert.equal(after.video_queries.length, prepared.video_queries.length + 1)
-    assert.equal(after.video_downloads.length, prepared.video_downloads.length + 1)
+    assert.equal(after.video_queries.length, prepared.video_queries.length + (archive ? 3 : 1))
+    assert.equal(after.video_downloads.length, prepared.video_downloads.length + (archive ? 2 : 1))
+    if (archive) {
+      assert.deepEqual(after.archive_faults, ['poll', 'download', 'save', 'publish'])
+      assert.deepEqual(after.video_queries.slice(-3), Array(3).fill('/ent/v2/tasks/storyboard-video-2/creations'))
+      assert.equal(new Set(after.video_downloads.slice(-2)).size, 1)
+      console.log('原任务续收', after.archive_faults)
+    }
     const runtime = await read(b('/runtime'))
     const [run] = runtime.runs
     const [node] = run.nodes

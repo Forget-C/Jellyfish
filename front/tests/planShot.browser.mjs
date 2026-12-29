@@ -39,6 +39,7 @@ const compareEntries = raceCard || process.argv.includes('--compare-entries')
 const effectiveSettings = process.argv.includes('--effective-settings')
 const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
+const archiveRecovery = process.argv.includes('--archive-recovery')
 const produceStill = !!saveFirst || produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
@@ -132,7 +133,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(checkBridge && { prefix: 's10b20-bridge-', port: 22005, apiPort: 22006 }),
   ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
-  env: { ...(effectiveSettings && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
+  env: { ...((effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -1332,7 +1334,7 @@ async function run(layout, index) {
       console.log('智能稿与规则稿', imageText, ruleText)
     }
     const pair = pairedVideo && await (await import('./pairedVideo.mjs')).prepareTrial({
-      page, studio, path, query, plan, result, read, send, controls, api, list, fixture,
+      page, studio, path, query, plan, result, read, send, controls, api, list, fixture, archive: archiveRecovery,
     })
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')
@@ -2902,7 +2904,7 @@ async function run(layout, index) {
         return saveFirstTrial({ page, list, canvas, shot, studio, query, read, controls, image, api, baseline, other, uploadStill, mode: saveFirst })
       }
       const { produceStartImage } = await import('./produceStartImage.mjs')
-      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings })
+      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery, archiveRecovery })
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
         await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
