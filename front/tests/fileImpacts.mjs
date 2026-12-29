@@ -46,6 +46,8 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   doc.input_order.check.check_basis = ['check-video']
   delete doc.display_titles['card:' + copy.id]
   doc.material_notes = { [id]: note }
+  const batch = process.argv.includes('--batch-review')
+  if (batch) doc.material_notes[versions[2].file_id] = '第三版保留光线'
   if (joint) doc.material_notes[joint.third] = joint.note
   await save(b, draft)
   const before = await read(controls)
@@ -77,6 +79,11 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
     assert.equal((await refresh).status(), 200)
     await modal.getByText('仅核对当前文件，关闭详情后取消选择，不会删除原件。').waitFor({ timeout: 5000 })
     assert.equal(await include.isChecked(), true)
+  }
+  if (batch) {
+    const { verifyBatchReview } = await import('./batchReview.mjs')
+    await verifyBatchReview({ files, versions, page, read, file, reports, controls, b, save })
+    return verifyNoCalls(await read(controls))
   }
   if (joint) {
     await deletion.verifyReportDeletion({ page, files, history, joint, read, reports, file, download, tasks })

@@ -38,7 +38,7 @@ function ReportReview({ impact }: { impact: FileReportImpact }) {
 }
 
 export function FileHistoryImpacts({ detail, onRecheck, deletion }: {
-  detail: FileDetailRead; onRecheck: () => void; deletion?: (reset: () => void) => ReactNode
+  detail: FileDetailRead; onRecheck?: () => void; deletion?: (reset: () => void) => ReactNode
 }) {
   const uiText = useUiText()
   const notes = Object.entries(detail.material_notes ?? {})
@@ -68,7 +68,7 @@ export function FileHistoryImpacts({ detail, onRecheck, deletion }: {
       {reports.map(impact => <ReportReview key={detail.id + ':' + impact.report_id} impact={impact} />)}
       <p>{uiText('删除后保留报告、文字证据和原结论，无法再复看这份材料。')}</p>
     </>}
-    {extra && <>
+    {extra && onRecheck && <>
       <p>{uiText('需要额外确认，默认不纳入删除。')}</p>
       {review.changed && <p role="status">{uiText('文件影响已变化，请重新核对。')}</p>}
       <Checkbox checked={review.included} onChange={event => {
@@ -78,6 +78,6 @@ export function FileHistoryImpacts({ detail, onRecheck, deletion }: {
       {review.included && <p role="status">{uiText('仅核对当前文件，关闭详情后取消选择，不会删除原件。')}</p>}
       {review.included && deletion?.(() => setReview({ scope, included: false, changed: false }))}
     </>}
-    {(eligible || extra) && <Button size="small" onClick={onRecheck}>{uiText('重新核对影响')}</Button>}
+    {onRecheck && (eligible || extra) && <Button size="small" onClick={onRecheck}>{uiText('重新核对影响')}</Button>}
   </section>
 }

@@ -1,3 +1,4 @@
+import { FileBatchReview } from '../../../files/components/FileBatchReview'
 import { useFileReturn } from '../../../files/components/useFileReturn'
 import { FileOwnership } from '../../../files/components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from '../../../files/components/FileFilters'
@@ -156,6 +157,7 @@ export function FilesTab() {
           <span className="project-files-count">{data.countLabel} · {uiText("已发现标签")}</span>
           {batchMode && <Button disabled={!!error || selecting} onClick={() => setSelectedIds(new Set(files.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>}
           {batchMode && <Button loading={selecting} disabled={!!error || filesLoading} onClick={data.selectAll}>{uiText("全选筛选结果")}</Button>}
+          {batchMode && <FileBatchReview ids={selectedIds} projectId={projectId} disabled={filesLoading || selecting || !!error} onCancel={() => setSelectedIds(new Set())} />}
           {batchMode && data.selectionFailed && <span role="alert">{uiText("全选失败，请重试")}</span>}
           {batchMode && <Button type="primary" aria-label={uiText("批量下载（{{size}}）", { size: selectedIds.size })} icon={<DownloadOutlined />} disabled={!!error || selecting || selectedIds.size === 0}
             onClick={handleBatchDownload}>{uiText("批量下载（{{size}}）", { size: selectedIds.size })}</Button>}
