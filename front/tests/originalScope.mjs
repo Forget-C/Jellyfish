@@ -108,7 +108,6 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
       await page.setViewportSize(viewport)
       await notes.first().scrollIntoViewIfNeeded()
       assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
-      await page.screenshot({ path: process.env.TMPDIR + '/notes-' + viewport.width + '.png' })
     }
     await page.setViewportSize(desktop)
     const [file] = await Promise.all([page.waitForEvent('download'), click('下载制作说明 CSV')])
