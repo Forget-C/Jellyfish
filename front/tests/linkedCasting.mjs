@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { runCasting } from './produceCasting.mjs'
 
-export async function linkedCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec, button,
+export async function linkedCasting({ undoLinked, page, read, send, studio, controls, api, canvasUrl, target, cv, rec, button,
   callsBefore, tasksBefore, young, old, namesakePhoto, replacement, actor, buffers, photo, list }) {
   await page.goto(list)
   const openPlan = async () => {
@@ -32,7 +32,7 @@ export async function linkedCasting({ page, read, send, studio, controls, api, c
   assert.ok(![young.file_id, old.file_id, photo.file_id].includes(namesake.reference_file_id))
   const group = { [a]: ['continuity'], [b]: ['continuity'] }
   const endpoint = target + '/apply-design?project_id=canvas-project'
-  const apply = selected => send(endpoint, { revision: plan.revision, basis_version: plan.basis_version, edit_token, canvas_revision: cv.revision,
+  const apply = (selected, revision = cv.revision) => send(endpoint, { revision: plan.revision, basis_version: plan.basis_version, edit_token, canvas_revision: revision,
     request_id: crypto.randomUUID(), selected })
   const panel = page.getByRole('region', { name: '设计差异' })
   const pair = panel.locator('article').filter({ hasText: '夏河' }).filter({ hasText: '镜头 1、镜头 2' })
@@ -129,6 +129,7 @@ export async function linkedCasting({ page, read, send, studio, controls, api, c
     jobs.push({ model, shot, position, prompt, members: expected.map(row => row[2]) })
   }
   const saved = await read(target)
+  if (undoLinked) await send(target + '/editor', { edit_token, action: 'release' })
   await page.goto(list)
   await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: updated.revision, document }, 'PUT')
   const ready = await read(canvasUrl)
@@ -142,6 +143,68 @@ export async function linkedCasting({ page, read, send, studio, controls, api, c
     tasks = await read(api + '/api/v1/film/tasks')
   }
   assert.deepEqual(await read(target), saved)
+  if (undoLinked) {
+    const undo = async () => {
+      await page.goto(list)
+      await page.getByRole('link', { name: '打开画布', exact: true }).click()
+      const pending = page.waitForResponse(r => r.url().includes('/undo-delivery?'))
+      await button('撤销本批交付').click()
+      const response = await pending
+      assert.ok(response.ok(), await response.text())
+      const result = (await response.json()).data
+      console.log('撤销', JSON.stringify(result))
+      return result
+    }
+    const current = await read(canvasUrl)
+    assert.deepEqual(current.document, ready.document)
+    const restored = await undo()
+    assert.deepEqual(restored.restored.sort(), [a, b].sort())
+    assert.deepEqual(restored.skipped, [])
+    const original = await read(canvasUrl)
+    assert.deepEqual(original.document, { ...current.document, fixed_source: before.document.fixed_source })
+    // 手工绑定独立于出镜依据，先确认仍在，再按原人选明确改回两张输入图。
+    const manual = structuredClone(original.document)
+    for (const { model, shot, members } of jobs) {
+      const index = members.indexOf(photo)
+      const ref = original.document.fixed_source.shot_basis[shot.id].appearances
+        .find(row => row.participant_id === model.input_bindings[index].id)
+      assert.deepEqual([ref.casting.actor_id, ref.casting.photo.look_image_id, ref.reference_file_id],
+        [actor.id, young.id, young.file_id])
+      const input = manual.cards.find(c => c.id === model.input_bindings[index].source.card_id)
+      assert.equal(input.file_id, photo.file_id)
+      input.file_id = ref.reference_file_id
+      members[index] = young
+    }
+    await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: original.revision, document: manual }, 'PUT')
+    const rebound = await read(canvasUrl)
+    for (const job of jobs) {
+      await runCasting({ page, read, studio, list, cv, ...job, ready: rebound, endpoint: runtime, controls, buffers,
+        media, previous, previewOnly: true, beforeRun: async () => assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks) })
+    }
+    await page.goto(list)
+    edit_token = await openPlan()
+    await page.getByText('本窗口正在编辑', { exact: true }).waitFor()
+    plan = await read(target)
+    await put({ edit_shot: { ...plan.shots.find(s => s.id === land.id), technique: '落地跟拍' } })
+    const redo = await apply({ ...group, ...single }, rebound.revision)
+    assert.deepEqual(redo.applied, { ...group, ...single })
+    const again = await read(canvasUrl)
+    assert.deepEqual(again.document.fixed_source, updated.document.fixed_source)
+    await send(controls, { offline_media_key: 'files/' + young.file_id + '.png' })
+    try {
+      const partial = await undo()
+      assert.deepEqual(partial.restored, [card(land)])
+      assert.equal(partial.skipped.length, 2)
+      for (const id of [a, b]) assert.ok(partial.skipped.some(msg => msg.includes(id) && msg.includes('参考图')))
+    } finally {
+      await send(controls, { offline_media_key: null })
+    }
+    const final = await read(canvasUrl)
+    assert.deepEqual(final.document, { ...rebound.document, fixed_source: again.document.fixed_source })
+    assert.deepEqual((await read(runtime('/runtime'))).runs, previous)
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
+    assert.deepEqual((await read(controls)).media_calls, media)
+  }
   const after = await read(controls)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
     assert.deepEqual(after[key], callsBefore[key])
