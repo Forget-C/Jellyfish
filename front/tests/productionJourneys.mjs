@@ -83,6 +83,7 @@ const shotTickets = {
   'five-versions history-check file-impacts': { prefix: 's12b42-', port: 41242, apiPort: 51242 },
   'five-versions history-check file-impacts eligibility': { prefix: 's12b43-', port: 41243, apiPort: 51243 },
   'five-versions history-check file-impacts delete-report': { prefix: 's12b47-', port: 41247, apiPort: 51247 },
+  'five-versions history-check file-impacts delete-report recheck': { prefix: 's12b48-', port: 41248, apiPort: 51248 },
   'five-versions history-check file-impacts batch-review': { prefix: 's12b53-', port: 41253, apiPort: 51253 },
   'five-versions history-check delete-output': { prefix: 's12b44-', port: 41244, apiPort: 51244 },
   'five-versions history-check delete-note': { prefix: 's12b46-', port: 41246, apiPort: 51246 },
