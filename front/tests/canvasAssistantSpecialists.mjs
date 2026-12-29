@@ -3,7 +3,10 @@ import { execFileSync } from 'node:child_process'
 
 const calls = []
 const clips = []
-const question = '过渡镜头采用哪种景别？'
+const reviewOpinion = '两段色差大，试过直切仍跳色，建议远景缓冲'
+const designOpinion = '试排远景后左手持伞难辨，建议近景突出手势'
+const question = '审看试过直切仍跳色，建议远景缓冲。分镜试排远景后左手持伞难辨，建议近景。过渡镜头采用哪种景别？'
+const resolved = '第三段窗边构图已核实，左边留白。未审听音轨。'
 const reply = '两段色差大，建议增加远景过渡。第三段未提供，补拍设计暂停。'
 const tool = (id, name, args) => ({ role: 'assistant', tool_calls: [
   { index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } },
@@ -20,7 +23,8 @@ export async function respond(body, response) {
   if (index === 2) await parallel.promise
   if (index === 3) parallel.resolve()
   const content = body.messages.at(-1).content
-  const opinion = { role: 'assistant', content: Array.isArray(content) ? '两段色差大' : '证据不足：第三段未提供' }
+  const opinion = { role: 'assistant', content: Array.isArray(content) ? reviewOpinion : '证据不足：第三段未提供' }
+  const pickup = { role: 'footage-continuity-review', task: '核实第三段构图', card_ids: ['pickup'], attachment_file_ids: clips.slice(2) }
   const message = [
     tool('dispatch', 'delegate_canvas_tasks', { tasks: [
       { id: 'review', role: 'footage-continuity-review', task: '核对衔接', card_ids: ['cut'], attachment_file_ids: clips },
@@ -29,9 +33,14 @@ export async function respond(body, response) {
       { id: 'extra', role: 'storyboard-design', task: '补拍设计', card_ids: ['pickup'], depends_on: ['missing'] },
     ] }),
     opinion, opinion,
-    { role: 'assistant', content: '增加过渡镜头' },
+    { role: 'assistant', content: designOpinion },
     tool('choice', 'ask_canvas_question', { question, options: ['远景', '近景'] }),
-  ][index - 1] ?? { role: 'assistant', content: reply }
+    { role: 'assistant', content: reply },
+    tool('resume', 'delegate_canvas_tasks', { tasks: [{ ...pickup, id: 'new-review' }] }),
+    { role: 'assistant', content: resolved },
+    tool('retry', 'delegate_canvas_tasks', { tasks: [{ ...pickup, id: 'renamed' }] }),
+    { role: 'assistant', content: resolved },
+  ][index - 1] ?? { role: 'assistant', content: '意外追加调用' }
   const data = JSON.stringify({
     id: 'completion-' + index, object: stream ? 'chat.completion.chunk' : 'chat.completion', created: 1, model,
     choices: [{ index: 0, finish_reason: message.tool_calls ? 'tool_calls' : 'stop', [stream ? 'delta' : 'message']: message }],
@@ -63,7 +72,7 @@ export async function verify(page, canvas, api, browserBase) {
   await open()
   await panel.getByRole('combobox', { name: '助手模型' }).click()
   await page.locator('.ant-select-item-option').getByText(/qwen3\.8-omni-flash/).click()
-  for (const color of ['red', 'blue']) {
+  async function uploadClip(color, position) {
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=128x128:r=10:d=2',
       '-c:v', 'libx264', '-bf', '0', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
     const upload = page.waitForResponse(r => r.url().endsWith('/files/upload'))
@@ -71,8 +80,10 @@ export async function verify(page, canvas, api, browserBase) {
     clips.push((await (await upload).json()).data.id)
     await panel.getByRole('button', { name: '移除 ' + color, exact: true }).waitFor()
     await panel.getByRole('button', { name: '添加素材或引用' }).click()
-    await page.getByRole('menuitem', { name: '允许专项审看 ' + clips.length + ' · ' + color }).click()
+    await page.getByRole('menuitem', { name: '允许专项审看 ' + position + ' · ' + color }).click()
   }
+  await uploadClip('red', 1)
+  await uploadClip('blue', 2)
   const receipt = page.waitForResponse(r => r.url().endsWith('/turns') && r.request().method() === 'POST')
   await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('审看第一处两段衔接，再委派分镜。另核实第二处第三段构图后给出补拍设计。')
   await panel.getByRole('button', { name: '发送消息' }).click()
@@ -101,7 +112,7 @@ export async function verify(page, canvas, api, browserBase) {
   await form.getByRole('button', { name: '远景' }).press('Enter')
   await panel.getByText(reply, { exact: true }).waitFor()
   await panel.getByText('专项任务结果', { exact: true }).click()
-  await panel.getByText('增加过渡镜头', { exact: true }).waitFor()
+  await panel.getByText(designOpinion, { exact: true }).waitFor()
   await panel.getByText('依赖的素材审看或分镜任务尚未成功', { exact: true }).waitFor()
   const { turns } = await read()
   assert.equal(turns.length, 1)
@@ -117,7 +128,7 @@ export async function verify(page, canvas, api, browserBase) {
   assert.deepEqual(tasks.review.evidence.map(e => e.file_id), clips)
   assert.deepEqual(tasks.review.skills.map(skill => skill.id), ['footage-review'])
   assert.deepEqual(tasks.design.skills.map(skill => skill.id), ['script-planning', 'shot-staging'])
-  assert.equal(tasks.design.result, '增加过渡镜头')
+  assert.equal(tasks.design.result, designOpinion)
   assert.equal(turn.proposal, null)
   assert.equal(turn.question_answers[0].question_id, paused.pending_question.id)
   assert.equal(calls.length, 6)
@@ -144,11 +155,40 @@ export async function verify(page, canvas, api, browserBase) {
   assert.ok(!review.tools && !design.tools)
   assert.ok(calls.every(call => call.model === 'qwen3.8-omni-flash'))
   assert.ok([main, synthesis, answered].every(call => call.tools?.length))
-  assert.deepEqual(JSON.parse(design.messages.at(-1).content).前置结果, ['两段色差大'])
+  assert.deepEqual(JSON.parse(design.messages.at(-1).content).前置结果, [reviewOpinion])
   assert.ok(!JSON.stringify(design).includes('video_url'))
-  assert.match(JSON.stringify(synthesis), /增加过渡镜头/)
+  assert.match(JSON.stringify(synthesis), /建议近景突出手势/)
   assert.match(JSON.stringify(synthesis), /blocked/)
   assert.match(JSON.stringify(answered), /远景/)
+  assert.match(JSON.stringify(synthesis), /无新依据、重复结论/)
+  await uploadClip('green', 1)
+  const resumed = page.waitForResponse(r => r.url().endsWith('/turns') && r.request().method() === 'POST')
+  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('补上第三段。只核实第二处的窗边构图。')
+  await panel.getByRole('button', { name: '发送消息' }).click()
+  assert.equal((await resumed).status(), 202)
+  await panel.getByText(resolved, { exact: true }).first().waitFor()
+  await page.reload()
+  await open()
+  await panel.getByText(resolved, { exact: true }).first().waitFor()
+  const history = await read()
+  assert.equal(history.turns.length, 2)
+  assert.deepEqual(byId(history.turns[0].subtasks), tasks)
+  const latest = history.turns[1]
+  const results = byId(latest.subtasks)
+  assert.equal(results['new-review'].status, 'completed')
+  assert.deepEqual(results['new-review'].evidence.map(e => e.file_id), clips.slice(2))
+  assert.equal(results.renamed.status, 'blocked')
+  assert.match(results.renamed.result, /无新增依据/)
+  assert.deepEqual(results.renamed.evidence, [])
+  assert.equal(latest.proposal, null)
+  assert.equal(calls.length, 10)
+  assert.deepEqual(calls.slice(6).map(call => !!call.tools?.length), [true, false, true, true])
+  assert.equal(videos(calls[7]).length, 1)
+  assert.deepEqual(videos(calls[7]), videos(calls[6]))
+  assert.match(JSON.stringify(calls[7]), /保留窗边构图/)
+  assert.doesNotMatch(JSON.stringify(calls[7]), /保留左手持伞|建议近景/)
+  assert.match(JSON.stringify(calls[9]), /无新增依据/)
+  console.log(latest.request_id, latest.subtasks.map(t => t.status))
   const saved = (await (await fetch(api + '/api/v1/studio/generation-canvases/' + canvas.id)).json()).data
   assert.deepEqual(saved.document, canvas.document)
   assert.equal(saved.revision, canvas.revision)
