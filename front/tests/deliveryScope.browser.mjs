@@ -44,7 +44,12 @@ const increment = dual || oldScript || progress || placement || compare || separ
 const pairDelete = process.argv.includes('--pair-delete')
 const naming = pairDelete || process.argv.includes('--naming')
 const raceFile = process.argv.includes('--race-file')
-const protectCopy = raceFile || process.argv.includes('--protect-copy')
+const fileExit = process.argv.includes('--file-exit')
+if (fileExit) {
+  assert.equal(process.env.CANVAS_BROWSER_PRIVATE_BUCKET, '1')
+  assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33219\/jellyfish_check_s12b19_\d+$/)
+}
+const protectCopy = fileExit || raceFile || process.argv.includes('--protect-copy')
 const deleteChapter = process.argv.includes('--delete-chapter')
 const copyPlan = deleteChapter || protectCopy || process.argv.includes('--copy-delivered')
 const partial = copyPlan || naming || increment || process.argv.includes('--partial')
@@ -84,6 +89,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
   ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
   ...(resumeProduction && { prefix: 's10b73-', port: 27302, apiPort: 27303 }),
+  ...(fileExit && { prefix: 's12b19-', port: 37419, apiPort: 37519 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst || keepCamera ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
     ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
@@ -1663,6 +1669,28 @@ journey: try {
       assert.deepEqual(await read(file), usages)
       assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
       await preview()
+      if (fileExit) {
+        const created = page.waitForResponse(r => r.url().endsWith('/copies'))
+        await click('创建副本')
+        const draft = (await (await created).json()).data
+        const draftPath = path + '/shooting-plans/' + draft.id
+        assert.ok(!(await read(draftPath)).first_delivery)
+        assert.equal((await read(file)).plan_locations.filter(r => r.plan_id === draft.id).length, 2)
+        const released = page.waitForResponse(r => r.url().endsWith('/' + draft.id + '/editor') && r.request().postDataJSON().action === 'release')
+        await click('返回画布列表')
+        assert.ok((await released).ok())
+        await click('放弃方案 ' + draft.name)
+        const discarded = page.waitForResponse(r => r.url().includes('/shooting-plans/' + draft.id + '?') && r.request().method() === 'DELETE')
+        await click('确认放弃方案')
+        assert.ok((await discarded).ok())
+        assert.equal((await page.request.get(draftPath)).status(), 404)
+        assert.deepEqual(await read(file), usages)
+        assert.deepEqual(await read(sourceUrl), sourceCanvas)
+        assert.deepEqual(await read(trialUrl), original)
+        await verifyIdle()
+        console.log('首交前放弃', draft.id, file_id, batch.id, receipt.canvas_id, trial.id)
+        await preview()
+      }
       const saving = page.waitForResponse(r => r.url().endsWith('/copies'))
       await click('创建副本')
       const copy = (await (await saving).json()).data
