@@ -17,6 +17,7 @@ from app.core.contracts.file_service import (
     FileUsageUpdate, InvalidFileRange,
 )
 from app.api.tenant import get_tenant_db
+from app.core.tenant_access import TenantAsyncSession
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
@@ -35,7 +36,7 @@ router = APIRouter()
 
 
 async def _file_filters(
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     shared_only: bool = Query(False, description="仅列出无项目专属归属的原件"),
     generated_from: AwareDatetime | None = Query(None, description="生成输出登记时间下限，含端点，须带时区"),
     generated_until: AwareDatetime | None = Query(None, description="生成输出登记时间上限，含端点，须带时区"),
@@ -73,7 +74,7 @@ async def _file_filters(
 
 @router.post("/deletion/batches/{batch_id}", operation_id="register_file_batch")
 async def register_file_batch(
-    batch_id: UUID, body: FileBatchManifest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    batch_id: UUID, body: FileBatchManifest, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     """固定本人清单，不受理删除。"""
     if not db.access.principal.membership.is_tenant_admin:
@@ -84,7 +85,7 @@ async def register_file_batch(
 
 @router.post("/deletion/batches/{batch_id}/skip/{file_id}", operation_id="skip_file_batch_item")
 async def skip_file_batch_item(
-    batch_id: UUID, file_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    batch_id: UUID, file_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     """本地未保存的选择阻断提交时，在本人原单记录未受理。"""
     if not db.access.principal.membership.is_tenant_admin:
@@ -96,18 +97,19 @@ async def skip_file_batch_item(
 @router.get("/deletion/batches", operation_id="read_file_batch")
 async def read_file_batch(
     project_id: str | None = Query(None, min_length=1), batch_id: UUID | None = None,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileBatchReceipt]:
     """按批号查回本人在此入口发起的申请，省略时返回最新一单。"""
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可读取删除申请")
-    return success_response(await batch_receipt(db, project_id, str(batch_id) if batch_id else None))
+    receipt = await batch_receipt(db, project_id, str(batch_id) if batch_id else None)
+    return ApiResponse[FileBatchReceipt].model_validate({"data": receipt})
 
 
 @router.get("/selection", operation_id="file_selection")
 async def file_selection(
     filters=Depends(_file_filters),
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[list[str]]:
     """固定当前筛选命中的可见文件身份，不授予删除或下载资格。"""
     return success_response(await matching_file_ids(db, *filters))
@@ -119,7 +121,7 @@ async def file_selection(
     summary="文件列表（分页）",
 )
 async def list_files_api(
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     order: str | None = Query(None, description="name、created_at、updated_at、generated_at 或 size_bytes，生成时间和大小未知值置尾"),
     is_desc: bool = Query(False),
     page: int = Query(1, ge=1),
@@ -138,7 +140,7 @@ async def list_files_api(
 @router.get("/deletion/failures", operation_id="file_deletion_failures")
 async def list_deletion_failures(
     page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[PaginatedData[FileRead]]:
     """仅列出当前仍有权查看且因存储故障待重试的文件。"""
     items, total = await build_file_service(db).list_files(FileListQuery(
@@ -151,7 +153,7 @@ async def list_deletion_failures(
 
 @router.get("/filters/positions", operation_id="file_positions")
 async def list_file_positions(
-    project_id: str | None = None, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    project_id: str | None = None, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FilePositions]:
     """返回文件目录中可按身份筛选的项目、章节和画布。"""
     await require_file_project(db, project_id, "read")
@@ -167,7 +169,7 @@ async def list_file_positions(
 async def upload_file_api(
     file: UploadFile = File(..., description="要上传的二进制文件"),
     name: str | None = None,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
     project_id: str | None = Form(None, description="可选：写入 file_usages 的项目 ID"),
     chapter_id: str | None = Form(None),
 
@@ -198,7 +200,7 @@ async def upload_file_api(
 async def download_file_api(
     file_id: str,
     range_header: str | None = Header(default=None, alias="Range"),
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ):
     """返回整文件或浏览器请求的单段字节。"""
     return await file_download_response(db, file_id, range_header)
@@ -212,7 +214,7 @@ async def download_file_api(
 )
 async def file_thumbnail_api(
     file_id: str,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ):
     """重新核实原件访问依据，不接受客户端指定派生路径。"""
     return await file_download_response(db, file_id, None, inline=True, thumbnail=True)
@@ -255,7 +257,7 @@ async def file_download_response(db: AsyncSession, file_id: str, range_header: s
 )
 async def get_file_storage_info_api(
     file_id: str,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict]:
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可诊断存储")
@@ -275,7 +277,7 @@ async def get_file_storage_info_api(
 )
 async def get_file_detail(
     file_id: str,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileDetailRead]:
     try:
         view, usages = await build_file_service(db).get_file(file_id)
@@ -293,7 +295,7 @@ async def update_file_meta(
     file_id: str,
     body: FileUpdate,
     request_id: UUID | None = None,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileRead]:
     changes = cast(FilePatch, body.model_dump(exclude_unset=True, exclude={"usage"}))
     if changes and not db.access.principal.membership.is_tenant_admin:
@@ -323,8 +325,8 @@ async def delete_file_api(
     batch_id: UUID | None = Query(None, description="固定本人清单的申请号，须同时提交原件核对版本"),
     batch_revision: str | None = Query(None, min_length=1, description="本人在批量清单确认的该原件版本，另须提交对应归属及历史确认"),
     confirmed_history: Literal["include"] | None = Query(None, description="额外核对后明确纳入此版本的历史影响，默认排除"),
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
-) -> ApiResponse[None]:
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None] | JSONResponse:
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可删除文件")
     try:
@@ -357,7 +359,7 @@ async def delete_file_api(
 )
 async def release_upload_retention_api(
     file_id: str, project_id: str = Query(...), request_id: UUID | None = None,
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     """仅清理指定项目的上传保留。本项目仍有实际使用时拒绝，保留原件及其他项目的用途。"""
     try:
@@ -374,7 +376,7 @@ async def release_upload_retention_api(
 @router.put("/{file_id}/projects/{project_id}", response_model=ApiResponse[bool],
             operation_id="join_file_project", summary="加入项目，重放返回原请求是否新增归属，当前归属请查回执")
 async def join_file_project_api(
-    file_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    file_id: str, project_id: str, request_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[bool]:
     """仅加入目标项目，不复制原件或原项目业务记录。"""
     return success_response(await join_file_project(db, file_id, project_id, str(request_id)))
@@ -383,7 +385,7 @@ async def join_file_project_api(
 @router.get("/{file_id}/projects", response_model=ApiResponse[dict[str, str]],
             operation_id="file_join_targets", summary="列出共享原件时可操作的项目")
 async def file_join_targets_api(
-    file_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    file_id: str, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[dict[str, str]]:
     """返回项目 ID 与名称，预览不登记归属。"""
     return success_response(await file_join_targets(db, file_id))
@@ -393,7 +395,7 @@ async def file_join_targets_api(
                operation_id="remove_file_project", summary="仅移除指定项目的文件归属，保留原件",
                responses={409: {"description": "本项目仍有使用或保护尚未核清"}})
 async def remove_file_project_api(
-    file_id: str, project_id: str, request_id: UUID, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    file_id: str, project_id: str, request_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     try:
         await remove_file_project(db, file_id, project_id, str(request_id))
@@ -406,7 +408,7 @@ async def remove_file_project_api(
             operation_id="file_project_result", summary="核实本人归属请求的原始结果和当前归属")
 async def file_project_result_api(
     file_id: str, project_id: str, request_id: UUID, action: Literal["join", "remove"],
-    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[FileProjectResult]:
     result = await file_project_result(db, file_id, project_id, str(request_id), action)
     return success_response(FileProjectResult(**result))

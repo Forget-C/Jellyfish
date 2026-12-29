@@ -19,7 +19,7 @@ async def register_batch(db: TenantAsyncSession, batch_id: str, body: FileBatchM
         await require_project(db, body.project_id, "delete")
     estimates = dict((await db.execute(select(FileItem.id, FileItem.size_bytes).where(
         FileItem.id.in_(body.revisions.keys()), FileItem.is_project_cover.is_(False),
-    ))).all())
+    ))).tuples().all())
     db.add(Batch(batch_id=batch_id, project_id=body.project_id, initiator_user_id=request_initiator(db),
                  revisions=body.revisions, results={}, estimates=estimates))
     try:
@@ -64,7 +64,7 @@ async def batch_receipt(db: TenantAsyncSession, project_id: str | None, batch_id
 
 def _account(status, row, estimate):
     """只读原单已受理的对象。未核实全件完成前不公布部分长度。"""
-    result = dict(state=status, estimated_bytes=estimate if estimate is not None and estimate >= 0 else None,
+    result: dict[str, str | int | None] = dict(state=status, estimated_bytes=estimate if estimate is not None and estimate >= 0 else None,
                   original_bytes=None, thumbnail_bytes=None)
     if status != "accepted":
         return result

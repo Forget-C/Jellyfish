@@ -201,7 +201,7 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
     if automatic and interrupt:
         # Simulate an interrupted projection after the independent signing transaction.
         def interrupt_projection(db, *_):
-            if any(isinstance(row, CanvasAssistantTurn) and row.layout['state'] == 'waiting' for row in db.dirty):
+            if any(isinstance(row, CanvasAssistantTurn) and row.layout and row.layout['state'] == 'waiting' for row in db.dirty):
                 raise RuntimeError('projection interrupted')
 
         event.listen(Session, 'before_flush', interrupt_projection)
@@ -215,6 +215,14 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
             first = asyncio.create_task(canvas_client.post(decision, json={'action': 'automatic'}))
             try:
                 assert await asyncio.to_thread(entered.wait, 10)
+                with monkeypatch.context() as patch:
+                    def unavailable(**_):
+                        raise ValueError('client unavailable before dispatch')
+
+                    patch.setattr('app.services.generation_canvas.assistant_auto_review.build_provider_agent_model',
+                                  unavailable)
+                    early = await canvas_client.post(decision, json={'action': 'automatic'})
+                    assert early.status_code == 409, early.text
                 duplicate = await canvas_client.post(decision, json={'action': 'automatic'})
             finally:
                 release.set()

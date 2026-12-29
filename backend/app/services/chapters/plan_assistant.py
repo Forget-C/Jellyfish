@@ -312,7 +312,7 @@ def _scene_design(plan, scene):
     targets = [scene.id, *items]
     decisions = {key: group["text"] for group in direction.get("shared", []) for key in group["targets"]}
     decisions.update(direction.get("decisions", {}))
-    design = {"导演决定": {key: decisions[key] for key in targets if key in decisions}}
+    design: dict[str, object] = {"导演决定": {key: decisions[key] for key in targets if key in decisions}}
     for part, keys in (("camera", [scene.id]), ("art", [scene.id]), ("editing", [scene.id]),
                        ("performance", people), ("sound", items), ("blocking", items), ("cues", items)):
         reviews = plan.design_reviews.get(part, {})
@@ -351,7 +351,7 @@ def _basis(plan, command):
     count = None if command.has_reference else _opening_count(command.text)
     scope = f"前 {count} 场" if count else f"第 {index} 场"
     label = f"{plan.name} · {role} · {scope} · 修订 {plan.revision}"
-    data = {"方案": label}
+    data: dict[str, object] = {"方案": label}
     if command.role_reference:
         return label, data
     if count:

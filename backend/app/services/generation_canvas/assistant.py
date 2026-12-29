@@ -465,7 +465,7 @@ class CanvasAssistant:
             )
         exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
-        if audit := await signed_layout_audit(self.db, turn, exchange.layout):
+        if exchange.layout and (audit := await signed_layout_audit(self.db, turn, exchange.layout)):
             exchange.layout.state = 'waiting'
             exchange.approval_audit = [audit]
         elif approval_mode == 'automatic' and automatic_layout_allowed(turn, exchange.layout):
@@ -727,7 +727,10 @@ class CanvasAssistant:
                 return
         if question.get('id') == answer.question_id and 'card_choices' in pending:
             canvas = await self.store.get(canvas_id, lock=True)
-            draft = command.context
+            original = command.context
+            if original is None:
+                raise HTTPException(409, 'Canvas question context unavailable')
+            draft = original
             if live_canvas and live_canvas.revision >= draft.revision:
                 resolve_assistant_context(canvas, live_canvas)
                 draft = draft.model_copy(update={'draft': live_canvas.draft, 'revision': live_canvas.revision,
@@ -740,7 +743,6 @@ class CanvasAssistant:
             chosen = pending['card_choices'].get(answer.answer)
             if chosen:
                 # 先核对已保存版本，再核对浏览器草稿。换页后的新选区不能替旧卡作答。
-                original = command.context
                 reason = None
                 if canvas.revision > original.revision:
                     reason = changed_question_basis(original.draft, canvas.document, [chosen])

@@ -1,5 +1,6 @@
 """Isolated real HTTP + TaskWorker fixture, controlled external providers."""
 import asyncio
+from typing import Any
 import json
 import os
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ if operation := os.getenv('CANVAS_TEST_OPERATION'):
     }[operation])
 
 database_url = os.environ.get('CANVAS_BROWSER_DATABASE_URL')
+parsed = None
 if database_url:
     from sqlalchemy.engine import make_url
     parsed = make_url(database_url)
@@ -107,7 +109,7 @@ def group_check_reply(payload, blocks):
     control['check_calls'].append({**payload, 'pixels': pixels, 'audio': audio})
     if 'left' in payload:
         end = payload['left'].get('duration_ms', 3000)
-        reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
+        reply: dict[str, Any] = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
                  'left': {'description': '红色片尾', 'start_ms': end - 1000, 'end_ms': end},
                  'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
         if os.getenv('CANVAS_JOINT_HISTORY'):
@@ -133,7 +135,7 @@ def group_check_reply(payload, blocks):
         'role': 'assistant', 'content': json.dumps(reply)}}]})
 
 
-control = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
+control: dict[str, Any] = {'release': 0, 'release_for': {}, 'fail_next': False, 'calls': [], 'stream_connections': 0, 'disconnect_epoch': 0, 'duplicate_next': False, 'check_release': False, 'check_calls': []}
 if os.getenv('CANVAS_TEST_SCALE'):
     from sqlalchemy import event
     from threading import Lock
@@ -1491,7 +1493,7 @@ class ControlledModel:
                      'fields': {'movement_path': {'state': 'proposal', 'text': '镜头跟随前门的阿同'}}},
                 ])
             if example := control.get('design_subject_case'):
-                light = {'id': 'unresolved-light', 'topic': 'lighting',
+                light: dict[str, Any] = {'id': 'unresolved-light', 'topic': 'lighting',
                          'object_id': front if example == 'blocked' else 'unknown',
                          'fields': {'light_direction': {'state': 'proposal', 'text': '侧光从左方照入'}}}
                 if example == 'blocked':
@@ -2573,7 +2575,7 @@ if __name__ == '__main__':
         from app.config import settings
         import re
 
-        if not database_url or parsed.host != '127.0.0.1':
+        if not parsed or not parsed.database or parsed.host != '127.0.0.1':
             raise ValueError('Private browser storage requires isolated local MySQL')
         # 既有演员和多图旅程保留原端口。其余文件保护旅程按票号隔离两段端口。
         if parsed.port in (27401, 27411) and re.fullmatch(r'jellyfish_check_s10b74_\w+', parsed.database):

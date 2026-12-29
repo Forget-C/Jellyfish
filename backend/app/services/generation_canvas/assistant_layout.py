@@ -134,7 +134,7 @@ class CanvasAssistantLayoutDraft:
 
 
 async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, *,
-                                  conversation_generation: int | None = None) -> tuple[CanvasAssistantLayout, bool]:
+                                  conversation_generation: int | None = None, review=None) -> tuple[CanvasAssistantLayout, bool]:
     """Return the original layout and whether this request acquired the sole execution claim."""
     canvas = await CanvasStore(db, project_id).get(canvas_id, lock=True)
     if conversation_generation is not None:
@@ -166,8 +166,10 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
         if action == 'automatic':
             return result, False
     if action == 'automatic':
+        if review is None:
+            raise expired_approval()
         with tool_tracing.approval_call(source_id, True):
-            return await _automatic_layout(db, project_id, turn, request, conversation_generation), False
+            return await _automatic_layout(db, project_id, turn, request, conversation_generation, review), False
     expected, target = {
         'approve': ('proposed', 'waiting'), 'reject': ('proposed', 'rejected'),
         'claim': ('waiting', 'executing'),
@@ -210,14 +212,14 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
     return result, starts_execution
 
 
-async def _automatic_layout(db, project_id, turn, request, generation):
+async def _automatic_layout(db, project_id, turn, request, generation, automatic_decisions):
     """Reacquire the canvas after review and publish a waiting layout only for a signed group."""
-    from app.services.generation_canvas.assistant_versioned_approval import automatic_decisions
-
     canvas_id, source_id = turn.canvas_id, turn.request_id
     if not automatic_layout_allowed(turn, CanvasAssistantLayout.model_validate(turn.layout)):
         raise expired_approval()
-    choices, review = await automatic_decisions(db, db.access.sessions(), project_id, turn, request, (_LAYOUT_GROUP,))
+    registered: set[str] = set()
+    choices, review = await automatic_decisions(db, db.access.sessions(), project_id, turn, request,
+                                                (_LAYOUT_GROUP,), registered=registered)
     await CanvasStore(db, project_id).get(canvas_id, lock=True)
     if generation is not None:
         await require_canvas_conversation(db, canvas_id, generation)
@@ -229,6 +231,12 @@ async def _automatic_layout(db, project_id, turn, request, generation):
     if not automatic_layout_allowed(turn, layout) or request.snapshot_ref != layout_basis(layout):
         raise expired_approval()
     decision, opinion = choices[0] if choices else (None, review)
+    # 若本请求在登记前已失败，持锁核对另一端是否已开始复核，不能代其转人工。
+    if not decision and _LAYOUT_GROUP not in registered and any(
+        call.get('approval') == request.id and call.get('group') == _LAYOUT_GROUP
+        for call in (turn.execution_progress or {}).get('requests', {}).values()
+    ):
+        raise expired_approval()
     # 转人工前持锁查回已签决定，避免迟到的复核失败覆盖另一端已签发的同版批准。
     if not decision and await signed_layout_audit(db, turn, layout):
         raise expired_approval()

@@ -15,6 +15,7 @@ from app.services.chat.snapshots import stop_canvas_snapshot
 from app.services.generation_canvas.assistant_confirmation_receipts import read_confirmation_receipt
 from app.services.generation_canvas.assistant_generation import reapprove_generation
 from app.services.generation_canvas.assistant_layout import decide_assistant_layout
+from app.services.generation_canvas.assistant_versioned_approval import automatic_decisions
 from app.services.generation_canvas.assistant_proposal_decisions import decide_canvas_assistant_proposal
 
 router = APIRouter()
@@ -55,7 +56,7 @@ async def decide_layout(canvas_id: str, source_id: str, body: CanvasAssistantLay
                         conversation_generation: ConversationGenerationHeader = 0):
     """Approve a local layout or record the editing browser's result."""
     layout, claimed = await decide_assistant_layout(
-        db, project_id, canvas_id, source_id, body.action, conversation_generation=conversation_generation)
+        db, project_id, canvas_id, source_id, body.action, conversation_generation=conversation_generation, review=automatic_decisions)
     return success_response(layout, meta={'claimed': claimed} if body.action == 'claim' else None)
 
 

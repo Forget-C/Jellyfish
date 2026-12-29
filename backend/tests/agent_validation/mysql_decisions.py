@@ -46,7 +46,7 @@ def _review(client, cases, receipts, mode):
     chat = '/api/v1/studio/chat/sessions/canvas/' + canvas['id']
     path = chat + '/proposals/check'
     # 自动复核只接受原话指定的正文变更，已有视频提示词局改须人工决定。
-    document = dict(canvas['document'], cards=[{'id': 'target', 'type': 'content.text', 'text': '快速推近'}])
+    document: dict[str, object] = dict(canvas['document'], cards=[{'id': 'target', 'type': 'content.text', 'text': '快速推近'}])
     saved = client.put(url, json=dict(request_id='init', expected_revision=canvas['revision'], document=document))
     revision = saved.raise_for_status().json()['data']['revision']
     client.patch(url + '/assistant/approval', json={'approval_mode': 'automatic'}).raise_for_status()

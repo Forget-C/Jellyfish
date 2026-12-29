@@ -8,6 +8,7 @@ from app.services.studio.image_upload import require_readable_image
 from app.services.studio.asset_access import require_asset_image
 from app.services.studio.entity_specs import entity_spec
 from app.services.studio.files import require_available_file
+from app.services.studio.saved_reference_match import saved_reference_matches
 
 
 async def validate_resource_references(db, kind, project_id, references, *, saving=False, saved_references=None, for_look=False,
@@ -100,22 +101,6 @@ async def validate_resource_references(db, kind, project_id, references, *, savi
         raise HTTPException(400, "最多选择一个参考主体和一项参考服装")
     for file in new_files.values():
         await require_readable_image(db.access.storage, file, "参考图片")
-
-
-def saved_reference_matches(db, model, match, *, column=None):
-    """在同一参考条目内匹配所有字段，供保护检查和位置查询共用。"""
-    import json
-    from sqlalchemy import exists, func, literal
-    if column is None:
-        column = model.references
-    if db.get_bind().dialect.name == "sqlite":
-        entries = func.json_each(column).table_valued("value")
-        contains = exists(select(literal(1)).select_from(entries).where(*(
-            func.json_extract(entries.c.value, "$." + key) == value for key, value in match.items()
-        )).correlate(model))
-    else:
-        contains = func.json_contains(column, json.dumps(match))
-    return contains
 
 
 async def require_no_saved_references(db, match, *, label, within_project=None):

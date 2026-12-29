@@ -1,5 +1,6 @@
 """由业务提供输入约定与执行入口。"""
 
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -11,6 +12,11 @@ from .feedback import Feedback, FeedbackBinding, FeedbackError, Waiting
 from .remote import Action, ActionHandler, RemoteReceipt
 
 InputT = TypeVar("InputT", bound=BaseModel)
+
+
+def encode_intent(payload: Mapping[str, object]) -> str:
+    """受理和查回按相同的键序比较提交意图。"""
+    return json.dumps(payload, sort_keys=True)
 
 
 def business_fields(value: object) -> Any:
@@ -131,7 +137,7 @@ class OperationDefinition(Generic[InputT]):
         data = self.validate_input(payload, target=target)
         if expected_parameters is not None:
             actual_parameters = business_fields(data)
-            if actual_parameters != expected_parameters:
+            if encode_intent(actual_parameters) != encode_intent(expected_parameters):
                 raise ValueError("snapshot_mismatch")
         if self.feedback:
             if feedback is None:

@@ -245,7 +245,7 @@ def _http_error(error: ApprovalError):
     return HTTPException(status.get(error.code, 409), str(error))
 
 
-async def automatic_decisions(db, sessions, project_id, turn, request, groups):
+async def automatic_decisions(db, sessions, project_id, turn, request, groups, *, registered=None):
     """Review the stored edit or layout without holding the original canvas transaction."""
     canvas_id, source_id, model_id = turn.canvas_id, turn.request_id, turn.model_id
     await db.rollback()
@@ -278,7 +278,8 @@ async def automatic_decisions(db, sessions, project_id, turn, request, groups):
                 raise HTTPException(409, '此布局已发起复核')
         return basis.authority_revision
 
-    reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate)
+    reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate,
+                                        registered if registered is not None else set())
     service = AutomaticApprovalService(sessions, policy, reviewer)
     for group in groups:
         tool_tracing.approval_group(group)

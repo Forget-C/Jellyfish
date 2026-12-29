@@ -112,9 +112,14 @@ def test_takeover(mode):
             else:
                 assert result['status'] == 'succeeded' and result['result']['applied']
                 assert [(e['start'], e['end'], e['action']) for e in chapter['understanding']['events']] == [
-                    (0, 8, '工程师在车间外'), (22, 34, '阿旧误认所有者'), (34, 46, '林渡澄清眼镜属于工程师')]
-                pending, = result['result']['pending_events']
-                assert pending['index'] == 1 and '身份' in pending['reasons'][0]
+                    (0, 8, '工程师在车间外'), (8, 22, '林渡递眼镜给阿旧'),
+                    (22, 34, '阿旧误认所有者'), (34, 46, '林渡澄清眼镜属于工程师')]
+                assert not result['result'].get('pending_events')
+                transfer = chapter['understanding']['events'][1]
+                assert [(p['role'], p['name']) for p in transfer['participants']] == [
+                    ('递交者', '林渡'), ('接收者', '阿旧'), ('物品', '眼镜'), ('所有者', '工程师')]
+                assert [(r['subject'], r['kind'], r['target'], r['status']) for r in transfer['relations']] == [
+                    ('林渡', '持有', '眼镜', '结束'), ('阿旧', '持有', '眼镜', '成立'), ('眼镜', '所属', '工程师', '成立')]
                 report = result['result']['budget']
                 assert report['search_results'] == ['完整']
                 for scope in ('task', 'operation'):
@@ -150,7 +155,7 @@ def test_late_unconfirmed_request():
         assert len(receipts) == 1 and receipts[0]['http'] == 200
         settled = get(task + '/result')
         assert settled['result'] == result['result'] and get(CHAPTER) == before
-        assert settled['usage']['stages']['initial']['output_tokens'] == 75
+        assert settled == result  # 迟报仅结算原调用，终态回执保持冻结。
         assert result['error_code'] == 'chapter_request_unknown'
         report = result['result']['budget']
         assert report['pending_output'] > 0 and report['task']['used']['requests'] == 1
@@ -164,7 +169,7 @@ def test_late_unconfirmed_request():
         assert recovered['result']['events'] == chapter['understanding']['events']
         assert execute(client, worker, client.post(endpoint, json=body)) == recovered
         assert chapter == get(CHAPTER) and history == get(CHAPTER + '/history')
-        # 补核后 usage 可更新，原任务终态和已发布的结果仍须冻结。
+        # 补核后操作累计可更新，原任务终态和已发布的结果仍须冻结。
         final_result = get(task + '/result')
         for key in ('task_id', 'status', 'stage', 'error_code', 'result'):
             assert final_result[key] == result[key]

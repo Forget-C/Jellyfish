@@ -9,15 +9,13 @@ type Source = keyof typeof reviewSources
 type List = { source: Source; canvas: CanvasDocument; ids?: string[]; selected: string[]; reviewed?: boolean }
 
 /** 清单仅在本次展开期间有效，核对时仅重查明确所选。 */
-export function AssistantFileList({ fileList, canvas, results, read, onPrepare }: {
+export function AssistantFileList({ fileList, canvas, results, contents, onPrepare }: {
   fileList: React.Ref<HTMLElement>
-  canvas: CanvasDocument; results: Set<string>; read: Set<string>; onPrepare: () => void
+  canvas: CanvasDocument; results: Set<string>; contents: Set<string>; onPrepare: () => void
 }) {
   const t = useUiText()
   const [state, setState] = useState<List>()
   const list = state?.canvas === canvas ? state : undefined
-  const contents = new Set(canvas.cards?.flatMap(card =>
-    read.has(card.id) && 'file_id' in card && card.file_id ? [card.file_id] : []))
   const sources = { 全部来源: new Set([...results, ...contents]), 内容卡: contents, 镜头结果: results }
   const load = async (source: Source, selection?: string[]) => {
     onPrepare()

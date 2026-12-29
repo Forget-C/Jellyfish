@@ -18,7 +18,7 @@ from tests.test_kling_canvas_recovery import tick, upload_reference
 @pytest.mark.parametrize("runtime", ["mysql"], indirect=True)
 async def test_pending_reference_cannot_sign_or_submit(runtime, tmp_path, monkeypatch):
     assert settings.s3_endpoint_url == "http://127.0.0.1:39331"
-    assert re.fullmatch(r"jf31-[0-9]+", settings.s3_bucket_name)
+    assert settings.s3_bucket_name and re.fullmatch(r"jf31-[0-9]+", settings.s3_bucket_name)
     assert settings.s3_base_path.startswith("validation/")
     preview = await upload_reference(runtime, tmp_path, ordinary=True)
     clip = runtime.document["cards"][0]["file_id"]

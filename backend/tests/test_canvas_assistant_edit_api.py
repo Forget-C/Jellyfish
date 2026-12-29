@@ -1041,7 +1041,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     canvas = (await canvas_client.post('/canvases', json={'name': '自动审批'})).json()['data']
     url = f"/canvases/{canvas['id']}"
     assistant = url + '/assistant'
-    card = {'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
+    card: dict[str, object] = {'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
         {'kind': 'text', 'id': 'first', 'text': '快速推近'},
     ]}}
     draft = {**canvas['document'], 'cards': [card]}

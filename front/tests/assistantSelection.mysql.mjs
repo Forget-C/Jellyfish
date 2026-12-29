@@ -20,7 +20,7 @@ const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRu
   env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 }).catch(error => { provider.close(); throw error })
-try {
+async function verifyAssistantSelection() {
   const page = await device()
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -72,9 +72,25 @@ try {
   await page.goto(origin + '/projects/canvas-project/chapters/trial/canvases/' + id)
   const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 12000 })
   await page.getByRole('button', { name: '打开画布助手' }).click({ timeout: 60000 })
-  await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('当前画布 · 帮我给补镜选片，并核对 reuse 和 other')
+  const contentOnly = process.argv.includes('--content-only')
+  await page.getByRole('textbox', { name: '给画布助手发消息' }).fill(contentOnly
+    ? '当前画布 · 核对 other' : '当前画布 · 帮我给补镜选片，并核对 reuse 和 other')
   await click('发送消息')
   await page.getByText('请核对补镜版本').first().waitFor()
+  if (contentOnly) {
+    await click('准备文件清单')
+    await page.getByRole('checkbox', { name: copy.file_id }).waitFor({ timeout: 5000 })
+    assert.equal(await page.getByRole('checkbox', { name: frame.file_id }).count(), 0)
+    const changed = await send(path())
+    changed.document.cards.find(card => card.id === 'other').file_id = frame.file_id
+    await save(changed)
+    await page.reload()
+    await click('打开画布助手')
+    await page.getByText('请核对补镜版本').first().waitFor()
+    assert.equal(await page.getByRole('button', { name: '准备文件清单' }).count(), 0)
+    assert.equal(received.length, 3)
+    return
+  }
   const current = async () => (await send(path())).document.cards.find(c => c.id === 'door')
   assert.ok(!(await current()).alternatives[0].production_positions[0].selection)
   await page.getByRole('button', { name: '选择拍法、位置和版本' }).click({ timeout: 4000 })
@@ -175,6 +191,8 @@ try {
   const image = await send(studio + '/files/' + frame.file_id)
   const other = await send(studio + '/files/' + copy.file_id)
   assert.equal(image.name, other.name)
+  const observed = (await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')).history.turns[0].read_cards
+  assert.equal(observed.find(card => card.card_id === 'other').file_id, copy.file_id)
   assert.deepEqual(image.canvas_locations.map(row => row.card_id).sort(), [frame.id, 'reuse'].sort())
   assert.deepEqual(other.canvas_locations.map(row => row.card_id), ['other'])
   const frameUsage = handoff.getByRole('button', { name: '可见文件用途 · ' + frame.file_id })
@@ -208,10 +226,35 @@ try {
     assert.deepEqual(await send(target), beforeUsage)
     assert.deepEqual(await originalFile(), originalBytes)
   }
+  if (process.argv.includes('--review-files')) {
+    const { reviewAssistantFiles } = await import('./assistantFileReview.mjs')
+    await reviewAssistantFiles({
+      page, list, ids: [second.file_id, frame.file_id, copy.file_id], send, studio, controls, received, writes,
+      releaseSelection: async () => {
+        const current = await send(path())
+        delete current.document.cards.find(c => c.id === 'door').alternatives[0].production_positions[0].selection
+        await save(current)
+      },
+    })
+    await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+    const denied = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/files/' + frame.file_id))
+    await page.goto(origin + href)
+    assert.equal((await denied).status(), 404)
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '查看明细' }).click({ timeout: 10000 })
+    const noFile = dialog.locator('[data-review-id="' + frame.file_id + '"]')
+    await noFile.getByText('无法读取文件详情').waitFor({ timeout: 8000 })
+    assert.ok(await noFile.getByRole('checkbox').isDisabled())
+    assert.equal(writes.length, 2)
+    return
+  }
   const [reviewPage] = await Promise.all([page.waitForEvent('popup'), reviewLink.click()])
   const unavailable = reviewPage.getByText('无法打开清单，请返回助手逐件核对。', { exact: true })
   const reviewRows = reviewPage.getByRole('dialog').locator('[data-review-id]')
-  await unavailable.or(reviewRows.first()).waitFor({ timeout: 6000 })
+  const showDetails = reviewPage.getByRole('dialog').getByRole('button', { name: '查看明细' })
+  await showDetails.waitFor({ timeout: 15000 })
+  await showDetails.click()
+  await reviewRows.first().waitFor({ timeout: 6000 })
   if (await unavailable.isVisible()) {
     assert.equal(await reviewPage.getByRole('article').count(), 0)
   } else {
@@ -357,9 +400,34 @@ try {
   const deniedDownloads = []
   page.on('download', file => deniedDownloads.push(file.suggestedFilename()))
   const framePath = join(output, 'media', frame.file_id + '.png')
+  // 私有桶与本地目录使用同一个缺件时序。仅在本轮专用合成桶临时移位。
+  const moveFrame = async missing => {
+    if (!process.env.CANVAS_BROWSER_PRIVATE_BUCKET) {
+      return missing ? rename(framePath, framePath + '.missing') : rename(framePath + '.missing', framePath)
+    }
+    execFileSync(process.env.CANVAS_TEST_PYTHON, ['-c', `
+import boto3, os, pymysql, sys
+from urllib.parse import urlsplit
+url = urlsplit(os.environ['CANVAS_BROWSER_DATABASE_URL'])
+bucket = os.environ['S3_BUCKET_NAME']
+assert url.hostname == '127.0.0.1' and url.port == 33258 and url.path.startswith('/jellyfish_check_s12b58_')
+assert bucket == 'jf58-' + url.path.split('_')[-1] and os.environ['S3_ENDPOINT_URL'] == 'http://127.0.0.1:39358'
+with pymysql.connect(host=url.hostname, port=url.port, user=url.username, password=url.password, database=url.path[1:]) as db:
+    with db.cursor() as cur:
+        assert cur.execute("SELECT storage_key FROM files WHERE id=%s", (sys.argv[1],)) == 1
+        key, = cur.fetchone()
+client = boto3.client('s3', endpoint_url=os.environ['S3_ENDPOINT_URL'], region_name='us-east-1',
+                      aws_access_key_id='synthuser', aws_secret_access_key='synthpass')
+source, dest = key, key + '.missing'
+if sys.argv[2] == 'restore':
+    source, dest = dest, source
+client.copy_object(Bucket=bucket, Key=dest, CopySource=dict(Bucket=bucket, Key=source))
+client.delete_object(Bucket=bucket, Key=source)
+`, frame.file_id, missing ? 'hide' : 'restore'])
+  }
   const claim = url => url.pathname.includes('/files/export/')
   await page.route(claim, async route => {
-    await rename(framePath, framePath + '.missing')
+    await moveFrame(true)
     await route.continue()
   }, { times: 1 })
   const [missing] = await Promise.all([
@@ -370,7 +438,7 @@ try {
   await rows.nth(2).getByRole('alert').waitFor({ timeout: 4000 })
   assert.match(await rows.nth(2).innerText(), /原件不可用/)
   assert.equal(await review.getByRole('button', { name: '下载原件' }).count(), 2)
-  await rename(framePath + '.missing', framePath)
+  await moveFrame(false)
   await page.route(claim, async route => {
     await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
     await route.continue()
@@ -392,4 +460,6 @@ try {
   const [turn] = (await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')).history.turns
   assert.deepEqual(turn.read_cards.map(c => c.card_id).sort(), ['door', 'other', 'reuse'])
   console.log(id, turn.request_id, versions, frame.file_id, received.length, actual.video_posts.length, actual.check_calls.length)
-} finally { await cleanup().finally(() => provider.close()) }
+}
+
+try { await verifyAssistantSelection() } finally { await cleanup().finally(() => provider.close()) }

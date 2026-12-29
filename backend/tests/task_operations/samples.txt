@@ -155,3 +155,4 @@
 1 1 snapshot::test_changed_defaults_refuse_snapshot_before_execution
 0 1 snapshot::test_nested_invalid_instance_is_rejected
 1 1 snapshot::test_excluded_default_drift_refuses_execution
+1 1 snapshot::test_equal_numeric_value_cannot_change_snapshot_type

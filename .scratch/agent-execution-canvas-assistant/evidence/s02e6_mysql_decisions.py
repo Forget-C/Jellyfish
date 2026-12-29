@@ -103,31 +103,42 @@ def answer(client, other, db, cases, receipts, member, reverse, budget):
     assert len(receipts) == 2
 
 
-def review(client, other, db, cases, receipts, automatic_first):
+def review(client, other, db, cases, receipts, automatic_first, *, prompt=False):
     canvas = client.post(BASE + '/generation-canvases', json={'name': 's02e6-73'}).raise_for_status().json()['data']
     path = BASE + '/generation-canvases/' + canvas['id']
     url = BASE + '/chat/sessions/canvas/' + canvas['id']
-    card = dict(id='target', type='model.video', prompt=dict(segments=[dict(id='first', kind='text', text='快速推近')]))
+    card = dict(id='target', type='content.text', text='快速推近')
+    if prompt:
+        card = dict(id='target', type='model.video', prompt=dict(segments=[dict(id='first', kind='text', text='快速推近')]))
     draft = dict(canvas['document'], cards=[card])
     save = dict(request_id='initial', expected_revision=0, document=draft)
     revision = client.put(path, json=save).raise_for_status().json()['data']['revision']
     client.patch(path + '/assistant/approval', json=dict(approval_mode='automatic')).raise_for_status()
     context = dict(revision=revision, draft=draft, scope='selection', card_ids=['target'])
-    edit = dict(card_id='target', target=dict(kind='video_prompt_segment', segment_id='first'), text='缓慢推近')
+    edit = dict(card_id='target', target=dict(kind='card_text'), text='缓慢推近')
+    if prompt:
+        edit['target'] = dict(kind='video_prompt_segment', segment_id='first')
     group = dict(title='字段', changes=[dict(kind='edit_field', change=edit)])
     groups = [group]
     if automatic_first is None:
         groups.append(dict(title='备注', changes=[dict(kind='add_card', reference='note',
                       card=dict(kind='add_text_card', text='远景留白'))]))
     cases.extend([_tool('read_canvas'), _tool('preview_canvas_changes', groups=groups), ('准备了修改建议', 'stop')])
-    command = dict(request_id='explicit', text='把这张卡的推近放慢', context=context)
+    command = dict(request_id='explicit', text='把这张卡的推近放慢' if prompt else '把这张卡的正文改为缓慢推近', context=context)
     client.post(url + '/turns', json=command).raise_for_status()
     _wait(lambda: _history(client, url)['turns'])
     turn, = _history(other, url)['turns']
     assert turn['proposal']['state'] == 'pending'
-    assert any(e['type'] == 'turn.completed' and e['detail']['automatic_approval'] for e in _events(other, url))
+    completed, = [e for e in _events(other, url) if e['type'] == 'turn.completed']
+    assert completed['detail']['automatic_approval'] is (not prompt)
     endpoint = url + '/proposals/explicit'
     auto = dict(action='approve', approval_mode='automatic', expected_revision=revision)
+    if prompt:
+        # S11 将已有视频提示词改写留给本人确认。并发审批用内容正文继续验证。
+        assert client.post(endpoint, json=dict(auto, group_ids=["1"])).status_code == 409
+        assert client.get(path).json()['data']['revision'] == revision
+        assert len(receipts) == 3
+        return
     reject = dict(action='reject', approval_mode='manual', expected_revision=revision)
     if automatic_first is None:
         # 自动先取得入口画布锁，释放后人工拿画布锁并等审批对象锁，自动最终核权再等画布。
@@ -200,7 +211,7 @@ def review(client, other, db, cases, receipts, automatic_first):
     assert turn['proposal']['state'] == ('applied' if automatic_first else 'rejected')
     current = client.get(path).raise_for_status().json()['data']
     assert current['revision'] == revision + int(automatic_first)
-    assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == ('缓慢推近' if automatic_first else '快速推近')
+    assert current['document']['cards'][0]['text'] == ('缓慢推近' if automatic_first else '快速推近')
     assert client.get(path + '/runtime').raise_for_status().json()['data']['runs'] == []
     if not automatic_first:
         assert client.post(endpoint, json=auto).status_code == 409
@@ -225,6 +236,8 @@ def test_canvas_decisions():
                 member = Path(root) / 'member'
                 member.write_text('alice')
                 with httpx.Client(base_url=client.base_url, trust_env=False) as other:
+                    review(client, other, db, cases, receipts, None, prompt=True)
+                    receipts.clear()
                     review(client, other, db, cases, receipts, None)
                     for budget in (False, True):
                         for reverse in (False, True):

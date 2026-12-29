@@ -110,6 +110,7 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
             assert backend.deletes == []
 
             cleaner = FileCleaner(sessions)
+            failures = directory + "/deletion/failures"
             backend.offline = True
             for _ in range(2):
                 await cleaner.run_once()
@@ -117,7 +118,6 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
                 assert detail["deletion_status"] == "pending"
                 assert detail["delete_storage_failed"]
                 assert "test-bucket" not in str(detail)
-                failures = directory + "/deletion/failures"
                 result = (await client.get(failures)).json()["data"]
                 assert [(item["id"], item["name"]) for item in result["items"]] == [("file", "原件")]
                 assert (await client.get(failures, params={"page": 0})).status_code == 422

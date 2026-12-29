@@ -7,15 +7,10 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .definition import business_fields
+from .definition import business_fields, encode_intent
 from .feedback import FeedbackBinding
 from .registry import OperationRegistry
 from .submission import Identifier, TrustedContext, validate_submission
-
-
-def encode_intent(payload: Mapping[str, object]) -> str:
-    """受理和查回按相同的键序比较提交意图。"""
-    return json.dumps(payload, sort_keys=True)
 
 
 class Decision(NamedTuple):
@@ -95,6 +90,6 @@ def capture_input(
     if len({(ref.position, ref.index) for ref in references}) != len(references):
         raise ValueError("duplicate_file_position")
     return InputSnapshot(
-        context, original.request_id, intent, json.dumps(fixed.payload, sort_keys=True),
+        context, original.request_id, intent, encode_intent(fixed.payload),
         encode_intent(actual.payload), references, waiting,
     )

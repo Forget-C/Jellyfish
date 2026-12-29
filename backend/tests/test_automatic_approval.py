@@ -187,7 +187,7 @@ async def test_sensitive_effects_require_matching_explicit_authority(tmp_path, k
             return AutomaticApprovalBasis(
                 authority_revision='grant-1', actor_id='user', user_request='核对本次操作', effects=(effect,),
                 allowed_effects=frozenset({effect}),
-                explicit_effects=frozenset({grant}) if grant else frozenset(),
+                explicit_effects=frozenset((grant,)) if grant else frozenset(),
             )
 
     async def review(_evidence):

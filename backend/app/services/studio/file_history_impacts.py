@@ -4,9 +4,13 @@ from sqlalchemy import or_, select
 
 from app.models.generation_canvas import CanvasCheckReport, GenerationCanvas
 from app.schemas.studio.files import FileReportImpact
+from app.services.studio.saved_reference_match import saved_reference_matches
+
+_SINGLE = ("content", "product")
+_GROUPS = ("materials", "joint_products")
 
 
-def material_notes(document: dict) -> dict[str, str]:
+def material_notes(document: dict[str, object]) -> dict[str, str]:
     """只取正式保存的素材备注，不含临时导出说明和画布文本卡。"""
     notes = document.get("material_notes")
     if not isinstance(notes, dict):
@@ -16,14 +20,12 @@ def material_notes(document: dict) -> dict[str, str]:
 
 def _report_material(db, file_id):
     """仅匹配本轮送验材料，不搜索说明文字、生成上下文或前次复核引用。"""
-    from app.services.studio.resource_references import saved_reference_matches
 
     report = CanvasCheckReport.report
     return or_(
-        report["content"]["file_id"].as_string() == file_id,
-        report["product"]["file_id"].as_string() == file_id,
+        *(report[key]["file_id"].as_string() == file_id for key in _SINGLE),
         *(saved_reference_matches(db, CanvasCheckReport, {"file_id": file_id}, column=report[key])
-          for key in ("materials", "joint_products")),
+          for key in _GROUPS),
     )
 
 
@@ -65,17 +67,17 @@ async def has_history_impact(db, file_id: str, confirmed=None) -> bool:
     return notes != expected
 
 
-
 async def directory_reports(db, scopes, visible):
     """分页前一次读取送验材料。画布可见性须按每件文件的归属分别核实。"""
     report = CanvasCheckReport.report
-    rows = select(CanvasCheckReport.canvas_id, report["content"], report["product"],
-                  report["materials"], report["joint_products"])
+    if not scopes:
+        return set(), set()
+    rows = select(CanvasCheckReport.canvas_id, *(report[key] for key in (*_SINGLE, *_GROUPS)))
     history, hidden = set(), set()
-    for canvas_id, content, product, materials, joint in await db.execute(rows):
+    for canvas_id, *fields in await db.execute(rows):
         canvas = visible.get(canvas_id)
-        entries = [content, product]
-        for group in (materials, joint):
+        entries = fields[:len(_SINGLE)]
+        for group in fields[len(_SINGLE):]:
             entries.extend(group if isinstance(group, list) else [group])
         for entry in entries:
             key = entry.get("file_id") if isinstance(entry, dict) else None

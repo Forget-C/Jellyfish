@@ -72,10 +72,10 @@ class _PlanningSnapshot:
     candidates: dict[str, CanvasDocument]
 
 
-def _report_summary(report: CanvasCheckReportRead, card_id: str, targets: list[str]) -> dict:
+def _report_summary(report: CanvasCheckReportRead, card_id: str, targets: list[str]) -> dict[str, object]:
     """只在原验收卡和两侧均为本轮目标时提供接缝明细，避免借用材料扩大历史范围。"""
     fields = {'outcome', 'message', 'boundary'}
-    summary = {'report_id': report.id, 'run_id': report.product.run_id if report.product else None,
+    summary: dict[str, object] = {'report_id': report.id, 'run_id': report.product.run_id if report.product else None,
                'position': report.product.position if report.product else None,
                'checks': [item.label for item in report.items]}
     if (report.joint_products and card_id == report.check_card_id
@@ -139,6 +139,7 @@ class CanvasPlanningTools:
             if (options.include_history or checks) and not self.draft:
                 snapshot = await CanvasRuntime(db, self.project_id).snapshot(self.canvas_id)
             for card in cards:
+                card_id = card['id']
                 if self.context.production_context.get(card['id'], {}).get('kind') == 'production' and card.get('model_id'):
                     option = await get_canvas_model_option(db, card['model_id'])
                     card = {**card, 'production_model': option.model_dump(mode='json', exclude_none=True)}
@@ -172,7 +173,7 @@ class CanvasPlanningTools:
                         and (card['type'].startswith('model.') or card['type'] == 'review.check')):
                     reports = await CanvasChecks(db, self.project_id).reports(self.canvas_id, card['id'])
                     card = {**card, 'recent_reports': [
-                        _report_summary(report, card['id'], self.context.target_card_ids) for report in reports[:3]]}
+                        _report_summary(report, card_id, self.context.target_card_ids) for report in reports[:3]]}
                 enriched.append(card)
         return enriched
 

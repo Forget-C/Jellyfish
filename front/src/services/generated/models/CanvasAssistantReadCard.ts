@@ -9,4 +9,5 @@ export type CanvasAssistantReadCard = {
     canvas_id: string;
     card_id: string;
     name: string;
+    file_id?: (string | null);
 };

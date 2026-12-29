@@ -49,7 +49,7 @@ async def _review_with_agent(client, evidence: dict) -> AutomaticReviewVerdict:
 
 
 def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_id: str,
-                              guard: CanvasAgentAccess, validate) -> AutomaticReviewer:
+                              guard: CanvasAgentAccess, validate, registered) -> AutomaticReviewer:
     """使用服务端选择的模型和无工具复核 Agent，仅传递待核对的事实。"""
     async def review(evidence: AutomaticReviewEvidence) -> AutomaticReviewVerdict:
         async with sessions() as db:
@@ -64,7 +64,9 @@ def canvas_approval_reviewer(sessions: async_sessionmaker[AsyncSession], model_i
                 if await validate(current, evidence, lock=True) != revision:
                     raise ValueError('审批依据已变化')
                 await dispatch(body)
-                return await reserve_approval(guard, current, body, caps, model_id, evidence)
+                settle = await reserve_approval(guard, current, body, caps, model_id, evidence)
+                registered.add(evidence.group_id)
+                return settle
 
         client = build_provider_agent_model(model=model, provider=provider, thinking=False, authorize=authorize,
                                             configure=lambda params: configure_output(params, caps))

@@ -206,6 +206,7 @@ def card_read_details(canvas_id, cards, display_titles):
     """Resolve names from the same draft that supplied the cards."""
     return [{
         'canvas_id': canvas_id, 'card_id': card['id'],
+        **({'file_id': card['file_id']} if card.get('file_id') and card['type'].startswith('content.') else {}),
         'name': visible_card_name(card, display_titles.get('card:' + card['id'])),
     } for card in cards]
 

@@ -4,7 +4,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .registry import OperationRegistry
-from .snapshot import InputSnapshot, encode_intent
+from .definition import encode_intent
+from .snapshot import InputSnapshot
 from .submission import TrustedContext, validate_submission
 
 

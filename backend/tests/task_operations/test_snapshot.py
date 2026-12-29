@@ -180,3 +180,19 @@ def test_excluded_default_drift_refuses_execution() -> None:
     with rejected(ValueError, match="snapshot_mismatch"):
         snapshot.invoke(changed)
     assert seen == []
+
+
+def test_equal_numeric_value_cannot_change_snapshot_type() -> None:
+    class Original(Input):
+        limit: int | bool = 1
+
+    class Changed(Input):
+        limit: int | bool = True
+
+    seen: list[Input] = []
+    initial = OperationRegistry([OperationDefinition("extract", 1, Original, seen.append)])
+    snapshot = capture_input(initial, SCOPE, REQUEST, {"texts": ["original"]})
+    changed = OperationRegistry([OperationDefinition("extract", 1, Changed, seen.append)])
+    with rejected(ValueError, match="snapshot_mismatch"):
+        snapshot.invoke(changed)
+    assert seen == []

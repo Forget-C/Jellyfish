@@ -224,7 +224,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     ids = {row.project_id for row in usages if row.project_id}
     projects = dict((await db.execute(
         select(Project.id, Project.name).where(Project.id.in_(ids)).order_by(Project.id),
-    )).all()) if ids else {}
+    )).tuples().all()) if ids else {}
     notes = {}
     visible = {}
     scope = {pid for pid in projects if await allows_project(db, pid, "read")}

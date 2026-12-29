@@ -250,6 +250,7 @@ class CanvasAssistantReadCard(BaseModel):
     canvas_id: str
     card_id: CardId
     name: str
+    file_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class CanvasAssistantCardsRead(BaseModel):

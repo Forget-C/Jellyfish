@@ -175,18 +175,17 @@ def test_extension_during_takeover():
         assert old.wait(timeout=15) == 83
         retry = client.post(endpoint, json=body).raise_for_status().json()['data']['task_id']
         path = '/api/v1/film/tasks/' + retry
-        wait_for(worker, lambda: get(path + '/status')['stage'] == 'awaiting_source_answer')
+        wait_for(worker, lambda: get(path + '/status')['status'] == 'failed')
         child = get(path + '/result')
-        # 原额度已经用完。补核回执不允许采用迟到正文，也不自动追加。
-        assert child['status'] == 'running' and child['result']['pending']['resource'] == 'requests'
+        # 追加后没有新依据，不能再次索要额度或采用迟到正文。
+        assert child['error_code'] == 'chapter_budget_exhausted'
+        assert '未取得新依据' in child['error']
+        assert not child['result'].get('pending')
         assert len(receipts) == 2
         assert not (get(CHAPTER)['understanding'] or {}).get('events')
         assert get(task + '/result')['result'] == failed['result']
         assert client.post(endpoint, json=body).raise_for_status().json()['data']['task_id'] == retry
-        # 等待授权期间耗时继续增加，重放不得改变其余回执字段。
-        replayed = get(path + '/result')
-        assert replayed['elapsed_ms'] >= child['elapsed_ms']
-        assert dict(replayed, elapsed_ms=child['elapsed_ms']) == child
+        assert get(path + '/result') == child
         assert len(receipts) == 2
         for scope in ('task', 'operation'):
             pending = held[scope]

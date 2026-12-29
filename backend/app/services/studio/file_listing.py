@@ -211,7 +211,7 @@ async def list_file_usage(db, status, query, ranges):
         items, total = await _measurement_page(service, query, measurements)
     else:
         items, total = await service.list_files(query)
-    if states is None:
+    if states is None or measurements is None:
         states, measurements = await _directory_metadata(db, {item.id for item in items})
     return [
         FileRead.model_validate(item).model_copy(update={"usage_status": states[item.id], **measurements[item.id]})

@@ -32,7 +32,7 @@ async def readable_projects(db: TenantAsyncSession) -> list[str]:
     return [key for key in ids if await allows_project(db, key, "read")]
 
 
-async def require_project(db: TenantAsyncSession, project_id: str, action: Action, *, lock=False) -> Project:
+async def require_project(db: TenantAsyncSession, project_id: str, action: Action, *, lock: bool | dict[str, bool] = False) -> Project:
     """先按当前范围定位真实项目，拒绝数据库排序规则匹配的其他标识。"""
     project = await db.get(Project, project_id, with_for_update=lock)
     if project is None or project.id != project_id:
