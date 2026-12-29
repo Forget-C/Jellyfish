@@ -32,7 +32,8 @@ const redeliverTrial = process.argv.includes('--redeliver-trial')
 const resolveConfig = redeliverTrial || undoDelivery || jointConfig || resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const jointReview = process.argv.includes('--joint-review')
-const stalePreview = process.argv.includes('--stale-preview')
+const retryConflict = process.argv.includes('--retry-conflict')
+const stalePreview = retryConflict || process.argv.includes('--stale-preview')
 const replacePrompt = stalePreview || jointReview || process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
@@ -43,7 +44,8 @@ const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const archiveRecovery = process.argv.includes('--archive-recovery')
 const comparePosition = process.argv.includes('--compare-position')
-const produceStill = comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')
+const originalRace = process.argv.includes('--original-race')
+const produceStill = originalRace || comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
@@ -147,6 +149,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
+  ...(retryConflict && { prefix: 's10b63-', port: 26302, apiPort: 26303 }),
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
   ...(playback && { prefix: 's10b48-', port: 24802, apiPort: 24803 }),
   ...(updates && { prefix: 's10b54-', port: 25402, apiPort: 25403 }),
@@ -158,6 +161,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(renameReferences && { prefix: 's10b18-', port: 21802, apiPort: 21803 }),
   ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
+  ...(originalRace && { prefix: 's10b66-', port: 26602, apiPort: 26603 }),
   ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   ...(raceCard && { prefix: 's10b27-', port: 22702, apiPort: 22703 }),
@@ -2109,6 +2113,8 @@ async function run(layout, index) {
         await choose(trial, '保留当前全文')
         await choose(stillId, '采用候选全文')
         await choose(videoId, '编辑候选全文')
+        let activeToken = token
+        let editorVersion = stalePreview && (await (await editing).json()).data.version
         let moved
         const box = () => other.locator('article[data-card-id="' + shot.id + '"]').boundingBox({ timeout: 5000 })
         if (stalePreview) {
@@ -2123,12 +2129,43 @@ async function run(layout, index) {
             change(draft)
             await read(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: saved.revision, document: draft.document }, 'PUT')
             saved = await read(canvasUrl)
+            if (retryConflict && label === '换图') {
+              const position = model(saved, shot.id).productions.find(p => p.model_card_id === videoId)
+              const { shot_id, approach_id, position_id, purpose, references } = result.position_prompts.find(p => p.position_id === position.position_id)
+              result = await read(detail, { edit_token: activeToken, name: result.name, revision: result.revision, basis_version: result.basis_version,
+                write_prompt: { shot_id, approach_id, position_id, purpose, references, text: '新版跟随翻窗' } }, 'PUT')
+            }
+            if (retryConflict) await page.route('**/generation-canvases/' + canvas.id + '?*',
+              route => route.abort('internetdisconnected'), { times: 1 })
             const candidate = '旧候选定稿' + label
             await row(videoId).getByRole('textbox').fill(candidate)
             const pending = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
             await click('确认选中正文')
             assert.equal((await pending).status(), 409)
             assert.deepEqual(await read(canvasUrl), saved)
+            if (retryConflict) {
+              await page.getByText('读取失败，请重新查看设计差异').waitFor({ timeout: 5000 })
+              const claim = label === '参数'
+              if (claim) {
+                const owner = await read(detail + '/editor', { action: 'takeover', expected: editorVersion, edit_token: crypto.randomUUID() })
+                assert.ok(owner.writable)
+              }
+              await click('查看设计差异')
+              await row(videoId).getByText(candidate, { exact: false }).first().waitFor({ timeout: 5000 })
+              if (claim) {
+                assert.equal(await page.getByRole('button', { name: '确认选中正文' }).count(), 0)
+                const claimed = page.waitForResponse(r => r.url().endsWith('/editor') && r.request().postDataJSON()?.action === 'takeover')
+                await click('接管方案')
+                const takeover = await claimed
+                editorVersion = (await takeover.json()).data.version
+                activeToken = takeover.request().postDataJSON().edit_token
+                await page.getByText('本窗口正在编辑').waitFor({ timeout: 5000 })
+                await click('查看设计差异')
+                await row(videoId).getByText(candidate, { exact: false }).first().waitFor({ timeout: 5000 })
+                assert.equal(await page.getByRole('button', { name: '确认选中正文' }).count(), 0)
+              }
+              assert.deepEqual(await read(canvasUrl), saved)
+            }
             await row(videoId).getByRole('textbox').waitFor({ state: 'hidden', timeout: 5000 })
             await row(videoId).getByText(candidate, { exact: false }).first().waitFor({ timeout: 5000 })
             assert.match(await row(videoId).innerText(), /另一设备改写的翻窗全文/)
@@ -2136,6 +2173,7 @@ async function run(layout, index) {
             assert.equal(await row(videoId).getByRole('textbox').count(), 0)
             console.log(label, saved.revision, model(saved, source).file_id)
             if (label === '换图') {
+              if (retryConflict) assert.match(await row(videoId).innerText(), /新版跟随翻窗/)
               assert.match(await row(videoId).innerText(), /正文引用或指令已变化/)
               assert.equal(await row(videoId).getByRole('button', { name: '编辑候选全文' }).count(), 0)
               await click('收起设计差异')
@@ -2237,17 +2275,53 @@ async function run(layout, index) {
           await row(trial).getByText(/回执前新写晨光/).first().waitFor({ timeout: 5000 })
           await choose(trial, '保留当前全文')
           const edit_token = crypto.randomUUID()
-          const expectedVersion = (await (await editing).json()).data.version
-          assert.ok((await read(detail + '/editor', { action: 'takeover', expected: expectedVersion, edit_token })).writable)
+          assert.ok((await read(detail + '/editor', { action: 'takeover', expected: editorVersion, edit_token })).writable)
           const prompt = result.position_prompts.find(item => item.position_id === 'opening')
           const { shot_id, approach_id, position_id, purpose, references } = prompt
           result = await read(detail, { edit_token, name: result.name, revision: result.revision, basis_version: result.basis_version,
             write_prompt: { shot_id, approach_id, position_id, purpose, references, text: '接管后晨光' } }, 'PUT')
+          if (retryConflict) await page.route('**/generation-canvases/' + canvas.id + '?*',
+            route => route.abort('internetdisconnected'), { times: 1 })
           const rejected = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
           await click('确认选中正文')
           assert.equal((await rejected).status(), 409)
           assert.deepEqual(await read(canvasUrl), current)
-          await row(trial).getByText(/接管后晨光/).first().waitFor({ timeout: 5000 })
+          if (retryConflict) {
+            await page.getByText('读取失败，请重新查看设计差异').waitFor({ timeout: 5000 })
+            const subject = ['default', 'admin']
+            await send(controls, { subject, read_only: true })
+            const denied = page.waitForResponse(r => r.url().endsWith('/editor') && r.status() === 403, { timeout: 5000 })
+            await click('查看设计差异')
+            await denied
+            await row(trial).getByText(/接管后晨光/).first().waitFor({ timeout: 5000 })
+            assert.equal(await page.getByRole('button', { name: '确认选中正文' }).count(), 0)
+            assert.equal((await retry(payload)).status(), 403)
+            assert.deepEqual(await read(canvasUrl), current)
+            await click('收起设计差异')
+            // 租户管理员有独立文件权限，项目素材撤权用仅凭项目可读的成员核对。
+            const reader = ['default', 'artist']
+            const original = studio + '/files/' + image + '/download'
+            await send(controls, { subject: reader, read_only: true })
+            assert.deepEqual(await (await other.request.get(original)).body(), sameContent)
+            await send(controls, { subject: reader, denied_projects: ['canvas-project'] })
+            const reviews = []
+            page.on('request', r => {
+              if (/\/(video-config|fill-prompt|replace-prompts|runs)\?/.test(r.url())) reviews.push(r.method())
+            })
+            const blocked = page.waitForResponse(r => r.url().includes('/generation-canvases/' + canvas.id + '?'), { timeout: 5000 })
+            await click('查看设计差异')
+            assert.ok([403, 404].includes((await blocked).status()))
+            for (const url of [detail, canvasUrl, original]) {
+              const response = await other.request.get(url)
+              assert.ok([403, 404].includes(response.status()), response.status().toString())
+              assert.doesNotMatch(await response.text(), /接管后晨光|回执前新写晨光|新版跟随翻窗/)
+            }
+            assert.deepEqual(reviews, [])
+            await send(controls, { subject })
+            assert.deepEqual(await read(canvasUrl), current)
+            assert.deepEqual(await read(detail + '/increment-receipts/' + payload.request_id + query), batch)
+            console.log('撤权后独立重读', payload.request_id, current.revision)
+          } else await row(trial).getByText(/接管后晨光/).first().waitFor({ timeout: 5000 })
           console.log('接管后', result.revision, current.revision, moved)
         } else {
           assert.deepEqual(current, next)
@@ -3047,6 +3121,10 @@ async function run(layout, index) {
       }
       const { produceStartImage } = await import('./produceStartImage.mjs')
       await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition, archiveRecovery, comparePosition })
+      if (originalRace) {
+        const { checkOriginalRace } = await import('./originalRace.mjs')
+        await checkOriginalRace({ page, other, list, studio, canvasUrl, detail, read, send, controls, image, shot, api, query })
+      }
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
         await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })

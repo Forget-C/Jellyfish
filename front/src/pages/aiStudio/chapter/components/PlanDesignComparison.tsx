@@ -242,13 +242,27 @@ function designBasis(snapshot: Snapshot, t: Translate) {
   return values
 }
 
-export function PlanDesignComparison({ owner, locate, plan, projectId, editToken, deliver, disabled: blocked, recordAddition, pausedInputs }: {
+type Previous = Record<string, { before: string; after: string }>
+type ComparisonProps = {
+  recheck: () => Promise<void>
   owner: string | null
   pausedInputs?: MutableRefObject<string[]>
   locate: (focus: DesignFocus) => void
   deliver: Deliver
   recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => void
   plan: PlanRead; projectId: string; editToken: string; disabled: boolean
+}
+
+// 接管后仅保留只读对照。新凭据必须重读双方现值并重新取舍。
+export function PlanDesignComparison(props: ComparisonProps) {
+  const [previous, setPrevious] = useState<Previous>({})
+  return <Comparison key={props.editToken} {...props} previous={previous} setPrevious={setPrevious} />
+}
+
+function Comparison({ owner, locate, plan, projectId, editToken, deliver, disabled: blocked, recordAddition,
+  pausedInputs, recheck, previous, setPrevious }: ComparisonProps & {
+  previous: Previous
+  setPrevious: (value: Previous) => void
 }) {
   const t = useUiText()
   const [result, setResult] = useState<Snapshot | 'loading' | 'failed'>()
@@ -329,12 +343,12 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
   }, [pausedInputs, choices, replacements])
   const selectedPrompts = Object.values(replacements)
   const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
-  const [previous, setPrevious] = useState<Record<string, { before: string; after: string }>>({})
   const retryBasis = useRef<Snapshot | undefined>(undefined)
   const load = async (stale?: Snapshot) => {
     retryBasis.current = stale
-    if (!stale) setResult('loading')
+    if (!stale || result === 'failed') setResult('loading')
     try {
+      if (stale) await recheck()
       const [latest, canvas] = await Promise.all([
         StudioChaptersService.getShootingPlan({ planId: plan.id, chapterId: plan.chapter_id }),
         StudioGenerationCanvasesService.canvasGet({ canvasId: plan.first_delivery!.canvas_id, projectId }),
@@ -375,7 +389,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
           else if (item) drafts[id] = { before: item.current ?? '', after: choice.text ?? item.text }
         }
       }
-      setPrevious(drafts)
+      if (stale) setPrevious(drafts)
       setPromptConflict(undefined)
       setReplacements(valid)
       setChoices(retained)
@@ -557,7 +571,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
     {pendingIdValue !== null && !saving && <Alert type="warning" message={t('请先核实原增量结果')}
       action={<Button disabled={!pendingIdValue} onClick={verify}>{t('核实原增量结果')}</Button>} />}
     {verified && <p role="status">{verified}</p>}
-    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
+    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setPrevious({}); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
       : <Button disabled={result === 'loading'} onClick={() => load(result === 'failed' ? retryBasis.current : undefined)}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
