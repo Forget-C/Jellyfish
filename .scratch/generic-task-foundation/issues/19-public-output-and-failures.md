@@ -14,3 +14,10 @@
 - [ ] 错误反馈不得发布私有内容或覆盖最近一次有效进度。已经合法接收的片段保留，不能因后续失败整体冒充最终成果。
 - [ ] 从同一正例分别改变输入、主动报告失败、抛出执行异常或返回不符合约定的输出。区分未进入执行、已调用失败和执行后校验失败。
 - [ ] 输入拒绝时执行次数为零。执行后失败保留实际调用与已接受反馈，不隐式重试、不发布成功、不交付无效结果。
+
+## Comments
+
+- 从 9a5c4d004 起步，E-02、E-04 分别先复现缺失 Progress、ReportedFailure，再经 invoke_submission 验证接收顺序、回调权限、失权、私有字段、零次或一次调用、已接收正文保留及成功返回。进度沿用 TaskService 的 0～100，正文仅接受独立声明的 body 文本增量。
+- 业务可声明 output_model 启用严格输出校验，两端装配核对声明。主动失败、执行异常和非法输出均不返回可交付值。未声明输出模型的普通操作保留直接返回语义。
+- 首次架构检查命中既有 submission.py:94，合入 3b76c49df 的票 16 修复后，在 backend 运行 .venv/bin/python -m pytest -q tests/task_operations tests/architecture/test_execution_boundaries.py，172 通过。全量回归和类型检查留集成版。真实接收端事务及业务内容公开策略留迁移阶段。
+- backend 下 uv run --offline pylint app 得分 10/10。
