@@ -30,6 +30,7 @@ const stalePreview = process.argv.includes('--stale-preview')
 const replacePrompt = stalePreview || jointReview || process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
+const compareEntries = process.argv.includes('--compare-entries')
 const produceStill = process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
@@ -111,6 +112,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
+  ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   env: { ...(produceStill && { LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
@@ -2717,7 +2719,7 @@ async function run(layout, index) {
       if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
-    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared })
+    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, compareEntries })
     for (const pass of ['first', 'reopen']) {
       if (pass === 'reopen') {
         await page.setViewportSize({ width: 375, height: 768 })
@@ -2862,7 +2864,7 @@ async function run(layout, index) {
     console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')
-      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline })
+      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries })
     }
     return
   }

@@ -63,7 +63,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
   const positions = result.video_positions.map(row => row.position.position_id)
   assert.equal(new Set(positions).size, 2)
   console.log('保留 A', id, selected, '首交 B', plan.id, result.revision, result.shots[0].id, positions, '仅第一段一次视频')
-  return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared }) => {
+  return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, compareEntries }) => {
     const b = endpoint(receipt.canvas_id)
     const card = videoOwners[0].model_card_id
     const text = '门前连续跟拍，敲门三声'
@@ -117,6 +117,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     await page.goto(list)
     await existing.getByRole('link', { name: '打开画布', exact: true }).click()
     const editor = await open()
+    const preview = compareEntries && page.waitForResponse(r => r.url().includes('/precheck?')).then(r => r.json())
     await editor.getByRole('button', { name: '预检运行', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '运行预检' })
     await dialog.waitFor()
@@ -161,5 +162,11 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.deepEqual((await read(b())).document, ready.document)
     await verifyTrial()
     await verifyCalls(after, [...passive, ...media])
+    if (compareEntries) {
+      const { compareControl } = await import('./compareControl.mjs')
+      await compareControl({ page, read, endpoint: b, studio, controls, shot, canvas: ready, single: data,
+        command: submitted, preview: (await preview).data, before: after })
+      await verifyTrial()
+    }
   }
 }
