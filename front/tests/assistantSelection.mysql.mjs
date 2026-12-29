@@ -212,16 +212,31 @@ try {
   assert.equal(await list.count(), 0)
   await prepare.click()
   await choose(frame).check()
-  await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
-  await list.getByRole('button', { name: '核对所选文件' }).click()
-  await list.getByRole('alert').waitFor({ timeout: 5000 })
+  // 让实际文件查询在撤权期间完成，随后恢复测试主体，避免画布轮询先卸载整个会话。
+  const detail = url => url.pathname.endsWith('/files/' + frame.file_id)
+  await page.route(detail, async route => {
+    await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+    const response = await route.fetch()
+    await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+    await route.fulfill({ response })
+  }, { times: 1 })
+  const [deniedList] = await Promise.all([
+    page.waitForResponse(res => detail(new URL(res.url()))),
+    list.getByRole('button', { name: '核对所选文件' }).click(),
+  ])
+  assert.equal(deniedList.status(), 404)
+  const changed = page.getByText('当前身份已改变，请重新进入工作区。', { exact: true })
+  await list.getByRole('alert').or(changed).first().waitFor({ timeout: 5000 })
   assert.equal(await list.locator('a, input').count(), 0)
-  await list.getByRole('button', { name: '取消清单' }).click()
-  await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+  // 文件 404 同时可能触发身份重读。用恢复后的本人重新打开原回复，再独立复验单件撤权。
+  await page.reload()
+  await click('打开画布助手')
+  await click('选择拍法、位置和版本')
+  await frameUsage.click()
+  await handoff.getByText(/可见位置 2 处/).waitFor({ timeout: 4000 })
   assert.deepEqual(writes, [])
   assert.equal(received.length, callsBeforeReturn)
   // 在点击后的真实请求发出前换主体，避免按钮先随原页面卸载。
-  const detail = url => url.pathname.endsWith('/files/' + frame.file_id)
   await page.route(detail, async route => {
     await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
     await route.continue()
@@ -232,7 +247,6 @@ try {
     frameUsage.click(),
   ])
   assert.equal(refused.status(), 404)
-  const changed = page.getByText('当前身份已改变，请重新进入工作区。', { exact: true })
   await handoff.getByRole('alert').or(changed).first().waitFor({ timeout: 4000 })
   assert.equal(await handoff.locator('a, img, video').count(), 0)
   assert.equal(await handoff.getByText(/可见位置/).count(), 0)
