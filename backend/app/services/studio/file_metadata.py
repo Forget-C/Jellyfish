@@ -230,12 +230,12 @@ class SqlAlchemyFileMetadataRepository:
                 raise FileConflict("素材仍被固定记录使用")
         for relation in (TaskInput, TaskOutput):
             active = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
-                relation.file_id == record.id, task_file_state() != "history",
+                relation.file_id == record.id, task_file_state(relation) != "history",
             ).limit(1)
             if project_id is not None:
                 active = active.where(Task.project_id == project_id)
             if await self._db.scalar(active) is not None:
-                raise FileConflict("素材仍被活动任务使用")
+                raise FileConflict("文件仍在使用或依赖尚未核清")
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
         """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""

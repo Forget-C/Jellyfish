@@ -14,6 +14,7 @@ export function FileDeletion({ file, projectId, onAccepted }: {
   const [reason, setReason] = useState('')
   const trigger = useRef<HTMLButtonElement>(null)
   const saving = status === 'saving'
+  const projects = Object.entries(file.projects ?? {})
 
   async function submit() {
     if (status !== 'confirm') return
@@ -23,7 +24,10 @@ export function FileDeletion({ file, projectId, onAccepted }: {
         setStatus('draft')
         return
       }
-      await StudioFilesService.deleteFileApiApiV1StudioFilesFileIdDelete({ fileId: file.id, projectId })
+      await StudioFilesService.deleteFileApiApiV1StudioFilesFileIdDelete({
+        fileId: file.id, projectId, confirmedRevision: file.deletion_revision ?? undefined,
+        confirmedProjectIds: projectId || !projects.length ? undefined : projects.map(([id]) => id),
+      })
       notification.info({
         key: file.id, duration: 0, message: uiText("删除申请已受理"),
         description: <><div style={{ overflowWrap: 'anywhere' }}>{file.name} · #{file.id}</div>
@@ -40,10 +44,13 @@ export function FileDeletion({ file, projectId, onAccepted }: {
     <Button ref={trigger} danger hidden={status !== 'idle'} onClick={() => setStatus('confirm')}>{uiText("删除文件")}</Button>
     {status !== 'idle' && <>
       <strong>{uiText("删除文件")} · {file.name} · #{file.id}</strong>
-      {projectId && <div>{file.projects?.[projectId]} · #{projectId}</div>}
+      {projects.map(([id, name]) => <div key={id}>{name} · #{id}</div>)}
       <p>{projectId
         ? uiText("将解除本项目归属并永久删除原件。所有人都无法再使用原件，且不可恢复。")
-        : uiText("无项目归属。删除后所有人都无法再使用原件，且不可恢复。")}</p>
+        : projects.length
+          ? uiText("将解除以上所有项目归属并永久删除原件。所有人都无法再使用原件，且不可恢复。")
+          : uiText("无项目归属。删除后所有人都无法再使用原件，且不可恢复。")}</p>
+      <p>{uiText("删除后保留文件记录，无法再预览或下载原件。")}</p>
       {status === 'draft' && <Alert type="warning" message={uiText("请先保存或放弃其他标签页中未保存的选图，再重新核对删除。")} />}
       {status === 'failed' && <Alert type="warning" message={reason || uiText("未能确认删除结果，请重新打开文件核对归属、使用和权限。")} />}
       <Space wrap>

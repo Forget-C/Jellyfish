@@ -44,7 +44,7 @@ try {
     assert.equal(result.metadata.appearance_candidate.execution_prompt, prompt)
     assert.equal(await field('最终提示词').inputValue(), prompt)
     const file = result.outputs[0].file_id
-    assert.equal((await send(studio + '/files/' + file)).usage_status, 'history')
+    assert.equal((await send(studio + '/files/' + file)).usage_status, 'in_use')
     prompts.push(prompt)
     const { calls, media_calls } = await send(controls)
     assert.deepEqual(calls, [])

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, rename } from 'node:fs/promises'
 import { chromium, request } from 'playwright'
+import { createImageProvider } from './fileGeneration.helpers.mjs'
 
 const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: backend } = process.env
 assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
@@ -27,6 +28,7 @@ const large = image('2048x2048')
 assert.ok(large.length >= minimum)
 const headers = { 'X-Synth-User': 'reader' }
 const reader = await request.newContext({ baseURL: backend, extraHTTPHeaders: headers })
+const other = await request.newContext({ baseURL: backend, extraHTTPHeaders: { 'X-Synth-Tenant': 'other' } })
 const browser = await chromium.launch()
 const page = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers })
 page.setDefaultTimeout(12000)
@@ -42,10 +44,29 @@ async function setRights(value) {
   await writeFile(grants + '.new', value)
   await rename(grants + '.new', grants)
 }
+let provider
 try {
+  provider = await createImageProvider(client)
   await setRights(JSON.stringify({ default: { reader: { [id]: 'read' } } }))
   for (const project of [id, hidden]) await post(studio + '/projects', { id: project, name: project, style: '真人都市' })
   const shared = await upload('-1', {}, large)
+  const twin = await data(await other.post(files + '/upload', { multipart: {
+    file: { name: id + '-1.png', mimeType: 'image/png', buffer: sample },
+  } }))
+  assert.equal(twin.name, shared.name)
+  assert.notEqual(twin.id, shared.id)
+  const twinPath = files + '/' + twin.id
+  assert.ok((await (await other.get(twinPath + '/download')).body()).equals(sample))
+  for (const session of [client, reader]) {
+    for (const suffix of ['', '/thumbnail', '/download']) {
+      assert.equal((await session.get(twinPath + suffix)).status(), 404)
+    }
+    // 管理员删除不可见文件沿用缺失原件的幂等响应。另由原租户重读，排除实际受理。
+    const denied = await session.delete(twinPath)
+    const missing = await session.delete(files + '/' + randomUUID().replaceAll('-', ''))
+    assert.equal(denied.status(), missing.status())
+    assert.deepEqual(await denied.json(), await missing.json())
+  }
   // 先登记尚无对应卡片的来源，再经画布正式保存补齐依据。
   const local = id + '-chapter'
   await post(studio + '/chapters', { id: local, project_id: id, index: 1, title: local, raw_text: '开场。' })
@@ -62,24 +83,40 @@ try {
   const first = await create()
   const second = await create()
   const target = canvas => studio + '/generation-canvases/' + canvas.id + scope
+  const privateInput = '仅乙可见-' + randomUUID()
   const use = (canvas, cards) => client.put(target(canvas), { data: {
     request_id: randomUUID(), expected_revision: canvas.revision, document: { ...canvas.document,
-      cards: [...canvas.document.cards, ...cards.map(key => ({ id: key, type: 'content.image', file_id: shared.id }))] },
+      cards: [...canvas.document.cards, { id: 'notes', type: 'content.text', text: privateInput },
+        ...cards.map(key => ({ id: key, type: 'content.image', file_id: shared.id }))] },
   } }).then(data)
   console.log({ id, hidden, shared: shared.id, first: first.id, second: second.id })
-  async function observe(expected) {
+  const observe = async expected => {
+    const actual = []
+    for (const canvas of [first, second]) {
+      const { document } = await get(target(canvas))
+      for (const card of document.cards) {
+        if (card.file_id === shared.id) actual.push(card.id)
+      }
+    }
+    assert.deepEqual(actual.sort(), expected)
     const detail = await get(path)
     assert.equal(detail.usage_count, expected.length)
     assert.deepEqual(detail.canvas_locations.map(row => row.card_id).sort(), expected)
     const matches = await get(files + query + '&q=' + id + '&usage_status=unused&min_size_bytes=' + minimum)
     assert.deepEqual(matches.items.map(row => row.id), expected.length ? [] : [shared.id])
     const view = await data(await reader.get(path))
+    assert.equal(view.read_basis, 'project')
+    assert.equal(view.can_request_deletion, false)
+    assert.equal(view.deletion_project_id, null)
     assert.equal(view.usage_count, null)
     assert.equal(view.visible_usage_count, 0)
     assert.equal(view.usage_status, 'unknown')
     assert.deepEqual(view.canvas_locations, [])
     assert.deepEqual(Object.keys(view.projects), [id])
     const snapshot = [view]
+    const original = await reader.get(path + '/download')
+    assert.equal(original.status(), 200)
+    assert.ok((await original.body()).equals(large))
     for (const suffix of ['', '?project_id=' + id]) {
       snapshot.push(await data(await reader.get(files + '/filters/positions' + suffix)))
       const list = params => reader.get(files + suffix, { params: { q: id, order: 'name', ...params } }).then(data)
@@ -89,6 +126,9 @@ try {
         assert.deepEqual(result.items.map(row => row.id), ids.slice(page - 1, page))
         snapshot.push(result)
       }
+      const descending = await list({ is_desc: true })
+      assert.deepEqual(descending.items.map(row => row.id), [...ids].reverse())
+      snapshot.push(descending)
       for (const filter of [
         { chapter_id: chapter }, { canvas_id: first.id }, { canvas_id: second.id },
         { usage_status: 'unused' }, { usage_status: 'history' }, { usage_status: 'in_use' },
@@ -102,18 +142,18 @@ try {
       }
     }
     for (const response of [await reader.get(target(first)), await reader.get(target(second)),
-      await reader.delete(path + '?project_id=' + id), await reader.get(files + '/filters/positions' + scope)]) {
+      await reader.delete(path), await reader.delete(path + query), await reader.get(files + '/filters/positions' + scope)]) {
       assert.ok([403, 404].includes(response.status()), await response.text())
       snapshot.push([response.status(), await response.json()])
     }
-    for (const secret of [hidden, first.id, second.id, 'secret1', 'secret2', 'secret3']) {
+    for (const secret of [privateInput, twin.id, hidden, first.id, second.id, 'secret1', 'secret2', 'secret3']) {
       assert.ok(!JSON.stringify(snapshot).includes(secret), secret)
     }
     return snapshot
   }
   const pending = files + '/' + unknown.id
   const unrelated = files + '/' + idle.id
-  async function verifyProtection() {
+  const verifyProtection = async () => {
     const unresolved = await get(pending)
     assert.equal(unresolved.usage_status, 'unknown')
     assert.equal(unresolved.usage_count, null)
@@ -127,16 +167,19 @@ try {
     assert.equal(free.deletion_project_id, id)
   }
   await verifyProtection()
-  async function preview(url) {
+  const preview = async url => {
     await page.goto(url)
     await page.getByRole('button', { name: new RegExp('预览' + id + '-1') }).first().click()
     const dialog = page.getByRole('dialog')
     await dialog.getByText('#' + shared.id, { exact: true }).first().waitFor()
-    await dialog.getByText('使用情况未核清', { exact: true }).first().waitFor()
+    for (const label of ['读取依据 · 项目权限', '使用情况未核清', '暂不可删除文件']) {
+      await dialog.getByText(label, { exact: true }).first().waitFor()
+    }
     await page.waitForLoadState('networkidle')
     assert.equal(await dialog.locator('a[href*="/canvases/"]').count(), 0)
     assert.equal(await dialog.getByRole('button', { name: /删除文件/ }).count(), 0)
-    assert.ok(!(await dialog.innerHTML()).includes(hidden))
+    const html = await dialog.innerHTML()
+    for (const secret of [privateInput, twin.id, hidden, first.id, second.id]) assert.ok(!html.includes(secret))
     return dialog.innerText()
   }
   const urls = [web + '/files', web + '/projects/' + id + '?tab=files']
@@ -145,11 +188,20 @@ try {
   const before = await observe([])
   await use(first, ['secret1'])
   assert.deepEqual(await observe(['secret1']), before)
+  for (const [i, url] of urls.entries()) assert.equal(await preview(url), initial[i])
   await use(second, ['secret2', 'secret3'])
   assert.deepEqual(await observe(['secret1', 'secret2', 'secret3']), before)
   for (const [i, url] of urls.entries()) assert.equal(await preview(url), initial[i])
   await verifyProtection()
   for (const suffix of ['', query]) assert.equal((await client.delete(path + suffix)).status(), 409)
+  const current = await get(target(first))
+  assert.ok(current.document.cards.some(card => card.text === privateInput))
+  await data(await client.put(target(first), { data: {
+    request_id: randomUUID(), expected_revision: current.revision,
+    document: { ...current.document, cards: current.document.cards.filter(card => card.id !== 'secret1') },
+  } }))
+  assert.deepEqual(await observe(['secret2', 'secret3']), before)
+  assert.equal((await client.delete(path)).status(), 409)
   const unused = () => get(files + query + '&q=' + id + '&usage_status=unused')
   assert.deepEqual((await unused()).items.map(row => row.id), [idle.id])
   await data(await client.put(studio + '/generation-canvases/' + canvas.id + query, { data: {
@@ -162,8 +214,8 @@ try {
   assert.deepEqual(restored.canvas_locations.map(row => row.card_id), ['restored'])
   assert.deepEqual((await unused()).items.map(row => row.id), [idle.id])
   const final = await get(path)
-  assert.equal(final.usage_count, 3)
-  assert.deepEqual(final.canvas_locations.map(row => row.card_id).sort(), ['secret1', 'secret2', 'secret3'])
+  assert.equal(final.usage_count, 2)
+  assert.deepEqual(final.canvas_locations.map(row => row.card_id).sort(), ['secret2', 'secret3'])
   await page.goto(urls[1])
   await page.getByRole('button', { name: new RegExp('预览' + id + '-2') }).first().click()
   const link = page.getByRole('dialog').locator('a[href*="/canvases/"]')
@@ -177,10 +229,15 @@ try {
     assert.equal(download.status(), 200)
     assert.ok((await download.body()).equals(file === shared.id ? large : sample))
   }
-  console.log('hidden uses 0 → 1 → 3, restored registration and original downloads verified', large.length)
+  assert.ok((await (await other.get(twinPath + '/download')).body()).equals(sample))
+  assert.deepEqual(provider.calls, [])
+  console.log('same name, other tenant', twin.id, 'model requests', provider.calls.length)
+  console.log('hidden uses 0 → 1 → 3 → 2, restored registration and original downloads verified', large.length)
 } finally {
   await setRights(saved)
   await browser.close()
+  provider?.close()
+  await other.dispose()
   await reader.dispose()
   await client.dispose()
 }

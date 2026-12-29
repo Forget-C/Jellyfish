@@ -2,7 +2,7 @@
 // 先停 Worker，打印 revoked 后在同环境 backend 运行 python -m tests.support.file_media_worker。
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
-import { createImageProvider } from './fileGeneration.helpers.mjs'
+import { createImageProvider, generateImages } from './fileGeneration.helpers.mjs'
 import { randomUUID } from 'node:crypto'
 import { writeFile, rename } from 'node:fs/promises'
 import { chromium, request } from 'playwright'
@@ -18,10 +18,13 @@ const [a, b, c] = ['-a', '-b', '-c'].map(s => run + s)
 const admin = await request.newContext({ baseURL })
 const headers = { 'X-Synth-User': 'operator' }
 const member = await request.newContext({ baseURL, extraHTTPHeaders: headers })
-async function grant(source, target) {
-  await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: source, [b]: target, [c]: 'operate' } } }))
+async function grant(source, target, manager = false) {
+  await writeFile(grants + '.new', JSON.stringify({
+    tenant_admins: { default: manager ? ['operator'] : [] },
+    default: { operator: { [a]: source, [b]: target, [c]: 'operate' } },
+  }))
   await rename(grants + '.new', grants)
-  console.log(run, new Date().toISOString(), source, target)
+  console.log(run, new Date().toISOString(), source, target, { manager })
 }
 async function data(response) {
   assert.ok(response.ok(), await response.text())
@@ -38,6 +41,11 @@ try {
   const other = await upload(c, provider.images[1])
   const file = files + '/' + source.id
   await data(await admin.put(file + '/projects/' + b + '?request_id=' + randomUUID()))
+  await grant('none', 'none', true)
+  assert.equal((await data(await member.get(file))).read_basis, 'tenant_admin')
+  assert.deepEqual(await (await member.get(file + '/download')).body(), provider.images[0])
+  await grant('none', 'none')
+  assert.equal((await member.get(file + '/download')).status(), 404)
   await grant('operate', 'read')
   const canvases = studio + '/generation-canvases'
   const canvas = await data(await member.post(canvases, { data: { name: run } }))
@@ -70,9 +78,14 @@ try {
     assert.equal((await read()).cards.find(card => card.id === 'one').file_id, image.id)
   }
   await select(source)
+  await grant('read', 'read')
+  assert.equal((await member.delete(file + '/projects/' + a + '?request_id=' + randomUUID())).status(), 403)
+  assert.deepEqual(await (await member.get(file + '/download')).body(), provider.images[0])
   await grant('none', 'read')
   assert.deepEqual(await (await member.get(file + '/download')).body(), provider.images[0])
-  assert.deepEqual(Object.keys((await data(await member.get(file))).projects), [b])
+  const remaining = await data(await member.get(file))
+  assert.deepEqual(Object.keys(remaining.projects), [b])
+  assert.equal(remaining.read_basis, 'project')
   await page.reload()
   const consumer = await openCanvasCard(page, 'consumer')
   await consumer.getByRole('region', { name: '关联来源' }).getByRole('button', { name: /@图片1/ }).click()
@@ -134,6 +147,33 @@ try {
   assert.equal(provider.calls[0].body.images.length, 1)
   const sent = provider.calls[0].body.images[0].image_url
   assert.deepEqual(Buffer.from(sent.split(',')[1], 'base64'), provider.images[1])
+
+  // 普通内容卡不属于画布自产成果，单独建立项目成果核对领取时的读取权限。
+  const chapter = a + '-chapter'
+  await grant('operate', 'none')
+  await data(await member.post(studio + '/chapters', { data: {
+    id: chapter, project_id: a, index: 1, title: chapter, raw_text: '开场。',
+  } }))
+  const produced = await generateImages({ client: member, web, page, id: a, chapter, modelId: provider.id })
+  assert.equal(provider.calls.length, 2)
+  const made = await result(produced.receipt.task_ids[0])
+  const original = files + '/' + made.outputs[0].file_id + '/download'
+  const bytes = await (await admin.get(original)).body()
+  assert.deepEqual(bytes, provider.images[0])
+  const prepare = () => member.post(produced.path + '/files/export?project_id=' + a, {
+    data: { file_ids: [made.outputs[0].file_id] },
+  })
+  await grant('read', 'none')
+  const allowed = await data(await prepare())
+  assert.deepEqual(await (await member.get(allowed.download_path)).body(), bytes)
+  const pending = await data(await prepare())
+  await grant('none', 'none')
+  assert.equal((await member.get(pending.download_path)).status(), 403)
+  assert.equal((await prepare()).status(), 403)
+  assert.equal((await member.get(original)).status(), 404)
+  assert.deepEqual(await (await admin.get(original)).body(), bytes)
+  assert.equal(provider.calls.length, 2)
+  console.log('export rechecked', made.outputs[0].file_id, provider.calls.length)
 } finally {
   provider.close()
   await browser.close()

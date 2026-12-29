@@ -37,6 +37,8 @@ try {
   const original = await runtime()
   const file = original.m[0].file_id
   const detail = await get(files + '/' + file)
+  const calls = provider.calls.length
+  assert.equal(detail.visible_usage_count, 1)
   console.log(id, canvas.id, file)
   const actor = studio + '/entities/actor'
   await post(actor, { id, name: id, project_id: id })
@@ -52,7 +54,19 @@ try {
   await chosen.check()
   await button('预览 ' + detail.name).click()
   const preview = page.getByRole('region', { name: '媒体预览' })
-  await preview.getByText('#' + file).waitFor()
+  async function verifyFile(region) {
+    for (const label of ['#' + file, '当前可见范围', '读取依据 · 租户管理员', '使用中 · 2 处', '暂不可删除文件']) {
+      await region.getByText(label, { exact: true }).waitFor()
+    }
+    await region.getByRole('link', { name: id, exact: true }).waitFor()
+  }
+  await verifyFile(preview)
+  const project = await browser.newPage({ locale: 'zh-CN' })
+  await project.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, backend)
+  await project.goto(web + '/projects/' + id + '?tab=files')
+  await project.getByRole('button', { name: '预览' + detail.name, exact: true }).click()
+  await verifyFile(project.getByRole('dialog'))
+  await project.close()
   await preview.getByRole('link', { name: /演员/ }).waitFor()
   await preview.getByText('1 张卡片在用').waitFor()
   const link = preview.getByRole('link', { name: '在文件管理中查看当前画布' })
@@ -60,7 +74,7 @@ try {
   const [target] = await Promise.all([page.waitForEvent('popup'), link.press('Enter')])
   const params = new URL(target.url()).searchParams
   assert.deepEqual(['project', 'chapter', 'canvas', 'file'].map(key => params.get(key)), [id, chapter, canvas.id, file])
-  await target.getByRole('dialog').getByText('#' + file).waitFor({ timeout: 8000 })
+  await verifyFile(target.getByRole('dialog'))
   await target.keyboard.press('Escape')
   await target.getByText('已显示全部 2 个文件').waitFor()
   await target.locator('[data-file-id="' + file + '"] button:focus').waitFor({ timeout: 2500 })
@@ -71,7 +85,25 @@ try {
     await rename(grants + '.new', grants)
   }
   await grant({ [id]: 'read' })
-  assert.equal((await reader.get(files + '/' + file)).status(), 200)
+  const restricted = await data(await reader.get(files + '/' + file))
+  assert.equal(restricted.read_basis, 'project')
+  assert.equal(restricted.visible_usage_count, 2)
+  assert.equal(restricted.can_request_deletion, false)
+  assert.equal(restricted.deletion_project_id, null)
+  const readOnly = await browser.newPage({ locale: 'zh-CN', extraHTTPHeaders: headers })
+  await readOnly.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, backend)
+  for (const entry of [web + '/projects/' + id + '?tab=files', web + '/files', url]) {
+    await readOnly.goto(entry)
+    const inCanvas = entry === url
+    if (inCanvas) await readOnly.getByRole('button', { name: '画布成果', exact: true }).click()
+    await readOnly.getByRole('button', { name: (inCanvas ? '预览 ' : '预览') + detail.name, exact: true }).click()
+    const region = inCanvas ? readOnly.getByRole('region', { name: '媒体预览' }) : readOnly.getByRole('dialog')
+    for (const label of ['#' + file, '读取依据 · 项目权限', '使用中 · 可见位置 2 处，完整使用情况未核清', '暂不可删除文件']) {
+      await region.getByText(label, { exact: true }).waitFor({ timeout: 8000 })
+    }
+    assert.equal(await region.getByRole('button', { name: '删除文件', exact: true }).count(), 0)
+  }
+  await readOnly.close()
   await grant({})
   assert.equal((await reader.get(files + '/' + file)).status(), 404)
   await reader.dispose()
@@ -90,6 +122,8 @@ try {
   assert.ok(await chosen.isChecked())
   assert.deepEqual(await runtime(), original)
   await page.close()
+  assert.equal(provider.calls.length, calls)
+  console.log('Verified three file detail views, reader access, revocation and zero new generation requests')
 
   const sizes = [[1920,1080], [1440,900], [1366,768], [1024,768], [1024,440], [390,844],
     [375,768], [767,800], [768,800], [683,384]]
@@ -121,6 +155,7 @@ try {
     console.log(locale, theme, sizes.length)
     await layout.close()
   }
+  assert.equal(provider.calls.length, calls)
 } finally {
   provider?.close()
   await browser.close()

@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { writeFile, rename } from 'node:fs/promises'
 import { chromium, request } from 'playwright'
+import { createImageProvider } from './fileGeneration.helpers.mjs'
 
 const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: baseURL } = process.env
 assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
@@ -30,7 +31,24 @@ async function upload(name) {
   return data(await admin.post(files + '/upload', { multipart: { file } }))
 }
 const browser = await chromium.launch()
+const reread = await request.newContext({ baseURL })
+async function verifyDeleted(url) {
+  // Allow the real Worker a full 30-second cleanup cycle plus scheduling time.
+  for (let attempt = 0; attempt < 90; attempt++) {
+    const detail = await data(await reread.get(url))
+    if (detail.deletion_status === 'deleted') {
+      assert.deepEqual(detail.projects, {})
+      assert.equal((await reread.get(url + '/download')).status(), 410)
+      return
+    }
+    assert.equal(detail.deletion_status, 'pending')
+    await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  assert.fail('Worker did not complete deletion: ' + url)
+}
+let provider
 try {
+  provider = await createImageProvider(admin)
   const image = await upload('ordinary')
   const path = files + '/' + image.id
   console.log(run, image.id)
@@ -55,6 +73,7 @@ try {
   await openA.click()
   await deleteA.press('Enter')
   await modalA.getByText(/项目归属.*不可恢复/).waitFor()
+  await modalA.getByText(/保留文件记录/).waitFor()
   await modalA.getByRole('button', { name: /取\s*消/ }).press('Enter')
   await deleteA.and(pageA.locator(':focus')).waitFor()
   assert.deepEqual(await (await admin.get(orphan + '/download')).body(), buffer)
@@ -81,6 +100,95 @@ try {
   await modalA.getByRole('button', { name: '从项目移除' }).click()
   await modalA.getByText(/保留原件/).waitFor()
   assert.equal(await deleteA.count(), 0)
+  const shared = await upload('-shared')
+  const sharedPath = files + '/' + shared.id
+  const singleMembership = sharedPath + '/projects/' + a + '?request_id='
+  await data(await admin.put(singleMembership + randomUUID()))
+  await pageA.reload()
+  await pageA.getByRole('button', { name: '预览' + shared.name }).click()
+  await deleteA.click()
+  await data(await reread.delete(singleMembership + randomUUID()))
+  await data(await reread.put(singleMembership + randomUUID()))
+  await modalA.getByRole('button', { name: '确认删除' }).click()
+  await modalA.getByText(/请重新核对文件归属和使用/).waitFor()
+  assert.equal((await reread.delete(sharedPath + '?project_id=' + a)).status(), 409)
+  assert.deepEqual((await data(await reread.get(sharedPath))).projects, { [a]: a })
+  assert.deepEqual(await (await reread.get(sharedPath + '/download')).body(), buffer)
+  await data(await admin.put(sharedPath + '/projects/' + b + '?request_id=' + randomUUID()))
+  await pageA.reload()
+  await pageA.getByRole('button', { name: '预览' + shared.name }).click()
+  const [global] = await Promise.all([
+    pageA.waitForEvent('popup'), modalA.getByRole('link', { name: '可在全局文件管理核对删除' }).click(),
+  ])
+  global.setDefaultTimeout(12000)
+  const review = global.getByRole('dialog')
+  const begin = review.getByRole('button', { name: '删除文件', exact: true })
+  await begin.waitFor()
+  await global.keyboard.press('Escape')
+  await review.waitFor({ state: 'hidden' })
+  const globalTrigger = global.locator('[data-file-id="' + shared.id + '"] .file-preview-trigger')
+  await globalTrigger.and(global.locator(':focus')).waitFor()
+  // 让真实详情响应落后于手动打开另一原件，核对旧深链接不能劫持新选择。
+  const delayed = await browser.newPage({ locale: 'zh-CN' })
+  await delayed.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
+  const gate = Promise.withResolvers()
+  const ready = Promise.withResolvers()
+  await delayed.route(baseURL + sharedPath, async route => {
+    const response = await route.fetch()
+    ready.resolve()
+    await gate.promise
+    await route.fulfill({ response })
+  })
+  await delayed.goto(global.url())
+  await ready.promise
+  const manual = delayed.locator('[data-file-id="' + retained.id + '"] .file-preview-trigger')
+  await manual.click()
+  await delayed.getByText('#' + retained.id, { exact: true }).waitFor()
+  gate.resolve()
+  await delayed.waitForLoadState('networkidle')
+  await delayed.getByText('#' + retained.id, { exact: true }).waitFor()
+  await delayed.close()
+  await global.bringToFront()
+  await globalTrigger.press('Enter')
+  await begin.click()
+  await review.getByText('删除文件 · ' + shared.name + ' · #' + shared.id).waitFor()
+  const deletion = review.locator('section').filter({ hasText: '删除文件 · ' + shared.name })
+  for (const id of [a, b]) await deletion.getByText(id + ' · #' + id, { exact: true }).waitFor()
+  await review.getByText(/永久删除.*不可恢复/).waitFor()
+  await review.getByText(/保留文件记录/).waitFor()
+  await review.getByRole('button', { name: /取\s*消/ }).click()
+  const cancelled = await data(await reread.get(sharedPath))
+  assert.deepEqual(cancelled.projects, { [a]: a, [b]: b })
+  assert.equal(cancelled.deletion_status, null)
+  assert.equal(cancelled.usage_status, 'unused')
+  assert.deepEqual(await (await reread.get(sharedPath + '/download')).body(), buffer)
+  const query = '?confirmed_project_ids=' + a + '&confirmed_project_ids=' + b + '&confirmed_revision=' + cancelled.deletion_revision
+  await grant('operate', 'operate')
+  assert.equal((await member.delete(sharedPath + query)).status(), 403)
+  await begin.click()
+  const joined = sharedPath + '/projects/' + b + '?request_id='
+  await data(await reread.delete(joined + randomUUID()))
+  await data(await reread.put(joined + randomUUID()))
+  await review.getByRole('button', { name: '确认删除' }).click()
+  await review.getByText(/请重新核对文件归属和使用/).waitFor()
+  const renewed = await data(await reread.get(sharedPath))
+  assert.notEqual(renewed.deletion_revision, cancelled.deletion_revision)
+  assert.deepEqual(renewed.projects, cancelled.projects)
+  assert.equal(renewed.deletion_status, null)
+  assert.deepEqual(await (await reread.get(sharedPath + '/download')).body(), buffer)
+  await global.reload()
+  await begin.click()
+  await review.getByRole('button', { name: '确认删除' }).click()
+  await global.getByText(/删除申请已受理/).waitFor()
+  const replay = sharedPath + query.replace(cancelled.deletion_revision, renewed.deletion_revision)
+  assert.ok((await reread.delete(replay)).ok())
+  await verifyDeleted(sharedPath)
+  assert.ok((await reread.delete(replay)).ok())
+  assert.equal((await data(await reread.get(sharedPath))).deletion_status, 'deleted')
+  assert.deepEqual(await (await reread.get(orphan + '/download')).body(), buffer)
+  assert.deepEqual((await data(await reread.get(orphan))).projects, { [a]: a, [b]: b })
+  console.log('shared deletion', shared.id)
+  await global.close()
   await data(await admin.delete(membershipB + randomUUID()))
   await pageA.reload()
   await openA.click()
@@ -106,6 +214,7 @@ try {
   await openA.waitFor()
   assert.equal(await discard.count(), 0)
   assert.equal((await admin.get(files + '/' + disposable.id + '/download')).status(), 410)
+  await verifyDeleted(files + '/' + disposable.id)
   await pageA.close()
   await data(await admin.delete(studio + '/projects/' + a))
   assert.equal((await data(await admin.get(orphan))).usage_status, 'unknown')
@@ -201,7 +310,12 @@ try {
   await page.getByText(retained.name, { exact: true }).first().waitFor()
   assert.equal(await preview.count(), 0)
   assert.equal((await admin.get(path + '/download')).status(), 410)
+  await verifyDeleted(path)
+  assert.deepEqual(provider.calls, [])
+  console.log('model requests', provider.calls.length)
 } finally {
+  provider?.close()
+  await reread.dispose()
   await browser.close()
   await member.dispose()
   await admin.dispose()

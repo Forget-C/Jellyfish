@@ -627,3 +627,140 @@ def test_public_contract_retires_person_slot_writes_and_profile_choice():
     assert "post" in paths[studio + "generation-tasks/assets/{asset_type}/{asset_id}/slots/{slot_id}/tasks"]
     assert "post" in paths[studio + "generation-tasks/actor-portraits/{actor_id}"]
     assert "post" in paths[studio + "entities/character/{character_id}/looks"]
+
+
+@pytest.mark.asyncio
+async def test_global_deletion_requires_all_confirmed_projects(client):
+    """单件跨项目删除只接受完整的当前归属，禁止按旧确认扩大范围。"""
+    from uuid import uuid4
+
+    files = "/api/v1/studio/files"
+    for project in ("first", "second", "third"):
+        created = await client.post("/api/v1/studio/projects", json={"id": project, "name": project, "style": "真人都市"})
+        assert created.is_success, created.text
+    uploaded = await client.post(f"{files}/upload", files={"file": ("shared.png", PNG, "image/png")},
+                                 data={"project_id": "first"})
+    path = f"{files}/{uploaded.json()['data']['id']}"
+    joined = await client.put(f"{path}/projects/second", params={"request_id": str(uuid4())})
+    assert joined.is_success, joined.text
+    detail = (await client.get(path)).json()["data"]
+    assert detail["can_request_deletion"] and detail["deletion_project_id"] is None
+    ids = ["first", "second"]
+    previous = {"confirmed_project_ids": ids, "confirmed_revision": detail["deletion_revision"]}
+    assert (await client.delete(f"{path}/projects/second", params={"request_id": str(uuid4())})).is_success
+    assert (await client.put(f"{path}/projects/second", params={"request_id": str(uuid4())})).is_success
+    assert (await client.delete(path, params=previous)).status_code == 409
+    assert (await client.delete(f"{files}/missing", params=previous)).status_code == 404
+    revision = (await client.get(path)).json()["data"]["deletion_revision"]
+    assert revision and revision != previous["confirmed_revision"]
+    assert (await client.put(f"{path}/projects/second", params={"request_id": str(uuid4())})).is_success
+    assert (await client.get(path)).json()["data"]["deletion_revision"] == revision
+    confirmation = {"confirmed_revision": revision}
+    for params in ({}, {"confirmed_project_ids": ids}, confirmation,
+                   {"project_id": "first"}, {**confirmation, "confirmed_project_ids": ids[:1]},
+                   {**confirmation, "confirmed_project_ids": ids * 2},
+                   {**confirmation, "project_id": "second", "confirmed_project_ids": ids}):
+        assert (await client.delete(path, params=params)).status_code == 409
+    assert (await client.put(f"{path}/projects/third", params={"request_id": str(uuid4())})).is_success
+    assert (await client.delete(path, params={"confirmed_project_ids": ids, "confirmed_revision": revision})).status_code == 409
+    current = (await client.get(path)).json()["data"]
+    assert set(current["projects"]) == {"first", "second", "third"}
+    for _ in range(2):
+        accepted = await client.delete(path, params={"confirmed_project_ids": ["third", *ids],
+                                                    "confirmed_revision": current["deletion_revision"]})
+        assert accepted.is_success, accepted.text
+    assert (await client.get(path)).json()["data"]["deletion_status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_file_detail_separates_read_access_from_active_uses(client):
+    files = "/api/v1/studio/files"
+    upload = await client.post(files + "/upload", files={"file": ("actor.png", PNG, "image/png")})
+    file_id = upload.json()["data"]["id"]
+    detail = (await client.get(f"{files}/{file_id}")).json()["data"]
+    assert detail["read_basis"] == "tenant_admin"
+    assert detail["visible_usage_count"] == 0
+
+    for count, (name, angle) in enumerate((("演员甲", "LEFT"), ("演员乙", "BACK")), 1):
+        created = await client.post("/api/v1/studio/entities/actor/image-source", json={
+            "id": f"actor-{count}", "name": name, "images": [{"file_id": file_id, "view_angle": angle}],
+        })
+        assert created.status_code == 201, created.text
+        detail = (await client.get(f"{files}/{file_id}")).json()["data"]
+        assert detail["read_basis"] == "tenant_admin"
+        assert detail["visible_usage_count"] == count
+        assert [(row["asset_id"], row["view_angle"]) for row in detail["asset_locations"]] == [
+            ("actor-1", "LEFT"), ("actor-2", "BACK"),
+        ][:count]
+        assert not detail["can_request_deletion"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "remote", "error", "state"), [
+    ("failed", "succeeded", "archive_failed", "recoverable"),
+    ("failed", "failed", "provider_failed", "recoverable"),
+    ("failed", None, "execution_interrupted", "unknown"),
+    ("cancelled", "cancelled", None, "history"),
+])
+async def test_candidate_reference_waiting_for_archive_or_retry(client_db, status, remote, error, state):
+    """按可恢复的远端回执保留输入，不因任务终态将所有输入归入历史。"""
+    from app.models.task import Task, TaskInput
+
+    client, sessions = client_db
+    files = "/api/v1/studio/files"
+    uploaded = await client.post(files + "/upload", files={"file": ("reference.png", PNG, "image/png")})
+    file_id = uploaded.json()["data"]["id"]
+    async with sessions() as db:
+        db.add(Task(id="trial", initiator_user_id="admin", kind="image_generation", status=status,
+                    target_type="library_appearance_candidate", target_id="default", execution_mode="remote",
+                    provider_task_id="remote", remote_status=remote, error_code=error,
+                    input_snapshot={"candidate_view": {"angle": "FRONT"}, "operation_input": {"count": 1}}))
+        await db.flush()
+        db.add(TaskInput(task_id="trial", role_path="references", ordinal=0, file_id=file_id))
+        await db.commit()
+    detail = (await client.get(files + "/" + file_id)).json()["data"]
+    assert detail["task_locations"] == [{"task_id": "trial", "role": "input", "state": state}]
+    assert detail["can_request_deletion"] is False
+    assert detail["usage_status"] == ("history" if state == "history" else "in_use")
+    if state != "recoverable":
+        return
+    async with sessions() as db:
+        db.add(Task(id="retry", initiator_user_id="admin", kind="image_generation", retry_of_task_id="trial",
+                    target_type="library_appearance_candidate", target_id="default"))
+        await db.flush()
+        db.add(TaskInput(task_id="retry", role_path="references", ordinal=0, file_id=file_id))
+        await db.commit()
+    detail = (await client.get(files + "/" + file_id)).json()["data"]
+    assert detail["usage_count"] == 1
+    assert {item["task_id"]: item["state"] for item in detail["task_locations"]} == {
+        "trial": "history", "retry": "queued",
+    }
+
+
+@pytest.mark.asyncio
+async def test_project_deletion_rejects_recreated_membership(client):
+    """项目编号相同也不能用旧确认删除重新加入项目的个人文件。"""
+    from uuid import uuid4
+
+    files = "/api/v1/studio/files"
+    project = {"project_id": "single"}
+    created = await client.post("/api/v1/studio/projects", json={"id": "single", "name": "单项目", "style": "真人都市"})
+    assert created.is_success
+    image = {"file": ("shared.png", PNG, "image/png")}
+    uploaded = await client.post(f"{files}/upload", files=image)
+    path = f"{files}/{uploaded.json()['data']['id']}"
+    membership = f"{path}/projects/single"
+    assert (await client.put(membership, params={"request_id": str(uuid4())})).is_success
+    opened = (await client.get(path)).json()["data"]
+    assert opened["deletion_project_id"] == "single"
+    assert (await client.delete(membership, params={"request_id": str(uuid4())})).is_success
+    assert (await client.put(membership, params={"request_id": str(uuid4())})).is_success
+    assert (await client.delete(path, params=project)).status_code == 409
+    old = {**project, "confirmed_revision": opened["deletion_revision"]}
+    assert (await client.delete(path, params=old)).status_code == 409
+    current = (await client.get(path)).json()["data"]
+    assert current["deletion_revision"] != opened["deletion_revision"]
+    assert (await client.delete(path, params={**project, "confirmed_revision": current["deletion_revision"]})).is_success
+
+    direct = await client.post(f"{files}/upload", files=image, data=project)
+    assert (await client.delete(f"{files}/{direct.json()['data']['id']}", params=project)).is_success

@@ -99,17 +99,38 @@ export default function FileManager() {
   })
   const { files: visible, tags: allTags, busy, filtered, error, more, load } = data
   const fileReturn = useFileReturn(root, () => void data.load(true, true))
-  // Only open a file returned by the scoped directory, never an unverified URL ID.
+  // A project can link to a shared file beyond the first global page. Verify access before previewing.
+  const globalTarget = params.has('canvas') ? null : params.get('file')
+  const { remember } = fileReturn
+  const pendingGlobal = useRef<ReturnType<typeof StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet>>()
+  const [targetFailed, setTargetFailed] = useState(false)
+  useEffect(() => {
+    if (!globalTarget || DEMO_MODE) return
+    const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId: globalTarget })
+    pendingGlobal.current = request
+    void request.then(({ data: file }) => {
+      if (pendingGlobal.current !== request) return
+      if (!file || file.id !== globalTarget || file.deleted) {
+        setTargetFailed(true)
+        return
+      }
+      remember(file.id)
+      setPreviewFailed(false)
+      setPreview({ ...file, tags: file.tags ?? [] })
+    }).catch(() => { if (!request.isCancelled) setTargetFailed(true) })
+    return () => request.cancel()
+  }, [globalTarget, remember])
+  // Canvas links must stay inside the scoped directory.
   useEffect(() => {
     if (!target || error || busy || DEMO_MODE) return
     const file = visible.find(item => item.id === target && !item.deleted)
     if (file) {
-      fileReturn.remember(file.id)
+      remember(file.id)
       setPreviewFailed(false)
       setTarget(null)
       setPreview(file)
     }
-  }, [visible, busy, error, target, fileReturn])
+  }, [visible, busy, error, target, remember])
   const loadStatus = busy ? 'loading' : error ? 'error' : 'loaded'
   const viewport = useFileViewport(root, visible.length)
   useEffect(() => { if (viewport.scrolling) setHintUsed(true) }, [viewport.scrolling])
@@ -151,7 +172,8 @@ export default function FileManager() {
           <FileFilters value={filters} tags={allTags} onChange={next => {
             setTarget(null)
             setFilters(next)
-            if (params.has('canvas')) setParams({}, { replace: true })
+            setTargetFailed(false)
+            if (params.has('canvas') || params.has('file')) setParams({}, { replace: true })
           }} />
           <span className="management-count">{data.countLabel}</span>
           <span className="management-count">{uiText("已发现标签")}</span>
@@ -181,7 +203,8 @@ export default function FileManager() {
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>
         </div>
       )}
-      <WorkspaceScrollPanel ref={root} className="management-panel">
+      <WorkspaceScrollPanel ref={root} tabIndex={-1} className="management-panel">
+        {targetFailed && <Alert type="warning" message={uiText("无法读取文件详情")} />}
         {target && !busy && !visible.some(file => file.id === target && !file.deleted) &&
           <Alert type="info" showIcon message={uiText(!error && more
             ? '已加载的画布文件中未找到原件，可加载更多或清除筛选。'
@@ -207,7 +230,10 @@ export default function FileManager() {
               file={file}
               selected={selected.has(file.id)}
               onPreview={!error && !DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
-                fileReturn.remember()
+                pendingGlobal.current?.cancel()
+                pendingGlobal.current = undefined
+                setTarget(null)
+                remember()
                 setPreviewFailed(false)
                 setPreview(file)
               } : undefined}

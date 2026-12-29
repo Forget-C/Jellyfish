@@ -129,7 +129,7 @@ class FileTaskLocation(BaseModel):
 
     task_id: str
     role: Literal["input", "output"]
-    state: Literal["queued", "running", "pending", "unknown", "history"]
+    state: Literal["queued", "running", "pending", "unknown", "recoverable", "history"]
 
 
 class FilePlanLocation(BaseModel):
@@ -162,6 +162,9 @@ class FileDetailRead(FileRead):
 
     model_config = ConfigDict(from_attributes=True)
 
+    read_basis: Literal["tenant_admin", "owner", "project", "task", "asset"] | None = Field(
+        None, description="当前主体的一项有效读取依据，不表示可删除或可查看全部用途",
+    )
     deletion_status: Literal["pending", "deleted"] | None = Field(
         None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
     )
@@ -170,7 +173,8 @@ class FileDetailRead(FileRead):
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
     deletion_project_id: str | None = Field(None, description="可直接核对删除的唯一归属项目，申请时重新校验")
-    can_request_deletion: bool = Field(False, description="可在全局核对无项目原件，申请时重新校验")
+    deletion_revision: str | None = Field(None, description="归属核对版本，非空时须随删除申请提交")
+    can_request_deletion: bool = Field(False, description="可在全局核对无归属或多项目原件，多项目申请须确认全部归属")
     removal_project_ids: list[str] = Field(default_factory=list, description="可申请移除归属的项目，提交时另核使用与保护")
     plan_locations: list[FilePlanLocation] = Field(default_factory=list)
     fixed_locations: list[FileFixedLocation] = Field(default_factory=list)

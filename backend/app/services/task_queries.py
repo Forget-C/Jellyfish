@@ -9,6 +9,7 @@ import json
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, or_, select
+from sqlalchemy.orm import aliased
 
 from app.core.permissions import PermissionUnavailable
 from app.core.tenant_access import TenantAsyncSession
@@ -98,7 +99,31 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
         raise HTTPException(status_code=422, detail="invalid_task_cursor") from error
 
 
-def task_file_state():
+def _appearance_input_state():
+    """补交仍须读取输入。取回或重试受理后，原输入由带有同一引用的后继任务接管。"""
+    output = select(TaskOutput.task_id).where(TaskOutput.task_id == Task.id)
+    child = aliased(Task)
+    # 外层也是 TaskInput，后继的引用必须由不同记录证明。
+    child_input = aliased(TaskInput)
+    transferred = select(child.id).join(child_input, child_input.task_id == child.id).where(
+        child.retry_of_task_id == Task.id, child_input.file_id == TaskInput.file_id,
+    ).exists()
+    return case(
+        (output.where(TaskOutput.delivery_status.is_(None)).exists(), "unknown"),
+        (output.where(TaskOutput.delivery_status == "conflicted").exists(), "recoverable"),
+        (or_(output.exists(), Task.status == "cancelled", transferred), "history"),
+        (Task.error_code.in_(("archive_expired", "archive_missing")), "history"),
+        (or_(Task.remote_status == "succeeded", Task.error_code.in_(("generation_rejected", "provider_failed")),
+             Task.input_snapshot["archive_source"].as_string().is_not(None),
+             select(TaskEvent.task_id).where(
+                 TaskEvent.task_id == Task.id, TaskEvent.type == TASK_STATUS_EVENT,
+                 TaskEvent.payload["stage"].as_string() == "saving",
+             ).exists()), "recoverable"),
+        else_="unknown",
+    )
+
+
+def task_file_state(relation=None):
     """查询和释放保护共用的文件依赖状态。执行中断不证明外部调用已结束。"""
     uncertain = or_(
         Task.stage == SUBMISSION_UNKNOWN,
@@ -108,8 +133,19 @@ def task_file_state():
         and_(Task.status == "cancelled", Task.provider_task_id.is_not(None),
              or_(Task.remote_status.is_(None), Task.remote_status.not_in(["cancelled", "failed", "succeeded"]))),
     )
+    # 候选归档后仍能按原任务重新采用，正式成员另按图片位置计数。
+    retained = []
+    candidate = and_(Task.target_type.in_(APPEARANCE_IMAGE_TARGETS), Task.status.in_(TERMINAL_TASK_STATUSES))
+    if relation is TaskOutput:
+        retained = [
+            (and_(candidate, TaskOutput.delivery_status.is_(None)), "unknown"),
+            (and_(candidate, TaskOutput.delivery_status != "published"), "recoverable"),
+        ]
+    elif relation is TaskInput:
+        retained = [(candidate, _appearance_input_state())]
     return case(
         (uncertain, "unknown"),
+        *retained,
         (Task.status.in_(TERMINAL_TASK_STATUSES), "history"),
         (Task.stage == "saving", "pending"),
         else_=Task.status,
@@ -134,28 +170,32 @@ class TaskQueries:
         """批量按任务授权，未能完整读取的关联只能用于阻止错误的闲置判断。"""
         links = defaultdict(dict)
         for relation, role in ((TaskInput, "input"), (TaskOutput, "output")):
-            query = select(relation.task_id, relation.file_id).where(relation.file_id.in_(file_ids))
+            query = select(relation.task_id, relation.file_id, task_file_state(relation).label("state")).outerjoin(
+                Task, Task.id == relation.task_id,
+            ).where(relation.file_id.in_(file_ids))
             if role == "output":
                 query = query.add_columns(TaskOutput.delivery_status)
             for row in await self.db.execute(query):
                 key = (row.file_id, role)
-                links[row.task_id][key] = links[row.task_id].get(key) or (
-                    role == "output" and row.delivery_status == "published"
-                )
+                published = role == "output" and row.delivery_status == "published"
+                previous = links[row.task_id].get(key)
+                # 同一原件有多个输出登记时保留已发布的可见性，依赖状态冲突时不能降为历史。
+                state = "unknown" if previous and previous[1] != row.state else row.state
+                links[row.task_id][key] = (published or bool(previous and previous[0]), state)
         locations, generated = defaultdict(list), defaultdict(list)
         incomplete = set()
         if links:
             rows = (await self.db.execute(select(
-                *TARGET_COLUMNS, task_file_state().label("state"), Task.kind,
+                *TARGET_COLUMNS, Task.kind,
             ).where(Task.id.in_(links.keys())).order_by(Task.created_at.desc(), Task.id))).all()
             reads = await task_reads(self.db, rows)
             for row in rows:
                 access = reads.get(row.id)
-                for (file_id, role), published in links.pop(row.id).items():
+                for (file_id, role), (published, state) in links.pop(row.id).items():
                     if access != TaskRead.PRIVATE and not (access == TaskRead.SHARED and published):
                         incomplete.add(file_id)
                         continue
-                    locations[file_id].append(FileTaskLocation(task_id=row.id, role=role, state=row.state))
+                    locations[file_id].append(FileTaskLocation(task_id=row.id, role=role, state=state))
                     if role == "output" and row.kind in MEDIA_KINDS:
                         generated[file_id].append(row.id)
             incomplete.update(key for missing in links.values() for key, _ in missing)

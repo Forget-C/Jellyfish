@@ -12,6 +12,14 @@ import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../s
 import { useUiText } from '../../../../uiText'
 import { FileTaskLocations } from './FileTaskLocations'
 
+const readBasis = {
+  tenant_admin: '读取依据 · 租户管理员',
+  owner: '读取依据 · 独立持有',
+  project: '读取依据 · 项目权限',
+  task: '读取依据 · 本人任务',
+  asset: '读取依据 · 资产访问权限',
+} as const
+
 export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, onUsage, onUnavailable, onRemoved }: {
   canvasFilesHref?: string
   onUsage?: (id: string, status: FileDetailRead['usage_status']) => void
@@ -20,13 +28,14 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   const uiText = useUiText()
   const [detail, setDetail] = useState<FileDetailRead | null | 'unavailable'>()
   const locations = useRef<HTMLDivElement>(null)
-  const previousIndex = useRef(-1)
+  const previousHref = useRef<string>()
   useLayoutEffect(() => {
-    const index = previousIndex.current
-    previousIndex.current = -1
-    if (index < 0 || document.activeElement !== document.body) return
-    const links = locations.current?.querySelectorAll<HTMLAnchorElement>('a[href]')
-    if (links?.length) links[Math.min(index, links.length - 1)].focus()
+    const href = previousHref.current
+    previousHref.current = undefined
+    if (!href || document.activeElement !== document.body) return
+    const links = locations.current?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []
+    const target = Array.from(links).find(link => link.href === href)
+    if (target) target.focus()
     else locations.current?.focus()
   }, [detail])
   const [revision, setRevision] = useState(0)
@@ -42,8 +51,8 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   useEffect(() => {
     const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
     void request.then(({ data }) => {
-      const links = locations.current?.querySelectorAll('a[href]') ?? []
-      previousIndex.current = Array.from(links).findIndex(link => link === document.activeElement)
+      const active = document.activeElement
+      previousHref.current = active instanceof HTMLAnchorElement && locations.current?.contains(active) ? active.href : undefined
       if (data?.id === fileId) onUsage?.(fileId, data.usage_status)
       setDetail(data?.id === fileId ? data : null)
     }).catch(error => {
@@ -75,20 +84,31 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     {canvasFilesHref && <p><a href={canvasFilesHref} target="_blank" rel="noopener noreferrer">
       {uiText('在文件管理中查看当前画布')}
     </a></p>}
+    <strong>{uiText('当前可见范围')}</strong>
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p><span style={{ marginInlineEnd: 8 }}>{uiText("项目归属")}</span>{Object.entries(detail.projects ?? {}).map(([id, name]) =>
-      <a key={id} target={canvasFilesHref ? '_blank' : undefined} rel="noopener noreferrer" href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
+      <a key={id} target="_blank" rel="noopener noreferrer" href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.generated_at ? uiText('生成时间（UTC）') + ' ' + detail.generated_at.slice(0, 19).replace('T', ' ')
       : uiText('生成时间未知')}</p>
     <p>{typeof detail.size_bytes !== 'number' ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
+    <p>{uiText(detail.read_basis ? readBasis[detail.read_basis] : '读取依据未核清')}</p>
     <p>{summary}</p>
+    <p>{detail.deletion_project_id
+      ? uiText('可在所属项目核对删除')
+      : detail.can_request_deletion
+        ? projectId || canvasFilesHref
+          ? <a target="_blank" rel="noopener noreferrer" href={`/files?file=${encodeURIComponent(fileId)}`}>
+            {uiText('可在全局文件管理核对删除')}
+          </a>
+          : uiText('可在全局文件管理核对删除')
+        : uiText('暂不可删除文件')}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FilePlanLocations detail={detail} />
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
-      <FileDeletion key={projectId} file={detail} projectId={projectId} onAccepted={onRemoved} />}
+      <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} projectId={projectId} onAccepted={onRemoved} />}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

@@ -89,7 +89,7 @@ try {
   const expected = defaultPrompt('眉尾有痣，利落短发')
   assert.equal(candidate.metadata.appearance_candidate.execution_prompt, expected)
   const file = candidate.outputs[0].file_id
-  assert.equal((await send(studio + '/files/' + file)).usage_status, 'history')
+  assert.equal((await send(studio + '/files/' + file)).usage_status, 'in_use')
   const readRole = await send(entities + 'character/' + role.id)
   assert.equal(readRole.description, role.description)
   assert.equal(readRole.default_actor_id, null)

@@ -1,7 +1,9 @@
 // 先用 ab4fd668d API/Worker 跑 fileLegacy.mysql.mjs seed，同库同桶换当前 API/Worker 后执行本文件。
+// --current 仅创建本轮隔离样本，跳过旧版预置数据。
+import { createImageProvider, generateImages } from './fileGeneration.helpers.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile, rename } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { chromium, request } from 'playwright'
 import { openCanvasCard, openCardList, closeCanvasDetails, openSummaryMenu } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -10,9 +12,10 @@ const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: baseURL } = process.env
 assert.match(web, /^http:\/\/127\.0\.0\.1:412\d{2}$/)
 assert.match(baseURL, /^http:\/\/127\.0\.0\.1:512\d{2}$/)
 assert.match(grants, /^(?:\/private)?\/tmp\/(?:s12a-env\/)?t\d{2}\.\w+\/grants\.json$/)
-const old = JSON.parse(await readFile(grants + '.samples'))
-assert.ok(old.providerPort > 1024)
+const old = process.argv.includes('--current') ? null : JSON.parse(await readFile(grants + '.samples'))
+if (old) assert.ok(old.providerPort > 1024)
 // 旧 Worker 退出后继续监听唯一注册的提供方地址，意外请求计数并拒绝。
+let sourceProvider
 const calls = []
 const provider = createServer((req, res) => {
   calls.push(req.url)
@@ -44,7 +47,17 @@ async function makeProject() {
 async function journey(legacy) {
   const a = legacy ? old.id : await makeProject()
   const b = await makeProject()
-  const buffer = Buffer.from(old.bytes[legacy ? 0 : 1], 'base64')
+  if (!old) {
+    // 仅在甲显式运行一次，给共享前后的任务、历史和同字节原件提供阳性对照。
+    sourceProvider = await createImageProvider(client)
+    await generateImages({ client, web, page, id: a, chapter: a + '-chapter', modelId: sourceProvider.id })
+    assert.equal(sourceProvider.calls.length, 1)
+    const tasks = (await get('/api/v1/film/tasks?project_id=' + a)).items
+    assert.ok(tasks.length)
+    console.log('source tasks', tasks.map(task => task.task_id))
+    await post('/entities/character', { id: a, name: a, project_id: a })
+  }
+  const buffer = old ? Buffer.from(old.bytes[legacy ? 0 : 1], 'base64') : sourceProvider.images[1]
   await page.goto(project(a))
   const name = legacy ? old.street.name : a + '-street'
   if (!legacy) {
@@ -74,12 +87,33 @@ async function journey(legacy) {
     console.log('verified', owners, uses.map(loc => loc.card))
   }
   await check([a], [])
+  const reader = { headers: { 'X-Synth-User': 'reader' } }
+  if (!old) {
+    await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [a]: 'read' } } }))
+    await rename(grants + '.new', grants)
+    assert.deepEqual(await (await observer.get(path + '/download', reader)).body(), buffer)
+  }
   await page.goto(web + '/files')
   await button('预览' + name).click()
   await modal.getByLabel('目标项目', { exact: true }).selectOption(b)
   await button('确认加入项目').click()
   await modal.getByText('已加入项目').waitFor()
+  const duplicate = path + '/projects/' + b + '?request_id=' + randomUUID()
+  assert.equal(await data(await client.put(duplicate)), false)
+  assert.equal(await data(await client.put(duplicate)), false)
   await check([a, b], [])
+  if (!old) {
+    const visible = await data(await observer.get(path, reader))
+    assert.deepEqual(Object.keys(visible.projects), [a])
+    assert.equal((await client.delete(path + '?project_id=' + a)).status(), 409)
+  }
+  const first = await select(a)
+  assert.equal((await client.delete(path + '/projects/' + a + '?request_id=' + randomUUID())).status(), 409)
+  await check([a, b], [first])
+  for (const collection of [studio + '/entities/character', studio + '/chapters/' + b + '-chapter/canvases', '/api/v1/film/tasks']) {
+    assert.deepEqual((await get(collection + '?project_id=' + b)).items, [])
+  }
+  assert.deepEqual((await get(studio + '/chapters?project_id=' + b)).items.map(row => row.id), [b + '-chapter'])
   async function save(canvas) {
     const saved = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(canvas))
     await button('保存画布').click()
@@ -113,8 +147,6 @@ async function journey(legacy) {
     await card.waitFor({ state: 'detached' })
     await save(loc.canvas)
   }
-  const first = await select(a)
-  await check([a, b], [first])
   const second = await select(b)
   await check([a, b], [first, second])
   // 选用的外部原件不属于画布产物。从文件管理进入乙的用处，返回原预览再转到甲。
@@ -165,6 +197,7 @@ async function journey(legacy) {
     await modal.waitFor({ state: 'hidden' })
   }
   await check([b], remaining)
+  if (!old) assert.ok([403, 404].includes((await observer.get(path + '/download', reader)).status()))
   for (const url of [project(b), web + '/files']) {
     await page.goto(url)
     await button('预览' + name).click()
@@ -175,17 +208,23 @@ async function journey(legacy) {
   if (!legacy) {
     await release(second)
     await check([b], [])
+    await check([b], [await select(b)])
   }
 }
 try {
-  await new Promise((resolve, reject) => provider.once('error', reject).listen(old.providerPort, '127.0.0.1', resolve))
+  if (old) await new Promise((resolve, reject) => provider.once('error', reject).listen(old.providerPort, '127.0.0.1', resolve))
   await journey(false)
-  await journey(true)
+  if (old) await journey(true)
 } finally {
   await browser.close()
   await client.dispose()
   await observer.dispose()
-  provider.close()
+  if (old) provider.close()
+  if (sourceProvider) {
+    sourceProvider.close()
+    console.log('total provider calls including source', sourceProvider.calls.length)
+    assert.equal(sourceProvider.calls.length, 1)
+  }
   console.log('management', calls)
   assert.deepEqual(calls, [])
 }

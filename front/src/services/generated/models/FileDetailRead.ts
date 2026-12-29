@@ -47,6 +47,10 @@ export type FileDetailRead = {
      */
     usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
     /**
+     * 当前主体的一项有效读取依据，不表示可删除或可查看全部用途
+     */
+    read_basis?: ('tenant_admin' | 'owner' | 'project' | 'task' | 'asset' | null);
+    /**
      * deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件
      */
     deletion_status?: ('pending' | 'deleted' | null);
@@ -65,7 +69,11 @@ export type FileDetailRead = {
      */
     deletion_project_id?: (string | null);
     /**
-     * 可在全局核对无项目原件，申请时重新校验
+     * 归属核对版本，非空时须随删除申请提交
+     */
+    deletion_revision?: (string | null);
+    /**
+     * 可在全局核对无归属或多项目原件，多项目申请须确认全部归属
      */
     can_request_deletion?: boolean;
     /**
