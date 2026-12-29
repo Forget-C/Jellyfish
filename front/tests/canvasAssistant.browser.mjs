@@ -3309,8 +3309,9 @@ try {
   })
   await page.setViewportSize({ width: 1440, height: 960 })
 
-  for (const canvas of [free, scene]) {
-    const url = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+  const scopeUrl = canvas => canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+  const seedScope = async canvas => {
+    const url = scopeUrl(canvas)
     const saved = (await (await fetch(url)).json()).data
     const card = (id, text, generated = false) => ({
       id, type: 'model.video', model_id: 'original-video-generator',
@@ -3319,6 +3320,9 @@ try {
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
       card('target', singleCard && singleCard !== 'saved' ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
+    if (singleCard === 'saved') {
+      document.display_titles = { ...document.display_titles, 'card:target': '窗边特写', 'card:other': '窗边特写' }
+    }
     if (singleCard === 'unchanged') {
       document.cards.find(item => item.id === 'target').prompt.segments[0].text = '缓慢推近'
       document.display_titles = { ...document.display_titles, 'card:target': '窗边特写' }
@@ -3342,6 +3346,25 @@ try {
       body: JSON.stringify({ request_id: 'scope-fixture', expected_revision: saved.revision, document }),
     })
     assert.ok(seeded.ok, await seeded.clone().text())
+  }
+  const savedScope = singleCard === 'saved'
+  if (savedScope) {
+    await seedScope(free)
+    await seedScope(scene)
+  }
+  for (const canvas of [free, scene]) {
+    if (!savedScope) await seedScope(canvas)
+    const url = scopeUrl(canvas)
+    const peerUrl = scopeUrl(canvas === free ? scene : free)
+    const observer = savedScope ? await browser.newContext() : null
+    const observe = async address => {
+      const response = await observer.request.get(address)
+      assert.ok(response.ok())
+      const { revision, document } = (await response.json()).data
+      return { revision, document }
+    }
+    const peer = observer && await observe(peerUrl)
+    if (observer) assert.equal(peer.document.display_titles?.['card:target'], '窗边特写')
     const originalReadDocument = readCoverageOnly ? (await (await fetch(url)).json()).data.document : null
     await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
     await page.locator('[data-card-id="target"]').click()
@@ -3450,11 +3473,21 @@ try {
       }
       const { verifyPendingProposal, verifyBatch, verifyApproval } = await import('./canvasAssistantProposal.mjs')
       const verify = singleCard === 'approval' ? verifyApproval : batchOnly ? verifyBatch : verifyPendingProposal
-      await verify({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, designDelivery,
+      const receipt = await verify({ page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, designDelivery,
+        beforeApproval: async () => {
+          assert.deepEqual(await observe(url), { revision: before.revision, document: before.document })
+          assert.deepEqual(await observe(peerUrl), peer)
+        },
         requests: proposalRequests, decision: activeDecision(approvalTitle), entry: decisionEntry(approvalTitle), singleCard, durationRequest })
       const after = (await (await fetch(url)).json()).data
       assert.equal(videoRequests.length, 0)
       if (singleCard === 'saved') {
+        assert.equal(receipt.canvas_id, canvas.id)
+        assert.equal(receipt.revision, before.revision + 1)
+        assert.equal(after.revision, receipt.revision)
+        assert.deepEqual(await observe(url), { revision: receipt.revision, document: after.document })
+        assert.deepEqual(await observe(peerUrl), peer)
+        await observer.close()
         assert.equal(after.document.cards.find(card => card.id === 'target').prompt.segments[0].text, '缓慢推近')
         assert.deepEqual(after.document.cards.filter(card => card.id !== 'target'),
           before.document.cards.filter(card => card.id !== 'target'))
