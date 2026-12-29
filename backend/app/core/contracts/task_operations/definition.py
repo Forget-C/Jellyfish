@@ -14,6 +14,10 @@ ActionHandler = Callable[[str], object]
 InputT = TypeVar("InputT", bound=BaseModel)
 
 
+class ExecutionFailure(ValueError):
+    """执行器失败或结果无效，可按约定请求失败收尾。"""
+
+
 @dataclass(frozen=True, slots=True)
 class ReportedFailure:
     """业务主动返回明确失败，不携带私有信息。"""
@@ -105,10 +109,10 @@ class OperationDefinition(Generic[InputT]):
         except FeedbackError:
             raise
         except Exception:
-            raise ValueError("execution_exception") from None
+            raise ExecutionFailure("execution_exception") from None
 
         if isinstance(result, ReportedFailure):
-            raise ValueError("reported_failure")
+            raise ExecutionFailure("reported_failure")
         if isinstance(result, Waiting):
             if feedback is None or "wait" not in self.feedback:
                 raise FeedbackError("feedback_denied")
@@ -120,4 +124,4 @@ class OperationDefinition(Generic[InputT]):
                 result = result.model_dump()
             return self.output_model.model_validate(result, strict=True, extra="forbid")
         except ValidationError:
-            raise ValueError("invalid_output") from None
+            raise ExecutionFailure("invalid_output") from None
