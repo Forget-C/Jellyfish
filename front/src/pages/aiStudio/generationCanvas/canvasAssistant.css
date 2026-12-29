@@ -427,3 +427,10 @@
 .canvas-assistant-conflict-scope ul { padding-inline-start: 16px; }
 .canvas-assistant-conflict-feedback { display: grid; gap: 6px; margin-block-start: 6px; }
 .canvas-assistant-conflict-feedback > .wb-action { justify-self: end; }
+
+.canvas-assistant-draft-notice {
+  max-height: 8rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
