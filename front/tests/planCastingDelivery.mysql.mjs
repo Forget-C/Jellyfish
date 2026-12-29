@@ -7,7 +7,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const librarySource = process.argv.includes('--library')
-const windowTrial = process.argv.includes('--window')
+const journey = process.argv.includes('--casting-journey')
+const windowTrial = journey || process.argv.includes('--window')
 const exitSource = process.argv.includes('--exit-source')
 const withdraw = exitSource || process.argv.includes('--withdraw')
 const namesakes = process.argv.includes('--namesakes')
@@ -18,7 +19,9 @@ assert.ok(exitSource ? librarySource && !namesakes : !withdraw || !(namesakes ||
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  undoLinked
+  journey
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:274[01]1\/jellyfish_check_s10b74_\w+$/
+    : undoLinked
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24301\/jellyfish_check_s10b43_\w+$/
     : linked
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24001\/jellyfish_check_s10b40_\w+$/
@@ -36,7 +39,9 @@ assert.match(
 )
 
 const trace = process.argv.includes('--trace')
-const port = undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const movie = journey && process.env.TMPDIR + '/sample.mp4'
+if (movie) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264', movie])
+const port = journey ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -71,6 +76,7 @@ const {
   port,
   apiPort: windowTrial || produce ? port + 1 : port + 100,
   env: {
+    ...(movie && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie }),
     PORTRAIT_BROWSER_FIXTURE: '1',
     CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
@@ -80,7 +86,7 @@ const {
 const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
-  if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
+  if (windowTrial && !journey) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
   if (undoLinked) console.log('撤销应恢复两镜人选和照片，保留另行绑定、历史及手改。重新采用后旧图失效只恢复独立摄影，禁止额外调用。')
   if (linked) console.log('准备分析与候选各一次，门左窗右共换人和图，漏选拒绝、失效项保留、独立拍法可改。交付不发图，分别授权两镜各一次编辑。')
   else if (exitSource) console.log('分析一次，导入和交付不发图。撤原项目权限后发项目副本，采用片段定妆照，换主图仍发原定妆照。撤当前项目权限、原件缺失及暂不可读都不新增任务，恢复原图、重选本镜各发一次，停止后只发文字。')
@@ -97,6 +103,21 @@ async function run() {
   const project_id = 'canvas-project'
   const read = storyboardRequests(await device(), controls).send
   let imported, trial, actor, lib, callsBefore, tasksBefore, canvasUrl
+  if (journey) {
+    console.log('保留两场七镜和旧选片，仅窗右换图。准备后图片一次、视频两次，撤销仅预检，不增任务。')
+    const settings = api + '/api/v1/llm/model-settings'
+    const { default_text_model_id } = await send(settings)
+    const mode = { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } }
+    const images = { ...mode, reference_kinds: ['image'], max_references: 2 }
+    await send(api + '/api/v1/llm/models/story-video-model', {
+      capability_profile: { video_modes: { text_to_video: mode } },
+    }, 'PATCH')
+    await send(api + '/api/v1/llm/models', {
+      id: 'cast-video', name: 'viduq3', category: 'video', provider_id: 'story-video-provider',
+      capability_profile: { video_modes: { subject_reference: images, reference_images: images } },
+    })
+    await send(settings, { default_text_model_id, default_video_model_id: 'story-video-model' }, 'PUT')
+  }
   if (!librarySource) {
     const project = origin + '/projects/' + project_id
     await page.goto(project + '?tab=actors')
@@ -403,6 +424,7 @@ async function run() {
   await send(studio + '/entities/character', { id: youngRole, name: '青衣', project_id })
   let young
 
+  const stunt = journey && await prepare('翻窗替身', ['brown', 'yellow'], 'BACK')
   const old = await prepare('白衣', ['blue', 'white'], 'FRONT')
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id)
   await button('新建拍摄方案').click()
@@ -569,6 +591,11 @@ async function run() {
         await page.getByLabel('起始秒').fill('1')
         await page.getByLabel('结束秒').fill('3')
         await page.getByLabel('片段替身').fill('阿武')
+        if (journey) {
+          await button('指定片段图片').click()
+          await button('选用 ' + (await read(studio + '/files/' + stunt.file_id)).name).click()
+          await page.getByLabel('图片用途').last().fill('翻窗背影')
+        }
       }
       const result = await save('保存镜头')
       if ((produce && id === 'give') || ((windowTrial || linked) && id === 'pass')) {
@@ -576,6 +603,13 @@ async function run() {
         await page.getByLabel('制作用途').selectOption('image')
         await page.getByLabel('制作要求').fill(id === 'pass' ? '窗左手势，窗右表情' : '青年递表，老年接表')
         await save('保存制作位置')
+      }
+      if (journey && ['pass', 'jump'].includes(id)) {
+        await button('直配视频').last().click()
+        await page.getByLabel('视频模式').selectOption('text_to_video')
+        await page.getByLabel('生成秒数').fill('5')
+        const video = await save('保存视频安排')
+        console.log('video', JSON.stringify(video.video_positions))
       }
       console.log('shot', result.revision, JSON.stringify(result.shots.at(-1).staging))
     }
@@ -589,6 +623,7 @@ async function run() {
   {
     callsBefore = await send(controls)
     tasksBefore = await read(api + '/api/v1/film/tasks')
+    await button('交付并打开新画布').waitFor()
     const pending = page.waitForResponse((r) => r.url().includes('/first-delivery?'))
     await button('交付并打开新画布').click()
     const resp = await pending
@@ -754,7 +789,13 @@ async function run() {
     const landing = Object.values(after.document.fixed_source.shot_basis).find((b) => b.shot.item_ids.includes('land'))
     assert.equal(landing.shot.staging.players[0].reference.file_id, young.file_id)
     assert.equal(landing.shot.staging.players[0].reference.purpose, '落地手势')
-    if (trial) await trial.shoot(affected.casting.photo)
+    const imageRun = trial && await trial.shoot(affected.casting.photo)
+    let verify
+    if (journey) {
+      const { castingVideos } = await import('./castingVideos.mjs')
+      verify = await castingVideos({ page, read, send, studio, controls, api, canvasUrl, young, buffers, stunt, movie, imageRun,
+        right: affected.casting.photo, list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
+    }
     const undo = new URL(response.url().replace('/apply-design?', '/undo-delivery?'))
     undo.searchParams.set('canvas_id', after.id)
     undo.searchParams.set('canvas_revision', (await read(canvasUrl)).revision)
@@ -764,9 +805,10 @@ async function run() {
     assert.deepEqual(receipt.skipped ?? [], [])
     const restored = await read(canvasUrl)
     assert.deepEqual(rows(restored), rows(before))
-    assert.deepEqual(restored.document.cards, before.document.cards)
+    if (verify) await trial.preview(await verify(restored, before))
+    else assert.deepEqual(restored.document.cards, before.document.cards)
     assert.deepEqual((await read(studio + '/files/' + affected.casting.photo.file_id)).canvas_locations, [])
-    if (trial) await trial.retake()
+    if (trial && !journey) await trial.retake()
     console.log('pass', current.id, current.revision, after.id, after.revision)
   }
 }
