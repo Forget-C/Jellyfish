@@ -47,7 +47,8 @@ const deliverText = produceStill || impact || fillPrompt || updateConfig || proc
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
 const fiveVersions = process.argv.includes('--five-versions')
-const frameVersions = fiveVersions || process.argv.includes('--frame-versions')
+const syncSelection = process.argv.includes('--sync-selection')
+const frameVersions = syncSelection || fiveVersions || process.argv.includes('--frame-versions')
 const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
 const replaceFrame = process.argv.includes('--replace-frame')
 const manualSeven = !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
@@ -146,6 +147,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
   ...(replaceFrame && { prefix: 's10b36-', port: 23602, apiPort: 23603 }),
   ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
+  ...(syncSelection && { prefix: 's10b46-', port: 24602, apiPort: 24603 }),
   ...(fiveVersions && { prefix: 's10b45-', port: 24502, apiPort: 24503 }),
   ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
   ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
