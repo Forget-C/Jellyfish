@@ -222,6 +222,7 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
   const activeReview = batchReview ? batch.card : undefined
   const activeCardId = activeReview?.[0]
   const activeGroups = activeReview?.[1] ?? []
+  const [approvalText, setApprovalText] = useState<string>()
   const activeFeedback = batch.feedback
   const [excluded, setExcluded] = useState<string[]>([])
   const prompts = activeGroups.filter(group => group.edits.length === 1
@@ -261,6 +262,8 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
       },
       choose: (action, text) => {
         if (editDisabled || editing || activeFeedback || noneSelected) return false
+        // 简短同意只针对唯一待办，不能替其他卡作选择。
+        if (action === 'approve' && text && (pending.length !== 1 || batch.count !== 1)) return false
         chooseBatchCard(action, text)
         return true
       },
@@ -319,7 +322,7 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
       submissionId,
       groupIds: chosenGroups.map(group => group.id),
       choices: chosenGroups.map(group => choices[group.id]),
-      lines: chosenGroups.map(group => {
+      lines: approvalText ? [approvalText] : chosenGroups.map(group => {
         const { action, feedback } = choices[group.id]
         const name = uiText(cardName(primaryCard(group)))
         const operation = uiText(group.title)
@@ -333,6 +336,7 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
 
   function chooseBatchCard(action: ConfirmationAction, feedback?: string) {
     if (!activeReview || editDisabled) return
+    setApprovalText(action === 'approve' ? feedback : undefined)
     batch.choose((group, cardId) => {
       if (!selectedGroups.includes(group)) return { group_id: group.id, action: 'reject' }
       return { group_id: group.id, action, ...(action === 'revise' ? { card_id: cardId, feedback } : {}) }

@@ -42,6 +42,7 @@ import { readCardReference } from './cardClipboard'
 import './canvasAssistant.css'
 
 function confirmationKind(text: string) {
+  if (/^(可以|同意)[。！!]?$/.test(text)) return 'single'
   if (/^全部同意[。！!]?$/.test(text)) return 'displayed'
   if (/^(全部确认|同意全部)[。！!]?$/.test(text)) return 'all'
   if (/^确认[。！!]?$/.test(text)) return 'selected'
@@ -401,8 +402,13 @@ export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, ou
 
   // A typed decision must not follow the queue to a different card or version.
   const typedScope = useRef<string>()
-  const displayedScope = () => queuedDecisions.length === 1 && activeDecision?.startsWith('approval:')
-    ? cardReviewScopes.current.get(activeDecision.slice(9))?.displayedScope?.() : undefined
+  const displayedScope = () => {
+    if (queuedDecisions.length !== 1 || !activeDecision?.startsWith('approval:')) return undefined
+    // 布局和制作决定独立展示，不在逐卡确认队列中。
+    if (visibleTurns?.some(turn => !turn.stopped && (turn.layout?.state === 'proposed'
+      || turn.generation?.state === 'reapproval_required' || turn.generation?.state === 'waiting_approval'))) return undefined
+    return cardReviewScopes.current.get(activeDecision.slice(9))?.displayedScope?.()
+  }
   const updateDraft = (value: string) => {
     if (!draftText) typedScope.current = displayedScope()
     setConfirmationHint(undefined)
@@ -701,10 +707,10 @@ export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, ou
       const activeScope = activeDecision?.startsWith('conflict:') ? conflictReviewScopes.current.get(activeDecision.slice(9))
         : activeDecision?.startsWith('preview:') ? previewReviewScopes.current.get(activeDecision.slice(8))
         : activeDecision?.startsWith('approval:') ? cardReviewScopes.current.get(activeDecision.slice(9)) : undefined
-      const displayedApproval = intent === 'displayed' && typedScope.current && typedScope.current === displayedScope()
+      const displayedApproval = (intent === 'displayed' || intent === 'single') && typedScope.current && typedScope.current === displayedScope()
       if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled
         && (displayedApproval || intent === 'selected' || intent === 'revise')
-        && activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' ? text : undefined)) {
+        && activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' || intent === 'single' ? text : undefined)) {
         setDraft('')
         setConfirmationHint(undefined)
         pending.current = undefined
