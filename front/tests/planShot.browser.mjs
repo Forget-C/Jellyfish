@@ -31,7 +31,8 @@ const replacePrompt = stalePreview || jointReview || process.argv.includes('--re
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const compareEntries = process.argv.includes('--compare-entries')
-const produceStill = process.argv.includes('--produce-still')
+const produceStunt = process.argv.includes('--produce-stunt')
+const produceStill = produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const transition = ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
@@ -83,7 +84,7 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
@@ -114,8 +115,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
+  ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
-  env: { ...(produceStill && { LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -2871,6 +2873,10 @@ async function run(layout, index) {
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')
       await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries })
+      if (produceStunt) {
+        const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
+        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt })
+      }
     }
     return
   }
