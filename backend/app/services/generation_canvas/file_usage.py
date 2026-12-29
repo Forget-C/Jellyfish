@@ -28,7 +28,7 @@ def _adopted_input_reasons(compiled):
                 yield media.file_id, reason
 
 
-async def current_file_usage(db, canvas, file_ids):
+async def current_file_usage(db, canvas, file_ids, *, selections=None):
     """Observe one saved document and the same effective media as run precheck."""
     if file_ids is not None and not file_ids:
         return {}
@@ -46,7 +46,12 @@ async def current_file_usage(db, canvas, file_ids):
     for card in document.cards:
         reason = 'reference_image' if isinstance(card, NamedImageReferenceCard) else 'card_content'
         for held in holdings.get(card.id, ()):
-            add(held.file_id, card.id, reason)
+            if held.position_id:
+                add(held.file_id, card.id, 'selection')
+                if selections is not None:
+                    selections[held.file_id, card.id].append(held)
+            else:
+                add(held.file_id, card.id, reason)
         if isinstance(card, (ModelCard, NamedImageReferenceCard)) or card.type.startswith('processor.'):
             reason = 'reference_image' if isinstance(card, NamedImageReferenceCard) else 'current_output'
             for item in outputs.get(card.id, ()):

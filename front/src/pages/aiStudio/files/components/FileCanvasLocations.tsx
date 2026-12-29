@@ -16,9 +16,11 @@ export function FileCanvasLocations({ detail }: { detail: FileDetailRead }) {
         ? '/projects/' + encodeURIComponent(project) + '/chapters/' + encodeURIComponent(row.chapter_id)
         : ''
       const label = [project && detail.projects?.[project], row.chapter_title, row.canvas_name,
-        row.card_name, uiText(row.kind === 'cover' ? '画布封面' : reasonLabels[row.kind])].filter(Boolean).join(' › ')
+        row.card_name, uiText(row.kind === 'cover' ? '画布封面' : reasonLabels[row.kind]),
+        row.kind === 'selection' && (row.alternative_id ? uiText('备选拍法') + ' ' + row.alternative_id : uiText('原拍法')),
+        row.position_id && uiText('制作位置') + ' ' + row.position_id].filter(Boolean).join(' › ')
       const path = base + '/canvases/' + encodeURIComponent(row.canvas_id) + (row.card_id ? '?card=' + encodeURIComponent(row.card_id) : '')
-      return <li key={path + ':' + row.kind}>
+      return <li key={[path, row.kind, row.alternative_id, row.position_id].join(':')}>
         {project && !base ? label : <a href={path} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', paddingBlock: 6 }}>{label}</a>}
       </li>
     })}</ul>

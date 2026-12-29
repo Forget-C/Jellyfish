@@ -4,6 +4,7 @@ import { useUiText } from '../../../uiText'
 
 export const reasonLabels = {
   current_output: '当前输出',
+  selection: '正式选片',
   card_content: '卡片持有',
   reference_image: '参考主图',
   adopted_input: '已采用输入',
