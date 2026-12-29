@@ -239,25 +239,35 @@ class StudioFileService:
             return
         await self._storage.delete_file(key=key)
 
-    async def cleanup_once(self, *, after_id: str, limit: int) -> str:
-        """关闭读取事务后删除字节，逐项记账，失败时下一轮重试。"""
+    async def cleanup_once(
+        self, *, after_id: str, limit: int,
+        lock_objects: Callable[[tuple[str, ...]], AbstractAsyncContextManager[bool]],
+    ) -> str:
+        """持有对象锁至记账结束。存储操作在事务外，中断后由下一轮接续。"""
         async with self._transaction():
             pending = await self._metadata.list_pending_deletions(after_id=after_id, limit=limit)
         for item in pending:
             try:
-                # 逐对象核实上轮结果。仅明确缺失可跳过，单侧故障不阻塞另一侧。
-                complete = True
-                for key in item.keys:
-                    try:
-                        await self._delete_object(key)
-                    except StorageFailure:
-                        complete = False
-                        logger.warning("file cleanup storage failure: file=%s", item.id)
-                async with self._transaction():
-                    if complete:
-                        await self._metadata.mark_deleted(item.id, utcnow())
-                    else:
-                        await self._metadata.mark_delete_storage_failed(item.id)
+                async with lock_objects(item.keys) as acquired:
+                    if not acquired:
+                        continue
+                    async with self._transaction():
+                        keys = await self._metadata.deletion_keys(item)
+                    if keys is None:
+                        continue
+                    # 逐对象核实上轮结果。仅明确缺失可跳过，单侧故障不阻塞另一侧。
+                    complete = True
+                    for key in keys:
+                        try:
+                            await self._delete_object(key)
+                        except StorageFailure:
+                            complete = False
+                            logger.warning("file cleanup storage failure: file=%s", item.id)
+                    async with self._transaction():
+                        if complete:
+                            await self._metadata.mark_deleted(item.id, utcnow())
+                        else:
+                            await self._metadata.mark_delete_storage_failed(item.id)
             except Exception as error:
                 logger.warning("file cleanup failed: file=%s error=%s", item.id, type(error).__name__)
         return pending[-1].id if len(pending) == limit else ""

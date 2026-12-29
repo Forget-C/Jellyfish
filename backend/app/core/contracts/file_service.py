@@ -178,9 +178,10 @@ class FileDownload:
 
 @dataclass(frozen=True)
 class PendingFileDeletion:
-    """已受理文件及本轮应删除的对象。共用对象仍需保留时可为空。"""
+    """已受理文件及引用其任一对象的文件 ID（包含自身）。"""
 
     id: str
+    reference_ids: tuple[str, ...]
     keys: tuple[str, ...]
 
 
@@ -234,6 +235,9 @@ class FileMetadataRepository(Protocol):
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
         """按文件 ID 分页读取已申请、未完成的删除记录。"""
 
+    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[str, ...] | None:
+        """复核引用并给出本件应清理的对象，已完成或无法核实返回 None。"""
+
     async def mark_delete_storage_failed(self, file_id: str) -> None:
         """记录未完成的存储操作，不保存供应商错误。"""
 
@@ -285,7 +289,10 @@ class FileService(Protocol):
     async def release_upload_retention(self, file_id: str, project_id: str) -> None:
         """释放指定项目的上传保留关系。"""
 
-    async def cleanup_once(self, *, after_id: str, limit: int) -> str:
+    async def cleanup_once(
+        self, *, after_id: str, limit: int,
+        lock_objects: Callable[[tuple[str, ...]], AbstractAsyncContextManager[bool]],
+    ) -> str:
         """处理一页已登记删除并返回下一轮的起点。"""
 
     async def cleanup_orphans_once(
