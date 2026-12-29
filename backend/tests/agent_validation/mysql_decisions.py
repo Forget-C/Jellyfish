@@ -45,21 +45,18 @@ def _review(client, cases, receipts, mode):
     url = base + '/' + canvas['id']
     chat = '/api/v1/studio/chat/sessions/canvas/' + canvas['id']
     path = chat + '/proposals/check'
-    document = dict(canvas['document'], cards=[{
-        'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
-            {'kind': 'text', 'id': 'first', 'text': '快速推近'},
-        ]},
-    }])
+    # 自动复核只接受原话指定的正文变更，已有视频提示词局改须人工决定。
+    document = dict(canvas['document'], cards=[{'id': 'target', 'type': 'content.text', 'text': '快速推近'}])
     saved = client.put(url, json=dict(request_id='init', expected_revision=canvas['revision'], document=document))
     revision = saved.raise_for_status().json()['data']['revision']
     client.patch(url + '/assistant/approval', json={'approval_mode': 'automatic'}).raise_for_status()
-    change = dict(card_id='target', target=dict(kind='video_prompt_segment', segment_id='first'), text='缓慢推近')
+    change = dict(card_id='target', target=dict(kind='card_text'), text='缓慢推近')
     group = dict(title='字段', changes=[dict(kind='edit_field', change=change)])
     cases.extend([_tool('read_canvas'), _tool('preview_canvas_changes', groups=[group]), ('已准备', 'stop')])
     context = dict(revision=revision, draft=document, scope='selection', card_ids=['target'])
     start = len(receipts)
     lock = ('SELECT canvas_id FROM canvas_assistant_sessions WHERE canvas_id=%s FOR UPDATE', canvas['id'])
-    body = dict(request_id='check', text='把这张卡的推近放慢', context=context)
+    body = dict(request_id='check', text='把这张卡的正文改为缓慢推近', context=context)
     other = body if mode == 'review' else dict(body, text='改成固定机位')
     first, second = ordered_posts(client, lock, chat + '/turns', [body, other])
     assert first.status_code == 202, first.text
@@ -110,7 +107,7 @@ def _review(client, cases, receipts, mode):
         }}
         current = client.get(url).raise_for_status().json()['data']
         assert current['revision'] == revision + 1
-        assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == '缓慢推近'
+        assert current['document']['cards'][0]['text'] == '缓慢推近'
         turn, = _history(client, chat)['turns']
         assert turn['proposal']['state'] == 'applied'
         assert turn['approval_audit'] == [audit]
@@ -141,7 +138,7 @@ def _review(client, cases, receipts, mode):
         assert client.post(path, json=dict(auto, decision_id='again')).status_code == 409
     current = client.get(url).raise_for_status().json()['data']
     assert current['revision'] == revision + int(mode == 'edit')
-    assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == '快速推近'
+    assert current['document']['cards'][0]['text'] == '快速推近'
     turn, = _history(client, chat)['turns']
     assert turn['proposal']['state'] == ('pending' if mode == 'edit' else 'rejected')
     assert len(receipts) - start == (3 if mode == 'reject' else 4)
