@@ -36,6 +36,7 @@ export function draftDesignPrompt(position: ShotProductionPosition & { use_secon
   if (video) append('结束状态', end)
   if (video && typeof use === 'number' && seconds) lines.push(`预计使用 ${use} 秒，生成余量 ${Number((seconds - use).toPrecision(12))} 秒`)
   const text = lines.join('\n')
-  if (/@(?:文本|图片|视频|音频|主体)\d+/u.test(text)) return { issue: '请核对参与者身份与素材引用' }
+  // 保留原有编号保护，未写完的媒体代号也会被执行编译器判为未确认引用。
+  if (/(?<!\\)@(?:文本|图片|视频|音频)|@(?:文本|图片|视频|音频|主体)\d+/u.test(text)) return { issue: '请核对参与者身份与素材引用' }
   return { text }
 }

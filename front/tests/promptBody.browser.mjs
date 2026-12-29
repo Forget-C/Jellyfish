@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
+let requests = 0
+const assistant = await startAssistant(() => {
+  requests++
+  return { role: 'assistant', content: '规则编写不应请求模型' }
+})
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10a-prompt-body-', port: 19322, apiPort: 18322, env: { CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
+  prefix: 's10a-prompt-body-', port: 19322, apiPort: 18322, env: { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url, CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' },
 })
 try {
   const page = await device({ viewport: { width: 1440, height: 900 } })
@@ -17,15 +23,42 @@ try {
   const shot = { id: 'rain', type: 'direction.shot', name: '雨停', production_positions: [
     { purpose: 'segment', position_id: 'original', intent: '原版敲一次' },
   ], alternatives: [{ alternative_id: 'alternate', replaces: ['original'], production_positions: [
-    { purpose: 'segment', position_id: 'p2', start: '门闭', intent: '敲三次后转身', end: '背向门', handoff: '等待上镜画面' },
+    { purpose: 'segment', position_id: 'p2', use_seconds: 4, start: '门闭', intent: '敲三次后转身', end: '背向门', handoff: '等待上镜画面' },
   ] }], productions: [{ model_card_id: 'clip', role: 'segment' }, { model_card_id: 'draft', role: 'segment', position_id: 'p2' },
     { model_card_id: 'attempt', role: 'segment', position_id: 'p2' }] }
+  const unresolved = { id: 'unresolved', type: 'direction.shot', production_positions: [
+    { purpose: 'video', position_id: 'whole', start: '门闭', intent: '参考 @图片', end: '门开' },
+  ], productions: [{ model_card_id: 'waiting', role: 'segment', position_id: 'whole' }] }
   const text = '雨停后，人物穿过长廊。'.repeat(100)
   const clip = { id: 'clip', type: 'model.video', model_id: 'story-video-model', prompt: { segments: [{ id: 'body', kind: 'text', text }] } }
-  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, { id: 'empty', type: 'direction.shot' }, shot, clip, { ...clip, id: 'attempt' }, { ...clip, id: 'free' }, { ...clip, id: 'draft', prompt: { segments: [] } }] } }, 'PUT')
+  const upload = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id: project, usage_kind: 'generation_upload', file: { name: 'frame.png', mimeType: 'image/png',
+      buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwCFgAAAHUASELh2rEAAAAAElFTkSuQmCC', 'base64') },
+  } })
+  assert.ok(upload.ok(), await upload.text())
+  const frame = { id: 'frame', type: 'content.image', file_id: (await upload.json()).data.id }
+  const binding = { id: 'start', input_port: 'first_frame', source: { canvas_id: id, card_id: 'frame', port_id: 'image', position: 0 } }
+  const blank = { ...clip, config: { seconds: 5 }, prompt: { segments: [] } }
+  shot.productions.push({ model_card_id: 'bound', role: 'segment', position_id: 'p2' })
+  document.cards.push(unresolved, { ...blank, id: 'waiting' }, { id: 'empty', type: 'direction.shot' }, shot, clip,
+    { ...clip, id: 'attempt' }, { ...clip, id: 'free' }, { ...blank, id: 'draft' }, frame, { ...blank, id: 'bound', input_bindings: [binding] })
+  document.edges = [{ id: 'start', source_card: 'frame', source_port: 'image', target_card: 'bound', target_port: 'first_frame' }]
+  document.input_order = { bound: { first_frame: ['start'] } }
+  await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document }, 'PUT')
+  const original = await send(path)
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
   const openShot = id => page.locator('article[data-card-id="' + id + '"]').press('Enter')
   const button = name => page.getByRole('button', { name, exact: true })
+  const design = page.getByRole('dialog', { name: '按设计编写' })
+  for (const target of ['waiting', 'bound']) {
+    await openShot(target)
+    await button('按镜头编写').click()
+    await design.getByText('请核对参与者身份与素材引用').waitFor({ timeout: 4000 })
+    assert.equal(await design.getByRole('button', { name: '填入正文' }).count(), 0)
+    await design.getByRole('button', { name: /Close|关闭/ }).click()
+    await design.waitFor({ state: 'hidden' })
+  }
+  assert.deepEqual(await send(path), original)
   await openShot('empty')
   await button('规划制作').waitFor({ timeout: 5000 })
   await button('更多制作操作').click()
@@ -45,7 +78,6 @@ try {
   await page.getByRole('region', { name: '关联区' }).getByText(/雨停.*制作片段/).waitFor()
   await button('提示词操作').click()
   await page.getByRole('menuitem', { name: '按设计编写' }).click({ timeout: 5000 })
-  const design = page.getByRole('dialog', { name: '按设计编写' })
   await design.getByText('已有正文或引用，请先手动核对').waitFor()
   await design.getByRole('button', { name: /Close|关闭/ }).click()
   assert.equal(await editor.textContent(), text)
@@ -73,6 +105,11 @@ try {
   await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await page.locator('article[data-card-id="free"]').press('Enter')
   assert.equal(await editor.getAttribute('contenteditable'), 'true')
+  const expected = '交接：等待上镜画面\n起始状态：门闭\n对应意图：敲三次后转身\n结束状态：背向门\n预计使用 4 秒，生成余量 1 秒'
+  await openShot('draft')
+  await button('按镜头编写').click()
+  await design.getByText(expected, { exact: true }).waitFor({ timeout: 5000 })
+  await design.getByRole('button', { name: /Close|关闭/ }).click()
   await openShot('rain')
   await page.getByRole('button', { name: /^备选 1 · 片段/ }).click()
   await button('查看生成卡').waitFor()
@@ -86,7 +123,7 @@ try {
   }
   await (await choose()).getByRole('button', { name: '取消' }).click()
   await (await choose()).getByRole('button', { name: /draft/ }).click()
-  await design.waitFor()
+  await design.getByText(expected, { exact: true }).waitFor({ timeout: 5000 })
   await design.getByRole('button', { name: '填入正文' }).click({ timeout: 5000 }).catch(async error => {
     throw new Error(await design.innerText(), { cause: error })
   })
@@ -105,7 +142,14 @@ try {
   const other = await device({ viewport: { width: 390, height: 844 } })
   const saved = await storyboardRequests(other, controls).send(path)
   assert.equal(saved.document.cards.find(card => card.id === 'clip').prompt.segments[0].text, '雨停后回望')
-  assert.match(saved.document.cards.find(card => card.id === 'draft').prompt.segments[0].text, /敲三次后转身/)
+  const drafted = saved.document.cards.find(card => card.id === 'draft')
+  assert.deepEqual(drafted.prompt.segments.map(part => [part.kind, part.text]), [['text', expected]])
+  assert.deepEqual(drafted.input_bindings ?? [], [])
+  assert.deepEqual(saved.document.cards.find(card => card.id === 'waiting').prompt.segments, [])
+  for (const target of ['bound', 'frame']) {
+    assert.deepEqual(saved.document.cards.find(card => card.id === target), original.document.cards.find(card => card.id === target))
+  }
+  assert.deepEqual(saved.document.edges, original.document.edges)
   assert.equal(saved.document.cards.find(card => card.id === 'rain').name, '雨停')
   assert.equal(saved.document.cards.find(card => card.id === 'attempt').prompt.segments[0].text, text)
   assert.equal(saved.document.cards.find(card => card.id === 'free').prompt.segments[0].text, text)
@@ -115,5 +159,6 @@ try {
   await other.getByRole('button', { name: '提示词操作' }).waitFor()
   const receipts = await send(controls)
   assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
+  assert.equal(requests, 0)
   console.log('Prompt body passed', id)
-} finally { await cleanup() }
+} finally { assistant.close(); await cleanup() }
