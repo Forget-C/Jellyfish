@@ -181,6 +181,8 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const attachmentIds = [...new Set([...referenceFiles.map(file => file.id), ...pins.flatMap(pin => pin.file ? [pin.file] : [])])]
   const [uploadingReference, setUploadingReference] = useState(false)
   const [confirmationHint, setConfirmationHint] = useState<string>()
+  const fileReview = useRef<HTMLElement | null>(null)
+  const fileList = useRef<HTMLElement>(null)
   const composer = useRef<HTMLFormElement>(null)
   const [approvalBatch, setApprovalBatch] = useState<ReadyCanvasConfirmation>()
   const [recoveryBatch, setRecoveryBatch] = useState(() => localDraft ? undefined : readConflictSubmission(canvasId, projectId))
@@ -728,6 +730,15 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
     const amendment = !resume && /^第一项同意[，,]\s*第二项(改慢(?:些|一点)?)[。！!]?$/.exec(text)
     const intent = amendment ? 'displayed' : resume ? undefined : confirmationKind(text)
     if (sendingNow.current || lifecycle.busy || pendingQuestion) return
+    // 核对原件时，口头同意不进入画布审批队列，也不向模型提交删除指令。
+    const review = fileReview.current ?? fileList.current
+    if (!resume && review && (intent === 'displayed' || intent === 'all' || intent === 'single'
+      || intent === 'selected' || /^(?:请)?(?:帮我)?(?:永久)?删(?:除|掉)?(?:这个|这些|该)?(?:文件|原件)?[。！!]?$/.test(text))) {
+      updateDraft('')
+      setConfirmationHint(uiText('永久删除须由本人在文件管理核对清单并确认。'))
+      review.focus()
+      return
+    }
     if (intent) {
       const activeScope = activeDecision?.startsWith('conflict:') ? conflictReviewScopes.current.get(activeDecision.slice(9))
         : activeDecision?.startsWith('preview:') ? previewReviewScopes.current.get(activeDecision.slice(8))
@@ -1278,7 +1289,8 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
           {!!turn.conflict_preview_versions?.length && previewApproval(turn)}
           {displayedTurns && turn === displayedTurns[displayedTurns.length - 1] && turn !== liveTurn && !turn.stopped && !turn.error_code &&
             !turn.preview && !turn.proposal && !pendingQuestion && !!turn.read_cards?.length &&
-            <AssistantShotSelection turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
+            <AssistantShotSelection fileReview={target => { fileReview.current = target }} fileList={fileList}
+              turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
               openRun={inspectRun}
               apply={approvalDisabled || sending || lifecycle.busy || resetting || !selectShot ? undefined : update => {
                 if (isCurrentConversation()) selectShot(update)

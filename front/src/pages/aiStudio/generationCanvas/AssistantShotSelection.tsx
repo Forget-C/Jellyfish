@@ -1,3 +1,4 @@
+import { AssistantFileList } from './AssistantFileList'
 import { StudioFilesService } from '../../../services/generated'
 import { frameOriginals } from './frameOriginals'
 import { useState } from 'react'
@@ -8,7 +9,9 @@ import { arrangedPositions, positionText } from './ShotPositions'
 import { candidates, selectPosition } from './ShotSelections'
 
 /** 只展示本轮实际读到的本画布目标。用户逐项点选前，模型回复和当前输出均不决定选片。 */
-export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, apply }: {
+export function AssistantShotSelection({ fileReview, fileList, turn, canvas, runs, outputs, openRun, apply }: {
+  fileList: React.Ref<HTMLElement>
+  fileReview: (target: HTMLElement | null) => void
   turn: CanvasAssistantExchange
   canvas: CanvasDocument
   runs?: CanvasSnapshot['runs']
@@ -41,19 +44,22 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
       {count === null && <span role="alert">{t('无法读取文件详情')}</span>}
       {typeof count === 'number' && <div role="status">
         {count ? t('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count }) : t('使用情况未核清')}
-        {' · '}<a href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
+        {' · '}<a ref={fileReview} href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
       </div>}
     </>
   }
   const read = new Set(turn.read_cards?.filter(card => card.canvas_id === canvas.id &&
     (turn.context?.scope !== 'selection' || turn.context.target_card_ids.includes(card.card_id))).map(card => card.card_id))
   const accepted = new Map(runs?.map(run => [run.id, run.accepted_at]))
+  const results = new Set<string>()
   const handoff: JSX.Element[] = []
   const frames = open ? frameOriginals(canvas, t) : []
   const positions = canvas.cards?.filter((shot): shot is ShotDesignCard => shot.type === 'direction.shot').flatMap(shot =>
     arrangedPositions(shot).flatMap(item => {
       const choices = candidates(canvas, shot, item, runs ?? []).filter(choice => read.has(shot.id) || read.has(choice.card_id))
       if (open && read.has(shot.id)) {
+        choices.forEach(choice => results.add(choice.file_id))
+        if (item.selection) results.add(item.selection.file_id)
         handoff.push(<div key={JSON.stringify([shot.id, item.position_id])}>
           {shot.name || shot.id} · {positionText(t, item)} · {item.selection?.file_id || t('缺项')}
           {item.selection && usageButton(item.selection.file_id)}
@@ -91,9 +97,11 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
   return <>
     <WorkbenchButton variant="quiet" aria-expanded={open} onClick={() => { setUsage(undefined); setOpen(!open) }}>{t('选择拍法、位置和版本')}</WorkbenchButton>
     {open && <div><p>{t('要选用哪一版？请核对当前画布的具体成果。')}</p>{positions}
-      {!!handoff.length && <section aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
+      {!!handoff.length && <section ref={usage?.canvas === canvas && typeof usage.count !== 'number' ? fileReview : undefined} tabIndex={-1}
+        aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('画布成果')} → {t('原件交接')}</strong>
         {handoff}
+        <AssistantFileList fileList={fileList} canvas={canvas} read={read} results={results} onPrepare={() => setUsage(undefined)} />
       </section>}
     </div>}
   </>

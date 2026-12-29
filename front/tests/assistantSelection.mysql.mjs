@@ -18,7 +18,7 @@ const provider = await startAssistant(messages => {
     function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { role: 'assistant', content: '请核对补镜版本' }
 })
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'assistant-selection-', port: 37559, apiPort: 38559,
+  prefix: 'assistant-selection-', port: 37578, apiPort: 38578,
   env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 }).catch(error => { provider.close(); throw error })
@@ -74,7 +74,7 @@ try {
   await page.goto(origin + '/projects/canvas-project/chapters/trial/canvases/' + id)
   const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 12000 })
   await page.getByRole('button', { name: '打开画布助手' }).click({ timeout: 60000 })
-  await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('当前画布 · 帮我给补镜选片')
+  await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('当前画布 · 帮我给补镜选片，并核对 reuse 和 other')
   await click('发送消息')
   await page.getByText('请核对补镜版本').first().waitFor()
   const current = async () => (await send(path())).document.cards.find(c => c.id === 'door')
@@ -124,10 +124,49 @@ try {
   assert.equal(received.length, callsBeforeReturn)
   await verify(false)
   const target = studio + '/files/' + second.file_id
+  await page.getByRole('combobox', { name: '审批模式' }).click()
+  await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
+  await page.locator('.canvas-assistant-approval').getByText('自动审批', { exact: true }).waitFor()
+  const writes = []
+  page.context().on('request', req => {
+    if (req.url().includes('/files') && !['GET', 'OPTIONS', 'HEAD'].includes(req.method())) writes.push(req.url())
+  })
   const beforeUsage = await send(target)
   const usage = handoff.getByRole('button', { name: '可见文件用途 · ' + second.file_id })
-  await usage.click({ timeout: 3500 })
+  const composer = page.getByRole('textbox', { name: '给画布助手发消息' })
+  const guardFileReview = async (reply, focus) => {
+    await composer.fill(reply)
+    await click('发送消息')
+    await page.getByText('永久删除须由本人在文件管理核对清单并确认。', { exact: true }).waitFor({ timeout: 4000 })
+    assert.ok(await focus.evaluate(element => document.activeElement === element))
+    assert.equal(received.length, callsBeforeReturn)
+  }
+  const { promise: waiting, resolve: resume } = Promise.withResolvers()
+  const selectedFile = url => url.pathname.endsWith('/files/' + second.file_id)
+  await page.route(selectedFile, async route => {
+    await waiting
+    await route.continue()
+  }, { times: 1 })
+  try {
+    await Promise.all([page.waitForRequest(request => selectedFile(new URL(request.url())), { timeout: 5000 }), usage.click({ timeout: 3500 })])
+    await guardFileReview('全部同意', handoff)
+  } finally {
+    resume()
+  }
   const managerLink = handoff.getByRole('link', { name: '前往文件管理' })
+  await managerLink.waitFor({ timeout: 5000 })
+  const originalFile = async () => {
+    const file = await page.request.get(target + '/download')
+    assert.ok(file.ok())
+    return file.body()
+  }
+  const originalBytes = await originalFile()
+  assert.ok(originalBytes.length)
+  for (const reply of ['全部同意', '帮我删掉']) {
+    await guardFileReview(reply, managerLink)
+    assert.deepEqual(await send(target), beforeUsage)
+    assert.deepEqual(await originalFile(), originalBytes)
+  }
   const [manager] = await Promise.all([page.waitForEvent('popup'), managerLink.click({ timeout: 4000 })])
   await manager.getByText('#' + second.file_id, { exact: true }).waitFor()
   assert.equal(new URL(manager.url()).searchParams.get('file'), second.file_id)
@@ -143,8 +182,61 @@ try {
   assert.equal(await managerLink.getAttribute('href'), '/files?file=' + frame.file_id)
   assert.ok(!(await handoff.innerText()).includes(copy.file_id))
   await manager.close()
-  // 在点击后的真实请求发出前换主体，避免按钮先随原页面卸载。
+  const prepare = handoff.getByRole('button', { name: '准备文件清单' })
+  await prepare.click({ timeout: 3500 })
+  const list = handoff.getByRole('region', { name: '核对原件' })
+  const choose = file => list.getByRole('checkbox', { name: file.file_id })
+  for (const file of [second, frame, copy]) await choose(file).check({ timeout: 5000 })
+  assert.equal(await choose(frame).count(), 1)
+  await list.getByRole('button', { name: '核对所选文件' }).click()
+  for (const file of [second, frame, copy]) {
+    const link = list.getByRole('link', { name: file.file_id })
+    const [detailPage] = await Promise.all([page.waitForEvent('popup'), link.click({ timeout: 5000 })])
+    await detailPage.getByText('#' + file.file_id, { exact: true }).waitFor()
+    await detailPage.close()
+  }
+  assert.equal(await list.getByRole('link').count(), 3)
+  for (const reply of ['全部同意', '帮我删掉']) {
+    await guardFileReview(reply, list)
+    assert.equal(await list.getByRole('link').count(), 3)
+    assert.deepEqual(await send(target), beforeUsage)
+    assert.deepEqual(await originalFile(), originalBytes)
+  }
+  await list.getByRole('button', { name: '内容卡', exact: true }).click({ timeout: 3500 })
+  await choose(copy).waitFor()
+  assert.equal(await choose(second).count(), 0)
+  assert.equal(await list.getByRole('link').count(), 0)
+  assert.equal(await list.getByRole('checkbox', { checked: true }).count(), 0)
+  await choose(frame).check()
+  await list.getByRole('button', { name: '取消清单' }).click()
+  assert.equal(await list.count(), 0)
+  await prepare.click()
+  await choose(frame).check()
+  // 让实际文件查询在撤权期间完成，随后恢复测试主体，避免画布轮询先卸载整个会话。
   const detail = url => url.pathname.endsWith('/files/' + frame.file_id)
+  await page.route(detail, async route => {
+    await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+    const response = await route.fetch()
+    await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+    await route.fulfill({ response })
+  }, { times: 1 })
+  const [deniedList] = await Promise.all([
+    page.waitForResponse(res => detail(new URL(res.url()))),
+    list.getByRole('button', { name: '核对所选文件' }).click(),
+  ])
+  assert.equal(deniedList.status(), 404)
+  const changed = page.getByText('当前身份已改变，请重新进入工作区。', { exact: true })
+  await list.getByRole('alert').or(changed).first().waitFor({ timeout: 5000 })
+  assert.equal(await list.locator('a, input').count(), 0)
+  // 文件 404 同时可能触发身份重读。用恢复后的本人重新打开原回复，再独立复验单件撤权。
+  await page.reload()
+  await click('打开画布助手')
+  await click('选择拍法、位置和版本')
+  await frameUsage.click()
+  await handoff.getByText(/可见位置 2 处/).waitFor({ timeout: 4000 })
+  assert.deepEqual(writes, [])
+  assert.equal(received.length, callsBeforeReturn)
+  // 在点击后的真实请求发出前换主体，避免按钮先随原页面卸载。
   await page.route(detail, async route => {
     await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
     await route.continue()
@@ -155,7 +247,6 @@ try {
     frameUsage.click(),
   ])
   assert.equal(refused.status(), 404)
-  const changed = page.getByText('当前身份已改变，请重新进入工作区。', { exact: true })
   await handoff.getByRole('alert').or(changed).first().waitFor({ timeout: 4000 })
   assert.equal(await handoff.locator('a, img, video').count(), 0)
   assert.equal(await handoff.getByText(/可见位置/).count(), 0)
@@ -268,6 +359,6 @@ try {
   assert.equal(actual.check_calls.length, 0)
   assert.equal(received.length, 3)
   const [turn] = (await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')).history.turns
-  assert.deepEqual(turn.read_cards.map(c => c.card_id), ['door'])
+  assert.deepEqual(turn.read_cards.map(c => c.card_id).sort(), ['door', 'other', 'reuse'])
   console.log(id, turn.request_id, versions, frame.file_id, received.length, actual.video_posts.length, actual.check_calls.length)
 } finally { await cleanup().finally(() => provider.close()) }

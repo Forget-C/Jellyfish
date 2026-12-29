@@ -240,6 +240,27 @@ async function run(layout, index) {
   const initial = await send(detail)
   assert.equal(plan.storyboard_scene_count, 0)
   const before = await send(controls)
+  const withAssistant = process.argv.includes('--assistant-corridor')
+  let discussion
+  if (withAssistant) {
+    const tasks = api + '/api/v1/film/tasks'
+    const previous = await send(tasks)
+    await click('打开方案助手')
+    await page.getByLabel('给方案助手发消息').fill('授权补齐本场摄影和美术，生成分镜，审查通过后加入画布，到此为止。')
+    await click('发送消息')
+    await page.getByText('保留全程跟拍，走廊第三声后再转身。').waitFor({ timeout: 15000 })
+    await page.getByText('多步要求仅作讨论，不会连续受理。分镜须经审查，加入画布需另行确认，不会自动生成视频。').waitFor()
+    const { verifyDiscussion } = await import('./optimizeCheck.mjs')
+    verifyDiscussion()
+    discussion = await send(detail + '/assistant')
+    assert.equal(discussion.length, 1)
+    assert.ok(discussion[0].skills.some(skill => skill.id === 'shot-staging'))
+    assert.deepEqual(await send(detail), initial)
+    assert.deepEqual(await send(tasks), previous)
+    assert.deepEqual((await send(controls)).media_calls, [])
+    console.log('方案讨论止步，后续人工操作', plan.id, discussion[0].command.request_id)
+    await click('收起方案助手')
+  }
   if (pairedEntry) {
     assert.ok(before.analysis_calls.length > 0)
     const pending = page.getByRole('region', { name: '尚未交付' })
@@ -2914,6 +2935,7 @@ async function run(layout, index) {
       if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id + (recovery ? '?card=' + receipt.card_id : ''))
+    if (discussion) assert.deepEqual(await send(detail + '/assistant'), discussion)
     const followCorridor = corridor && await pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared })
     if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries, raceCard })
     for (const pass of ['first', 'reopen']) {
