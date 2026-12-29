@@ -42,9 +42,6 @@ export function FilesTab() {
   const [refresh, setRefresh] = useState(0)
   const pageRoot = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
-  const [batchMode, setBatchMode] = useState(false)
-
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
   const [previewFailed, setPreviewFailed] = useState(false)
   const [previewVideo, setPreviewVideo] = useState<FileRead | null>(null)
   const [focusedId, setFocusedId] = useState<string>()
@@ -53,11 +50,10 @@ export function FilesTab() {
   const data = useManagedFiles(filters, restore => {
     setHintUsed(false)
     setFocusedId(undefined)
-    setSelectedIds(new Set())
-    setBatchMode(false)
     const panel = pageRoot.current?.closest('.project-workbench-content')
     if (!restore && panel) panel.scrollTop = 0
   }, projectId, refresh)
+  const { batchMode, setBatchMode, selectedIds, setSelectedIds, selecting } = data
   const { files, busy: filesLoading, more: hasMore, filtered, load: loadFiles } = data
   const error = data.error ? uiText("读取项目文件失败，请重试") : ''
   const refreshFiles = () => void loadFiles(true, true)
@@ -158,10 +154,12 @@ export function FilesTab() {
           }} />
           <Button type="primary" loading={uploading} onClick={() => uploadInput.current?.click()}>{uiText("上传文件")}</Button>
           <span className="project-files-count">{data.countLabel} · {uiText("已发现标签")}</span>
-          {batchMode && <Button disabled={!!error} onClick={() => setSelectedIds(new Set(files.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>}
-          {batchMode && <Button type="primary" aria-label={uiText("批量下载（{{size}}）", { size: selectedIds.size })} icon={<DownloadOutlined />} disabled={!!error || selectedIds.size === 0}
+          {batchMode && <Button disabled={!!error || selecting} onClick={() => setSelectedIds(new Set(files.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>}
+          {batchMode && <Button loading={selecting} disabled={!!error || filesLoading} onClick={data.selectAll}>{uiText("全选筛选结果")}</Button>}
+          {batchMode && data.selectionFailed && <span role="alert">{uiText("全选失败，请重试")}</span>}
+          {batchMode && <Button type="primary" aria-label={uiText("批量下载（{{size}}）", { size: selectedIds.size })} icon={<DownloadOutlined />} disabled={!!error || selecting || selectedIds.size === 0}
             onClick={handleBatchDownload}>{uiText("批量下载（{{size}}）", { size: selectedIds.size })}</Button>}
-          <Button onClick={() => { setBatchMode(value => !value); setSelectedIds(new Set()) }}>
+          <Button onClick={() => setBatchMode(value => !value)}>
             {batchMode ? uiText("退出批量选择") : uiText("批量选择")}
           </Button>
           <Button type="link" onClick={() => navigate('/files')}>{uiText("前往文件管理")}</Button>
@@ -191,7 +189,7 @@ export function FilesTab() {
                         <div className="flex items-start gap-2 pr-1 min-w-0">
                           {batchMode && <Checkbox
                             aria-label={uiText("选择{{name}}", { name: file.name })}
-                            disabled={!!error}
+                            disabled={!!error || selecting}
                             checked={checked}
                             onChange={(e) => {
                               e.stopPropagation()
@@ -221,7 +219,7 @@ export function FilesTab() {
                       meta={<div className="flex items-center min-w-0"><Tag color={isVideo ? 'purple' : 'blue'}>{isVideo ? uiText("视频") : isAudio ? uiText("音频") : uiText("图片")}</Tag><FileUsageLabel status={file.usage_status} /></div>}
                       extra={
                         <Tooltip title={uiText("下载{{name}}", { name: file.name })}>
-                          <Button disabled={!!error} type="text" icon={<DownloadOutlined />} aria-label={uiText("下载{{name}}", { name: file.name })}
+                          <Button disabled={!!error || selecting} type="text" icon={<DownloadOutlined />} aria-label={uiText("下载{{name}}", { name: file.name })}
                             onClick={() => downloadOne(file)} />
                         </Tooltip>
                       }
