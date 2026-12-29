@@ -76,6 +76,7 @@ export function usePlanEditor(chapterId: string, planId: string, draftKey: strin
   }
   const writable = !saved || (!!state?.writable && !failed && !claiming)
   return {
+    recheck: () => check({ action: 'renew', edit_token: editToken }),
     writable, editToken, release, paused: !writable && (failed || !!state),
     status: saved && <Space wrap role="status">
       {writable ? t('本窗口正在编辑') : denied ? t('当前无方案编辑权限')
