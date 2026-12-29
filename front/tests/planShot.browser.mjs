@@ -34,7 +34,8 @@ const produceStill = process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const transition = ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
-const pairedVideo = process.argv.includes('--paired-video')
+const lostDelivery = process.argv.includes('--lost-delivery')
+const pairedVideo = lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -109,6 +110,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
+  ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
   env: { ...(produceStill && { LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
@@ -1620,9 +1622,13 @@ async function run(layout, index) {
     await included.uncheck()
     assert.equal(await button.count(), 1)
     await included.check()
-    const delivered = page.waitForResponse(r => r.url().includes('/first-delivery?'))
-    await button.click()
-    const response = await delivered
+    const recovery = lostDelivery && await (await import('./lostDelivery.mjs')).recoverDelivery({
+      button, page, path, query, detail, read, studio,
+    })
+    const [response] = recovery ? [recovery.response] : await Promise.all([
+      page.waitForResponse(r => r.url().includes('/first-delivery?')),
+      button.click(),
+    ])
     assert.ok(response.ok(), await response.text())
     const receipt = (await response.json()).data
     console.log(receipt)
@@ -2716,8 +2722,8 @@ async function run(layout, index) {
       } else assert.deepEqual(model.input_bindings, [])
       if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
-    await page.waitForURL('**/canvases/' + receipt.canvas_id)
-    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared })
+    await page.waitForURL('**/canvases/' + receipt.canvas_id + (recovery ? '?card=' + receipt.card_id : ''))
+    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery })
     for (const pass of ['first', 'reopen']) {
       if (pass === 'reopen') {
         await page.setViewportSize({ width: 375, height: 768 })

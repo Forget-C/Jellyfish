@@ -63,7 +63,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
   const positions = result.video_positions.map(row => row.position.position_id)
   assert.equal(new Set(positions).size, 2)
   console.log('保留 A', id, selected, '首交 B', plan.id, result.revision, result.shots[0].id, positions, '仅第一段一次视频')
-  return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared }) => {
+  return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery }) => {
     const b = endpoint(receipt.canvas_id)
     const card = videoOwners[0].model_card_id
     const text = '门前连续跟拍，敲门三声'
@@ -128,6 +128,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.ok(response.ok(), await response.text())
     const { data } = await response.json()
     const submitted = response.request().postDataJSON()
+    if (recovery) assert.notEqual(data.request_id, recovery.id)
     assert.equal(data.request_id, submitted.request_id)
     assert.equal(data.card_id, card)
     assert.equal(data.canvas_id, receipt.canvas_id)
@@ -160,6 +161,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.deepEqual((await read(detail)).first_delivery, receipt)
     assert.deepEqual((await read(b())).document, ready.document)
     await verifyTrial()
+    if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
   }
 }
