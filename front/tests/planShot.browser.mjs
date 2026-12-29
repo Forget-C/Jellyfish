@@ -23,7 +23,8 @@ const distinct = videoOmissions || renameReferences || produceSubjects && proces
 const subjects = produceSubjects || process.argv.includes('--deliver-subjects')
 const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
-const detachSegments = process.argv.includes('--detach-segments')
+const protectSegments = process.argv.includes('--protect-segments')
+const detachSegments = protectSegments || process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
 const undoDelivery = process.argv.includes('--undo-delivery')
 const jointConfig = process.argv.includes('--joint-config')
@@ -174,8 +175,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(replaceCheck && { prefix: 's10b56-', port: 25602, apiPort: 25603 }),
   ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
+  ...(protectSegments && { prefix: 's10b61-', port: 26102, apiPort: 26103 }),
   ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
-  env: { ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -2330,7 +2332,7 @@ async function run(layout, index) {
       }
       const fileUrl = studio + '/files/' + stuntFile.id
       const locations = (await read(fileUrl)).canvas_locations
-      await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
+      if (!protectSegments) await page.getByRole('listitem').filter({ has: page.getByRole('link', { name: result.name, exact: true }) })
         .getByRole('button', { name: '拍摄设计' }).click({ timeout: 6000 })
       if (resegment) {
         const endpoint = suffix => studio + '/generation-canvases/' + receipt.canvas_id + suffix + query
@@ -2361,7 +2363,58 @@ async function run(layout, index) {
         document.edges.push({ id: 'check-video', source_card: primary.model_card_id, source_port: 'check_basis',
           target_card: 'check', target_port: 'check_basis' })
         document.input_order = { ...document.input_order, check: { check_basis: ['check-video'] } }
+        let frame
+        if (protectSegments) {
+          Object.assign(document.cards.at(-1), { check_model_id: 'view', enabled_categories: ['requirements'],
+            acceptance_requirements: [{ id: 'light', content: '确认画面光线', stage: 'post' }] })
+          frame = await send(endpoint('/video-frames'), { source_card_id: primary.model_card_id, source_file_id: file_id,
+            at_ms: 1000, result: { run_id, node_id: node.id, position: 0 }, request_id: crypto.randomUUID() })
+          document.cards.push(frame, { ...document.cards.find(c => c.id === trial), id: 'follow',
+            prompt: { segments: [{ id: 'follow-text', kind: 'text', text: '跟拍背影' }] },
+            input_bindings: [{ id: 'fixed', input_port: 'first_frame',
+              source: { canvas_id: document.id, card_id: frame.id, port_id: 'image', position: 0 } }] })
+          document.edges.push({ id: 'fixed-edge', source_card: frame.id, source_port: 'image', target_card: 'follow', target_port: 'first_frame' })
+          document.input_order.follow = { first_frame: ['fixed-edge'] }
+          const rear = videoOwners[1]
+          const check = await send(endpoint('/precheck'), { card_id: rear.model_card_id })
+          assert.ok(check.can_run, JSON.stringify(check.diagnostics))
+          const run = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: check.preview_token })
+          for (let i = 0; i < 100; i++) {
+            runtime = await read(endpoint('/runtime'))
+            if (runtime.runs.find(r => r.id === run.run_id)?.lifecycle === 'finished') break
+            await page.waitForTimeout(150)
+          }
+          const result = runtime.runs.find(r => r.id === run.run_id)
+          assert.equal(result.production.position_id, rear.position_id)
+          const rearFile = result.nodes[0].outputs[0].file_id
+          assert.notEqual(rearFile, file_id)
+          owner.production_positions.find(p => p.position_id === rear.position_id).selection = {
+            run_id: run.run_id, file_id: rearFile, position: 0, card_id: rear.model_card_id, modality: 'video',
+          }
+        }
         await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: before.revision, document }, 'PUT')
+        const reopen = async () => {
+          await page.goto(list)
+          await page.getByRole('region', { name: '已有画布' }).getByRole('link', { name: '打开画布', exact: true }).click()
+          await page.waitForURL('**/canvases/' + receipt.canvas_id)
+        }
+        const reports = () => read(endpoint('/checks/check/reports'))
+        let evidence
+        if (protectSegments) {
+          const preview = await send(endpoint('/precheck'), { card_id: 'follow' })
+          assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+          assert.equal(preview.input.video_media.frames.first.file_id, frame.file_id)
+          await reopen()
+          await openCanvasCard(page, 'check')
+          await page.getByRole('tab', { name: '产物验收' }).click()
+          await click('检查所选产物')
+          for (let i = 0; i < 100 && !(await reports())[0]?.results.length; i++) await page.waitForTimeout(150)
+          evidence = await reports()
+          assert.equal(evidence[0].product.file_id, file_id)
+          assert.deepEqual(evidence[0].results.map(r => r.outcome), ['risk'])
+          await page.goto(list)
+          await page.getByRole('region', { name: '已有画布' }).getByRole('button', { name: '拍摄设计' }).click()
+        }
         const selected = await read(canvasUrl)
         const usage = await read(studio + '/files/' + file_id)
         const tasks = await read(api + '/api/v1/film/tasks')
@@ -2402,6 +2455,11 @@ async function run(layout, index) {
         const review = page.getByRole('region', { name: '重新分段核对' })
         await review.waitFor({ timeout: 4500 })
         for (const value of [trial, file_id, run_id, '第二声后，手向门移动', 'check']) assert.ok((await review.innerText()).includes(value), value)
+        if (protectSegments) {
+          assert.match(await review.innerText(), /新段需重新验收/)
+          assert.ok((await review.innerText()).includes(frame.file_id), '失配位置缺少固定帧原件')
+          assert.ok((await review.innerText()).includes(frame.id + ' → follow'), '失配位置缺少下游实际采用')
+        }
         const confirm = review.getByRole('button', { name: '确认重新分段并补卡' })
         if (detachSegments) await review.getByRole('checkbox').check()
         console.log('任务', baseline.items?.length ?? baseline.length, tasks.items?.length ?? tasks.length,
@@ -2447,6 +2505,21 @@ async function run(layout, index) {
         assert.deepEqual(final.document.edges, selected.document.edges)
         assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
         assert.deepEqual((await read(studio + '/files/' + file_id)).canvas_locations, usage.canvas_locations)
+        if (protectSegments) {
+          assert.equal(counts.video_posts.length, 2)
+          assert.equal(counts.check_calls.length, 1)
+          console.log('运行与报告', runtime.runs.map(r => [r.id, r.production.position_id]), evidence[0].id,
+            counts.video_queries.length, counts.video_downloads.length)
+          const { protectResults } = await import('./protectSegments.mjs')
+          await protectResults({ page, read, send, canvasUrl, reopen, final, owner, primary, rear: videoOwners[1],
+            studio, original: await readFile(fixture + '/sample.mp4') })
+          assert.deepEqual(await reports(), evidence)
+          const preview = await send(endpoint('/precheck'), { card_id: 'follow' })
+          assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+          assert.equal(preview.input.video_media.frames.first.file_id, frame.file_id)
+          assert.equal((await page.request.delete(studio + '/files/' + frame.file_id)).status(), 409)
+          console.log('保留首帧', frame.file_id, '任务', tasks.items.map(t => [t.task_id, t.status]))
+        }
         assert.deepEqual((await read(endpoint('/runtime'))).runs, runtime.runs)
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
         const after = await send(controls)

@@ -31,9 +31,11 @@ export function SegmentReview({ plan, canvas, confirm, disabled }: {
         const place = card.production_positions?.find(p => p.position_id === key)
         const models = card.productions?.filter(p => p.position_id === key).map(p => p.model_card_id) ?? []
         const related = new Set([...models, ...(place?.external_sources ?? []).map(s => s.card_id)])
+        const checked = doc.edges?.some(e => related.has(e.source_card) && e.target_port === 'check_basis')
         return <article key={key}>
           <p>{t('当前画布')} · <VideoPositionReview row={row} /></p>
           <p>{t('制作卡')} · {models.join(' / ')} · {t('选片')} · {place?.selection?.file_id ?? '—'} · {place?.selection?.run_id}</p>
+          {!next.has(key) && checked && <p>{t('已有验收报告只适用于原材料。请核对下游引用，新段需重新验收。')}</p>}
           {place?.external_sources?.map(s => <p key={s.card_id}>{t('来源')} · {s.card_id} · {s.file_id}</p>)}
           {doc.edges?.filter(e => related.has(e.source_card) || related.has(e.target_card))
             .map(e => <p key={e.id}>{t('候选连线')} · {e.source_card} → {e.target_card} · {e.target_port}</p>)}
