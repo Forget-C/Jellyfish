@@ -5,5 +5,5 @@
 export type CanvasFileUsage = {
     card_id: string;
     name: string;
-    reasons: Array<'current_output' | 'card_content' | 'reference_image' | 'adopted_input' | 'first_frame' | 'last_frame' | 'key_frame' | 'subject_reference' | 'ordinary_reference'>;
+    reasons: Array<'current_output' | 'card_content' | 'selection' | 'reference_image' | 'adopted_input' | 'first_frame' | 'last_frame' | 'key_frame' | 'subject_reference' | 'ordinary_reference'>;
 };

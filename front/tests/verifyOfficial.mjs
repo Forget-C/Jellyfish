@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openSummaryMenu, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 export async function verifyOfficial({ page, read, send, list, url, canvas, shot, primary, alt, pairRange,
   receipt, detail, controls, prepared, api, baseline, fixture, studio, query }) {
@@ -87,6 +87,34 @@ export async function verifyOfficial({ page, read, send, list, url, canvas, shot
     await preview(pick).locator('xpath=..').getByRole('button', { name: /^选用 / }).click()
     await saved()
   }
+  const verifyFiles = process.argv.includes('--file-picks')
+  const backup = picks[primary.length]
+  const file = pick => studio + '/files/' + pick.file_id
+  const verify = async (pick, count) => {
+    const record = await read(file(pick))
+    assert.equal(record.usage_count, count, JSON.stringify(record))
+    assert.equal(record.can_request_deletion, false)
+    const index = picks.indexOf(pick)
+    const locations = record.canvas_locations.filter(row => row.kind === 'selection')
+    assert.deepEqual(locations.map(row => [row.card_id, row.position_id, row.alternative_id]),
+      [[shot.id, positions[index], index < primary.length ? undefined : plan.alternative_id]])
+    assert.equal((await page.request.delete(file(pick) + '?project_id=' + document.project_id)).status(), 409)
+  }
+  if (verifyFiles) {
+    for (const [i, pick] of picks.slice(0, -1).entries()) await verify(pick, i ? 2 : 1)
+    await open()
+    const card = page.locator('[data-card-id="' + backup.card_id + '"]')
+    await openSummaryMenu(card)
+    await card.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
+    const save = page.waitForResponse(r => r.request().method() === 'PUT' && new URL(r.url()).pathname === new URL(url).pathname)
+    await page.getByRole('button', { name: '确认删除', exact: true }).click()
+    assert.ok((await save).ok())
+    await card.waitFor({ state: 'detached' })
+    await verify(backup, 1)
+    await open()
+    await click('画布成果')
+    await click('镜头选片')
+  }
   const check = async official => {
     const current = (await read(url)).document.cards.find(c => c.id === shot.id)
     assert.equal(current.alternatives.length, 1)
@@ -119,6 +147,7 @@ export async function verifyOfficial({ page, read, send, list, url, canvas, shot
     await saved()
     await open()
     await check(official)
+    if (verifyFiles) await verify(backup, 1)
     await click('画布成果')
     await click('设计预览')
     await click('全画布')

@@ -13,5 +13,7 @@ export type FileCanvasLocation = {
     canvas_name: string;
     card_id: string;
     card_name: string;
-    kind: 'current_output' | 'card_content' | 'reference_image' | 'adopted_input' | 'first_frame' | 'last_frame' | 'key_frame' | 'subject_reference' | 'ordinary_reference' | 'cover';
+    kind: 'current_output' | 'card_content' | 'selection' | 'reference_image' | 'adopted_input' | 'first_frame' | 'last_frame' | 'key_frame' | 'subject_reference' | 'ordinary_reference' | 'cover';
+    alternative_id?: (string | null);
+    position_id?: (string | null);
 };
