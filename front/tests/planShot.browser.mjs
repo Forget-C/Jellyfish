@@ -46,7 +46,8 @@ const deliverText = produceStill || impact || fillPrompt || updateConfig || proc
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
 const manualSeven = process.argv.includes('--manual-seven')
-const transition = manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
+const pendingFrame = process.argv.includes('--pending-frame')
+const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
 const pairedVideo = manualSeven || raceCard || lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
@@ -95,10 +96,11 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = pendingFrame || produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
-  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
+  if (pendingFrame) await (await import('./pendingFrame.mjs')).preparePendingFrame(fixture)
+  else execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
 }
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: swap ? 's09b43-' : impact ? 's09b40-' : 's09a-shot-', port: compare ? 37161 : sync ? 37163 : stale ? 37158 : correction ? 37160 : migration ? 37162 : batch ? 37154 : review ? 37159 : dynamic ? 37252 : writing ? 37153 : editPrompt ? 37155 : follow ? 37145 : references ? 37150 : uses ? 37143 : bridge ? 37144 : videoPrompt ? 37149 : mixed ? 37138 : local ? 37136 : spans ? 37140 : alternative ? 37137 : handoff ? 37135 : still ? 37152 : images ? 37139 : margin ? 37134 : segments ? 37133 : video ? 37131 : staging ? 37106 : design ? 37105 : 37104, apiPort: compare ? 38161 : sync ? 38163 : stale ? 38158 : correction ? 38160 : migration ? 38162 : batch ? 38154 : review ? 38159 : dynamic ? 38252 : writing ? 38153 : editPrompt ? 38155 : follow ? 38145 : references ? 38150 : uses ? 38143 : bridge ? 38144 : videoPrompt ? 38149 : mixed ? 38138 : local ? 38136 : spans ? 38140 : alternative ? 38137 : handoff ? 38135 : still ? 38152 : images ? 38139 : margin ? 38134 : segments ? 38133 : video ? 38131 : staging ? 38106 : design ? 38105 : 38104,
@@ -138,7 +140,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
   ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
-  env: { ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
+  env: { ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -2897,6 +2900,10 @@ async function run(layout, index) {
     const after = await send(controls)
     for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
     console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+    if (pendingFrame) {
+      const { verifyPendingFrame } = await import('./pendingFrame.mjs')
+      return verifyPendingFrame({ page, list, studio, query, canvas, videoOwners, read, send, fixture, controls, prepared, api })
+    }
     if (produceSubjects) {
       const { produceSubjectsTrial } = await import('./produceSubjects.mjs')
       return produceSubjectsTrial({ page, list, send, studio, query, read, controls, canvas, shot, videoOwners,
