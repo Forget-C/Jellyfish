@@ -9,7 +9,8 @@ assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const received = []
 const separation = process.argv.includes('--active-turn')
 const batch = process.argv.includes('--batch')
-const port = batch ? 48222 : separation ? 48257 : 48220
+const amendment = process.argv.includes('--amendment')
+const port = amendment ? 48223 : batch ? 48222 : separation ? 48257 : 48220
 const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
 const provider = await startAssistant(async (messages, turn) => {
   received.push(messages)
@@ -26,6 +27,28 @@ const provider = await startAssistant(async (messages, turn) => {
   ] })
   if (!turn.some(item => item.tool_call_id === 'read_canvas')) return call('read_canvas', { view: 'detail' })
   const detail = turn.find(item => item.tool_call_id === 'read_canvas')
+  if (amendment && /改慢些|疾步/.test(JSON.stringify(turn[0]))) {
+    if (turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return { role: 'assistant', content: '已预演。' }
+    const slower = JSON.stringify(turn[0]).includes('改慢些')
+    const action = { kind: 'add_card', reference: 'pace', card: { kind: 'add_text_card', text: slower ? '慢步' : '疾步' } }
+    return call('preview_canvas_changes', { groups: slower ? [{ title: '放慢', changes: [action] }] : [
+      { title: '调整光照', changes: [{ kind: 'edit_field', change: { card_id: 'light', target: { kind: 'card_text' }, text: '柔和' } }] },
+      { title: '步速连线', changes: [
+        action,
+        { kind: 'add_card', reference: 'shot', card: { kind: 'add_model_card', modality: 'text', prompt: '近景' } },
+        { kind: 'connect_cards', source_card: 'pace', source_port: 'text', target_card: 'shot', target_port: 'text' },
+      ] },
+      { title: '调整天气', changes: [{ kind: 'edit_field', change: { card_id: 'weather', target: { kind: 'card_text' }, text: '晴天' } }] },
+    ] })
+  }
+  if (amendment && /改慢|雨势加快/.test(JSON.stringify(turn[0]))) {
+    if (turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return { role: 'assistant', content: '已预演。' }
+    const slower = JSON.stringify(turn[0]).includes('改慢')
+    const items = slower ? [['weather', '缓慢飘雨']] : [['light', '柔和'], ['weather', '疾雨']]
+    return call('preview_canvas_changes', { groups: items.map(([card_id, text]) => ({
+      title: '调整为' + text, changes: [{ kind: 'edit_field', change: { card_id, target: { kind: 'card_text' }, text } }],
+    })) })
+  }
   if (JSON.stringify(turn[0]).includes('新建连线')) {
     if (turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return { role: 'assistant', content: '已预演。' }
     return call('preview_canvas_changes', { groups: [
@@ -79,7 +102,8 @@ try {
   const completed = async (id, index) => {
     for (let i = 0; i < 100; i++) {
       const session = await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')
-      if (session.history.turns[index]) return session.history.turns[index]
+      const turn = session.history.turns[index]
+      if (turn && (!turn.confirmation_submission || turn.confirmation_outcomes?.length)) return turn
       await page.waitForTimeout(150)
     }
     assert.fail('没有收到助手完成回执')
@@ -110,7 +134,7 @@ try {
   const speak = async text => {
     await composer.fill('')
     await composer.fill(text)
-    if (separation) await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    if (separation || amendment) await page.getByRole('button', { name: '发送消息', exact: true }).click()
     else await composer.press('Enter')
   }
   await speak('光照改为柔和')
@@ -199,6 +223,64 @@ try {
   assert.deepEqual((await read(second.url)).document.cards.map(card => card.text), ['明亮', '夜雨'])
   console.log(second.id, answered.request_id)
 
+  if (amendment) {
+    const scene = await create('节奏修订', true)
+    await speak('光照改为柔和，天气改为疾雨，雨势加快')
+    const source = await completed(scene.id, 0)
+    console.log(scene.id, source.request_id)
+    await page.getByRole('button', { name: '集中核对' }).click({ timeout: 5000 })
+    for (const detail of await details.all()) await detail.click()
+    const text = '第一项同意，第二项改慢'
+    await speak(text)
+    const result = await completed(scene.id, 1)
+    assert.equal(result.text, text)
+    assert.ok(result.confirmation_outcomes?.some(item => item.status === 'applied'))
+    const revision = await completed(scene.id, 2)
+    assert.equal(revision.revises_group_id, source.proposal.groups[1].id)
+    assert.equal(revision.proposal.groups[0].edits[0].after, '缓慢飘雨')
+    assert.deepEqual((await read(scene.url)).document.cards.map(card => card.text), ['柔和', '夜雨'])
+    const session = studio + '/chat/sessions/canvas/' + scene.id
+    const snapshot = async () => (await read(session + '/snapshot')).history.turns
+    assert.deepEqual((await snapshot())[0].proposal.groups.map(group => group.state), ['applied', 'superseded'])
+    const attempt = await reader.request.post(session + '/proposals/' + source.request_id, { data: {
+      action: 'approve', group_ids: [source.proposal.groups[1].id], decision_id: crypto.randomUUID(),
+      expected_revision: (await read(scene.url)).revision,
+    } })
+    assert.equal(attempt.status(), 409, await attempt.text())
+    await open(scene.id)
+    const latest = page.locator('summary[title="' + revision.request_id + '"]')
+    await latest.click({ timeout: 5000 })
+    await page.locator('details[open] dd').filter({ hasText: '缓慢飘雨' }).first().waitFor({ timeout: 5000 })
+    await speak('同意')
+    const written = await completed(scene.id, 3)
+    assert.equal(written.confirmation_outcomes[0].source_id, revision.request_id)
+    await open(scene.id)
+    const final = await snapshot()
+    assert.equal(final[2].proposal.groups[0].state, 'applied')
+    assert.deepEqual((await read(scene.url)).document.cards.map(card => card.text), ['柔和', '缓慢飘雨'])
+    console.log(result.request_id, revision.request_id, written.request_id)
+
+    const linked = await create('节奏与连线', true)
+    await speak('光照改为柔和，新建连线连接疾步与近景，天气改为晴天')
+    const initial = await completed(linked.id, 0)
+    console.log(linked.id, initial.request_id)
+    await page.getByRole('button', { name: '集中核对' }).click({ timeout: 5000 })
+    assert.equal(await details.count(), 3)
+    for (const detail of await details.all()) await detail.click()
+    await speak('第一项同意，第二项改慢些')
+    const partial = await completed(linked.id, 1)
+    assert.deepEqual(partial.confirmation_outcomes.map(item => item.status), ['applied', 'pending_confirmation'])
+    const replacement = await completed(linked.id, 2)
+    assert.equal(replacement.proposal.groups.length, 1)
+    const edits = replacement.proposal.groups[0].edits
+    assert.equal(edits.length, 3)
+    assert.equal(edits[0].target.card.text, '慢步')
+    assert.equal(edits[2].target.source_card, edits[0].card_id)
+    assert.equal(edits[2].target.target_card, edits[1].card_id)
+    assert.deepEqual((await completed(linked.id, 0)).proposal.groups.map(item => item.state), ['applied', 'superseded', 'pending'])
+    assert.deepEqual((await read(linked.url)).document.cards.map(card => card.text), ['柔和', '夜雨'])
+    console.log(partial.request_id, replacement.request_id)
+  }
   if (batch) {
     await speak('全部同意')
     const result = await completed(second.id, 1)

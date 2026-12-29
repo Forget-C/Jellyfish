@@ -17,7 +17,7 @@ import { useConfirmationBatch, type ReadyConfirmationBatch } from './useConfirma
 type Decision = 'approve' | 'reject'
 
 export type CardReviewScope = {
-  approveDisplayed?: (text: string) => boolean
+  approveDisplayed?: (text: string, amendment?: string) => boolean
   displayedScope?: () => string | undefined
   disabled: boolean
   choose?: (action: 'approve' | 'revise', text?: string) => boolean
@@ -383,9 +383,25 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
     })
   }
 
-  function approveDisplayed(text: string) {
+  function approveDisplayed(text: string, amendment?: string) {
     if (!reviewContent.current || !onBatchReady || alternatives || noneSelected || editDisabled || editing || activeFeedback ||
       activeGroups.some(groupHasChanged) || reviewContent.current.querySelector('details:not([open])')) return false
+    // 序号绑定集中核对中的原始展示顺序。未提及的组保持待办。
+    if (amendment) {
+      if (!combined || !selectedGroups.includes(activeGroups[0]) || !selectedGroups.includes(activeGroups[1])) return false
+      const [first, second] = activeGroups
+      onBatchReady({
+        submissionId: crypto.randomUUID(),
+        groupIds: [first.id, second.id],
+        choices: [
+          { group_id: first.id, action: 'approve' },
+          { group_id: second.id, action: 'revise', card_id: primaryCard(second), feedback: amendment },
+        ],
+        lines: [text],
+        complete: () => { setExcluded([]); setOverview(undefined) },
+      })
+      return true
+    }
     // 已开始逐卡核对时，沿用此前的明确选择。首卡独立确认不代签后续待办。
     if (batch.index > 0) chooseBatchCard('approve')
     else onBatchReady({

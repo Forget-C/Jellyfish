@@ -702,7 +702,8 @@ export function CanvasAssistant({ prepareCard, selectionRuns, selectShot, draftC
       }
     }
     if (draftPromoting || savingModel || savingApproval || uploadingReference || !turns || !text) return
-    const intent = resume ? undefined : confirmationKind(text)
+    const amendment = !resume && /^第一项同意[，,]\s*第二项(改慢(?:些|一点)?)[。！!]?$/.exec(text)
+    const intent = amendment ? 'displayed' : resume ? undefined : confirmationKind(text)
     if (sendingNow.current || lifecycle.busy || pendingQuestion) return
     if (intent) {
       const activeScope = activeDecision?.startsWith('conflict:') ? conflictReviewScopes.current.get(activeDecision.slice(9))
@@ -711,7 +712,7 @@ export function CanvasAssistant({ prepareCard, selectionRuns, selectShot, draftC
       const displayedApproval = (intent === 'displayed' || intent === 'single') && typedScope.current && typedScope.current === displayedScope()
       if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled
         && (displayedApproval || intent === 'selected' || intent === 'revise')
-        && (intent === 'displayed' ? 'approveDisplayed' in activeScope && activeScope.approveDisplayed?.(text)
+        && (intent === 'displayed' ? 'approveDisplayed' in activeScope && activeScope.approveDisplayed?.(text, amendment ? amendment[1] : undefined)
           : activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' || intent === 'single' ? text : undefined))) {
         setDraft('')
         setConfirmationHint(undefined)
