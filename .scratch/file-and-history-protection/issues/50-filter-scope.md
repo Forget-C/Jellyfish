@@ -24,3 +24,7 @@
 - 终态复验 t50.Vl5TdX 退出 0。另起空库桶和 API，设置 S12A_WAIT_WORKER=1 与上述 S12A_PYTHON，运行 node front/tests/fileDeletionState.mysql.mjs，见 pending 日志后再启动实际 Worker。未使用依次为原件 8d749084、空、同名新件 907e71c4。原件已删且下载 410，副本 bab4f715、跨租户对照 78825468、同名新件仍可读，桶只减少目标对象，提供方 0 调用。
 
 - 审查复验。86b0a3528 在分页与跨页全选前核对逐件可见报告。范围外项目报告的 SQLite HTTP 夹具由仍命中 clip 修复到移除报告后才重新命中。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
+
+- 533d55a6b 补验。t50.l4IoPR 缺失及不可读均保留，恢复重查。t50.6YoHIc 待清理后启 Worker，未使用由原件到空再到同名新件，副本与异租户保留。画布 312d63bf 返回核对范围、详情和撤权。 首败与复建见[补验索引](../evidence/final.md)。
+
+- 98d6adeda 核对。A-05 t51.MWBBhp 以同组样本区分在用、仅历史、仅归属、未核清、删除中及已删。来源缺失和文档不可读时保留，恢复后未使用均为原四件。本人确认 313ba7f2 后另一会话读 pending，Worker 完成后下载 410。 见[复验与限制](../evidence/final.md)。

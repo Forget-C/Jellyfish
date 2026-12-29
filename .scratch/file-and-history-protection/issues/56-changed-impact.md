@@ -26,3 +26,5 @@
 - pnpm --dir front run typecheck、productionJourneys.test.mjs 3/3、git diff --check 通过。定向 ESLint 0 错误、23 处测试日志警告，保留 Vite CSS、动态导入及 Node 弃用提示。57 增加批号后需同版重验本票混合清单回执与重放。
 
 - 审查复验。ea2b6626a、b45b6a0a3 登记失败保留名单、允许核对原批号并重新读取，草稿跳过按本人原单记录未受理。t94.TaGglw 断线前后无自动删除，重开混合原单仍为两件。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
+
+- 533d55a6b 补验。batch-input 与 batch-changes 复验。先受理后旧预检 409，新增报告 cc292366 阻止旧同意，三件复核仅释放 febe86e6 对应键。 首败与复建见[补验索引](../evidence/final.md)。

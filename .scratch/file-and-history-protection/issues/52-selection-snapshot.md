@@ -25,3 +25,5 @@
 - 合并同版复验 t52.Tlrse8 退出 0。项目 86c393d2，排除 0aeef869、新增 23301f36，26 件中仍仅原 24 件选中，切换和取消后文件及项目归属重读通过。uv run pytest -q tests/test*file*.py -m 'not integration' 25 通过、1 跳过、16 排除，uv run pylint app 为 10/10，pnpm --dir front run typecheck 与 git diff --check 通过。
 
 - 审查复验。32e31e974 同步两份管理规范，刷新保留身份快照，筛选和退出清空，真实检索每轮最多 24 条。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
+
+- 533d55a6b 补验。t52.RG1nRP 画布 9974ded4 范围返回，26 件中排除 15fd93e1，后来命中 23735805 未加入，三类详情和撤权通过。 首败与复建见[补验索引](../evidence/final.md)。
