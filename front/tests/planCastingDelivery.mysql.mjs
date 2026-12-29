@@ -9,12 +9,16 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 const librarySource = process.argv.includes('--library')
 const windowTrial = process.argv.includes('--window')
 const withdraw = process.argv.includes('--withdraw')
-const produce = withdraw || process.argv.includes('--produce')
+const namesakes = process.argv.includes('--namesakes')
+const produce = withdraw || namesakes || process.argv.includes('--produce')
+assert.ok(!withdraw || !(namesakes || librarySource), '逐级撤回使用候选建档')
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
   withdraw
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21201\/jellyfish_check_s10b12_\w+$/
+    : namesakes
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21101\/jellyfish_check_s10b11_\w+$/
     : windowTrial
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:214[01]1\/jellyfish_check_s10b14_\w+$/
     : produce
@@ -23,7 +27,7 @@ assert.match(
 )
 
 const trace = process.argv.includes('--trace')
-const port = withdraw ? 21202 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -69,6 +73,7 @@ let browserPage
 async function run() {
   if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
   if (withdraw) console.log('分析一次、建档一次。保留青年林渡演员和原件，只发本次、片段、镜头、本场各一图，明确不用仅发文字，解除后先主图，再选同名套别的右侧默认，预检和重读不增加任务。')
+  else if (namesakes) console.log('分析与建档各一次，保留两身份共用青衣，交付与候选不制作。多解选门右白衣、唯一选门左青衣，各确认一次单图编辑，禁止混发、模型判名与重开重发。')
   else if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
   const page = await device({ viewport: { width: 1366, height: 768 } })
   const controls = api + '/test/runtime-controls'
@@ -283,7 +288,7 @@ async function run() {
   const chapter = response.data
   const saved = await send(studio + '/chapters/' + chapter.id)
   assert.equal(saved.understanding.identity_reading.identities[0].source, 'automatic')
-  const [lin] = saved.understanding.identity_reading.identities
+  const [lin, qing] = saved.understanding.identity_reading.identities
   const path = studio + '/chapters/' + chapter.id
 
   const person = (id, name, position, role = 0) => ({ id, name, position, identity_id: lin.id, role_id: lin.roles[role].id })
@@ -302,7 +307,7 @@ async function run() {
       },
       {
         id: 'mirror',
-        participants: [person('left', '递表者', '窗左'), person('right', '接表者', '窗右')],
+        participants: [person('left', '递表者', '窗左'), namesakes ? { id: 'right', name: '接表者', position: '窗右', identity_id: qing.id } : person('right', '接表者', '窗右')],
         items: [
           { id: 'pass', kind: 'action', text: '左边林渡递出怀表，右边林渡接住。', participant_ids: ['left', 'right'] },
           {
@@ -424,7 +429,7 @@ async function run() {
   const both = await choose('老年林渡', '白衣', /正面.*#2/, '接表', 2)
   assert.equal(both.shared_looks.length, 2)
   await choose('递表者', '青衣', /右侧.*#2/, '手势', 1, shared)
-  const initial = await choose('接表者', '青衣', /右侧.*#2/, '接表动作', 1, shared)
+  const initial = await choose('接表者', '青衣', /右侧.*#2/, '接表动作', 1, namesakes ? undefined : shared)
   await open('接表者')
   await dialog.getByRole('radio', { checked: true }).waitFor()
   await dialog.getByLabel('参考用途').fill('表情')
@@ -570,7 +575,7 @@ async function run() {
     assert.equal(elder.casting.actor_id, null)
     assert.equal(elder.casting.angle, 'FRONT')
     assert.equal(elder.casting.photo.look_image_id, old.id)
-    assert.equal(new Set(common.map((r) => r.card_id)).size, 1)
+    assert.equal(new Set(common.map((r) => r.card_id)).size, namesakes ? 2 : 1)
     assert.deepEqual(
       Object.fromEntries(
         common.map((r) => [r.participant_id, [r.casting.photo.purpose, r.casting.photo.order, r.casting.angle]]),
@@ -579,7 +584,7 @@ async function run() {
     )
     await button('适应全部').waitFor()
     if (produce) {
-      const { produceCasting } = await import('./produceCasting.mjs')
+      const { produceCasting } = namesakes ? await import('./produceNamesakes.mjs') : await import('./produceCasting.mjs')
       return produceCasting({
         page, read, send, studio, controls, api, canvasUrl, target, cv, rec, librarySource,
         callsBefore, tasksBefore, young, old, actor, buffers,
