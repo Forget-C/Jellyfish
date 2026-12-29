@@ -2565,6 +2565,27 @@ if __name__ == '__main__':
                 or settings.s3_orphan_cleanup_scope):
             raise ValueError('Only a dedicated loopback fixture bucket is allowed')
         Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE']).mkdir(parents=True, exist_ok=True)
+
+        if ticket == 30:
+            from app.core import storage
+            from botocore.exceptions import ClientError
+
+            put = storage.upload_file
+
+            async def interrupted_put(*, key, **kwargs):
+                # 首次写入前拒绝，第二次真实写入私有桶后丢失回执。
+                generated = key.startswith('generated/')
+                if generated and control.pop('fail_media_upload', False):
+                    control['pause_worker'] = True
+                    control['archive_faults'].append('upload')
+                    raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'PutObject')
+                await put(key=key, **kwargs)
+                if generated and control.pop('media_upload_loss', False):
+                    control['pause_worker'] = True
+                    control['archive_faults'].append('save')
+                    raise TimeoutError('archive acknowledgement lost')
+
+            storage.upload_file = interrupted_put
     elif os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
         from app.core import storage
         media_dir = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'])
