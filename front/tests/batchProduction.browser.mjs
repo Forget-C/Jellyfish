@@ -8,7 +8,8 @@ import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const usage = process.argv.includes('--usage')
 const subset = process.argv.includes('--subset')
-const selection = usage || subset || process.argv.includes('--selection')
+const queue = process.argv.includes('--queue')
+const selection = queue || usage || subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
@@ -17,7 +18,8 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
   ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
   ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
-  env: { ...(subset && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
+  ...(queue && { prefix: 's10b26-', port: 22602, apiPort: 22603 }),
+  env: { ...((subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -60,7 +62,7 @@ async function run() {
   const update = async data => { plan = await send(target, { ...base, revision: plan.revision, ...data }, 'PUT') }
   await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
     text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': usage ? [5, 8] : [8] } },
-    ...(subset && { first_frame: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+    ...((subset || queue) && { first_frame: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
       max_references: 1, duration_by_resolution: { '720p': [8] } } }),
   } } }, 'PATCH')
   await update({ shooting_order: order })
@@ -199,6 +201,10 @@ async function run() {
   if (usage) {
     const { verifyUsage } = await import('./verifyUsage.mjs')
     return verifyUsage({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls, make, a, history, api })
+  }
+  if (queue) {
+    const { verifyQueue } = await import('./verifyQueue.mjs')
+    return verifyQueue({ page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie })
   }
   if (subset) {
     const { verifySubset } = await import('./verifySubset.mjs')
