@@ -87,7 +87,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ prepareCard, selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   outputs?: CanvasSnapshot['current_outputs']
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
@@ -96,6 +96,7 @@ export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, ou
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
+  prepareCard?: (cardId: string) => void
   selectionRuns?: CanvasSnapshot['runs']
   selectShot?: (update: (current: CanvasDocument) => CanvasDocument) => void
   draftComparison?: { saved: CanvasDocument; cards: NonNullable<CanvasDocument['cards']>; failed: boolean; conflict: boolean }
@@ -1052,6 +1053,11 @@ export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, ou
     })}
   </div>
 
+  const model = open && selectedCards.length === 1
+    ? cards.find(card => card.id === selectedCards[0] && card.type?.startsWith('model.'))
+    : undefined
+  const records = model ? selectionRuns?.flatMap(run => run.nodes.filter(node => node.card_id === model.id)).reverse() : undefined
+
   return <div className="canvas-assistant-dock" data-open={open}>
     {independentChapter && <ChapterDestination open={choosingDestination} projectId={projectId} chapterId={independentChapter}
       close={() => setChoosingDestination(false)}
@@ -1085,6 +1091,21 @@ export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, ou
           <WorkbenchIconButton label={uiText("关闭画布助手")} icon={<CloseOutlined />} variant="quiet" onClick={close} />
         </div>
       </header>
+      {model && records && <section className="canvas-assistant-runs">
+        <strong>{document.display_titles?.['card:' + model.id] || uiText(cardTitles[model.type ?? ''] ?? '生成卡')} · {model.id.slice(0, 8)}</strong>
+        {prepareCard && <WorkbenchButton size="small" variant="quiet"
+          disabled={!!runningId || sending || !!draftText || !!referenceFiles.length || !!referenceIds.length || !!Object.keys(externalReferences).length}
+          onClick={() => prepareCard(model.id)}>
+          {uiText(records.length ? '预检另做一版' : '预检选中卡')}
+        </WorkbenchButton>}
+        {records.map(node => <div key={node.id}>
+          <WorkbenchButton size="small" variant="quiet" aria-label={uiText('查看选中卡运行') + ' · ' + node.run_id}
+            onClick={() => { close(); openRun(node.run_id) }}>{uiText('查看运行')} · {node.run_id.slice(0, 8)}</WorkbenchButton>
+          {node.task_id && <div>{uiText('任务')} · {node.task_id}</div>}
+          {typeof node.basis.input?.text === 'string' && <div>{uiText('输入')} · {node.basis.input.text}</div>}
+          {node.outputs.map((output, index) => <div key={index}>{uiText('输出')} · {output.file_id || output.text}</div>)}
+        </div>)}
+      </section>}
       <WorkbenchConversationReset open={resetOpen} pending={resetting} error={resetError} target={document.name}
         onCancel={() => setResetOpen(false)} onConfirm={() => { void resetConversation() }} />
       {compactionAvailable && compaction.notice && <p className="canvas-assistant-compaction-feedback" role="status">
