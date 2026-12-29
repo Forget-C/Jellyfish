@@ -13,13 +13,15 @@ const lostRuns = process.argv.includes('--lost-runs')
 const restart = process.argv.includes('--worker-restart')
 const external = process.argv.includes('--external-unknown')
 const cancellation = process.argv.includes('--cancellation')
-const selection = restart || cancellation || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
+const publication = process.argv.includes('--publication')
+const selection = publication || restart || cancellation || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
+  ...(publication && { prefix: 's10b37-', port: 23702, apiPort: 23703 }),
   ...(restart && { prefix: 's10b29-', port: 22902, apiPort: 22903 }),
   ...(cancellation && { prefix: 's10b32-', port: 23202, apiPort: 23203 }),
   ...(external && { prefix: 's10b30-', port: 23002, apiPort: 23003 }),
@@ -28,7 +30,8 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
   ...(queue && { prefix: 's10b26-', port: 22602, apiPort: 22603 }),
   env: { ...(external && { CANVAS_EXTERNAL_UNKNOWN: '1' }),
-    ...((subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
+    ...(publication && { RECORD_IMAGE_DIGEST: '1' }),
+    ...((publication || subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -71,7 +74,7 @@ async function run() {
   const update = async data => { plan = await send(target, { ...base, revision: plan.revision, ...data }, 'PUT') }
   await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
     text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': usage ? [5, 8] : [8] } },
-    ...((subset || queue) && { first_frame: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+    ...((publication || subset || queue) && { first_frame: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
       max_references: 1, duration_by_resolution: { '720p': [8] } } }),
   } } }, 'PATCH')
   await update({ shooting_order: order })
@@ -82,6 +85,10 @@ async function run() {
     const owner = { shot_id, approach_id: shot_id }
     const position_id = 'segment' + i
     await update({ add_shot: { id: shot_id, item_ids: [items[i].id], intent: names[i], technique: '平视', picture: names[i], duration: usage ? 2 : 8 } })
+    if (publication && !i) {
+      await update({ plan_still: { ...owner, position: { purpose: 'start_frame', position_id: 'opening', intent: '晴空' } } })
+      await update({ write_prompt: { ...owner, purpose: 'start_frame', position_id: 'opening', text: '晴空' } })
+    }
     if (dynamic && !i) {
       await update({ plan_still: { ...owner, position: { purpose: 'start_frame', position_id: 'opening', intent: '院门' } } })
       await update({ write_prompt: { ...owner, purpose: 'start_frame', position_id: 'opening', text: '院门特写' } })
@@ -174,14 +181,19 @@ async function run() {
     const { verifyLighting } = await import('./dynamicProduction.mjs')
     return verifyLighting({ page, list, click, base, target, plan, update, send, read, endpoint, save, calls, make, names, keys })
   }
-  if (external || cancellation) {
-    if (cancellation) console.log('保留天亮原件和选片，重做取消后迟到，开门排队撤销，关门正常完成。另验确认和未知，不重发。')
+  if (external || cancellation || publication) {
+    if (publication) console.log('图片和视频各三次，移动改名、改后恢复均发布，换料仅历史，不自动选片或续做')
+    else if (cancellation) console.log('保留天亮原件和选片，重做取消后迟到，开门排队撤销，关门正常完成。另验确认和未知，不重发。')
     else console.log('交付零调用，天亮查回，开门未知，停止后仅明确授权再发一次，原请求保留')
     await page.goto(list)
     await click(base.name)
     const first = await deliver(1, true)
     await calls()
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', movie])
+    if (publication) {
+      const { verifyPublication } = await import('./verifyPublication.mjs')
+      return verifyPublication({ page, device, first, b: endpoint(first.canvas_id), read, send, save, controls, reader, studio, movie, api })
+    }
     if (cancellation) {
       const { verifyCancellation } = await import('./verifyCancellation.mjs')
       return verifyCancellation({ page, first, b: endpoint(first.canvas_id), read, send, save, click, controls, reader, studio, movie, api })
