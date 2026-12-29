@@ -40,7 +40,9 @@ const impact = process.argv.includes('--input-impact')
 const raceCard = process.argv.includes('--race-card')
 const compareEntries = raceCard || process.argv.includes('--compare-entries')
 const effectiveSettings = process.argv.includes('--effective-settings')
-const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt')
+const corridor = process.argv.includes('--corridor-first')
+const joint = corridor ? '第三声已落，尚未转身，保持姿态，不多敲或提前转身' : '第三声已落，尚未转身'
+const produceStunt = corridor || effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const archiveRecovery = process.argv.includes('--archive-recovery')
 const comparePosition = process.argv.includes('--compare-position')
@@ -49,12 +51,12 @@ const produceStill = originalRace || comparePosition || !!saveFirst || produceSt
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
-const fiveVersions = process.argv.includes('--five-versions')
+const fiveVersions = corridor || process.argv.includes('--five-versions')
 const historyCheck = process.argv.includes('--history-check')
 const replaceCheck = process.argv.includes('--replace-check')
 if (replaceCheck && !historyCheck) throw new Error('--replace-check 需配合 --history-check 使用')
 if (historyCheck && !fiveVersions) throw new Error('--history-check 需配合 --five-versions 使用')
-const optimize = process.argv.includes('--optimize-check') && await (await import('./optimizeCheck.mjs')).fixture()
+const optimize = (corridor || process.argv.includes('--optimize-check')) && await (await import('./optimizeCheck.mjs')).fixture(corridor ? 27204 : undefined)
 const redoCheck = process.argv.includes('--redo-check')
 if (redoCheck && !process.argv.includes('--judgment-check')) throw new Error('--redo-check 需配合 --judgment-check 使用')
 const judgmentCheck = !!optimize || process.argv.includes('--judgment-check')
@@ -66,7 +68,7 @@ const frameVersions = syncSelection || fiveVersions || process.argv.includes('--
 const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
 const replaceFrame = process.argv.includes('--replace-frame')
 const originalBytes = process.argv.includes('--original-bytes')
-const manualSeven = originalBytes || !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
+const manualSeven = originalBytes || !!continuity || replaceFrame || (!corridor && frameVersions) || process.argv.includes('--manual-seven')
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
@@ -188,6 +190,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(protectSegments && { prefix: 's10b61-', port: 26102, apiPort: 26103 }),
   ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
   ...(redoCheck && { prefix: 's10b60-', port: 26002, apiPort: 26003 }),
+  ...(corridor && { prefix: 's10b72-', port: 27202, apiPort: 27203 }),
   env: { ...(redoCheck && { CANVAS_REDO_CHECK: '1' }), ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
@@ -256,7 +259,7 @@ async function run(layout, index) {
         text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
         ...(videoOmissions && { subject_reference: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': [8] } } }),
-        ...(transition || effectiveSettings ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
+        ...(transition || corridor || effectiveSettings ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
           max_references: 1, duration_by_resolution: { '720p': [5] } } } : {}),
         ...(stunt ? { reference_images: { supported: true, ratios: redeliverTrial ? ['16:9', '9:16'] : ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': updateConfig ? [5, 6, 8] : [5] } } } : {}),
@@ -1009,8 +1012,8 @@ async function run(layout, index) {
     if (margin) {
       await click('拆分本段')
       await page.getByLabel('接点秒数').fill('7')
-      await page.getByLabel('共享动作接点').fill('第三声已落，尚未转身')
-      await page.getByLabel('承接方式').fill('保持姿态，不多敲或提前转身')
+      await page.getByLabel('共享动作接点').fill(joint)
+      await page.getByLabel('承接方式').fill(corridor ? joint : '保持姿态，不多敲或提前转身')
       if (transition) await page.getByLabel('承接画面来源').selectOption(
         transition === 'alternative' ? 'image:' + result.still_positions[0].file_id : transition)
       if (bridge) await page.getByLabel('承接画面来源').selectOption('last_frame', { timeout: 3000 })
@@ -1365,8 +1368,8 @@ async function run(layout, index) {
       assert.equal(result.shots[0].duration, 12)
       assert.deepEqual(result.video_positions.map(v => [v.start_seconds, v.end_seconds, v.seconds, v.segment.count]),
         local ? [[0, 2, 5, 0], [2, 7, 5, 3], [7, 12, 5, 0]] : [[0, 7, 8, 3], [7, 12, 5, 0]])
-      assert.equal(result.video_positions.at(-2).position.end, '第三声已落，尚未转身')
-      assert.equal(result.video_positions.at(-1).position.start, '第三声已落，尚未转身')
+      assert.equal(result.video_positions.at(-2).position.end, joint)
+      assert.equal(result.video_positions.at(-1).position.start, joint)
     } else {
       assert.equal(result.video_positions[0].seconds, 5)
       if (!segments && !uses) {
@@ -1389,8 +1392,8 @@ async function run(layout, index) {
       assert.equal(imageText, '桌左青年，柔光')
       console.log('智能稿与规则稿', imageText, ruleText)
     }
-    const pair = pairedVideo && await (await import('./pairedVideo.mjs')).prepareTrial({
-      page, device, updates, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive: archiveRecovery,
+    const pair = (pairedVideo || corridor) && await (await import('./pairedVideo.mjs')).prepareTrial({
+      page, device, updates, studio, path, query, plan, result, corridor, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive: archiveRecovery,
     })
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')
@@ -1678,7 +1681,7 @@ async function run(layout, index) {
         const failed = page.waitForResponse(r => r.url().includes('/first-delivery?'))
         await button.click()
         assert.equal((await failed).status(), 409)
-        assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
+        assert.equal((await read(path + '/canvases' + query)).pagination.total, corridor ? 1 : 0)
         assert.deepEqual(await read(detail), result)
         attempt = (await failed).request()
         assert.deepEqual((await read(studio + '/files/' + stuntFile.id)).canvas_locations, [])
@@ -1694,7 +1697,7 @@ async function run(layout, index) {
         const invalid = await page.request.post(attempt.url(), { data: { ...attempt.postDataJSON(), image_choices } })
         assert.equal(invalid.status(), 409)
         assert.match(await invalid.text(), /原件或参与位置已变化|范围或用图不一致/)
-        assert.equal((await read(path + '/canvases' + query)).pagination.total, 0)
+        assert.equal((await read(path + '/canvases' + query)).pagination.total, corridor ? 1 : 0)
       }
     }
     const included = page.getByLabel(/纳入视频位置 2/)
@@ -2958,6 +2961,7 @@ async function run(layout, index) {
       if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id + (recovery ? '?card=' + receipt.card_id : ''))
+    const followCorridor = corridor && await pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared })
     if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries, raceCard })
     for (const pass of ['first', 'reopen']) {
       if (pass === 'reopen') {
@@ -3120,14 +3124,16 @@ async function run(layout, index) {
         return saveFirstTrial({ page, list, canvas, shot, studio, query, read, controls, image, api, baseline, other, uploadStill, mode: saveFirst })
       }
       const { produceStartImage } = await import('./produceStartImage.mjs')
-      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition, archiveRecovery, comparePosition })
+      const receipts = corridor ? [] : undefined
+      await produceStartImage({ receipts, page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition, archiveRecovery, comparePosition })
       if (originalRace) {
         const { checkOriginalRace } = await import('./originalRace.mjs')
         await checkOriginalRace({ page, other, list, studio, canvasUrl, detail, read, send, controls, image, shot, api, query })
       }
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
-        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
+        await produceStuntSegments({ receipts, page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
+        if (followCorridor) await followCorridor(receipts)
       }
     }
     return

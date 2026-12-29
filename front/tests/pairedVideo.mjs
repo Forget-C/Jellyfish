@@ -6,7 +6,7 @@ import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.
 const prompt = text => ({ segments: [{ kind: 'text', id: crypto.randomUUID(), text }] })
 
 // 先固定 A 的文件、选片和运行，再将首交回执绑定到事前登记的两个位置。
-export async function prepareTrial({ page, device, updates, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive }) {
+export async function prepareTrial({ corridor, page, device, updates, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive }) {
   const endpoint = id => (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
   const save = (url, { revision, document }) => send(url(), {
     request_id: crypto.randomUUID(), expected_revision: revision, document,
@@ -62,7 +62,7 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
   const positions = result.video_positions.map(row => row.position.position_id)
   assert.equal(new Set(positions).size, 2)
-  console.log('保留 A', id, selected, '首交 B', plan.id, result.revision, result.shots[0].id, positions, '仅第一段一次视频')
+  console.log('保留 A', id, selected, '首交 B', plan.id, result.revision, result.shots[0].id, positions, corridor ? '起始图、无图前段、替身后段，再独立确认首帧，选二取三、当前四再出五，两次验收，优化停止' : '仅第一段一次视频')
   return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries, raceCard }) => {
     const b = endpoint(receipt.canvas_id)
     const card = videoOwners[0].model_card_id
@@ -93,6 +93,16 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
     assert.equal(receipt.revision, result.revision)
     assert.equal(receipt.plan_id, plan.id)
     assert.equal(receipt.basis_version, result.basis_version)
+    if (corridor) {
+      assert.deepEqual(receipt.added.map(row => row.card_id), [shot.id])
+      await verifyIdle()
+      assert.deepEqual([...receipt.added[0].position_ids].sort(), ['opening', ...positions].sort())
+      return async receipts => {
+        const { followCorridor } = await import('./followCorridor.mjs')
+        await followCorridor({ receipts, receipt, canvas, shot, videoOwners, detail, page, studio, send, read, b, save, fixture, api, controls, list })
+        await verifyTrial()
+      }
+    }
     assert.deepEqual(receipt.added, [{ scene_id: 'mill', shot_id: result.shots[0].id, card_id: shot.id, position_ids: positions }])
     await verifyIdle()
     await page.goto(list)

@@ -12,7 +12,7 @@ const assertColor = (rgb, channel) => {
 const duration = input => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=duration',
   '-of', 'csv=p=0', 'pipe:0'], { input }))
 
-export async function manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
+export async function manualHandoff({ corridor, page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const button = name => page.getByRole('button', { name, exact: true })
   const download = async file => (await page.request.get(studio + '/files/' + file + '/download')).body()
@@ -29,7 +29,13 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
   const generate = async (id, fail = false) => {
     const { preview_token, diagnostics } = await read(b('/precheck'), { card_id: id })
     assert.ok(preview_token, JSON.stringify(diagnostics))
-    const receipt = await read(b('/runs'), { request_id: crypto.randomUUID(), preview_token })
+    const command = { request_id: crypto.randomUUID(), preview_token }
+    const receipt = await read(b('/runs'), command)
+    if (corridor) {
+      assert.deepEqual(await read(b('/run-receipt'), command), receipt)
+      assert.equal(receipt.card_id, id)
+      corridor.receipts.push({ command, receipt })
+    }
     const run = await wait(async () => (await runtime()).runs.find(r => r.id === receipt.run_id && r.lifecycle === 'finished'))
     const [part] = run.nodes
     console.log('制作', id, run.id, part.task_id, part.status, part.outputs.map(o => o.file_id))
@@ -47,7 +53,7 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
       return generate(made.card_id)
     }
     // 受控验收端对解码后的青色 (0,128,128) 返回不符合，其他版本沿用原样本。
-    const second = process.argv.includes('--history-check') ? await version('0x007e80', ',format=yuvj420p') : await version('black')
+    const second = corridor || process.argv.includes('--history-check') ? await version('0x007e80', ',format=yuvj420p') : await version('black')
     versions.push({ ...made, run_id: second.id, file_id: second.nodes[0].outputs[0].file_id })
     const third = await version('lime')
     node = third.nodes[0]
@@ -59,7 +65,11 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
   assert.equal(duration(original), 8)
   assertColor(pixel(original, 7.9), 2)
   const precheck = () => read(b('/precheck'), { card_id: rear })
-  assert.equal((await precheck()).can_run, false)
+  if (corridor) {
+    const pending = await precheck()
+    assert.deepEqual(pending.input.media, [])
+    assert.equal(pending.input.text, '转身翻窗')
+  } else assert.equal((await precheck()).can_run, false)
   const pick = async (ms, channel) => {
     await button('生成控制').click()
     const expand = page.getByRole('complementary', { name: '生成控制' }).getByRole('button', { name: shotName, exact: true })
@@ -98,6 +108,7 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
     return { image, check }
   }
   let { image, check } = await pick(7000, 1)
+  if (corridor) return corridor.finish({ versions, path, ffmpeg, generate, runtime, precheck, download, image, check })
   if (five) {
     const { verifyVersions } = await import('./fiveVersions.mjs')
     return verifyVersions({ page, versions, path, ffmpeg, pixel, generate, b, read, save, runtime, precheck, rear, download,

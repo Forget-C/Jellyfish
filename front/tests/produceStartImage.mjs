@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings, archiveRecovery, comparePosition }) {
+export async function produceStartImage({ receipts, page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings, archiveRecovery, comparePosition }) {
   const still = canvas.document.cards.find(c => c.type === 'model.image')
   const card_id = still.id
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
@@ -13,7 +13,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   assert.ok(blocked.diagnostics.some(d => d.code === 'MODEL_REQUIRED'))
   assert.equal(blocked.input.text, '晨光落在厂房[media:1]')
   const before = await read(controls)
-  assert.deepEqual(before.media_calls, [])
+  assert.deepEqual(before.media_calls.map(c => c.body.prompt), receipts ? ['独立试拍雨夜'] : [])
   if (compareEntries) {
     const document = structuredClone(canvas.document)
     const other = document.cards.find(c => c.type === 'content.image' && c.file_id !== image)
@@ -23,7 +23,8 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
     console.log('未采用的前置候选', other.file_id)
   }
   await page.goto(list)
-  await page.getByRole('link', { name: '打开画布', exact: true }).click()
+  if (receipts) await page.locator('a.chapter-canvas-open[href$="/canvases/' + canvas.id + '"]').click()
+  else await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + canvas.id)
   const detail = await openCanvasCard(page, card_id)
   const select = async (name, id) => {
@@ -78,7 +79,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   assert.deepEqual(fresh.model.params, paramsWanted)
   console.log('起始图修订', canvas.revision, first, current, fresh.input.text, fresh.model)
   check(fresh, current)
-  assert.deepEqual((await read(controls)).media_calls, [])
+  assert.deepEqual((await read(controls)).media_calls, before.media_calls)
   if (archiveRecovery) await send(controls, { truncate_second_image: true })
   const submitted = response('/runs')
   await page.getByRole('button', { name: /^(?:仍然)?生成图片$/ }).click()
@@ -87,6 +88,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   const receipt = (await accepted.json()).data
   console.log(receipt)
   const command = accepted.request().postDataJSON()
+  receipts?.push({ command, receipt })
   assert.equal(command.preview_token, fresh.preview_token)
   assert.deepEqual(await read(endpoint('/run-receipt'), command), receipt)
   assert.equal(receipt.canvas_id, canvas.id)
@@ -112,7 +114,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   assert.equal(node.task_id, receipt.task_ids[0])
   assert.equal(node.outputs.length, paramsWanted.count)
   assert.ok(node.result_set_id && node.current_output_updated)
-  const calls = (await read(controls)).media_calls
+  const calls = (await read(controls)).media_calls.slice(before.media_calls.length)
   assert.equal(calls.length, 1)
   const { path, body, digest } = calls[0]
   const { images, ...params } = body
@@ -146,7 +148,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   assert.deepEqual(reopened.runs.map(r => r.id), [receipt.run_id])
   assert.equal(reopened.current_outputs[card_id][0].result_set_id, node.result_set_id)
   const after = await read(controls)
-  assert.equal(after.media_calls.length, 1)
+  assert.equal(after.media_calls.length, before.media_calls.length + 1)
   for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'video_posts']) {
     assert.deepEqual(after[key], before[key])
     console.log(key, after[key]?.length)

@@ -8,7 +8,7 @@ const manual = '手改保留雨夜和门框'
 const revised = manual + '，第三次落手后再转身'
 let targetId, segmentId
 
-export async function fixture() {
+export async function fixture(port = 25904) {
   const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
@@ -27,19 +27,19 @@ export async function fixture() {
     response.writeHead(200, { 'Content-Type': stream ? 'text/event-stream' : 'application/json' })
     response.end(stream ? 'data: ' + payload + '\n\ndata: [DONE]\n\n' : payload)
   })
-  server.listen(25904, '127.0.0.1')
+  server.listen(port, '127.0.0.1')
   await once(server, 'listening')
   server.unref()
-  return { url: 'http://127.0.0.1:25904/v1', close: () => server.close() }
+  return { url: `http://127.0.0.1:${port}/v1`, close: () => server.close() }
 }
 
-export async function verifyOptimization({ page, b, read, reports, report, target }) {
+export async function verifyOptimization({ page, b, read, reports, report, target, checkId = 'check' }) {
   targetId = target
   const segment = cards => cards.find(c => c.id === target).prompt.segments[0]
   const draft = await read(b())
   const openReport = async () => {
     await page.reload()
-    await openCanvasCard(page, 'check')
+    await openCanvasCard(page, checkId)
     await page.getByRole('tab', { name: '检查记录' }).click()
   }
   await openReport()
