@@ -38,16 +38,20 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
     if (!fail) assert.deepEqual(await download(part.outputs[0].file_id), await readFile(path))
     return run
   }
+  const five = process.argv.includes('--five-versions')
+  const versions = [made]
   if (frameVersions) {
     const version = async color => {
       ffmpeg('-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8',
         '-vf', 'drawbox=c=blue:t=fill:enable=gte(t\\,7.5)', '-c:v', 'libx264', path)
       return generate(made.card_id)
     }
-    await version('black')
+    const second = await version('black')
+    versions.push({ ...made, run_id: second.id, file_id: second.nodes[0].outputs[0].file_id })
     const third = await version('lime')
     node = third.nodes[0]
     made = { ...made, run_id: third.id, file_id: node.outputs[0].file_id }
+    versions.push(made)
     await page.reload()
   }
   const original = await download(made.file_id)
@@ -64,7 +68,10 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
     await wait(async () => await slider.getAttribute('max') === '7999')
     assert.equal(await slider.inputValue(), '7000')
     const versions = page.getByRole('combobox', { name: '前段视频' })
-    if (frameVersions) await versions.selectOption(made.file_id)
+    if (frameVersions) {
+      await versions.selectOption(made.file_id)
+      await wait(async () => await slider.getAttribute('max') === '7999' && await slider.inputValue() === '7000')
+    }
     assert.equal(await versions.inputValue(), made.file_id)
     if (ms !== 7000) await slider.fill(String(ms))
     assert.equal(await slider.inputValue(), String(ms))
@@ -90,6 +97,11 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
     return { image, check }
   }
   let { image, check } = await pick(7000, 1)
+  if (five) {
+    const { verifyVersions } = await import('./fiveVersions.mjs')
+    return verifyVersions({ page, versions, path, ffmpeg, pixel, generate, b, read, save, runtime, precheck, rear, download,
+      controls, after, image, check, position, api })
+  }
   const replacing = process.argv.includes('--replace-frame')
   const initialFrame = { image, check }
   if (replacing) {

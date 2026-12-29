@@ -46,7 +46,8 @@ const produceStill = comparePosition || !!saveFirst || produceStunt || process.a
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
-const frameVersions = process.argv.includes('--frame-versions')
+const fiveVersions = process.argv.includes('--five-versions')
+const frameVersions = fiveVersions || process.argv.includes('--frame-versions')
 const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
 const replaceFrame = process.argv.includes('--replace-frame')
 const manualSeven = !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
@@ -145,11 +146,12 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
   ...(replaceFrame && { prefix: 's10b36-', port: 23602, apiPort: 23603 }),
   ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
+  ...(fiveVersions && { prefix: 's10b45-', port: 24502, apiPort: 24503 }),
   ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
   ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
   ...(continuity && { prefix: 's10b38-', port: 23802, apiPort: 23803 }),
-  env: { ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },

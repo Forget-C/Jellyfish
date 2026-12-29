@@ -241,7 +241,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
       const { manualHandoff } = await import('./manualHandoff.mjs')
       await manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
-      await verifyCalls(after, passive)
+      await verifyCalls(after, process.argv.includes('--five-versions') ? passive.filter(key => key !== 'check_calls') : passive)
       await verifyTrial()
     }
     if (compareEntries) {
