@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function verifyFileVersions({ page, versions, path, ffmpeg, generate, b, read, runtime, precheck, download, controls, studio, image, check }) {
+export async function verifyFileVersions({ detail: planUrl, page, versions, path, ffmpeg, generate, b, read, runtime, precheck, download, controls, studio, image, check }) {
   const [first, second, third] = versions
   const drawer = page.getByRole('complementary', { name: '画布成果' })
   const open = async () => {
@@ -64,7 +64,6 @@ export async function verifyFileVersions({ page, versions, path, ffmpeg, generat
     await target.locator('[data-card-id="' + locations[0][1] + '"]').waitFor()
     await target.close()
   }
-  await files.close()
   const reopened = (await read(b())).document
   assert.deepEqual(selected(reopened), second)
   const fixed = check.input.video_media.frames.first.file_id
@@ -72,6 +71,11 @@ export async function verifyFileVersions({ page, versions, path, ffmpeg, generat
   assert.equal((await precheck()).input.video_media.frames.first.file_id, fixed)
   assert.deepEqual(await download(fixed), image)
   assert.deepEqual((await runtime()).runs, current.runs)
+  if (process.argv.includes('--file-race')) {
+    const { raceSelections } = await import('./raceSelections.mjs')
+    await raceSelections({ page, files, studio, url: b(), planUrl, first, shot, front, selected, download })
+  }
+  await files.close()
   const after = await read(controls)
   for (const key of ['calls', 'analysis_calls', 'direction_calls', 'check_calls', 'video_cancellations',
     'media_calls', 'video_posts', 'video_queries', 'video_downloads']) assert.deepEqual(after[key], calls[key], key)

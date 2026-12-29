@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process'
 export async function queuedWrites(kind, id, left, right) {
   const gate = spawn(process.env.CANVAS_TEST_PYTHON, ['-u', '-c', `
 import os, pymysql, sys, time
-table = {'actor': 'actors', 'character': 'characters'}[sys.argv[2]]
+table = {'actor': 'actors', 'character': 'characters', 'file': 'files'}[sys.argv[2]]
 from urllib.parse import urlsplit, unquote
 url = urlsplit(os.environ['CANVAS_BROWSER_DATABASE_URL'])
 with pymysql.connect(host=url.hostname, port=url.port, user=url.username,

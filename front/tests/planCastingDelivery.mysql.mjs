@@ -8,7 +8,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const librarySource = process.argv.includes('--library')
-const fileUndo = process.argv.includes('--file-undo')
+const fileRace = process.argv.includes('--file-race')
+const fileUndo = fileRace || process.argv.includes('--file-undo')
 const fileUses = fileUndo || process.argv.includes('--file-uses')
 const journey = process.argv.includes('--casting-journey')
 const windowTrial = journey || process.argv.includes('--window')
@@ -23,7 +24,9 @@ assert.ok(!fileUses || !(produce || windowTrial), '文件用途样本独立执�
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  fileUndo
+  fileRace
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33237\/jellyfish_check_s12b37_\d+$/
+    : fileUndo
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33218\/jellyfish_check_s12b18_\d+$/
     : journey || fileUses
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:274[01]1\/jellyfish_check_s10b74_\w+$/
@@ -47,7 +50,7 @@ assert.match(
 const trace = process.argv.includes('--trace')
 const movie = journey && process.env.TMPDIR + '/sample.mp4'
 if (movie) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264', movie])
-const port = fileUndo ? 37418 : journey || fileUses ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = fileRace ? 41237 : fileUndo ? 37418 : journey || fileUses ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -456,7 +459,7 @@ async function run() {
     return reread
   }
   await save('保存方案')
-  page.setDefaultTimeout(linked ? 18000 : 7000)
+  page.setDefaultTimeout(fileRace || linked ? 18000 : 7000)
   const place = (label) => '.*· ' + (fileUses && ['递表者', '接表者'].includes(label) ? 3 : !produce && label === '老年林渡' ? 2 : 1) + ' · #. ' + label
   const open = (label) => button(new RegExp('选用定妆照' + place(label))).click()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })
@@ -728,7 +731,23 @@ async function run() {
     assert.equal(await dialog.getByRole('radio', { checked: true }).count(), 0)
     assert.deepEqual(await read(target), original)
     await radio(replacement).check()
-    const changed = await save('保存到本次出镜')
+    const replace = () => save('保存到本次出镜')
+    const compete = async () => {
+      const { queuedWrites } = await import('./personLockRace.mjs')
+      const files = await device()
+      const path = studio + '/files/' + replacement.file_id
+      const remove = () => files.request.delete(path + '?project_id=canvas-project')
+      const before = await read(canvasUrl)
+      const [changed, rejected] = librarySource
+        ? (await queuedWrites('file', replacement.file_id, remove, replace)).reverse()
+        : await queuedWrites('file', replacement.file_id, replace, remove)
+      console.log('窗右竞争', librarySource ? '先删' : '先换', replacement.file_id, changed.revision, rejected.status())
+      assert.equal(rejected.status(), 409)
+      assert.deepEqual(await read(canvasUrl), before)
+      await files.close()
+      return changed
+    }
+    const changed = await (fileRace ? compete() : replace())
     if (fileUndo) {
       const after = await read(canvasUrl)
       await fileCastingUses({ read, device, studio, origin, current: await read(target), after, young, old, stunt, right: replacement, buffers, phase: '仅方案换图' })
@@ -855,6 +874,11 @@ async function run() {
     if (late) {
       assert.deepEqual(await read(target), current)
       await fileCastingUses({ read, device, studio, origin, current, after: restored, young, old, stunt, right: affected.casting.photo, buffers, phase: '撤销', late })
+      if (fileRace) {
+        const { raceShotImage } = await import('./raceSelections.mjs')
+        await raceShotImage({ page, device, studio, target, read, current, restored, canvasUrl,
+          edit_token: response.request().postDataJSON().edit_token, buffer: buffers.get(young.look_image_id ?? young.id) })
+      }
       const final = await send(controls)
       for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'calls'])
         assert.deepEqual(final[key], callsBefore[key])

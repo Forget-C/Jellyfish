@@ -368,13 +368,14 @@ async def request_file_deletion(
 
     if project_id is None and (confirmed_project_ids is None) != (confirmed_revision is None):
         raise FileConflict("请重新核对文件归属和使用")
+    # 共享锁阻止项目变更，并允许先取得原件锁的保存事务校验用途登记的项目外键。
     if confirmed_project_ids is not None:
         if project_id is not None or len(confirmed_project_ids) < 2 or len(set(confirmed_project_ids)) != len(confirmed_project_ids):
             raise FileConflict("请重新核对文件归属和使用")
         for pid in sorted(confirmed_project_ids):
-            await require_project(db, pid, "delete", lock=True)
+            await require_project(db, pid, "delete", lock={"read": True})
     elif project_id is not None:
-        await require_project(db, project_id, "delete", lock=True)
+        await require_project(db, project_id, "delete", lock={"read": True})
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
     # 原有无版本 DELETE 保留缺失即成功的幂等约定。带版本核对仅重放真实记录。
