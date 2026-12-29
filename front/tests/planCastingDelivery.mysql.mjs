@@ -8,14 +8,17 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 
 const librarySource = process.argv.includes('--library')
 const windowTrial = process.argv.includes('--window')
-const withdraw = process.argv.includes('--withdraw')
+const exitSource = process.argv.includes('--exit-source')
+const withdraw = exitSource || process.argv.includes('--withdraw')
 const namesakes = process.argv.includes('--namesakes')
 const produce = withdraw || namesakes || process.argv.includes('--produce')
-assert.ok(!withdraw || !(namesakes || librarySource), '逐级撤回使用候选建档')
+assert.ok(exitSource ? librarySource && !namesakes : !withdraw || !(namesakes || librarySource), '逐级撤回使用候选建档')
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  withdraw
+  exitSource
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21301\/jellyfish_check_s10b13_\w+$/
+    : withdraw
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21201\/jellyfish_check_s10b12_\w+$/
     : namesakes
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21101\/jellyfish_check_s10b11_\w+$/
@@ -27,7 +30,7 @@ assert.match(
 )
 
 const trace = process.argv.includes('--trace')
-const port = withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -72,7 +75,8 @@ const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
   if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
-  if (withdraw) console.log('分析一次、建档一次。保留青年林渡演员和原件，只发本次、片段、镜头、本场各一图，明确不用仅发文字，解除后先主图，再选同名套别的右侧默认，预检和重读不增加任务。')
+  if (exitSource) console.log('分析一次，导入和交付不发图。撤原项目权限后发项目副本，采用片段定妆照，换主图仍发原定妆照。撤当前项目权限、原件缺失及暂不可读都不新增任务，恢复原图、重选本镜各发一次，停止后只发文字。')
+  else if (withdraw) console.log('分析一次、建档一次。保留青年林渡演员和原件，只发本次、片段、镜头、本场各一图，明确不用仅发文字，解除后先主图，再选同名套别的右侧默认，预检和重读不增加任务。')
   else if (namesakes) console.log('分析与建档各一次，保留两身份共用青衣，交付与候选不制作。多解选门右白衣、唯一选门左青衣，各确认一次单图编辑，禁止混发、模型判名与重开重发。')
   else if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
   const page = await device({ viewport: { width: 1366, height: 768 } })
@@ -84,7 +88,7 @@ async function run() {
   console.log(output)
   const project_id = 'canvas-project'
   const read = storyboardRequests(await device(), controls).send
-  let trial, actor, lib, callsBefore, tasksBefore, canvasUrl
+  let imported, trial, actor, lib, callsBefore, tasksBefore, canvasUrl
   if (!librarySource) {
     const project = origin + '/projects/' + project_id
     await page.goto(project + '?tab=actors')
@@ -131,6 +135,7 @@ async function run() {
     const image = async (actor) => (await read(actors + '/' + actor.id + '/images')).items.find((row) => row.file_id)
     const portrait = await device()
     await portrait.setContent('<body style="background:gold">Portrait</body>')
+    if (exitSource) await portrait.setContent('<body style="margin:0"><svg width="180" height="100"><rect width="180" height="100" fill="gold"/><circle cx="90" cy="50" r="44" fill="linen"/><circle cx="72" cy="40" r="6"/><circle cx="108" cy="40" r="6"/><path d="M70 65 Q90 85 110 65" fill="none" stroke="black" stroke-width="4"/></svg></body>')
     const buffer = await portrait.screenshot({ clip: { x: 0, y: 0, width: 180, height: 100 } })
     await page.goto(origin + '/projects/' + project.id + '?tab=actors')
     await button(local.name).click()
@@ -270,6 +275,11 @@ async function run() {
       assert.equal(files.size, 4)
 
       actor = one
+      if (exitSource) {
+        await portrait.locator('rect').evaluate(rect => rect.setAttribute('fill', 'teal'))
+        const costumeFace = await portrait.screenshot({ clip: { x: 0, y: 0, width: 180, height: 100 } })
+        imported = { project, original: await image(local), copy: await image(one), buffer, costumeFace }
+      }
     }
   }
   for (const name of ['林雨', '阿武']) await send(studio + '/entities/actor', { id: crypto.randomUUID(), project_id, name })
@@ -346,7 +356,7 @@ async function run() {
     const url = roles + '/' + id + '/looks'
     const images = []
     for (const color of colors) {
-      const buffer = execFileSync('ffmpeg', [
+      const buffer = exitSource && color === 'purple' ? imported.costumeFace : execFileSync('ffmpeg', [
         '-v',
         'error',
         '-f',
@@ -486,7 +496,7 @@ async function run() {
       await page.getByLabel('镜头剧本位置').selectOption(id)
       for (const [label, value] of Object.entries({
         创作意图: '拍' + id,
-        画面: '同场递表' + id,
+        画面: exitSource && id === 'give' ? '青年林渡门左递表，遮脸不揭示身份' : '同场递表' + id,
         声音: '环境声',
         拍法: '固定',
         预计秒数: '5',
@@ -564,7 +574,7 @@ async function run() {
     const rows = Object.values(cv.document.fixed_source.shot_basis).flatMap((b) => b.appearances ?? [])
     if (withdraw) {
       const { withdrawCasting } = await import('./withdrawCasting.mjs')
-      return withdrawCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
+      return withdrawCasting({ imported, page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
         callsBefore, tasksBefore, young, actor, buffers, choices, button, save, open, prepare,
         list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
     }
