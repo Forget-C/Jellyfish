@@ -7,16 +7,20 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const librarySource = process.argv.includes('--library')
+const windowTrial = process.argv.includes('--window')
 const produce = process.argv.includes('--produce')
+assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  produce
+  windowTrial
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:214[01]1\/jellyfish_check_s10b14_\w+$/
+    : produce
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:204[01]1\/jellyfish_check_s10b04_\w+$/
     : /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s09b44_\w*$/,
 )
 
 const trace = process.argv.includes('--trace')
-const port = produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -49,17 +53,18 @@ const {
 } = await chapterDeliveryRuntime({
   prefix: 'joint44-',
   port,
-  apiPort: produce ? port + 1 : port + 100,
+  apiPort: windowTrial || produce ? port + 1 : port + 100,
   env: {
     PORTRAIT_BROWSER_FIXTURE: '1',
     CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
-    ...(produce && { RECORD_IMAGE_DIGEST: '1', LOOK_ANGLE_FIXTURE: '1' }),
+    ...((windowTrial || produce) && { RECORD_IMAGE_DIGEST: '1', LOOK_ANGLE_FIXTURE: '1' }),
   },
 })
 const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
+  if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
   if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
   const page = await device({ viewport: { width: 1366, height: 768 } })
   const controls = api + '/test/runtime-controls'
@@ -70,7 +75,7 @@ async function run() {
   console.log(output)
   const project_id = 'canvas-project'
   const read = storyboardRequests(await device(), controls).send
-  let actor, lib, callsBefore, tasksBefore, canvasUrl
+  let trial, actor, lib, callsBefore, tasksBefore, canvasUrl
   if (!librarySource) {
     const project = origin + '/projects/' + project_id
     await page.goto(project + '?tab=actors')
@@ -415,9 +420,12 @@ async function run() {
   await choose('递表者', '青衣', /右侧.*#2/, '手势', 1, shared)
   const initial = await choose('接表者', '青衣', /右侧.*#2/, '接表动作', 1, shared)
   await open('接表者')
+  await dialog.getByRole('radio', { checked: true }).waitFor()
   await dialog.getByLabel('参考用途').fill('表情')
   await dialog.getByLabel('参考顺序').fill('2')
   const right = await save('保存到本次出镜')
+  const selected = right.production_objects.flatMap(o => o.uses).find(u => u.participant_id === 'right')
+  assert.equal(selected.look_photo.purpose, '表情')
   assert.deepEqual(right.shared_looks, initial.shared_looks)
 
   {
@@ -503,10 +511,10 @@ async function run() {
         await page.getByLabel('片段替身').fill('阿武')
       }
       const result = await save('保存镜头')
-      if (produce && id === 'give') {
+      if ((produce && id === 'give') || (windowTrial && id === 'pass')) {
         await button('图片与外部制作').last().click()
         await page.getByLabel('制作用途').selectOption('image')
-        await page.getByLabel('制作要求').fill('青年递表，老年接表')
+        await page.getByLabel('制作要求').fill(windowTrial ? '窗左手势，窗右表情' : '青年递表，老年接表')
         await save('保存制作位置')
       }
       console.log('shot', result.revision, JSON.stringify(result.shots.at(-1).staging))
@@ -566,7 +574,13 @@ async function run() {
     await button('保存画布').click()
     await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
     console.log('renamed', (await read(canvasUrl)).document.display_titles)
-    await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id)
+    const list = origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id
+    if (windowTrial) {
+      const { windowShoot } = await import('./windowShoot.mjs')
+      trial = windowShoot({ page, read, send, studio, canvasUrl, controls, api, list, young, buffers, callsBefore, librarySource, actor, target })
+      await trial.preview()
+    }
+    await page.goto(list)
     await button('拍摄设计').click()
     // 在独立会话撤下从未用于方案的候选成员。
     const original = await read(target)
@@ -668,16 +682,19 @@ async function run() {
     const landing = Object.values(after.document.fixed_source.shot_basis).find((b) => b.shot.item_ids.includes('land'))
     assert.equal(landing.shot.staging.players[0].reference.file_id, young.file_id)
     assert.equal(landing.shot.staging.players[0].reference.purpose, '落地手势')
+    if (trial) await trial.shoot(affected.casting.photo)
     const undo = new URL(response.url().replace('/apply-design?', '/undo-delivery?'))
     undo.searchParams.set('canvas_id', after.id)
-    undo.searchParams.set('canvas_revision', after.revision)
+    undo.searchParams.set('canvas_revision', (await read(canvasUrl)).revision)
     undo.searchParams.set('delivery_revision', after.revision)
     const receipt = await send(undo.href, {})
+    if (trial) console.log('撤销', JSON.stringify(receipt))
     assert.deepEqual(receipt.skipped ?? [], [])
     const restored = await read(canvasUrl)
     assert.deepEqual(rows(restored), rows(before))
     assert.deepEqual(restored.document.cards, before.document.cards)
-    assert.deepEqual((await read(studio + '/files/' + affected.casting.photo.file_id)).canvas_locations ?? [], [])
+    assert.deepEqual((await read(studio + '/files/' + affected.casting.photo.file_id)).canvas_locations, [])
+    if (trial) await trial.retake()
     console.log('pass', current.id, current.revision, after.id, after.revision)
   }
 }

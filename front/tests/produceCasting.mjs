@@ -55,6 +55,21 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
   document.input_order[model.id] = { image: order }
   await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: cv.revision, document }, 'PUT')
   const ready = await read(canvasUrl)
+  assert.equal(callsBefore.analysis_calls.length, 1)
+  assert.equal(callsBefore.media_calls.length, librarySource ? 0 : 1)
+  await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+    members: [young, old], prompt: '青年林渡门左递表image 1老年林渡门右接表image 2',
+    media: callsBefore.media_calls, beforeRun: async () => {
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasksBefore)
+    } })
+  assert.deepEqual(await read(target), plan)
+  const reopened = await read(controls)
+  for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
+    assert.deepEqual(reopened[key], callsBefore[key])
+}
+
+export async function runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+  members, prompt, media, beforeRun, previous = [], previewOnly = false }) {
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + cv.id)
@@ -65,9 +80,8 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
   const check = (await (await preview).json()).data
   console.log('预检', JSON.stringify(check.input))
   assert.ok(check.can_run, JSON.stringify(check.diagnostics))
-  const files = [young.file_id, old.file_id]
+  const files = members.map(m => m.file_id)
   assert.deepEqual(check.input.media.map(m => m.file_id), files)
-  const prompt = '青年林渡门左递表image 1老年林渡门右接表image 2'
   assert.equal(check.input.text, prompt)
   assert.equal(check.model.id, 'story-image-model')
   assert.equal(check.revision, ready.revision)
@@ -75,11 +89,10 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
   const dialog = page.getByRole('dialog', { name: '运行预检' })
   await dialog.waitFor()
   assert.ok((await dialog.innerText()).includes(prompt), await dialog.innerText())
-  assert.equal(callsBefore.analysis_calls.length, 1)
-  assert.equal(callsBefore.media_calls.length, librarySource ? 0 : 1)
-  assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasksBefore)
-  assert.deepEqual((await read(endpoint('/runtime'))).runs, [])
-  assert.deepEqual((await read(controls)).media_calls, callsBefore.media_calls)
+  await beforeRun()
+  assert.deepEqual((await read(endpoint('/runtime'))).runs, previous)
+  assert.deepEqual((await read(controls)).media_calls, media)
+  if (previewOnly) return
   const accepted = pending('/runs')
   await dialog.getByRole('button', { name: /^(?:仍然)?生成图片$/ }).click()
   const response = await accepted
@@ -96,23 +109,23 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
   let state
   for (let n = 0; n < 100; n++) {
     state = await read(endpoint('/runtime'))
-    if (state.runs[0]?.lifecycle === 'finished') break
+    if (state.runs.at(-1)?.id === receipt.run_id && state.runs.at(-1).lifecycle === 'finished') break
     await page.waitForTimeout(200)
   }
-  assert.deepEqual(state.runs.map(r => r.id), [receipt.run_id])
-  const [node] = state.runs[0].nodes
+  assert.deepEqual(state.runs.map(r => r.id), [...previous.map(r => r.id), receipt.run_id])
+  const [node] = state.runs.at(-1).nodes
   assert.equal(node.status, 'succeeded', node.error_message)
   assert.deepEqual(receipt.task_ids, [node.task_id])
   assert.equal(node.basis.input.text, prompt)
   assert.deepEqual(node.basis.input.media.map(m => m.file_id), files)
   const after = await read(controls)
-  assert.equal(after.media_calls.length, callsBefore.media_calls.length + 1)
+  assert.equal(after.media_calls.length, media.length + 1)
   const { path, body, digest } = after.media_calls.at(-1)
   assert.equal(path, '/v1/images/edits')
   assert.equal(body.model, 'gpt-image-1')
   assert.equal(body.n, 1)
   assert.equal(body.prompt, prompt)
-  assert.deepEqual(body.images, [young, old].map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
+  assert.deepEqual(body.images, members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
   assert.equal(node.outputs.length, 1)
   assert.ok(node.result_set_id && node.current_output_updated)
   const file = node.outputs[0].file_id
@@ -124,10 +137,7 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
   await page.getByRole('region', { name: '当前正式输出', exact: true }).waitFor()
   assert.deepEqual(await read(endpoint('/run-receipt'), command), receipt)
   assert.deepEqual((await read(endpoint('/runtime'))).runs, state.runs)
-  assert.deepEqual((await read(canvasUrl)).document, ready.document)
-  assert.deepEqual(await read(target), plan)
-  const reopened = await read(controls)
-  assert.deepEqual(reopened.media_calls, after.media_calls)
-  for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
-    assert.deepEqual(reopened[key], callsBefore[key])
+  assert.deepEqual((await read(endpoint(''))).document, ready.document)
+  assert.deepEqual((await read(controls)).media_calls, after.media_calls)
+  return { runs: state.runs, media: after.media_calls, command, receipt, file, digest }
 }
