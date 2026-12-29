@@ -86,6 +86,13 @@ const failedCompletion = videoCompletion === 'failure'
 const stopCompletion = videoCompletion === 'stop'
 const proposalOnly = videoCompletion || singleCard || readCoverageOnly || intentOnly || process.env.CANVAS_ASSISTANT_PROPOSAL_ONLY
 const proposalRequests = []
+const dialogue = new Map([
+  ['只讨论把这张卡的推近放慢', '放慢推近能延长窗边的停顿。'],
+  ['先列计划，把这张卡的推近放慢', '复用窗边特写，缺少推近速度说明。只需修改一处正文，停在核对差异，未提交制作。'],
+  ['这张卡的正文是什么？', '当前正文是已保存正文。'],
+  ['全部完成', '目前只讨论了放慢窗边特写，是否仅修改这处正文？本轮仅有对话推理，未提交独立模型任务或媒体制作。'],
+])
+const dialogueTools = []
 function slowPush(read) {
   assert.deepEqual(read.cards.map(card => card.id), ['target'])
   const [card] = read.cards
@@ -457,6 +464,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   if (model === 'browser-tool-model' || combined) {
     const names = tools.map(tool => tool.function.name)
+    if (process.env.CANVAS_ASSISTANT_DIALOGUE_ONLY) dialogueTools.push(names)
     assert.ok(names.includes('read_canvas'))
     assert.ok(names.includes('load_canvas_skill'))
     assert.ok(!names.includes('write_file'))
@@ -562,6 +570,12 @@ const provider = createHttpServer(async (request, response) => {
       answer = { role: 'assistant', tool_calls: [{
         id: 'context', type: 'function', function: { name: 'read_canvas', arguments: '{}' },
       }] }
+    } else if (dialogue.has(draftText)) {
+      assert.deepEqual(draft.cards.map(card => card.id), ['target'])
+      const content = draftText === '这张卡的正文是什么？'
+        ? '当前正文是' + draft.cards[0].prompt.segments[0].text + '。'
+        : dialogue.get(draftText)
+      answer = { role: 'assistant', content }
     } else if (videoCompletion) {
       answer = { role: 'assistant', content: '分镜方案：雨巷缓慢推近 8 秒。' }
       if (stopCompletion && draftText === '请按方案创建视频卡') {
@@ -3384,6 +3398,41 @@ try {
         await panel.getByRole('combobox', { name: '审批模式' }).click()
         await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
         await panel.locator('.ant-select-content').filter({ hasText: '自动审批' }).waitFor()
+      }
+      if (savedScope && process.env.CANVAS_ASSISTANT_DIALOGUE_ONLY) {
+        for (const [text, reply] of dialogue) {
+          dialogueTools.length = 0
+          proposalRequests.length = 0
+          await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+          await panel.getByRole('button', { name: '发送消息' }).click()
+          await panel.getByText(reply, { exact: true }).waitFor()
+          assert.equal(proposalRequests.length, 2)
+          assert.equal(dialogueTools.length, 2)
+          assert.deepEqual(dialogueTools.flat().filter(name => /preview_|submit_|request_canvas_check|delegate_canvas_tasks/.test(name)), [])
+          const turn = (await readCanvasChat(canvas.id)).turns.find(item => item.text === text)
+          assert.equal(turn.reply, reply)
+          const system = proposalRequests[0].find(item => item.role === 'system').content
+          if (text === '这张卡的正文是什么？') {
+            assert.deepEqual(turn.skills, [])
+            assert.match(system, /简单查询直接回答/)
+          }
+          if (text === '全部完成') {
+            assert.match(system, /已展示.*范围/)
+            assert.match(system, /对话推理.*独立模型任务.*媒体制作/)
+          }
+          if (text.startsWith('先列计划')) {
+            assert.ok(turn.skills.some(skill => skill.id === 'script-planning'))
+            assert.match(system, /复用.*缺口.*工作量.*终点/)
+          }
+          assert.ok(!turn.proposal && !turn.generation && !turn.subtasks?.length)
+          assert.deepEqual(await observe(url), { revision: before.revision, document: before.document })
+          const runtime = new URL(url)
+          runtime.pathname += '/runtime'
+          assert.deepEqual((await (await fetch(runtime)).json()).data.runs, [])
+          assert.equal(videoRequests.length, 0)
+          assert.deepEqual((await (await observer.request.get(api + '/api/v1/film/tasks')).json()).data.items, [])
+          console.log(canvas.id, turn.request_id, text, turn.skills.map(item => item.id))
+        }
       }
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
