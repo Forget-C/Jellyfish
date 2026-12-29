@@ -1,3 +1,4 @@
+import { AssistantDeliveryImpact } from './AssistantDeliveryImpact'
 import { BorrowMaterial } from './BorrowMaterial'
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { chapterLocation } from '../../directing/chapterNavigation'
@@ -15,7 +16,8 @@ function sceneText(scene: ScriptScene_Output) {
 }
 
 /** 沿用专业区的场次选择。只有未选场次时，打开讨论才恢复该专业上次的位置。 */
-export function PlanAssistant({ plan, department, target, choose, order }: {
+export function PlanAssistant({ projectId, plan, department, target, choose, order }: {
+  projectId: string
   plan: PlanRead
   department: PlanDiscussion['department']
   target: string
@@ -148,6 +150,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
             {key === 'camera' ? t('摄影') : t('美术')} · {t('第 {{count}} 场', { count: i + 1 })} {row.location}
           </option>))}
       </select></label>
+      {available && <AssistantDeliveryImpact key={JSON.stringify([topic, plan.revision])} projectId={projectId} plan={plan} sceneId={sceneId} />}
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label={"@" + t('角色与造型')} style={{ maxWidth: '100%' }}
           value={position} disabled={busy || !!source} onChange={event => {

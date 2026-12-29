@@ -457,7 +457,7 @@ function OwnedCanvasWorkspace({
       </CheckRepairContext.Provider>
       </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
+        <CanvasAssistant outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}
           onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })}
           canvasId={canvasId} projectId={projectId} storyboard={Boolean(projectId)} cards={document.cards ?? []} localDraft={uncreated} saveForAssistant={editor.saveForAssistant} draftPromoting={uncreated && saving}

@@ -42,7 +42,8 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
     : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
-const port = eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const references = process.argv.includes('--references')
+const port = references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -75,11 +76,19 @@ async function run() {
     const url = path + '/shooting-plans/' + crypto.randomUUID()
     const edit_token = crypto.randomUUID()
     let plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: 0 }, 'PUT')
-    if (deliver) for (const item of ['a0', 'a1']) {
+    if (deliver && name === '独立讨论') {
+      plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
+        add_shot: { id: crypto.randomUUID(), item_ids: ['a0', 'a1'], intent: '跨场', technique: '平视', picture: '门外', duration: 4,
+          source_ranges: { a0: { scope: '关灯', handoff: '穿过走廊' }, a1: { scope: '敲门' } } } }, 'PUT')
+    } else if (deliver) for (const item of ['a0', 'a1']) {
       plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
         add_shot: { id: crypto.randomUUID(), item_ids: [item], intent: '门框', technique: '平视', picture: '门外', duration: 4 } }, 'PUT')
     }
     if (deliver && name === '门外长镜') {
+      const shot = plan.shots[1].id
+      plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
+        plan_still: { shot_id: shot, approach_id: shot, position: { position_id: 'p-door', purpose: 'external', intent: '门框' },
+          source: '外拍组' } }, 'PUT')
       const task = await send(url + '/direction-tasks', { edit_token, revision: plan.revision, camera: true,
         target: 's0', request_id: crypto.randomUUID() })
       const endpoint = api + '/api/v1/film/tasks/' + task.task_id + '/result'
@@ -109,6 +118,20 @@ async function run() {
     await page.goto(origin + '/projects/canvas-project?tab=chapters')
     await page.getByRole('row').filter({ hasText: '雨夜' }).getByRole('button', { name: '画布', exact: true }).click()
     await click(name)
+  }
+  if (deliver) {
+    const restricted = await reread(b)
+    await open('独立讨论')
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('s0')
+    await click('打开方案助手')
+    await click('预览交付影响')
+    await page.getByRole('region', { name: '交付影响' }).getByText(/拒绝截断跨场镜头/).waitFor()
+    await click('收起交付影响')
+    assert.deepEqual(await reread(b), restricted)
+    assert.deepEqual(await reread(canvases), original)
+    assert.equal(received.length, 0)
+    await click('返回画布列表')
   }
   await open('门外长镜')
   if (openGoal) {
@@ -241,6 +264,26 @@ async function run() {
     assert.equal(invalid.status(), 409)
   }
   assert.equal(received.length, 2)
+  if (deliver) {
+    const savedPlan = await reread(a)
+    await click('预览交付影响')
+    const preview = page.getByRole('region', { name: '交付影响' })
+    await preview.getByText(/首次交付将新建配对画布/).waitFor()
+    assert.match(await preview.innerText(), /可纳入/)
+    assert.match(await preview.innerText(), /p-door.*随新镜卡加入/)
+    assert.match(await preview.innerText(), new RegExp(before.shots[1].id))
+    assert.equal(await preview.getByRole('article').count(), 1)
+    await preview.getByLabel('预览范围').selectOption('all')
+    assert.equal(await preview.getByRole('article').count(), 2)
+    await preview.getByLabel('预览范围').selectOption(before.shots[0].id)
+    assert.equal(await preview.getByRole('article').count(), 1)
+    assert.match(await preview.innerText(), new RegExp(before.shots[0].id))
+    await click('收起交付影响')
+    assert.deepEqual(await reread(a), savedPlan)
+    assert.deepEqual(await reread(canvases), original)
+    assert.equal(received.length, 2)
+    assert.deepEqual((await reread(controls)).media_calls, [])
+  }
   await click('返回画布列表')
   if (deliver) {
     const tasks = await reread(api + '/api/v1/film/tasks')
@@ -266,7 +309,7 @@ async function run() {
     const sameName = await reread(studio + '/chat/sessions/canvas/' + trial.id + '/snapshot')
     assert.equal(sameName.history.plan_turns, undefined)
     assert.deepEqual(sameName.history.turns, [])
-    if (partial) {
+    if (partial || references) {
       const card = paired.document.cards.find(c => c.type === 'direction.shot')
       await page.locator('[data-card-id="' + card.id + '"] > header').first().click()
       if (await page.locator('.generation-editor-mask').isVisible()) await page.keyboard.press('Escape')
@@ -286,12 +329,21 @@ async function run() {
       } finally { gate.release.resolve() }
     }
     await page.getByRole('textbox', { name: '给画布助手发消息' }).fill(partial ? '只讨论当前选区，沿用刚才的摄影建议如何处理' : '延续之前的构图吗')
+    if (references) {
+      const sender = page.getByRole('textbox', { name: '给画布助手发消息' })
+      await sender.fill('仅核对 @')
+      await page.getByLabel('选择引用', { exact: true }).first().fill('镜头 2 ·')
+      await page.locator('.ant-select-item-option').filter({ hasText: '镜头 2 ·' }).first().click({ timeout: 5000 })
+      await sender.fill('仅核对刚才引用的镜头')
+    }
     await whileReplying(() => click('发送消息'), () => peer.request.post(a + '/assistant', { data: {
       ...turn.command, request_id: crypto.randomUUID(), revision: current.revision,
     } }))
     await page.getByText('延续门框构图。').waitFor()
-    assert.match(received[2], /只讨论机位/)
-    assert.match(received[2], /建议贴近门框/)
+    if (!references) {
+      assert.match(received[2], /只讨论机位/)
+      assert.match(received[2], /建议贴近门框/)
+    }
     await page.reload()
     await click('打开画布助手')
     await page.getByText('延续门框构图。').waitFor()
@@ -303,6 +355,23 @@ async function run() {
     const snapshot = await reread(studio + '/chat/sessions/canvas/' + canvas_id + '/snapshot')
     assert.deepEqual(snapshot.history.plan_turns, [turn])
     assert.equal(snapshot.history.turns.length, 1)
+    if (references) {
+      const basis = Object.entries(paired.document.fixed_source.shot_basis)
+      const [first] = basis.find(([, value]) => value.scene.id === 's0')
+      const [second] = basis.find(([, value]) => value.scene.id === 's1')
+      assert.deepEqual(snapshot.history.turns[0].context.target_card_ids, [second])
+      assert.ok(received.at(-1).includes(second))
+      assert.ok(!received.at(-1).includes(first))
+      const sender = page.getByRole('textbox', { name: '给画布助手发消息' })
+      await sender.fill('仅核对 @')
+      await page.getByLabel('选择引用', { exact: true }).first().fill('第 2 场 ·')
+      await page.locator('.ant-select-item-option').filter({ hasText: '第 2 场 ·' }).first().click({ timeout: 5000 })
+      await sender.fill('仅核对这一场')
+      const post = page.waitForResponse(r => r.url().endsWith('/turns') && r.request().method() === 'POST')
+      await click('发送消息')
+      assert.deepEqual((await post).request().postDataJSON().context.card_ids, [second])
+      await page.getByText('延续门框构图。').nth(1).waitFor()
+    }
     if (partial) {
       assert.equal(snapshot.history.turns[0].context.scope, 'selection')
       assert.equal(snapshot.history.turns[0].context.cards.length, 1)
@@ -313,7 +382,27 @@ async function run() {
     await page.getByRole('link', { name: '继续完善拍摄方案' }).click()
     const plan = await returned
     await plan.getByRole('button', { name: '打开方案助手' }).click()
-    await plan.getByText('延续门框构图。').waitFor()
+    await plan.getByText('延续门框构图。').first().waitFor()
+    const preview = plan.getByRole('region', { name: '交付影响' })
+    const count = received.length
+    const savedPlan = await reread(a)
+    const list = await reread(canvases)
+    await plan.getByRole('button', { name: '预览交付影响' }).click()
+    await preview.getByLabel('预览范围').selectOption('all')
+    const impact = await preview.innerText()
+    assert.ok(impact.includes(canvas_id), impact)
+    for (const item of savedPlan.first_delivery.added) {
+      assert.ok(impact.includes(item.card_id))
+    }
+    assert.match(impact, /保留原镜卡/)
+    assert.match(impact, /p-door.*保留现有位置/)
+    assert.ok(paired.document.cards.some(card => card.production_positions?.some(item => item.position_id === 'p-door')))
+    if (partial) assert.match(impact, /可补交新镜卡/)
+    await plan.getByRole('button', { name: '收起交付影响' }).click()
+    assert.deepEqual(await reread(a), savedPlan)
+    assert.deepEqual(await reread(canvases), list)
+    assert.deepEqual((await reread(canvas)).document, paired.document)
+    assert.equal(received.length, count)
     if (partial) {
       await plan.getByLabel('摄影场次').selectOption('s0')
       await plan.getByLabel('给方案助手发消息').fill('第一场呢')
@@ -339,7 +428,7 @@ async function run() {
     assert.equal(task.target_id, before.id)
     assert.equal((await reread(a)).direction?.camera?.s0, undefined)
     assert.deepEqual((await reread(controls)).media_calls, [])
-    assert.equal(received.length, partial ? 5 : 4)
+    if (!references) assert.equal(received.length, partial ? 5 : 4)
     if (partial) {
       const session = studio + '/chat/sessions/canvas/' + canvas_id
       const checkSelection = async text => {
