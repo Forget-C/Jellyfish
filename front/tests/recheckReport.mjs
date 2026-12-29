@@ -39,7 +39,7 @@ export async function recheckReport({ page, b, read, save, controls, copy, repor
   assert.equal(rejected.status(), 409)
   const add = async text => {
     await page.getByRole('combobox', { name: '添加当前视频' }).click()
-    await page.locator('.ant-select-dropdown:visible').getByText(text, { exact: false }).click({ timeout: 5000 })
+    await page.locator('.ant-select-item-option-content:visible').filter({ hasText: text }).click({ timeout: 5000 })
   }
   await add(fourth.run_id.slice(0, 8))
   assert.equal(await verify.isDisabled(), true)
