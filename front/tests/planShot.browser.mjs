@@ -164,6 +164,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
   ...(continuity && { prefix: 's10b38-', port: 23802, apiPort: 23803 }),
+  ...(process.argv.includes('--review-media') && { prefix: 's10b49-', port: 24902, apiPort: 24903 }),
   ...(historyCheck && { prefix: 's10b55-', port: 25502, apiPort: 25503 }),
   ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
