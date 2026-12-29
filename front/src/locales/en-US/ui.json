@@ -3225,6 +3225,7 @@
   "上传未返回图片": "Upload returned no image",
   "上传未返回文件信息": "The upload returned no file information",
   "上传模型来源": "Upload model source",
+  "画布封面不可用，请重新选择封面或恢复默认": "The canvas cover is unavailable. Choose another cover or restore the default.",
   "上传画布封面": "Upload canvas cover",
   "上传素材": "Upload media",
   "上传项目封面": "Upload project cover",
