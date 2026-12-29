@@ -10,7 +10,7 @@ import { ImageCardPreview } from './ImageContentCardSummary'
 import { arrangedPositions, officialPositions, positionText } from './ShotPositions'
 import { buildFileDownloadUrl } from '../assets/utils'
 import { candidates } from './ShotSelections'
-import { presentationShots } from './shotPresentation'
+import { presentationShots, shotScenes } from './shotPresentation'
 
 type Thumbnails = { thumbnails: Map<string, string | undefined> }
 
@@ -28,12 +28,12 @@ export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, 
   const [specified, setSpecified] = useState<string[]>([])
   const current = shots.find(shot => shot.id === cursor) ?? shots[0]
   const index = new Map(canvas.storyboard?.shots.map(row => [row.card_id, row]))
-  const sceneOf = (shot: ShotDesignCard) => canvas.storyboard?.scenes?.find(scene =>
-    scene.shot_ids.includes(index.get(shot.id)?.shot_id ?? shot.shot_id ?? shot.id))
+  const scenes = new Map(shots.map(shot => [shot.id, shotScenes(canvas, shot, t)]))
+  const sceneTitle = (shot: ShotDesignCard) => scenes.get(shot.id)?.map(scene => scene.title).join(' / ')
   const title = (shot: ShotDesignCard) => canvas.display_titles?.['card:' + shot.id] || shot.name || shot.id
-  const scene = sceneOf(current)
+  const scene = scenes.get(current.id)?.[0]
   const visible = shots.filter(shot => scope === '全画布' || (scope === '指定镜头' ? specified.includes(shot.id)
-    : scope === '当前场次' && scene ? sceneOf(shot) === scene : shot === current))
+    : scope === '当前场次' && scene ? scenes.get(shot.id)?.some(item => item.scene_id === scene.scene_id) : shot === current))
   const playlist = visible.flatMap(shot => {
     const positions = officialPositions(shot)
     const estimate = shot.estimated_duration
@@ -54,8 +54,8 @@ export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, 
     {scope === '指定镜头' ? <Checkbox.Group value={specified} onChange={setSpecified}
       options={shots.map(shot => ({ value: shot.id, label: title(shot) }))} />
       : scope !== '全画布' && <Select aria-label={t('预览镜头')} value={current.id}
-        options={shots.map((shot, i) => ({ value: shot.id, label: [i + 1, sceneOf(shot)?.title, title(shot)].filter(Boolean).join(' · ') }))}
-        onChange={id => { setCursor(id); if (!sceneOf(shots.find(shot => shot.id === id)!)) setScope('当前镜头') }} />}
+        options={shots.map((shot, i) => ({ value: shot.id, label: [i + 1, sceneTitle(shot), title(shot)].filter(Boolean).join(' · ') }))}
+        onChange={id => { setCursor(id); if (!scenes.get(id)?.length) setScope('当前镜头') }} />}
     {!!playlist.length && <ShotPlayback key={JSON.stringify(playlist.map(({ shot, item }) => [shot.id, item?.position_id, item?.alternative]))}
       playlist={playlist} thumbnails={thumbnails} canvas={canvas} runs={runs} />}
     {visible.map(shot => {
@@ -65,7 +65,7 @@ export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, 
       const positions = officialPositions(shot)
       const seconds = index.get(shot.id)?.estimated_seconds
       return <article key={shot.id} style={{ whiteSpace: 'pre-wrap' }}>
-        <small>{sceneOf(shot)?.title || t('无场次')} · {t('镜号')} {shots.indexOf(shot) + 1}</small>
+        <small>{sceneTitle(shot) || t('无场次')} · {t('镜号')} {shots.indexOf(shot) + 1}</small>
         <h4>{title(shot)}</h4>
         <div>{text(shot.narrative_role)}</div>
         <div>{text(shot.visible_result) || t('未填写描述')}</div>
@@ -74,7 +74,8 @@ export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, 
         {!positions.length && <small>{t('未选片')}</small>}
         {positions.map(item => <div key={item.position_id}>
           <small>{[positionText(t, item), item.intent, item.start, item.end, item.handoff,
-            item.selection ? t('已选用') : t('未选片')].filter(Boolean).join(' · ')}</small>
+            item.selection ? t('已选用') : candidates(canvas, shot, item, runs).length
+              ? t('有成果未选片') : t('未选片')].filter(Boolean).join(' · ')}</small>
           {item.selection?.modality === 'image' && <ImageCardPreview fileId={item.selection.file_id}
             alt={positionText(t, item)} style={{ display: 'block', width: '100%', height: 'auto', maxHeight: 240, objectFit: 'contain' }} />}
         </div>)}

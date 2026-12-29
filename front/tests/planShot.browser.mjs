@@ -164,6 +164,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
   ...(continuity && { prefix: 's10b38-', port: 23802, apiPort: 23803 }),
+  ...(process.argv.includes('--review-media') && { prefix: 's10b49-', port: 24902, apiPort: 24903 }),
   ...(historyCheck && { prefix: 's10b55-', port: 25502, apiPort: 25503 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
   env: { ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {

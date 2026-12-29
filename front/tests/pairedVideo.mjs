@@ -111,6 +111,11 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
         '-vf', 'drawbox=c=lime:t=fill:enable=between(t\\,7\\,7.4),drawbox=c=blue:t=fill:enable=gte(t\\,7.5)',
         '-c:v', 'libx264', fixture + '/sample.mp4'])
     }
+    if (process.argv.includes('--review-media')) {
+      draft.document.cards.find(c => c.id === shot.id).sound = { text: '设计对白：请进' }
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128:r=10:d=8',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-c:v', 'libx264', '-c:a', 'aac', fixture + '/sample.mp4'])
+    }
     if (continuity) {
       // 首交之外的手工补镜与前段同角色、相邻，但没有承接或素材引用。
       const delivered = draft.document.cards.find(c => c.id === shot.id)
@@ -252,6 +257,13 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
       await manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
       await verifyCalls(after, process.argv.includes('--five-versions') ? passive.filter(key => key !== 'check_calls') : passive)
+      await verifyTrial()
+    }
+    if (process.argv.includes('--review-media')) {
+      await closeCanvasDetails(page)
+      const { reviewMedia } = await import('./reviewMedia.mjs')
+      await reviewMedia({ page, b, read, made, runtime, tasks })
+      await verifyCalls(after, [...passive, ...media])
       await verifyTrial()
     }
     if (compareEntries) {
