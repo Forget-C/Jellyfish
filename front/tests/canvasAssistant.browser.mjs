@@ -69,7 +69,8 @@ const approvalReviews = []
 const reviewInputs = []
 const prompts = []
 const stopOnly = process.env.CANVAS_ASSISTANT_STOP_ONLY
-const refreshOnly = stopOnly || process.env.CANVAS_ASSISTANT_REFRESH_ONLY
+const dispatchOnly = process.env.CANVAS_ASSISTANT_DISPATCH_ONLY
+const refreshOnly = dispatchOnly || stopOnly || process.env.CANVAS_ASSISTANT_REFRESH_ONLY
 const refreshRequests = []
 const locationRequests = []
 const intentOnly = process.env.CANVAS_ASSISTANT_INTENT_ONLY
@@ -339,6 +340,20 @@ const provider = createHttpServer(async (request, response) => {
   if (refreshOnly && reading?.startsWith('中断回归')) {
     const reason = reading.slice(4)
     assert.ok(stream)
+    if (dispatchOnly) {
+      if (reason === 'sent') {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        response.flushHeaders()
+      }
+      if (refreshRequests.length === 1) await new Promise(resolve => replyGates.set(reading, resolve))
+      if (reason === 'late' || refreshRequests.length === 2) {
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        const result = { id: 'late', model, usage: { prompt_tokens: 31, completion_tokens: 7 },
+          choices: [{ index: 0, delta: { content: '迟回的完整说明' }, finish_reason: 'stop' }] }
+        return response.end('data: ' + JSON.stringify(result) + '\n\ndata: [DONE]\n\ndata: [DONE]\n\n')
+      }
+      return response.destroy()
+    }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     const chunk = (delta, finish_reason = null) => response.write('data: ' + JSON.stringify({
       ...(stopOnly && { usage: { prompt_tokens: 31 } }),
@@ -1295,7 +1310,10 @@ try {
     await attachment.waitFor()
     assert.equal(await panel.getByRole('button', { name: '发送消息' }).isEnabled(), true)
   }
-  if (stopOnly) {
+  if (dispatchOnly) {
+    const { verifyDispatch } = await import('./canvasAssistantDispatch.mjs')
+    await verifyDispatch({ page, panel, open, free, canvasApi, readCanvasChat, replyGates, refreshRequests })
+  } else if (stopOnly) {
     const { verifyCanvasStop } = await import('./canvasAssistantStop.mjs')
     await verifyCanvasStop({ page, panel, open, free, canvasApi, canvasChatApi, readCanvasChat, replyGates, refreshRequests })
   } else if (refreshOnly) {
