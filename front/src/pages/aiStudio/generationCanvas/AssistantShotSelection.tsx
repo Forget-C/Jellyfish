@@ -1,3 +1,4 @@
+import { StudioFilesService } from '../../../services/generated'
 import { frameOriginals } from './frameOriginals'
 import { useState } from 'react'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
@@ -17,6 +18,33 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
 }) {
   const t = useUiText()
   const [open, setOpen] = useState(false)
+  // 一次只保留一份授权结果，切换目标后忽略旧请求。文件管理打开时按原件重新查权。
+  const [usage, setUsage] = useState<{ fileId: string; canvas: CanvasDocument; count?: number | null }>()
+  const check = async (fileId: string) => {
+    const pending = { fileId, canvas }
+    setUsage(pending)
+    let count: number | null = null
+    try {
+      const { data } = await StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
+      if (data?.id === fileId && !data.deleted) count = data.visible_usage_count ?? 0
+    } catch {
+      // 不区分无权、目标消失及暂时不可用，不保留之前的跳转。
+    }
+    setUsage(current => current === pending ? { ...pending, count } : current)
+  }
+  const usageButton = (fileId: string) => {
+    const active = usage?.canvas === canvas && usage.fileId === fileId
+    const count = active ? usage.count : undefined
+    return <>
+      <WorkbenchButton size="small" variant="quiet" loading={active && count === undefined}
+        aria-label={t('可见文件用途') + ' · ' + fileId} onClick={() => check(fileId)}>{t('可见文件用途')}</WorkbenchButton>
+      {count === null && <span role="alert">{t('无法读取文件详情')}</span>}
+      {typeof count === 'number' && <div role="status">
+        {count ? t('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count }) : t('使用情况未核清')}
+        {' · '}<a href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
+      </div>}
+    </>
+  }
   const read = new Set(turn.read_cards?.filter(card => card.canvas_id === canvas.id &&
     (turn.context?.scope !== 'selection' || turn.context.target_card_ids.includes(card.card_id))).map(card => card.card_id))
   const accepted = new Map(runs?.map(run => [run.id, run.accepted_at]))
@@ -28,9 +56,10 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
       if (open && read.has(shot.id)) {
         handoff.push(<div key={JSON.stringify([shot.id, item.position_id])}>
           {shot.name || shot.id} · {positionText(t, item)} · {item.selection?.file_id || t('缺项')}
+          {item.selection && usageButton(item.selection.file_id)}
           {frames.filter(({ origin }) => choices.some(choice => choice.file_id === origin.source_file_id &&
             choice.card_id === origin.source_card_id && (!origin.result || (choice.run_id === origin.result.run_id &&
-              choice.position === origin.result.position)))).map(frame => <div key={frame.key}>{frame.label}</div>)}
+              choice.position === origin.result.position)))).map(frame => <div key={frame.key}>{frame.label}{frame.fileId && usageButton(frame.fileId)}</div>)}
         </div>)
       }
       if (!choices.length) return read.has(shot.id) ? [null] : []
@@ -60,7 +89,7 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
     }))
   if (!positions?.length) return null
   return <>
-    <WorkbenchButton variant="quiet" aria-expanded={open} onClick={() => setOpen(!open)}>{t('选择拍法、位置和版本')}</WorkbenchButton>
+    <WorkbenchButton variant="quiet" aria-expanded={open} onClick={() => { setUsage(undefined); setOpen(!open) }}>{t('选择拍法、位置和版本')}</WorkbenchButton>
     {open && <div><p>{t('要选用哪一版？请核对当前画布的具体成果。')}</p>{positions}
       {!!handoff.length && <section aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('画布成果')} → {t('原件交接')}</strong>

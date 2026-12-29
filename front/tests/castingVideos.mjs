@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { readFileSync } from 'node:fs'
 
 // 两个视频位置来自本次首交。按出镜依据手工接入素材，既有图片运行留在同一张画布。
@@ -94,7 +94,14 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     const { model, owner, shotId, members, jump, prompt } = item
     const detail = await openCanvasCard(page, model.id)
     const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
-    const [preview] = await Promise.all([pending('/precheck'), detail.getByRole('button', { name: '预检运行' }).click()])
+    const assistant = page.getByRole('complementary', { name: '画布助手' })
+    const openAssistant = async () => {
+      await closeCanvasDetails(page)
+      await page.getByRole('button', { name: '打开画布助手' }).click()
+    }
+    if (jump) await openAssistant()
+    const prepare = jump ? assistant.getByRole('button', { name: '预检选中卡' }) : detail.getByRole('button', { name: '预检运行' })
+    const [preview] = await Promise.all([pending('/precheck'), prepare.click({ timeout: 5000 })])
     const check = (await preview.json()).data
     const dialog = page.getByRole('dialog', { name: '运行预检' })
     const summary = await dialog.innerText()
@@ -143,6 +150,19 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     console.log('视频原件', item.file)
     assert.deepEqual(await download(item.file), readFileSync(movie))
     assert.deepEqual(await read(endpoint('/run-receipt'), command), receipt)
+    if (jump) {
+      // 助手准备的单卡命令经标准提交后，再用原卡与生成控制的公共命令重放。
+      assert.deepEqual(await send(endpoint('/runs'), command), receipt)
+      const [same] = await send(endpoint('/run-selection'), [{ card_id: model.id, ...command }])
+      assert.equal(same.status, 'accepted')
+      assert.deepEqual(same.receipt, receipt)
+    } else await openAssistant()
+    const history = assistant.getByRole('button', { name: '查看选中卡运行 · ' + receipt.run_id })
+    await history.waitFor({ timeout: 5000 })
+    const record = await history.locator('..').innerText()
+    for (const value of [node.task_id, item.file, prompt]) assert.ok(record.includes(value), record)
+    await assistant.getByRole('button', { name: '预检另做一版' }).waitFor()
+    await assistant.getByRole('button', { name: '关闭画布助手' }).click()
   }
   const runs = await runtime()
   const after = await read(controls)

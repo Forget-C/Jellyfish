@@ -434,3 +434,11 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+.canvas-assistant-runs {
+  max-block-size: 25%;
+  overflow: auto;
+  padding-inline: 14px;
+  font-size: 12px;
+  color: var(--wb-muted);
+}
