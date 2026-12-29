@@ -2066,7 +2066,7 @@
   "删除后保留文件记录，无法再预览或下载原件。": "The file record will remain, but the original can no longer be previewed or downloaded.",
   "无项目归属。删除后所有人都无法再使用原件，且不可恢复。": "This file belongs to no project. Deleting the original removes access for everyone and cannot be undone.",
   "删除申请已受理": "Deletion request accepted",
-  "未能确认删除结果，请重新打开文件核对归属、使用和权限。": "Could not confirm deletion. Reopen the file to check its projects, usage and permissions.",
+  "未能确认删除结果，请以核对进度为准。": "Could not confirm the deletion response. Check the latest status below.",
   "保留原件和其他项目的使用。移除后，你可能失去对原件的访问权限。": "The original and its uses in other projects will remain. You may lose access to the original.",
   "本项目仍有使用或保护尚未核清。请查看使用位置，处理后重试。": "This project still uses the file or protection checks are incomplete. Review its uses before trying again.",
   "未能确认移除结果，请重新打开文件核对归属和权限。": "Removal could not be confirmed. Reopen the file to check its projects and your access.",
