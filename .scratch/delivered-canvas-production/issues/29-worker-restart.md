@@ -28,3 +28,5 @@
 - B 实收仅天亮、关门，两次 text2video 均为 viduq2、16:9、720p、8 秒，无媒体参考。核对实际报文、原任务固定依据、结果及原件。提供方查询共 3 次，取回 1 次，未取消。受控分析、文字与验收无增量，未提供的计量及费用未知。没有新增智能调用、输入或工具，改变了画布图像和视频未发接续的可用时间。无数据迁移或接口结构变化。依 S01b 18 留下业务复建入口，未验 Trace、真实外部服务、质量、成本、进程级断电及 V5 联合流程。
 - 合入 `8363e5714` 的受控归档中断后，第五轮 B b7788ebd 原判据通过。3 任务 95c8f706、1501f193、4118946d，首次任务累计 2000 ms，文件 a93eae2c。实收、撤权和迟到回执结果同第四轮。
 - `tests/test_canvas_submission_recovery.py` 增补独立画布短时限回归。首次领取 3 秒，重启后暂不可核权，再恢复权限，仅 1 次 POST。受控响应延迟 5 秒，按首次期限停止等待，公开回读 submission_unknown。SQLite 9 通过，9 条 MySQL 用例另在 22904 空库用 `python -m tests.isolated_mysql` 的 migrate、seed、pytest -q tests/test_canvas_submission_recovery.py -k mysql 通过。两脚本 node --check、pnpm --dir front run typecheck、uv run --no-sync pylint app（10.00/10）通过。保留既有 Vite CSS、动态导入和 Node 弃用提示。
+- 合入 `4d406d25b` 后保留重领超时与先取消再丢响应两条回归。合并版 `c2a3d68b3` 分别以 -k independent、-k mysql 跑恢复组，SQLite、MySQL 各 10 通过。两脚本语法、类型检查、Pylint 10.00/10、差异检查通过。第六轮 B 43c3cefd 三任务 38e32419、18ba09fe、47a5d7ee，天亮累计 2000 ms，原件 b84b59b0。实收、撤权、迟到与重开核对均通过。
+- 旧版全量 `uv run --no-sync pytest -q` 启动时应用代码对应 `83b52834f`，52% 时 2048 通过、54 跳过。因集成新增取消路径，按集成安排主动中止旧版，剩余项未验，最终集成版需统一跑全量。
