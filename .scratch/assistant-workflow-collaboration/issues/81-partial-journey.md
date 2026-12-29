@@ -13,3 +13,15 @@
 - [ ] 接收 S10b 受限方案，以助手发起真实部分交付，记录已交、未交及当前受限原因，只有一个 B。
 - [ ] 标准界面补必要条件、处理冲突与撤镜后，助手查回决定，沿原配对只补合法缺项，保障人工例外。
 - [ ] 重开核对目标、写入和费用，独立试拍、另一方案及保留项不变。交付无生成请求，缺前提部分不得扩大签收。
+
+## Comments
+
+在 37c19f47c 核对 56、79。按 [S10b 73](../../delivered-canvas-production/issues/73-v5-limited.md) 同轮重建受限样本。事前固定助手查已保存方案、预选第一场，人工纳入其他场次并确认。只交 1、8、9。第 3 场等待、第 5 场冲突及第 10 场未选须可区分。保留第一段选片、手改标题和候选，助手重开预选 10，标准确认仅追加 10。换稿后仅另交第 8 场。助手预览、交付、补稿和重开均不得新增制作。只有另授权的三次文字视频及换稿分析可执行。
+
+复验沿用 73 的隔离方式。Node 24.22.1、Chrome、ffmpeg、实际 Worker、Deep Agents、私有临时文件及回环受控端。空环境仅传 HOME、PATH、独立 TMPDIR 和 JELLYFISH_BROWSER_OUTPUT、CANVAS_TEST_PYTHON、CANVAS_BROWSER_MYSQL_STARTUP_MS=180000、CANVAS_BROWSER_DATABASE_URL 指向临时 MySQL 8.0.39 的 33581 和每轮新建 jellyfish_check_s11i81_ 前缀库。运行 `node front/tests/deliveryScope.browser.mjs --resume-production --assistant-limited`，网页、接口和提供方使用 27312～27314。首轮在方案重开前找编辑摄影方向超时。调整调用顺序后第二轮退出 0，以下均为该轮库尾号 1798539135 的标识前缀。
+
+- 81.1 部分。方案 e2a37de7 修订 16。讨论 e7a2982a 的 shot-staging 加载与工具返回共两笔实收。助手预选 yard，标准界面扩选、确认，首交 1545fb6b 到唯一配对 B 7b49ab36，实收 yard、s8、s9，遗漏原因逐项一致。未验助手直接提交多场。
+- 81.2 部分。重开同一讨论，预览重读原配对、保留位置与选片、等待和冲突。第 10 场由用户选为工作范围、助手预选补交，标准确认 a8cf608f 只加 s10。原卡、选片和手改标题保持，补整镜卡缺正文，公开接口补正文后另行确认，后段仍缺正文与承接帧。未解决第 5 场冲突或撤镜，未证明助手查回这些决定后续办。待以同轮真实决定重验，不能拿 56、79 或单独撤下补证。
+- 81.3 部分。重核 shooting_plans、plan_assistant_turns、plan_delivery_receipts、generation_canvases、tasks。B 修订 5，试拍 7d693034 修订 1，换稿仅更新来源提示。副本 6d344b51 只交 s8 至 955f1050，原方案与画布复读一致。分析成功 2，专业成功 3、等待 1，视频成功 3。受控视频依次进门抬手 d24157b2、仓库关门 6a3639d5、进门挥手 886e2444，各提交查询下载一次，首次观测前查询下载未知。交付未增制作，真实费用未知，未覆盖全部布局。
+
+S01b 沿上述请求、方案、回执、任务及画布联查，业务未读 Trace。仅验收脚本，无 S02g 任务契约、公共字段、迁移和 OpenAPI 改动。三脚本 node --check、pnpm --dir front run typecheck、git diff --check 通过。保留 Vite 嵌套 CSS、动态导入和 Node 弃用告警。

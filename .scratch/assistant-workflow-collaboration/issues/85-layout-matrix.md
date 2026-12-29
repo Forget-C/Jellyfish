@@ -14,3 +14,68 @@
 - [ ] 每组从方案进配对画布，重开助手核对目标，展开非空差异，处理或暂缓实际待办，从任务定位成果或非空报告，返回原位置。逐步记录输入、长文、受限提示与提醒到达。
 - [ ] 复验 1440×900 剧本滚动、390×844 撤权与领取、767×800 英文微渐变触控加入原画布及 768 宽键盘焦点。区分无请求、未受理和执行失败，保留实际首偏差。
 - [ ] 代表性桌面与窄屏串联授权、接手、失败、重开。逐视口按规格核对附件菜单、低高度按钮、横屏退出、历史、长文件名和焦点，鼠标、键盘、模拟触控及真机分列，旧布局与截图不能抵扣。
+
+## Comments
+
+以 5a49654d6 上第 33 票方案交付差异、第 47 票成果选片、第 58、59 票任务定位、第 61 票输入与到达、第 69 票领取撤权的已证路径为前置。复用真实浏览器公开操作、独立业务重读和本机受控提供方的边界。未将前置的其他未证路径计入。Node 24.22.1、Chrome 无头、独立 mysql:8.0.39 容器 jf11-85 回环 33585，环境清空后逐轮独立空库、合成文件目录和浏览器输出，未用真实服务。保留 Vite CSS 嵌套、动态导入及 Node 弃用警告。
+
+- 75 交接复现。容器首启未就绪 2002，空库复跑将 Enter 改回鼠标，实见「重置对话」拦截「取得编辑权」并超时。271d5db0b 在助手打开且宽度超过 800px 时给提示区保留可点击区域。按 75 的建库方式用 `CANVAS_ASSISTANT_PARAMETER_ONLY=partial-final CANVAS_ASSISTANT_TEST_API_PORT=18985 CANVAS_ASSISTANT_TEST_WEB_PORT=14985 node front/tests/canvasAssistant.browser.mjs` 通过，画布 73e5fe07，问题 e5f9e405，末次活跃消耗 120 秒。未强点、未改长超时。窄屏仍先关闭覆盖层。
+- 85.3 历史中断分别在独立样本复跑。按 58 环境替换成 85 空库，`node front/tests/planShot.browser.mjs --delivery-layout=1440,900,mist,zh-CN --second-lane`，画布 29ad3893，剧本往返滚动 5→5。另跑 `node front/tests/planShot.browser.mjs --narrow-delivery --touch --delivery-layout=767,800,mist,en-US --second-lane`，画布 080aa382，模拟触控加入原画布有 add-shots 请求和成功回执，修订到 4。两例均准备 1、分析 1、媒体 0。原来未发请求的原因未定，不归为执行失败。`node front/tests/shotOriginals.browser.mjs --narrow`，390×844 画布 ba8100a8 两次原件成功，撤权后 POST 的文件身份与预期相同，403，恢复权限后原画布不变。独立样本不增加 40 格分母。
+- 试跑首偏差依次为同名试拍和配对画布命中两个链接、输入容器和文本框同名、镜头详情遮罩未关造成鼠标超时或输入为空、摄影定位有两个同名按钮、异常退出后编辑权仍被前窗占有。改按画布身份、文本框角色和完整任务身份定位，先核对原镜头并关闭详情，正常返回释放编辑权。试跑同版 33b6cf03、任务 e988b4b7 共 40 格到达摄影定位。增加候选正文和返回原专业校验后，39385 端口一轮 Vite 构建取消并停在清理，终止本轮测试进程，单独换库和端口重启。
+
+### 配对画布与任务返回
+
+`node front/tests/planAssistant.mysql.mjs --assistant-layouts`，39485/38485，方案 df4b2e5a，画布 e0544ba2，摄影任务 539dd7d2。各格操作如下，任一步中断则以实际到达的最后一步单列。
+
+- plan 在第二场摄影方向重开助手读“第一场也可沿用。”，选择第二场已交付镜头。
+- paired 核对配对画布身份和详情“手持仰拍门楣”，关闭详情，打开画布助手读原回复。
+- input 实际点入输入框并输入四十次长句，按 End 验全文。keyboard 另以 Tab、Shift+Tab 往返核实焦点。模拟触控组用 tap 激活控件，文本输入及选择框依然使用浏览器自动化，未模拟软键盘。
+- deferred 返回拍摄准备核对第二场仍选中，展开设计差异，筛摄影，核对平视、手持仰拍门楣、固定低机位仰拍，在真实冲突中由保留画布切回暂缓。未提交变更，不算持久化审批决定。
+- receipt 退出到任务中心，历史查看后聚焦原任务，核对方案名和任务号。located 在完整任务号对应的进度行读“中景从远端客观观察”并定位第一场摄影。returned 手动选回第二场核对原摄影方向，返回列表释放编辑权。未证完整自动还原滚动和选区。
+
+| 视口、语言、主题 | 指针 | 逐步结果 |
+| --- | --- | --- |
+| 1440-900-zh-CN-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1440-900-zh-CN-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1440-900-en-US-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1440-900-en-US-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 767-800-zh-CN-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 767-800-zh-CN-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+| 767-800-en-US-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 767-800-en-US-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+| 768-800-zh-CN-solid | mouse | plan,paired,keyboard,input,deferred,receipt,located,returned |
+| 768-800-zh-CN-mist | mouse | plan,paired,keyboard,input,deferred,receipt,located,returned |
+| 768-800-en-US-solid | mouse | plan,paired,keyboard,input,deferred,receipt,located,returned |
+| 768-800-en-US-mist | mouse | plan,paired,keyboard,input,deferred,receipt,located,returned |
+| 390-844-zh-CN-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 390-844-zh-CN-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+| 390-844-en-US-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 390-844-en-US-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+| 1920-1080-zh-CN-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1920-1080-zh-CN-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1920-1080-en-US-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1920-1080-en-US-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1366-768-zh-CN-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1366-768-zh-CN-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1366-768-en-US-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1366-768-en-US-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-768-zh-CN-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-768-zh-CN-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-768-en-US-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-768-en-US-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-440-zh-CN-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-440-zh-CN-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-440-en-US-solid | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 1024-440-en-US-mist | mouse | plan,paired,input,deferred,receipt,located,returned |
+| 375-768-zh-CN-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 375-768-zh-CN-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+| 375-768-en-US-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 375-768-en-US-mist | touch | plan,paired,input |
+| 683-384-zh-CN-solid | touch | takeover,plan,paired,input,deferred,receipt,located,returned |
+| 683-384-zh-CN-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+| 683-384-en-US-solid | touch | plan,paired,input,deferred,receipt,located,returned |
+| 683-384-en-US-mist | touch | plan,paired,input,deferred,receipt,located,returned |
+
+39 格到达原摄影方向。375×768 英文微渐变模拟触控组返回方案后点 Compare designs，5 秒内未出现 Filter by department，未到摄影筛选、暂缓、任务定位及原位置复核。未在该动作区间单独记录请求，不能归因服务端失败。后续 683×384 中文纯色接管后通过。首轮因该格失败，整轮最后独立重读断言未执行。复验在返回方案时另核编辑权就绪，收集对照请求状态，不改变超时。
+
+85.1～85.4 尚不整体签收。未逐格复核受限提示、输入中后台通知或每种视口全部专题。附件菜单、低高度停止取消、横屏全屏退出、长文件名、授权接手失败闭环、完整焦点恢复和真机保留。S01b 沿用方案、配对画布、候选任务与原回执身份，不读 Trace。无新增任务入口、字段、模型、迁移或 OpenAPI。
