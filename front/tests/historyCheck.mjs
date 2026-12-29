@@ -141,6 +141,25 @@ export async function verifyHistoryCheck({ publish, corridor, page, versions, b,
     const frame = check.input.video_media.frames.first.file_id
     const bytes = release && await download(frame)
     await verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate: versions[0].file_id })
+    if (process.argv.includes('--replay-batch')) {
+      // 文件管理验明生成调用为零后，回到原画布主动生成新版本，再重放原批次。
+      const path = api + '/api/v1/studio/files/'
+      const originalId = (await read(path + 'deletion/batches')).older_batch_id
+      const query = path + 'deletion/batches?batch_id=' + originalId
+      const receipt = await read(query)
+      await publish('orange')
+      const fresh = versions.at(-1).file_id
+      const bytesAfter = await download(fresh)
+      const callsAfter = await read(controls)
+      assert.ok(!Object.hasOwn(receipt.results, fresh))
+      assert.equal((await page.request.post(path + 'deletion/batches/' + receipt.batch_id, {
+        data: { revisions: { [fresh]: '0'.repeat(64) } },
+      })).status(), 409)
+      assert.deepEqual(await read(query), receipt)
+      assert.deepEqual(await download(fresh), bytesAfter)
+      assert.deepEqual((await read(controls)).video_posts, callsAfter.video_posts)
+      console.log('新生成原件未加入原申请', fresh)
+    }
     if (release) {
       const document = (await read(b())).document
       assert.deepEqual(selection(document), second)

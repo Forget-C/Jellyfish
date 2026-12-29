@@ -115,6 +115,7 @@ export type { ApiResponse_EvidenceWrite_ } from './models/ApiResponse_EvidenceWr
 export type { ApiResponse_ExperimentSessionRead_ } from './models/ApiResponse_ExperimentSessionRead_';
 export type { ApiResponse_ExtractionPreview_ } from './models/ApiResponse_ExtractionPreview_';
 export type { ApiResponse_FactUse_ } from './models/ApiResponse_FactUse_';
+export type { ApiResponse_FileBatchReceipt_ } from './models/ApiResponse_FileBatchReceipt_';
 export type { ApiResponse_FileDetailRead_ } from './models/ApiResponse_FileDetailRead_';
 export type { ApiResponse_FilePositions_ } from './models/ApiResponse_FilePositions_';
 export type { ApiResponse_FileProjectResult_ } from './models/ApiResponse_FileProjectResult_';
@@ -643,6 +644,8 @@ export type { FactSource } from './models/FactSource';
 export type { FactTarget } from './models/FactTarget';
 export type { FactUse } from './models/FactUse';
 export type { FileAssetLocation } from './models/FileAssetLocation';
+export type { FileBatchManifest } from './models/FileBatchManifest';
+export type { FileBatchReceipt } from './models/FileBatchReceipt';
 export type { FileCanvasLocation } from './models/FileCanvasLocation';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileFixedLocation } from './models/FileFixedLocation';
