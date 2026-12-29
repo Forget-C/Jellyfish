@@ -44,9 +44,10 @@ const produceStill = !!saveFirst || produceStunt || process.argv.includes('--pro
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
-const transition = checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
+const manualSeven = process.argv.includes('--manual-seven')
+const transition = manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
-const pairedVideo = raceCard || lostDelivery || process.argv.includes('--paired-video')
+const pairedVideo = manualSeven || raceCard || lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -121,6 +122,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
+  ...(manualSeven && { prefix: 's10b33-', port: 23302, apiPort: 23303 }),
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
@@ -1334,7 +1336,7 @@ async function run(layout, index) {
       console.log('智能稿与规则稿', imageText, ruleText)
     }
     const pair = pairedVideo && await (await import('./pairedVideo.mjs')).prepareTrial({
-      page, studio, path, query, plan, result, read, send, controls, api, list, fixture, archive: archiveRecovery,
+      page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, archive: archiveRecovery,
     })
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')

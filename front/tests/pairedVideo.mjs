@@ -6,7 +6,7 @@ import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.
 const prompt = text => ({ segments: [{ kind: 'text', id: crypto.randomUUID(), text }] })
 
 // 先固定 A 的文件、选片和运行，再将首交回执绑定到事前登记的两个位置。
-export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, archive }) {
+export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, archive }) {
   const endpoint = id => (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
   const save = (url, { revision, document }) => send(url(), {
     request_id: crypto.randomUUID(), expected_revision: revision, document,
@@ -102,7 +102,22 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.equal(await existing.getByRole('link', { name: plan.name, exact: true }).count(), 2)
     const draft = structuredClone(canvas)
     draft.document.cards.find(c => c.id === card).prompt = prompt(text)
+    const rear = videoOwners[1].model_card_id
+    if (manualSeven) {
+      assert.equal(canvas.document.fixed_source.shot_basis[shot.id].incoming_bridges[positions[1]].kind, 'manual')
+      assert.deepEqual(shot.production_positions.filter(p => p.purpose === 'segment').map(p => p.use_seconds), [7, 5])
+      draft.document.cards.find(c => c.id === rear).prompt = prompt('保持跟拍，转身')
+      execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128:r=10:d=8',
+        '-vf', 'drawbox=c=lime:t=fill:enable=between(t\\,7\\,7.4),drawbox=c=blue:t=fill:enable=gte(t\\,7.5)',
+        '-c:v', 'libx264', fixture + '/sample.mp4'])
+    }
     await save(b, draft)
+    if (manualSeven) {
+      const check = await read(b('/precheck'), { card_id: rear })
+      console.log('未选帧', check.diagnostics)
+      assert.equal(check.can_run, false)
+      assert.ok(check.diagnostics.some(d => d.code === 'BRIDGE_FRAME_REQUIRED'))
+    }
     const ready = await read(b())
     const open = async () => {
       await page.waitForURL('**/canvases/' + receipt.canvas_id)
@@ -207,6 +222,14 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     await verifyTrial()
     if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
+    if (manualSeven) {
+      await closeCanvasDetails(page)
+      const { manualHandoff } = await import('./manualHandoff.mjs')
+      await manualHandoff({ page, studio, b, read, save, controls, after, rear, node, made, fixture,
+        shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
+      await verifyCalls(after, passive)
+      await verifyTrial()
+    }
     if (compareEntries) {
       const { compareControl } = await import('./compareControl.mjs')
       await compareControl({ page, read, endpoint: b, studio, controls, shot, canvas: ready, single: data,

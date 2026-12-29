@@ -90,8 +90,11 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     for (const link of shot.productions ?? []) {
       const position = positions.find(item => item.position_id === link.position_id)
       const previous = position && positions.find(p => p.alternative === position.alternative && p.index === position.index - 1)
-      if (position?.purpose === 'segment' && previous?.purpose === 'segment' && previous.handoff?.trim() &&
-        previous.handoff.trim() === position.start?.trim()) joins.add(link.model_card_id)
+      const bridge = position && canvas.fixed_source?.shot_basis?.[shot.id]?.incoming_bridges?.[position.position_id]
+      if (position?.purpose === 'segment' && previous?.purpose === 'segment' &&
+        (bridge?.kind === 'manual' || (previous.handoff?.trim() && previous.handoff.trim() === position.start?.trim()))) {
+        joins.add(link.model_card_id)
+      }
       if (position?.selection) selectedPositions.add(link.model_card_id)
       const reason = !position ? '制作目标待核实'
         : position.external_sources?.length ? '外部成果仍保留，另行尝试'
