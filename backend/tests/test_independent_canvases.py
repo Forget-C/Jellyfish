@@ -163,7 +163,35 @@ async def test_independent_image_result_is_managed_file_and_task_history_survive
     history = (await runtime.client.get('/tasks')).json()['data']['items']
     assert history[0]['source']['kind'] == 'deleted_canvas'
     assert (await runtime.client.get('/files/' + file_id + '/download')).content == result_png(b'generated-image')
-    assert (await runtime.client.delete('/files/' + file_id)).status_code == 200
+    path = '/files/' + file_id
+    detail = (await runtime.client.get(path)).json()['data']
+    assert detail['can_request_deletion'] and detail['deletion_revision'] and detail['batch_revision']
+    # 即使旧节点已退出，来源键与发布序号不符也不能放行，旧确认不能覆盖异常。
+    from app.models.studio import FileItem
+    async with runtime.sessions.begin() as db:
+        original = await db.get(FileItem, file_id)
+        key = original.storage_key
+        original.storage_key = key + '-unverified'
+    blocked = (await runtime.client.get(path)).json()['data']
+    assert not blocked['can_request_deletion'] and not blocked['deletion_revision']
+    assert (await runtime.client.delete(path, params={'confirmed_revision': detail['deletion_revision']})).status_code == 409
+    async with runtime.sessions.begin() as db:
+        original = await db.get(FileItem, file_id)
+        original.storage_key = key
+    assert (await runtime.client.delete(path)).status_code == 409
+    assert (await runtime.client.delete(path, params={'confirmed_revision': 'stale'})).status_code == 409
+    from uuid import uuid4
+    batch_id = str(uuid4())
+    assert (await runtime.client.post('/files/deletion/batches/' + batch_id, json={
+        'revisions': {file_id: detail['batch_revision']},
+    })).status_code == 200
+    assert (await runtime.client.delete(path, params={
+        'confirmed_revision': detail['deletion_revision'], 'batch_id': batch_id, 'batch_revision': detail['batch_revision'],
+    })).status_code == 200
+    receipt = (await runtime.client.get('/files/deletion/batches', params={'batch_id': batch_id})).json()['data']
+    assert receipt['results'] == {file_id: 'accepted'}
+    assert (await runtime.client.get(path)).json()['data']['deletion_status'] == 'pending'
+    assert (await runtime.client.get('/tasks')).json()['data']['items'] == history
 
 
 @pytest.mark.asyncio
