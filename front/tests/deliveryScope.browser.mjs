@@ -14,13 +14,14 @@ const inflight = settled || process.argv.includes('--inflight')
 const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const scriptCopy = process.argv.includes('--script-copy')
+const resumeProduction = process.argv.includes('--resume-production')
+const scriptCopy = resumeProduction || process.argv.includes('--script-copy')
 const latePrompt = process.argv.includes('--late-prompt')
 const originalSheet = process.argv.includes('--original-sheet')
 const originalClaim = process.argv.includes('--original-claim')
 const originalScope = originalClaim || originalSheet || process.argv.includes('--original-scope')
 const shootMixed = originalScope || latePrompt || scriptCopy || process.argv.includes('--shoot-mixed')
-const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy, latePrompt)
+const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy, latePrompt, resumeProduction)
 const promptChoice = process.argv.includes('--prompt-choice')
 const assistant = latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
 const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
@@ -82,6 +83,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(keepCamera && { prefix: 's10b41-', port: 24102, apiPort: 24103 }),
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
   ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
+  ...(resumeProduction && { prefix: 's10b73-', port: 27302, apiPort: 27303 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst || keepCamera ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
     ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
@@ -825,7 +827,7 @@ journey: try {
           controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting }
         if (scriptCopy) {
           const { shootCopy } = await import('./shootCopy.mjs')
-          await shootCopy(context, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
+          await shootCopy({ ...context, resumeProduction }, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
         } else if (latePrompt) {
           const prompt = await assistant.exercise(context)
           await shootDelivered({ ...context, canvas: await read(canvasPath), prompt, gatePrompt: '院门近景' })
@@ -843,7 +845,7 @@ journey: try {
         assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
       }
       assert.deepEqual(await read(trialUrl), scriptCopy ? { ...original, source_changed: true } : original)
-      assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+      if (!resumeProduction) assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
       for (const previous of [draft, pendingChoice, wait, held]) {
         const current = await result(previous.task_id)
         for (const key of ['stage', 'status', 'metadata', 'result']) assert.deepEqual(current[key], previous[key])
