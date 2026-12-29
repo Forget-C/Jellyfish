@@ -8,8 +8,8 @@ const alternatives = mixed || multi || process.argv.includes('--alternatives')
 const stalled = process.argv.includes('--stalled')
 const once = process.argv.includes('--once')
 const rebind = process.argv.includes('--rebind')
-const unsupported = process.argv.includes('--unconfirmed-reference')
-const writingReference = unsupported || rebind || process.argv.includes('--writing-reference')
+const unsupported = process.argv.includes('--bound-frame')
+const writingReference = rebind || process.argv.includes('--writing-reference')
 const reference = process.argv.includes('--reference')
 const correct = stalled || once || reference || process.argv.includes('--correct')
 const adjacent = correct || process.argv.includes('--adjacent')
@@ -109,11 +109,24 @@ async function exercise() {
   const draft = { ...clip, id: 'draft', prompt: { segments: [{ id: 'body', kind: 'text', text: '手写雨夜' }] } }
   const next = { ...clip, id: 'next', prompt: { segments: [{ id: 'body', kind: 'text', text: '门铃骤响' }] } }
   if (mixed) draft.config = { seconds: 8 }
+  if (unsupported) {
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: project, usage_kind: 'generation_upload', file: { name: 'frame.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwCFgAAAHUASELh2rEAAAAAElFTkSuQmCC', 'base64') },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    const frame = { id: 'frame', type: 'content.image', file_id: (await upload.json()).data.id }
+    const binding = { id: 'start', input_port: 'first_frame', source: { canvas_id: id, card_id: 'frame', port_id: 'image', position: 0 } }
+    document.cards.push(frame)
+    draft.input_bindings = [binding]
+    document.edges = [{ id: 'start', source_card: 'frame', source_port: 'image', target_card: 'draft', target_port: 'first_frame' }]
+    document.input_order = { draft: { first_frame: ['start'] } }
+  }
   if (reference || writingReference) {
     document.cards.push({ id: 'noise', type: 'content.text', text: '敲门声' })
     document.edges = [{ id: 'foley', source_card: 'noise', source_port: 'text', target_card: 'draft', target_port: 'text' }]
     document.input_order = { draft: { text: ['foley'] } }
-    if (!unsupported) draft.prompt.segments.push({ id: 'sound', kind: 'reference', binding_id: 'foley' })
+    draft.prompt.segments.push({ id: 'sound', kind: 'reference', binding_id: 'foley' })
     draft.input_bindings = [{ id: 'foley', input_port: 'text', source: { canvas_id: id, card_id: 'noise', port_id: 'text', position: 0 } }]
   }
   if (review || multi) {
@@ -288,13 +301,14 @@ async function exercise() {
   await page.getByRole('menuitem', { name: '智能编写' }).click({ timeout: 5000 })
   await page.getByRole('textbox', { name: '本次生成建议' }).fill('采用雨夜')
   if (unsupported) {
+    assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').input_bindings[0].source.card_id, 'frame')
     await page.getByRole('dialog', { name: '智能编写' }).getByText('请核对参与者身份与素材引用').waitFor()
     assert.ok(await button('开始编写').isDisabled())
     assert.equal(requests.length, 0)
     assert.equal((await send(path)).revision, 1)
     const receipts = await send(controls)
     assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
-    console.log('Unconfirmed reference protected', id)
+    console.log('Bound frame protected', id)
     return
   }
   assert.ok(await button('开始编写').isEnabled(), '智能编写应支持正文已引用的文字')
