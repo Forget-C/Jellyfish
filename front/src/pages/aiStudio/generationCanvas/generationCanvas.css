@@ -537,6 +537,7 @@
 .generation-files:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 8px; }
 .generation-files-preview { display: grid; place-items: center; padding: 8px; }
 .generation-file-detail { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+.generation-files-preview .generation-file-detail > .wb-action.ant-btn { max-width: 100%; height: auto; white-space: normal; }
 .generation-file-detail a { color: var(--wb-text); text-decoration: underline; }
 .generation-file-detail .generation-file-usage { grid-column: auto; }
 .generation-files-preview .generation-playback-content { width: 100%; }

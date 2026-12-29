@@ -162,6 +162,9 @@ class FileDetailRead(FileRead):
 
     model_config = ConfigDict(from_attributes=True)
 
+    read_basis: Literal["tenant_admin", "owner", "project", "task", "asset"] | None = Field(
+        None, description="当前主体的一项有效读取依据，不表示可删除或可查看全部用途",
+    )
     deletion_status: Literal["pending", "deleted"] | None = Field(
         None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
     )

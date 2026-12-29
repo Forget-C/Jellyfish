@@ -627,3 +627,23 @@ def test_public_contract_retires_person_slot_writes_and_profile_choice():
     assert "post" in paths[studio + "generation-tasks/assets/{asset_type}/{asset_id}/slots/{slot_id}/tasks"]
     assert "post" in paths[studio + "generation-tasks/actor-portraits/{actor_id}"]
     assert "post" in paths[studio + "entities/character/{character_id}/looks"]
+
+
+@pytest.mark.asyncio
+async def test_file_detail_separates_read_access_from_active_uses(client):
+    files = "/api/v1/studio/files"
+    upload = await client.post(files + "/upload", files={"file": ("actor.png", PNG, "image/png")})
+    file_id = upload.json()["data"]["id"]
+    detail = (await client.get(f"{files}/{file_id}")).json()["data"]
+    assert detail["read_basis"] == "tenant_admin"
+    assert detail["visible_usage_count"] == 0
+
+    for count, name in enumerate(("演员甲", "演员乙"), 1):
+        created = await client.post("/api/v1/studio/entities/actor/image-source", json={
+            "id": f"actor-{count}", "name": name, "images": [{"file_id": file_id, "view_angle": "LEFT"}],
+        })
+        assert created.status_code == 201, created.text
+        detail = (await client.get(f"{files}/{file_id}")).json()["data"]
+        assert detail["read_basis"] == "tenant_admin"
+        assert detail["visible_usage_count"] == count
+        assert not detail["can_request_deletion"]

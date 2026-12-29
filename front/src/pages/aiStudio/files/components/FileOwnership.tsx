@@ -12,6 +12,14 @@ import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../s
 import { useUiText } from '../../../../uiText'
 import { FileTaskLocations } from './FileTaskLocations'
 
+const readBasis = {
+  tenant_admin: '读取依据 · 租户管理员',
+  owner: '读取依据 · 独立持有',
+  project: '读取依据 · 项目权限',
+  task: '读取依据 · 本人任务',
+  asset: '读取依据 · 资产访问权限',
+} as const
+
 export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, onUsage, onUnavailable, onRemoved }: {
   canvasFilesHref?: string
   onUsage?: (id: string, status: FileDetailRead['usage_status']) => void
@@ -75,13 +83,20 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     {canvasFilesHref && <p><a href={canvasFilesHref} target="_blank" rel="noopener noreferrer">
       {uiText('在文件管理中查看当前画布')}
     </a></p>}
+    <strong>{uiText('当前可见范围')}</strong>
     <p style={{ overflowWrap: 'anywhere' }}>#{detail.id}</p>
     <p><span style={{ marginInlineEnd: 8 }}>{uiText("项目归属")}</span>{Object.entries(detail.projects ?? {}).map(([id, name]) =>
       <a key={id} target={canvasFilesHref ? '_blank' : undefined} rel="noopener noreferrer" href={`/projects/${encodeURIComponent(id)}?tab=files`} style={{ marginInlineEnd: 8, overflowWrap: 'anywhere' }}>{name}</a>)}</p>
     <p>{detail.generated_at ? uiText('生成时间（UTC）') + ' ' + detail.generated_at.slice(0, 19).replace('T', ' ')
       : uiText('生成时间未知')}</p>
     <p>{typeof detail.size_bytes !== 'number' ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
+    <p>{uiText(detail.read_basis ? readBasis[detail.read_basis] : '读取依据未核清')}</p>
     <p>{summary}</p>
+    <p>{detail.deletion_project_id
+      ? uiText('可在所属项目核对删除')
+      : detail.can_request_deletion
+        ? uiText('可在全局文件管理核对删除')
+        : uiText('暂不可删除文件')}</p>
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FilePlanLocations detail={detail} />

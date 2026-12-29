@@ -14,6 +14,7 @@ from app.models.studio import Chapter, FileItem, FileUsage, Project
 
 from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
 from app.services.generation_canvas.files import canvas_locations
+from app.services.studio.file_access import file_read_basis
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
 from app.services.studio.file_receipts import known_upload_ids
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_USAGE, mcp_upload_origin
@@ -217,6 +218,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     measurements = await file_measurements(db, {view.id: generation_task_id})
     detail = FileDetailRead(
         **measurements.get(view.id, {}),
+        read_basis=None if view.deleted else await file_read_basis(db, view.id),
         **asdict(view), usages=_visible_registrations(usages, admin, unverified),
         plan_locations=plans, fixed_locations=fixed, unverified_directing_usages=unverified, projects=projects,
         removal_project_ids=[pid for pid in projects if not view.deleted and await allows_project(db, pid, "delete")],
