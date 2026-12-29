@@ -22,7 +22,10 @@ export async function createImageProvider(client) {
     '-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=96x64', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', 'pipe:1',
   ]))
   const calls = []
+  const received = []
   const server = createServer(async (req, res) => {
+    // 在读取正文前记录每次到达，包括下载、重试和未识别的请求。
+    received.push(req.method + ' ' + req.url)
     if (req.url === '/second.png' && download) {
       download.started()
       await download.ready
@@ -62,7 +65,7 @@ export async function createImageProvider(client) {
       download = { ready, started }
       return { release, requested }
     }
-    return { id, port: server.address().port, calls, images, holdRequests, holdSecondImage, failRequests: () => { fail = true }, close: () => server.close() }
+    return { id, port: server.address().port, calls, received, images, holdRequests, holdSecondImage, failRequests: () => { fail = true }, close: () => server.close() }
   } catch (error) {
     server.close()
     throw error
