@@ -259,7 +259,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         admin and detail.usage_status == "unused"
         and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
     )
-    if _ordinary_history_output(detail, usages) or await _ordinary_history_input(db, detail, usages):
+    if await _ordinary_history_output(db, detail, usages) or await _ordinary_history_input(db, detail, usages):
         detail.can_request_deletion = True
         if len(projects) == 1:
             detail.deletion_project_id = next(iter(projects))
@@ -274,16 +274,32 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     return detail
 
 
-def _ordinary_history_output(detail, usages):
+async def _ordinary_history_output(db, detail, usages):
     """仅处理已与场次画布节点、任务输出序号核对过的原件。单有生成登记不足以放行。"""
     notes_only = detail.history_eligibility == "extra_confirmation" and detail.material_notes and not detail.report_impacts
     return (
         (detail.history_eligibility == "eligible" or notes_only)
         and detail.task_locations
-        and all(task.role == "output" and task.state == "history" for task in detail.task_locations)
+        and all(task.state == "history" for task in detail.task_locations)
+        and any(task.role == "output" for task in detail.task_locations)
         and any(row.usage_kind == "canvas_history" for row in usages)
         and all(row.usage_kind == "canvas_history" or ordinary_ownership(row) for row in usages)
+        and await _only_processing_inputs(db, detail)
     )
+
+
+async def _only_processing_inputs(db, detail):
+    """画布派生任务的历史源视频只作追溯。其他历史输入仍须按各自来源核对。"""
+    from app.models.task import Task
+    from app.services.task_service import CANVAS_MEDIA_PROCESSING
+
+    inputs = {task.task_id for task in detail.task_locations if task.role == "input"}
+    if not inputs:
+        return True
+    rows = await db.execute(select(TaskInput.task_id, TaskInput.role_path, TaskInput.ordinal).join(
+        Task, Task.id == TaskInput.task_id,
+    ).where(TaskInput.file_id == detail.id, Task.kind == CANVAS_MEDIA_PROCESSING))
+    return set(rows) == {(task_id, "source_video", 0) for task_id in inputs}
 
 
 async def _ordinary_history_input(db, detail, usages):

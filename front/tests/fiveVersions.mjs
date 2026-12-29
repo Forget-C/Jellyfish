@@ -23,6 +23,10 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
     if (id === rear) assert.equal(run.production.position_id, position)
     else versions.push({ ...first, run_id: run.id, file_id: run.nodes[0].outputs[0].file_id })
   }
+  if (process.argv.includes('--derived-media')) {
+    const { verifyDerivedMedia } = await import('./derivedMedia.mjs')
+    return verifyDerivedMedia({ page, b, read, save, runtime, precheck, download, controls, api, third, publish, image, check })
+  }
   await publish('yellow')
   if (history) {
     const { verifyHistoryCheck } = await import('./historyCheck.mjs')

@@ -85,6 +85,7 @@ const shotTickets = {
   'five-versions history-check delete-output': { prefix: 's12b44-', port: 41244, apiPort: 51244 },
   'five-versions history-check delete-note': { prefix: 's12b46-', port: 41246, apiPort: 51246 },
   'five-versions history-check replace-check': server(56),
+  'five-versions derived-media': { prefix: 's12b49-', port: 41249, apiPort: 51249 },
   'five-versions segment-check': server(57),
   'five-versions judgment-check': server(58),
   'five-versions judgment-check optimize-check': server(59),
