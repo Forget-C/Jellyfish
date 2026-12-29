@@ -3250,6 +3250,29 @@ try {
       assert.deepEqual(restored.pending_question, waiting.pending_question)
       assert.equal(parameterRequests, sent)
       assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
+      if (parameterMode === 'defer') {
+        const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+        await composer.fill('直接改成 5 秒')
+        await composer.press('Enter')
+        assert.equal(await composer.inputValue(), '直接改成 5 秒')
+        await composer.fill('继续')
+        await composer.press('Enter')
+        assert.equal(await composer.inputValue(), '')
+        await question.getByRole('button', { name: '暂缓这一项', exact: true }).click()
+        await question.waitFor({ state: 'hidden', timeout: 5000 })
+        const deferred = await readCanvasChat(canvas.id)
+        assert.deepEqual(deferred.pending_question, waiting.pending_question)
+        assert.equal(parameterRequests, sent)
+        if (canvas.name === '模型') {
+          await panel.getByRole('button', { name: '继续回答', exact: true }).click({ timeout: 5000 })
+        } else {
+          await composer.fill('继续')
+          await composer.press('Enter')
+        }
+        await question.getByText(parameterQuestion).waitFor({ timeout: 5000 })
+        assert.deepEqual((await readCanvasChat(canvas.id)).pending_question, waiting.pending_question)
+        assert.equal(parameterRequests, sent)
+      }
       if (stale) {
         const shot = draft.cards.find(card => card.id === 'parameter-shot')
         if (canvas.name === '时长') shot.config.seconds = 6
@@ -3289,6 +3312,37 @@ try {
           [{ question_id: waiting.pending_question.id, answer: choice }])
         assert.deepEqual((await (await fetch(canvasUrl)).json()).data.document, updated.document)
         assert.equal(parameterRequests, canvas.name === '其他卡' ? sent + 3 : sent)
+        if (parameterMode === 'defer' && canvas.name === '其他卡') {
+          // Load the other window's revision as the undo baseline before applying this proposal.
+          await page.reload()
+          await open()
+          const review = activeDecision(approvalTitle)
+          await review.getByRole('button', { name: '同意', exact: true }).click()
+          await review.getByText('第 2 / 2 张', { exact: true }).waitFor()
+          await review.getByRole('button', { name: '拒绝', exact: true }).click()
+          await panel.getByRole('status', { name: '画布执行结果' }).getByText(/已拒绝 1 张/).first().waitFor()
+          await panel.getByRole('button', { name: '关闭画布助手' }).click()
+          const readCards = async () => (await (await fetch(canvasUrl)).json()).data.document.cards
+          const applied = await readCards()
+          assert.equal(applied.find(card => card.id === 'parameter-notes').text, '构图初稿')
+          assert.equal(applied.find(card => card.id === 'parameter-shot').config.seconds, 3)
+          for (const [action, expected] of [['撤销操作', updated.document.cards], ['重做操作', applied]]) {
+            await page.getByRole('button', { name: action, exact: true }).click()
+            for (let i = 0; i < 40; i++) {
+              const cards = await readCards()
+              if (cards.find(card => card.id === 'parameter-shot').config.seconds ===
+                expected.find(card => card.id === 'parameter-shot').config.seconds) break
+              await delay(150)
+            }
+            assert.deepEqual(await readCards(), expected)
+          }
+          await page.reload()
+          await open()
+          const records = (await readCanvasChat(canvas.id)).turns
+          assert.deepEqual(records.find(row => row.confirmation_submission).confirmation_outcomes.map(row => row.status),
+            ['applied', 'rejected'])
+          assert.equal(parameterRequests, sent + 3)
+        }
         continue
       }
       const storyboard = Boolean(canvas.project_id)
