@@ -145,6 +145,11 @@ export async function verifyHistoryCheck({ publish, corridor, page, versions, b,
       const document = (await read(b())).document
       assert.deepEqual(selection(document), second)
       assert.deepEqual(await download(second.file_id), original)
+      for (const version of [versions[0], versions[2]]) {
+        const node = current.runs.find(run => run.id === version.run_id).nodes[0]
+        node.output_deletions = { [version.file_id]: 'deleted' }
+        node.outputs[0].available = false
+      }
       assert.deepEqual((await runtime()).runs, current.runs)
       assert.equal(document.cards.find(card => card.file_id === frame).frame_origin.source_file_id, versions[2].file_id)
       assert.equal((await precheck()).input.video_media.frames.first.file_id, frame)
