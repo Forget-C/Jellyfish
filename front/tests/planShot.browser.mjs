@@ -57,7 +57,8 @@ const manualSeven = !!continuity || replaceFrame || frameVersions || process.arg
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
-const pairedVideo = manualSeven || raceCard || lostDelivery || process.argv.includes('--paired-video')
+const playback = process.argv.includes('--paired-playback')
+const pairedVideo = playback || manualSeven || raceCard || lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -93,7 +94,9 @@ const videoPrompt = dynamic || references || process.argv.includes('--video-prom
 const margin = deliverVideo || bridge || videoPrompt || handoff || process.argv.includes('--margin')
 const copying = process.argv.includes('--copy-shot')
 const partAlternative = process.argv.includes('--partial-alternative')
-const deliverAlternative = partAlternative || process.argv.includes('--alternatives')
+const pairRange = process.argv.includes('--official-range')
+const official = pairRange || process.argv.includes('--official-whole')
+const deliverAlternative = official || partAlternative || process.argv.includes('--alternatives')
 const alternative = deliverAlternative || copying || process.argv.includes('--alternative')
 const mixed = process.argv.includes('--mixed')
 const segments = mixed || alternative || process.argv.includes('--segments')
@@ -104,7 +107,7 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = redeliverTrial || pendingFrame || produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = official || redeliverTrial || pendingFrame || produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   if (pendingFrame) await (await import('./pendingFrame.mjs')).preparePendingFrame(fixture)
@@ -133,6 +136,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
+  ...(playback && { prefix: 's10b48-', port: 24802, apiPort: 24803 }),
   ...(manualSeven && { prefix: 's10b33-', port: 23302, apiPort: 23303 }),
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
@@ -149,6 +153,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
   ...(replaceFrame && { prefix: 's10b36-', port: 23602, apiPort: 23603 }),
   ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
+  ...(official && { prefix: 's10b47-', port: pairRange ? 24702 : 24712, apiPort: pairRange ? 24703 : 24713 }),
   ...(syncSelection && { prefix: 's10b46-', port: 24602, apiPort: 24603 }),
   ...(fiveVersions && { prefix: 's10b45-', port: 24502, apiPort: 24503 }),
   ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
@@ -2998,7 +3003,16 @@ async function run(layout, index) {
       await page.getByRole('group', { name: /主拍法/ }).getByRole('button', { name: /取\s*消/ }).click()
       await page.unroute(route)
     }
-    if (!partAlternative) {
+    if (pairRange) {
+      await click('直配视频')
+      await page.getByRole('button', { name: '拆分本段' }).first().click()
+      await page.getByLabel('共享动作接点').first().fill('抬手')
+      await page.getByLabel('承担次数').first().fill('1')
+      await page.getByLabel('承担次数').nth(1).fill('0')
+      await saveVideo()
+      assert.equal(result.video_positions.length, 3)
+      await page.getByLabel('替代末段').selectOption('1')
+    } else if (!partAlternative) {
       await click('直配视频')
       assert.equal(await page.getByLabel('承接方式').inputValue(), '声音延续')
       if (mixed) {
@@ -3033,6 +3047,7 @@ async function run(layout, index) {
     }
     if (partAlternative) await page.getByLabel('替代末段').selectOption('0')
     await page.getByRole('button', { name: '新增备选拍法' }).click({ timeout: 4000 })
+    if (pairRange) await click('合并下一段')
     await click('拆分本段')
     await page.getByLabel('共享动作接点').fill('汽笛将响，镜头上摇')
     await apply('保存备选拍法')
@@ -3043,7 +3058,7 @@ async function run(layout, index) {
     await page.getByText(/汽笛将响，镜头上摇/).first().waitFor()
     await click('取消切换')
     assert.deepEqual(await send(detail), result)
-    if (!partAlternative) {
+    if (!partAlternative && !official) {
       await click('查看备选')
       await apply('确认采用备选')
     }
@@ -3102,6 +3117,11 @@ async function run(layout, index) {
       }
       const canvas = await read(url)
       const shot = canvas.document.cards.find(c => c.id === receipt.card_id)
+      if (official) {
+        const { verifyOfficial } = await import('./verifyOfficial.mjs')
+        return verifyOfficial({ page, read, send, list, url, canvas, shot, primary, alt, pairRange, receipt,
+          detail, controls, prepared, api, baseline, fixture, studio, query })
+      }
       assert.equal(!!shot.alternatives[0].is_official, !partAlternative)
       assert.equal(shot.alternatives[0].alternative_id, alt.positions[0].approach_id)
       assert.deepEqual(shot.alternatives[0].replaces, partAlternative ? alt.source_ids : 'whole')
