@@ -35,7 +35,8 @@ const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const compareEntries = process.argv.includes('--compare-entries')
 const produceStunt = process.argv.includes('--produce-stunt')
-const produceStill = produceStunt || process.argv.includes('--produce-still')
+const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
+const produceStill = !!saveFirst || produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const transition = ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
@@ -121,6 +122,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(renameReferences && { prefix: 's10b18-', port: 21802, apiPort: 21803 }),
   ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
+  ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   env: { ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
@@ -2882,6 +2884,10 @@ async function run(layout, index) {
     }
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')
+      if (saveFirst) {
+        const { saveFirstTrial } = await import('./saveFirst.mjs')
+        return saveFirstTrial({ page, list, canvas, shot, studio, query, read, controls, image, api, baseline, other, uploadStill, mode: saveFirst })
+      }
       await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries })
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
