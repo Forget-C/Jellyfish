@@ -1,3 +1,4 @@
+import { frameOriginals } from './frameOriginals'
 import { useState } from 'react'
 import { Checkbox, Flex, Input } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -24,7 +25,14 @@ function originals(canvas: CanvasDocument, t: ReturnType<typeof useUiText>) {
   })
 }
 
-type Entry = ReturnType<typeof originals>[number]
+type ShotEntry = ReturnType<typeof originals>[number]
+type FrameEntry = ReturnType<typeof frameOriginals>[number] & {
+  formal: false
+  scenes: never[]
+  shot?: undefined
+  item?: undefined
+}
+type Entry = ShotEntry | FrameEntry
 type Reviewed = Entry & { sourceName?: string; filename?: string; seconds?: number; note?: string; received?: boolean; failure?: string }
 
 // 只读已领取的原件，不把预计使用时长或生成参数当成实长。
@@ -47,12 +55,12 @@ function measuredSeconds(url: string): Promise<number | undefined> {
 
 function downloadSheet(rows: Reviewed[], t: ReturnType<typeof useUiText>) {
   const header = ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态', '场次']
-  const records = rows.map(({ number, scenes, shot, item, formal, filename, seconds, note, received, failure }) => {
-    const sound = shot.sound?.document
+  const records = rows.map(({ number, scenes, shot, item, formal, label, filename, seconds, note, received, failure }) => {
+    const sound = shot?.sound?.document
       ? shot.sound.document.segments?.map(part => part.kind === 'text' ? part.text : '').join('')
-      : shot.sound?.text
-    return [number, t(formal ? '正式' : '备选'), positionText(t, item), filename, item.use_seconds,
-      filename ? seconds : undefined, sound, item.handoff, note, received ? t('已领取') : failure ?? (filename ? t('未领取') : t('缺项')), scenes.map(scene => scene.title).join(' · ')]
+      : shot?.sound?.text
+    return [number, t(item ? formal ? '正式' : '备选' : '独立取帧'), item ? positionText(t, item) : label, filename, item?.use_seconds,
+      filename ? seconds : undefined, sound, item?.handoff, note, received ? t('已领取') : failure ?? (filename ? t('未领取') : t('缺项')), scenes.map(scene => scene.title).join(' · ')]
   })
   const cell = (value: unknown) => {
     const text = String(value ?? '')
@@ -70,7 +78,9 @@ function downloadSheet(rows: Reviewed[], t: ReturnType<typeof useUiText>) {
 /** 核对只查元数据。领取单件时由画布导出再次校验范围、文件身份和原件字节。 */
 export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; projectId: string }) {
   const t = useUiText()
-  const rows = originals(canvas, t)
+  const shots = originals(canvas, t)
+  const frames: FrameEntry[] = frameOriginals(canvas, t).map(frame => ({ ...frame, formal: false, scenes: [] }))
+  const rows: Entry[] = [...shots, ...frames]
   const [selected, setSelected] = useState(() => new Set(rows.filter(row => row.formal).map(row => row.key)))
   const [review, setReview] = useState<Reviewed[]>()
   const [busy, setBusy] = useState<string>()
@@ -152,7 +162,7 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
       }))
     } finally { setBusy(undefined) }
   }
-  const formal = rows.filter(row => row.formal)
+  const formal = shots.filter(row => row.formal)
   const scenes = new Map(formal.flatMap(row => row.scenes.map(scene => [scene.scene_id, scene.title] as const)))
   return <Flex vertical gap="small" role="region" aria-label={t('原件交接')} style={{ overflowY: 'auto', overflowWrap: 'anywhere' }}>
     {review ? <section aria-label={t('核对原件')}>
@@ -190,12 +200,13 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
       })}
       <Flex wrap gap="small">{[...new Set(formal.map(row => row.purpose))].map(purpose =>
         <div key={purpose}>{group(purpose, formal.filter(row => row.purpose === purpose))}</div>)}</Flex>
-      {[...new Set(rows.map(row => row.shot))].map(shot => <article key={shot.id}>
+      {[...new Set(shots.map(row => row.shot))].map(shot => <article key={shot.id}>
         {group(shot.name || shot.id, formal.filter(row => row.shot === shot))}
         {rows.filter(row => row.shot === shot).map(row => <div key={row.key}>
           {group(row.label, [row])} · {row.fileId?.slice(0, 8) || t('缺项')}
         </div>)}
       </article>)}
+      {frames.map(row => <div key={row.key}>{group(row.label, [row])}</div>)}
     </>}
   </Flex>
 }
