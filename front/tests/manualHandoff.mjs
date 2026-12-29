@@ -113,6 +113,10 @@ export async function manualHandoff({ corridor, page, device, frameVersions, sen
     return { image, check }
   }
   let { image, check } = await pick(7000, 1)
+  if (process.argv.includes('--file-versions')) {
+    const { verifyFileVersions } = await import('./fileVersions.mjs')
+    return verifyFileVersions({ page, versions, path, ffmpeg, generate, b, read, runtime, precheck, download, controls, studio, image, check })
+  }
   if (corridor) return corridor.finish({ versions, path, ffmpeg, generate, runtime, precheck, download, image, check })
   if (process.argv.includes('--reopen-production')) {
     const { reopenProduction } = await import('./reopenProduction.mjs')
