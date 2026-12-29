@@ -263,6 +263,14 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
     if (visible && activeCardId && !activeFeedback) reviewHeading.current?.focus()
   }, [activeCardId, visible, activeFeedback])
   useLayoutEffect(() => {
+    const content = reviewContent.current
+    if (!combined || !visible || !content) return
+    const check = () => setExpanded(!content.querySelector('details:not([open])'))
+    check()
+    content.addEventListener('toggle', check, true)
+    return () => content.removeEventListener('toggle', check, true)
+  }, [combined, visible, scopeKey])
+  useLayoutEffect(() => {
     if (!activeReview || !visible) return
     onReviewScopeChange?.({ disabled: editDisabled || editing || noneSelected || !!activeFeedback,
       displayedScope: () => {
@@ -469,8 +477,7 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
         onClick={() => { setOverview(combined ? undefined : scopeKey); setExpanded(false); setExcluded([]) }}>
         {uiText(combined ? '逐卡核对' : '集中核对')}
       </WorkbenchButton>}
-      <section ref={reviewContent} className="canvas-assistant-confirmation-content" key={combined ? scopeKey : activeCardId}
-        onToggle={event => combined && setExpanded(!event.currentTarget.querySelector('details:not([open])'))}>
+      <section ref={reviewContent} className="canvas-assistant-confirmation-content" key={combined ? scopeKey : activeCardId}>
         {!combined && <>
           <strong>{uiText('当前问题')}</strong>
           <p className="canvas-assistant-confirmation-summary">{activeGroups.some(groupHasChanged) && uiText('画布内容已变化') + ' · '}
