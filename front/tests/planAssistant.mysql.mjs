@@ -21,7 +21,8 @@ const sequence = process.argv.includes('--sequence')
 const openGoal = sequence || standard || art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
 const takeover = process.argv.includes('--takeover')
-const delta = takeover || process.argv.includes('--camera-delta')
+const layouts = process.argv.includes('--assistant-layouts')
+const delta = layouts || takeover || process.argv.includes('--camera-delta')
 const handoff = delta || process.argv.includes('--handoff')
 const partial = handoff || workspaceReturn || process.argv.includes('--partial')
 const deliver = partial || process.argv.includes('--full')
@@ -64,7 +65,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = takeover ? 39156 : editing ? 39161 : sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = layouts ? 39485 : takeover ? 39156 : editing ? 39161 : sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -858,6 +859,18 @@ async function run() {
         assert.equal((await reread(a)).direction.camera.s1.text, proposed)
         assert.deepEqual((await reread(canvas)).document, latest)
         const here = plan.url()
+        if (layouts) {
+          const { assistantLayouts } = await import('./assistantLayouts.mjs')
+          await button('返回画布列表').click()
+          await plan.getByRole('link', { name: before.name, exact: true }).and(plan.locator('a[href$="/canvases/' + canvas_id + '"]')).waitFor()
+          await page.close()
+          console.log('matrix', before.id, canvas_id, candidate.id)
+          await assistantLayouts({ device, here, canvasId: canvas_id, candidate, plan: before, proposed })
+          assert.deepEqual(await reread(candidate.endpoint), candidate.result)
+          assert.equal(received.length, 5)
+          assert.deepEqual((await reread(canvas)).document, latest)
+          return
+        }
         await button('查看设计差异').click()
         await plan.getByLabel('筛选专业').selectOption('camera')
         const camera = plan.getByLabel('设计差异', { exact: true }).locator('details').filter({ has: plan.getByLabel('冲突取舍') })

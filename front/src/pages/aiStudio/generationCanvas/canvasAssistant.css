@@ -1,6 +1,10 @@
-.generation-stage, .wb-details[data-drawer] { --canvas-drawer-width: clamp(420px, 38vw, 560px); }
+.generation-workbench, .generation-stage, .wb-details[data-drawer] { --canvas-drawer-width: clamp(420px, 38vw, 560px); }
 
 @media (min-width: 801px) {
+  .generation-workbench:has(.canvas-assistant-dock[data-open="true"]) > .generation-feedback {
+    inset-inline-end: calc(var(--canvas-drawer-width) + 16px);
+  }
+
   .generation-stage:has(> .canvas-assistant-dock[data-open="true"]) > .generation-graph {
     width: calc(100% - var(--canvas-drawer-width) - 16px);
   }
