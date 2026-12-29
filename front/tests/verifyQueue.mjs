@@ -129,6 +129,14 @@ export async function verifyQueue({ page, first, b, list, save, read, send, clic
   await expand()
   assert.match(await panel.innerText(), /已选 0 张/)
   for (const name of names.slice(0, 2)) assert.match(await row(name).innerText(), /1 项成果/)
+  assert.match(await row('入院').innerText(), /动态末帧 · [a-f0-9]+/)
+  assert.match(await row('入院').innerText(), /尚未生成/)
+  const { request_id, preview_token: staleToken } = commands[2]
+  const rejected = await reader.request.post(b('/run-receipt'), { data: { request_id, preview_token: staleToken } })
+  assert.equal(rejected.status(), 409)
+  const { data } = await rejected.json()
+  assert.equal(data.code, 'PREVIEW_STALE')
+  assert.equal(data.target.rejected_card, ids[2])
   const finished = await runs()
   assert.deepEqual(finished.map(r => r.id).sort(), expectedRuns)
   const download = async id => {
