@@ -63,7 +63,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
   const positions = result.video_positions.map(row => row.position.position_id)
   assert.equal(new Set(positions).size, 2)
   console.log('保留 A', id, selected, '首交 B', plan.id, result.revision, result.shots[0].id, positions, '仅第一段一次视频')
-  return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries }) => {
+  return async ({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries, raceCard }) => {
     const b = endpoint(receipt.canvas_id)
     const card = videoOwners[0].model_card_id
     const text = '门前连续跟拍，敲门三声'
@@ -124,7 +124,20 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.ok((await dialog.innerText()).includes(text), await dialog.innerText())
     await verifyIdle()
     const accepted = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/runs'))
-    await dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()
+    const confirm = dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ })
+    const rival = raceCard && { card_id: card, request_id: crypto.randomUUID(),
+      preview_token: (await read(b('/precheck'), { card_id: card })).preview_token }
+    const clicks = []
+    const observe = request => {
+      if (request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/runs')) {
+        clicks.push(request.postDataJSON())
+      }
+    }
+    if (raceCard) {
+      page.on('request', observe)
+      await send(controls, { media_hold: true })
+      await confirm.dblclick()
+    } else await confirm.click()
     const response = await accepted
     assert.ok(response.ok(), await response.text())
     const { data } = await response.json()
@@ -136,6 +149,29 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     assert.equal(data.production.shot_card_id, shot.id)
     assert.equal(data.production.position_id, positions[0])
     assert.equal(data.production.role, 'segment')
+    let busy
+    if (raceCard) {
+      try {
+        // 受控端已收到首单但尚未应答，另一会话用独立预检提交同一卡。
+        for (let attempt = 0; attempt < 120; attempt++) {
+          if ((await read(controls)).video_posts.length > prepared.video_posts.length) break
+          await page.waitForTimeout(100)
+        }
+        const held = await read(controls)
+        assert.equal(held.video_posts.length, prepared.video_posts.length + 1)
+        assert.deepEqual(held.video_queries, prepared.video_queries)
+        assert.deepEqual(clicks, [submitted])
+        busy = await read(b('/run-selection'), [rival])
+        assert.deepEqual(busy.map(i => [i.card_id, i.status, i.receipt]), [[card, 'busy', null]])
+        assert.match(busy[0].message, /占用/)
+        assert.ok(busy[0].message.includes(data.run_id))
+        assert.deepEqual(await read(b('/runs'), submitted), data)
+        console.log('竞争', rival.request_id, busy)
+      } finally {
+        page.off('request', observe)
+        await send(controls, { media_hold: false })
+      }
+    }
     const made = await finish(b, data.run_id, card, positions[0])
     assert.notEqual(made.file_id, selected.file_id)
     const after = await read(controls)
@@ -168,6 +204,34 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
       const { compareControl } = await import('./compareControl.mjs')
       await compareControl({ page, read, endpoint: b, studio, controls, shot, canvas: ready, single: data,
         command: submitted, preview: (await preview).data, before: after })
+      await verifyTrial()
+    }
+    if (raceCard) {
+      const history = await read(b('/runtime'))
+      const counts = await read(controls)
+      const changed = await read(b())
+      const newText = '改为仰拍，敲门两声'
+      changed.document.cards.find(c => c.id === card).prompt = prompt(newText)
+      await save(b, changed)
+      const check = await read(b('/precheck'), { card_id: card })
+      assert.equal(check.can_run, true)
+      assert.equal(check.input.text, newText)
+      const selection = b('/run-selection')
+      for (const item of [{ ...submitted, card_id: videoOwners[1].model_card_id },
+        { ...submitted, card_id: card, preview_token: check.preview_token }]) {
+        const [refused] = await read(selection, [item])
+        assert.equal(refused.status, 'blocked')
+        assert.equal(refused.receipt, null)
+        console.log('旧身份拒绝', refused)
+      }
+      assert.deepEqual(await read(selection, [rival]), busy)
+      assert.deepEqual(await read(b('/runs'), submitted), data)
+      assert.deepEqual(await read(b('/run-receipt'), submitted), data)
+      const final = await read(b('/runtime'))
+      assert.deepEqual(final.runs, history.runs)
+      assert.deepEqual(final.current_outputs, history.current_outputs)
+      assert.deepEqual((await read(b())).document, changed.document)
+      await verifyCalls(counts, [...passive, ...media])
       await verifyTrial()
     }
   }
