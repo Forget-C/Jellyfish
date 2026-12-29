@@ -6,6 +6,33 @@ import { shootDelivered } from './shootMixed.mjs'
 
 export async function shootCopy(context, { path, send, click, batch, file, target, receipt, trial, image, url, id, before }) {
   const { page, read, list, studio, query, canvas } = context
+  const endpoint = id => studio + '/generation-canvases/' + id
+  const select = async (source, { data, file }, name) => {
+    const document = structuredClone(source.document)
+    const shot = document.cards.find(c => c.id === data.production.shot_card_id)
+    const position = shot.production_positions.find(p => p.position_id === 'front')
+    assert.ok(!position.selection)
+    position.selection = { file_id: file, card_id: data.card_id, run_id: data.run_id, modality: 'video', position: 0 }
+    const photo = document.cards.find(c => c.type === 'content.image')
+    document.display_titles = { ...document.display_titles, ['card:' + photo.id]: name }
+    const url = endpoint(source.id) + query
+    await send(url, { request_id: crypto.randomUUID(), expected_revision: source.revision, document }, 'PUT')
+    const saved = await read(url)
+    assert.deepEqual(saved.document, document)
+    return saved
+  }
+  let previous, first
+  const originalPlan = { ...batch, first_delivery: receipt }
+  if (context.resumeProduction) {
+    previous = await shootDelivered(context)
+    first = await select(canvas, previous, '原稿近景')
+    const { resumeProduction } = await import('./resumeProduction.mjs')
+    const resumed = await resumeProduction(context, { first, previous, send, click })
+    originalPlan.additions = [resumed.extra]
+    first = resumed.canvas
+    previous = resumed.previous
+    context = resumed.context
+  }
   const script = structuredClone(batch.structured_script)
   script.scenes[0].items[0].text = '夜幕降临。'
   script.scenes.at(-1).items[0].text = '终场。'
@@ -35,28 +62,19 @@ export async function shootCopy(context, { path, send, click, batch, file, targe
   const latest = await send(path, { confirm_script_basis: true, structured_script: { scenes: script.scenes, objects: script.objects } }, 'PATCH')
   assert.equal(latest.structured_script.identity_basis.status, 'confirmed')
   assert.notEqual(latest.basis_version, batch.basis_version)
-  assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+  assert.deepEqual(await read(target), originalPlan)
   assert.equal(latest.raw_text, '夜幕降临。终场。')
   assert.equal(batch.structured_script.scenes.at(-1).items[0].text, '敲门 20')
   assert.equal(latest.structured_script.scenes.at(-1).items[0].text, '终场。')
   assert.deepEqual((await read(studio + '/generation-canvases/' + trial.id + '/runtime' + query)).runs, [])
-  const endpoint = id => studio + '/generation-canvases/' + id
-  const select = async (source, { data, file }, name) => {
-    const document = structuredClone(source.document)
-    const shot = document.cards.find(c => c.id === data.production.shot_card_id)
-    const position = shot.production_positions.find(p => p.position_id === 'front')
-    assert.ok(!position.selection)
-    position.selection = { file_id: file, card_id: data.card_id, run_id: data.run_id, modality: 'video', position: 0 }
-    const photo = document.cards.find(c => c.type === 'content.image')
-    document.display_titles = { ...document.display_titles, ['card:' + photo.id]: name }
-    const url = endpoint(source.id) + query
-    await send(url, { request_id: crypto.randomUUID(), expected_revision: source.revision, document }, 'PUT')
-    const saved = await read(url)
-    assert.deepEqual(saved.document, document)
-    return saved
+  if (context.resumeProduction) {
+    assert.equal(first.source_changed, false)
+    first = { ...first, source_changed: true }
+    assert.deepEqual(await read(endpoint(first.id) + query), first)
+  } else {
+    previous = await shootDelivered(context)
+    first = await select(canvas, previous, '原稿近景')
   }
-  const previous = await shootDelivered(context)
-  const first = await select(canvas, previous, '原稿近景')
   await page.goto(list)
   await click('复制方案 ' + batch.name)
   const dialog = page.getByRole('dialog', { name: '复制拍摄方案' })
@@ -81,7 +99,12 @@ export async function shootCopy(context, { path, send, click, batch, file, targe
   assert.deepEqual((await read(copiedPath + '/discard-preview')).plan.tasks, [])
   assert.deepEqual(copy.position_prompts ?? [], [])
   assert.deepEqual(copy.video_positions, batch.video_positions)
-  const edit_token = (await opening).postDataJSON().edit_token
+  const editor = await opening
+  assert.ok(editor.url().endsWith('/shooting-plans/' + copy.id + '/editor'))
+  // 等待编辑权实际生效，避免独立会话先于浏览器的 open 写入。
+  const opened = await editor.response()
+  assert.ok(opened?.ok())
+  const edit_token = editor.postDataJSON().edit_token
   const shot_id = copy.shots[0].id
   const planned = await send(copiedPath, { name: copy.name, edit_token, basis_version: copy.basis_version, revision: copy.revision,
     write_prompt: { shot_id, approach_id: shot_id, purpose: 'segment', position_id: 'front', text: '进门挥手' } }, 'PUT')
@@ -98,7 +121,7 @@ export async function shootCopy(context, { path, send, click, batch, file, targe
   const other = await read(endpoint(next.canvas_id) + query)
   assert.equal(other.document.fixed_source.shooting_plan_id, copy.id)
   const tasks = await read(tasksUrl)
-  assert.deepEqual(context.taskIds(tasks), [...context.taskIds(context.tasks), ...previous.data.task_ids].sort())
+  assert.deepEqual(context.taskIds(tasks), [...context.taskIds(context.tasks), ...(context.resumeProduction ? [] : previous.data.task_ids)].sort())
   const originalBytes = await readFile(context.fixture.path)
   execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128:r=10:d=5', '-c:v', 'libx264', context.fixture.path])
   const media = ['media_calls', 'video_posts', 'video_queries', 'video_downloads']
@@ -129,6 +152,7 @@ export async function shootCopy(context, { path, send, click, batch, file, targe
   const chapter = await read(path)
   assert.equal(chapter.basis_version, latest.basis_version)
   assert.deepEqual(chapter.structured_script, latest.structured_script)
+  assert.deepEqual(await read(target), originalPlan)
   const final = await read(context.controls)
   context.verifyTraffic(final, media)
   for (const key of media) assert.deepEqual(final[key], current.after[key])

@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument, effectiveSettings, send, fixture, omissions }) {
+export async function produceStuntSegments({ receipts, page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument, effectiveSettings, send, fixture, omissions }) {
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
   const revisions = omissions ?? (effectiveSettings && await (await import('./effectiveSettings.mjs')).reviseVideos({
     page, endpoint, read, send, videoOwners, controls, stuntFile,
@@ -13,6 +14,7 @@ export async function produceStuntSegments({ page, studio, query, read, controls
   const bytes = await original.body()
   assert.equal(bytes.equals(sameContent), !!texts && !distinct)
   const initial = texts ? 0 : 1
+  const trials = receipts ? 1 : 0
   const png = buffer => 'data:image/png;base64,' + buffer.toString('base64')
   const before = await read(controls)
   const positions = shot.production_positions.filter(p => p.purpose === 'segment')
@@ -40,7 +42,7 @@ export async function produceStuntSegments({ page, studio, query, read, controls
       const references = renameReferences ? [image, stuntFile.id] : [stuntFile.id, image]
       assert.deepEqual(reference_images.map(m => m.file_id), i ? (omissions ? [image] : references) : [])
     } else assert.deepEqual(check.input.media.map(m => m.file_id), i ? [stuntFile.id] : [])
-    assert.equal((await read(controls)).media_calls.length, i + initial)
+    assert.equal((await read(controls)).media_calls.length, i + initial + trials)
     const dialog = page.getByRole('dialog', { name: '运行预检' })
     assert.ok((await dialog.innerText()).includes(prompt))
     if (omissions) {
@@ -49,12 +51,15 @@ export async function produceStuntSegments({ page, studio, query, read, controls
       const confirm = dialog.getByRole('button', { name: '仍然生成视频' })
       if (await confirm.isDisabled()) await dialog.getByLabel('提交影响').press('End')
     }
+    if (receipts && i) execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i',
+      'color=orange:s=128x128:r=10:d=5', '-c:v', 'libx264', fixture + '/sample.mp4'])
     const submitted = response('/runs')
     await dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()
     const accepted = await submitted
     assert.ok(accepted.ok(), await accepted.text())
     const command = accepted.request().postDataJSON()
     const { data } = await accepted.json()
+    receipts?.push({ command, receipt: data })
     assert.equal(command.preview_token, check.preview_token)
     assert.equal(data.card_id, card)
     assert.equal(data.canvas_id, canvas.id)
@@ -74,7 +79,7 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     if (texts) assert.deepEqual(node.basis.input.video_media, check.input.video_media)
     assert.equal(node.outputs.length, 1)
     assert.ok(node.current_output_updated && node.result_set_id)
-    if (effectiveSettings || omissions) {
+    if (receipts || effectiveSettings || omissions) {
       const output = await page.request.get(studio + '/files/' + node.outputs[0].file_id + '/download')
       assert.ok(output.ok())
       assert.deepEqual(await output.body(), await readFile(fixture + '/sample.mp4'))
@@ -94,7 +99,7 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     if (i && omissions) assert.ok(images[0] === png(sameContent))
     else if (i && renameReferences) assert.ok(images[0] === png(sameContent) && images[1] === png(bytes))
     else if (i) assert.ok(images[0] === png(bytes) && (!texts || images[1] === png(sameContent)))
-    for (const key of ['video_posts', 'video_queries', 'video_downloads']) assert.equal(calls[key].length, i + 1)
+    for (const key of ['video_posts', 'video_queries', 'video_downloads']) assert.equal(calls[key].length, i + 1 + trials)
     assert.deepEqual(await read(endpoint('/run-receipt'), command), data)
     await page.reload()
     // 正式输出嵌在候选管理内，按层级用键盘展开。
@@ -113,6 +118,6 @@ export async function produceStuntSegments({ page, studio, query, read, controls
   assert.deepEqual((await read(detail)).first_delivery, receipt)
   assert.deepEqual((await read(endpoint(''))).document, expectedDocument ?? ready.document)
   const after = await read(controls)
-  assert.equal(after.media_calls.length, 2 + initial)
+  assert.equal(after.media_calls.length, 2 + initial + trials)
   for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls']) assert.deepEqual(after[key], before[key])
 }
