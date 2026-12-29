@@ -23,7 +23,7 @@ export async function videoOmissions(context, front, rear, save, texts) {
   original.input_port = 'reference_image'
   Object.assign(stunt, { input_port: 'subject_image', subject_name: '替身' })
   rear.model_id = 'mix-video'
-  const ref = b => ({ id: crypto.randomUUID(), kind: 'reference', binding_id: b.id, source: b.source })
+  const ref = b => ({ id: crypto.randomUUID(), kind: 'reference', binding_id: b.id })
   rear.prompt.segments = [ref(stunt), rear.prompt.segments.at(-1), ref(original), {
     id: crypto.randomUUID(), kind: 'instruction', command: '主体参考', parameters: { name: '替身' }, references: [ref(stunt)],
   }]
@@ -31,9 +31,8 @@ export async function videoOmissions(context, front, rear, save, texts) {
   const segments = rear.prompt.segments
   rear.input_bindings = [stunt]
   rear.prompt.segments = [segments.at(-1)]
-  const empty = await preview(rear)
-  assert.equal(empty.preview_token, null)
-  assert.ok(empty.diagnostics.some(d => d.code === 'TEXT_REQUIRED'))
+  await assert.rejects(save(revision), /422.*VIDEO_MODE_UNSUPPORTED/)
+  assert.equal((await read(url + query)).revision, revision)
   rear.input_bindings = [stunt, original]
   rear.prompt.segments = segments
   const skipped = await preview(rear)
@@ -42,7 +41,7 @@ export async function videoOmissions(context, front, rear, save, texts) {
   front.config.ratio = '9:16'
   front.model_id = 'other-video'
   for (const input_port of ['first_frame', 'last_frame']) {
-    front.input_bindings.push({ id: crypto.randomUUID(), input_port, source: front.input_bindings[0].source })
+    front.input_bindings.push({ id: crypto.randomUUID(), input_port, subject_name: null, source: front.input_bindings[0].source })
   }
   const combination = await preview(front)
   assert.equal(combination.diagnostics.filter(d => d.code === 'VIDEO_REFERENCE_COMBINATION_OMITTED').length, 2)
@@ -67,6 +66,10 @@ export async function videoOmissions(context, front, rear, save, texts) {
   for (const card of [front, rear]) assert.deepEqual(saved.cards.find(c => c.id === card.id), card)
   await produceStuntSegments({ ...context, texts: [texts[0], skipped.input.text], omissions: [combination, skipped] })
   rear.model_id = 'other-video'
+  // 普通参考优先，换回兼容型号仍须主动切换用途，保留原主体绑定和指令。
+  const compatible = await preview(rear)
+  assert.ok(compatible.diagnostics.some(d => d.code === 'VIDEO_REFERENCE_COMBINATION_OMITTED'))
+  original.input_port = 'first_frame'
   const restored = await preview(rear)
   assert.ok(restored.can_run)
   assert.deepEqual(restored.input.video_media.subjects.map(g => [g.name, g.media.map(m => m.file_id)]),
