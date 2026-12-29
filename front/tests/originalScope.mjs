@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 
 export async function checkOriginalScope({ page, studio, read, list, fixture, controls, api, taskIds, tasks, canvas, query },
-  { originalSheet, send, receipt, canvasPath, made }) {
+  { originalSheet, originalClaim, output, send, receipt, canvasPath, made }) {
   const { document, revision } = await read(canvasPath)
   const [, mixed, complete] = receipt.added.map(row => document.cards.find(c => c.id === row.card_id))
   const upload = async color => {
@@ -93,6 +94,73 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
       assert.deepEqual(grants[offset + i], { file_ids: [source.file_id] })
     }
     assert.equal(names.size, 4)
+  }
+  if (originalClaim) {
+    await page.setViewportSize({ width: 375, height: 768 })
+    const claim = url => url.pathname.includes('/files/export/')
+    const first = review.getByRole('article').first()
+    await page.route(claim, async route => {
+      const result = await route.fetch()
+      assert.equal(result.status(), 200)
+      assert.deepEqual(await result.body(), one.buffer)
+      await route.abort()
+    }, { times: 1 })
+    await downloads.first().click()
+    await first.getByRole('alert').waitFor({ timeout: 5000 })
+    assert.match(await first.innerText(), /下载中断.*重试/)
+    assert.deepEqual(received, [])
+    assert.deepEqual(grants, [{ file_ids: [one.source.file_id] }])
+    assert.equal(await downloads.count(), 4)
+    const [retry] = await Promise.all([page.waitForEvent('download'), downloads.first().click()])
+    assert.deepEqual(await readFile(await retry.path()), one.buffer)
+    assert.equal(await first.getByRole('alert').count(), 0)
+    const green = join(output, 'media', two.source.file_id + '.png')
+    assert.deepEqual(await readFile(green), two.buffer)
+    const row = review.getByRole('article').nth(3)
+    for (const change of ['replace', 'remove']) {
+      await page.route(claim, async route => {
+        if (change === 'replace') await writeFile(green, one.buffer)
+        else await rename(green, green + '.missing')
+        await route.continue()
+      }, { times: 1 })
+      const [result] = await Promise.all([
+        page.waitForResponse(r => claim(new URL(r.url()))),
+        row.getByRole('button', { name: '下载原件' }).click(),
+      ])
+      assert.equal(result.status(), 404)
+      await row.getByRole('alert').waitFor()
+      assert.match(await row.innerText(), /原件不可用或下载已失效.*重新核对/)
+      assert.deepEqual(received, [retry.suggestedFilename()])
+      if (change === 'replace') await writeFile(green, two.buffer)
+      else await rename(green + '.missing', green)
+      await click('返回选择')
+      await click('核对原件')
+      await downloads.nth(3).waitFor()
+    }
+    // Restore access before the global project recheck so the row remains visible.
+    await page.route(claim, async route => {
+      await send(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
+      const denied = await route.fetch()
+      assert.equal(denied.status(), 403)
+      assert.equal((await page.request.get(route.request().url())).status(), 403)
+      await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+      await route.fulfill({ response: denied })
+    }, { times: 1 })
+    await downloads.nth(1).click()
+    const video = review.getByRole('article').nth(1)
+    await video.getByRole('alert').waitFor({ timeout: 5000 })
+    assert.match(await video.innerText(), /无权下载.*重新核对/)
+    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+    assert.deepEqual(received, [retry.suggestedFilename()])
+    await click('附制作说明')
+    const [report] = await Promise.all([page.waitForEvent('download'), click('下载制作说明 CSV')])
+    const csv = await readFile(await report.path(), 'utf8')
+    assert.match(csv, /视频片段 4[^\r\n]*无权下载/)
+    assert.deepEqual(grants, [one.source.file_id, one.source.file_id, two.source.file_id, two.source.file_id, made.file]
+      .map(id => ({ file_ids: [id] })))
+    await click('返回选择')
+    await click('核对原件')
+    await downloads.nth(3).waitFor()
   }
   await downloadAll()
   if (originalSheet) {
