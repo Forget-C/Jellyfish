@@ -61,6 +61,7 @@ const admissions = process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY === 'receipts
   ? { release: false } : undefined
 const reviewCalls = []
 const repairGenerations = []
+const stopVariants = process.env.CANVAS_ASSISTANT_STOP_VARIANTS
 const variants = '请按当前配置生成三版'
 const question = '只给我一句提示词建议'
 let holdGeneration
@@ -193,9 +194,9 @@ const provider = createHttpServer(async (request, response) => {
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }] }))
     return
   }
-  if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && !tools && stream) {
+  if ((stopVariants || process.env.CANVAS_ASSISTANT_REPAIR_ONLY) && !tools && stream) {
     repairGenerations.push(feedbackText)
-    if (repairGenerations.length === 2) await new Promise(resolve => replyGates.set(submitText, resolve))
+    if (!stopVariants && repairGenerations.length === 2) await new Promise(resolve => replyGates.set(submitText, resolve))
     if (repairGenerations.length === holdGeneration) await new Promise(resolve => replyGates.set(variants, resolve))
     const delta = { role: 'assistant', content: feedbackText }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -496,7 +497,9 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && [submitText, variants, question].includes(draftText)) {
+    if (stopVariants) {
+      answer = { role: 'assistant', content: draftText === variants ? '按当前配置提交。' : '请重新授权。' }
+    } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && [submitText, variants, question].includes(draftText)) {
       if (draftText === question) await new Promise(resolve => replyGates.set(question, resolve))
       answer = { role: 'assistant', content: '按当前配置提交。' }
     } else if (result && process.env.CANVAS_ASSISTANT_PREPARE_ONLY) {
@@ -958,7 +961,7 @@ const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'p
 captureBackend(backend, output)
 let server, browser, worker
 function startWorker() {
-  const mysqlCheck = process.env.CANVAS_ASSISTANT_CHECK_ONLY && process.env.CANVAS_ASSISTANT_MYSQL_URL
+  const mysqlCheck = (stopVariants || process.env.CANVAS_ASSISTANT_CHECK_ONLY) && process.env.CANVAS_ASSISTANT_MYSQL_URL
   const entry = mysqlCheck
     ? ['tests.canvas_text_check_worker'] : ['tests.worker_process', '--sqlite-root', output]
   worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', ...entry], {
@@ -973,7 +976,7 @@ function startWorker() {
 const cleanup = browserCleanup(() => ({ browser, server, backend }))
 try {
   let ready = false
-  for (let attempt = 0; attempt < 80; attempt++) {
+  for (let attempt = 0; attempt < (stopVariants ? 720 : 80); attempt++) {
     if (backend.exitCode !== null) throw new Error('isolated backend exited')
     try { if ((await fetch(canvasApi)).ok) { ready = true; break } } catch { /* Startup. */ }
     await delay(250)
@@ -991,12 +994,30 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
+  if (stopVariants || proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
     process.env.CANVAS_ASSISTANT_PARAMETER_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
     await warmup.goto('http://127.0.0.1:' + webPort + '/canvases')
     await warmup.close()
+  }
+  async function prepareRepairCanvas() {
+    const url = canvasApi + '/' + free.id
+    const request = async (path, body, method = body ? 'POST' : 'GET') => {
+      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      assert.ok(response.ok, await response.clone().text())
+      return (await response.json()).data
+    }
+    await request('', { request_id: 'seed', expected_revision: free.revision, document: { ...free.document, cards: [
+      { id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
+        prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] } },
+      { id: 'check', type: 'review.check', check_model_id: 'browser-assistant-model',
+        acceptance_requirements: [{ id: 'button', content: '保留铜扣' }, { id: 'hand', content: '右手持伞' }] },
+    ], edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
+    input_order: { check: { check_basis: ['observe'] } } } }, 'PUT')
+    await request('/assistant/model', { model_id: 'browser-tool-model' }, 'PATCH')
+    startWorker()
+    return request
   }
   const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
   page.on('pageerror', error => console.error('Canvas browser page error:', error))
@@ -1529,22 +1550,23 @@ try {
     assert.equal(await review.count(), 0)
     assert.deepEqual((await inspect()).storyboard, updated.storyboard)
     console.log('Chapter assistant approval and recovery passed')
+  } else if (stopVariants) {
+    const request = await prepareRepairCanvas()
+    holdGeneration = 2
+    const { verifyStopVariants } = await import('./canvasAssistantStopVariants.mjs')
+    await verifyStopVariants({
+      page, panel, open, variants, request, repairGenerations,
+      history: () => readCanvasChat(free.id),
+      release: () => { replyGates.get(variants)(); replyGates.delete(variants) },
+      restart: async () => {
+        const exited = once(worker, 'close')
+        worker.kill()
+        await exited
+        startWorker()
+      },
+    })
   } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY) {
-    const url = canvasApi + '/' + free.id
-    const request = async (path, body, method = body ? 'POST' : 'GET') => {
-      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-      assert.ok(response.ok, await response.clone().text())
-      return (await response.json()).data
-    }
-    await request('', { request_id: 'seed', expected_revision: free.revision, document: { ...free.document, cards: [
-      { id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
-        prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] } },
-      { id: 'check', type: 'review.check', check_model_id: 'browser-assistant-model',
-        acceptance_requirements: [{ id: 'button', content: '保留铜扣' }, { id: 'hand', content: '右手持伞' }] },
-    ], edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
-    input_order: { check: { check_basis: ['observe'] } } } }, 'PUT')
-    await request('/assistant/model', { model_id: 'browser-tool-model' }, 'PATCH')
-    startWorker()
+    const request = await prepareRepairCanvas()
     const checks = '/checks/check'
     const generate = async id => {
       const plan = await request('/precheck', { card_id: 'target' })
@@ -1674,7 +1696,7 @@ try {
       replyGates.get(key)()
       replyGates.delete(key)
     }
-    for (const action of ['停止回复', '停止助手', '取消生成', '撤回另一轮授权']) {
+    for (const action of ['停止回复', '停止后续执行', '取消生成', '撤回另一轮授权']) {
       await page.reload()
       await page.locator('[data-card-id="target"]').click()
       await open()
@@ -1704,7 +1726,7 @@ try {
       }
       if (action === '停止回复') release(question)
       release(variants)
-      const expected = action === '停止助手' ? ['succeeded', 'succeeded']
+      const expected = action === '停止后续执行' ? ['succeeded', 'succeeded']
         : ['succeeded', action === '取消生成' ? 'cancelled' : 'succeeded', 'succeeded']
       const states = async () => (await latest()).generation.versions.map(version => version.state)
       for (let i = 0; i < 120 && String(await states()) !== String(expected); i++) await delay(100)
@@ -1731,7 +1753,7 @@ try {
         assert.equal(withdrawn.generation.state, 'stopped')
         assert.deepEqual(withdrawn.generation.versions, [])
       }
-      if (action === '停止助手') assert.equal(result.generation.state, 'stopped')
+      if (action === '停止后续执行') assert.equal(result.generation.state, 'stopped')
       console.log(action, result.request_id, expected)
     }
   } else if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {

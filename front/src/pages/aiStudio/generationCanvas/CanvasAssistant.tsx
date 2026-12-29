@@ -1231,7 +1231,9 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
             || ['waiting', 'reviewing'].includes(turn.generation?.review?.state ?? '')
           ) && <WorkbenchButton variant="quiet" disabled={Boolean(stopping)}
             loading={stopping === turn.request_id}
-            onClick={() => { void stopTurn(turn.request_id) }}>{uiText("停止助手")}</WorkbenchButton>}
+            onClick={() => { void stopTurn(turn.request_id) }}>
+            {turn.generation && turn.generation.requested_count > 1 ? uiText('停止后续执行') : uiText('停止助手')}
+          </WorkbenchButton>}
           {turn.layout && <AssistantLayout layout={turn.layout} disabled={approvalDisabled || sending && !activeRequestId}
             decide={action => decideLayout(turn.request_id, action)} />}
           {turn.preview?.proposal.groups?.length ? <>

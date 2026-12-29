@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
+
+export async function verifyStopVariants({ page, panel, open, variants, request, repairGenerations, history, release, restart }) {
+  await page.reload()
+  await page.locator('[data-card-id="target"]').click()
+  await open()
+  const send = async text => {
+    await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
+    await panel.getByRole('button', { name: '发送消息' }).click()
+  }
+  await send(variants)
+  for (let i = 0; i < 300 && repairGenerations.length < 2; i++) await delay(100)
+  assert.deepEqual(repairGenerations, ['左手持伞', '左手持伞'])
+  const original = (await history()).turns.at(-1)
+  const [first, second] = original.generation.versions
+  assert.equal(first.state, 'succeeded')
+  assert.equal(second.state, 'running')
+  await panel.getByRole('button', { name: '停止后续执行', exact: true }).click()
+  const receipt = panel.getByRole('status', { name: '生成回执' })
+  await receipt.getByText(/未提交 1 版，授权已失效/).waitFor()
+  assert.match(await receipt.innerText(), /已受理的生成可能计费/)
+  await receipt.getByRole('button', { name: '取消生成' }).waitFor()
+  await receipt.getByRole('button', { name: '查看运行' }).nth(1).click()
+  const runHistory = page.getByRole('region', { name: '画布运行历史' })
+  await runHistory.locator('div[data-history-run="' + second.run_id + '"]').waitFor()
+  release()
+  const current = async () => (await history()).turns.find(t => t.request_id === original.request_id)
+  for (let i = 0; i < 180 && (await current()).generation.versions[1].state !== 'succeeded'; i++) await delay(100)
+  assert.equal((await current()).generation.versions[1].state, 'succeeded')
+  await restart()
+  await page.reload()
+  await open()
+  await send('继续')
+  await panel.getByText('请重新授权。', { exact: false }).first().waitFor()
+  assert.ok(!(await history()).turns.at(-1).generation)
+  const stopped = await current()
+  assert.equal(stopped.generation.state, 'stopped')
+  assert.deepEqual(stopped.generation.versions.map(v => [v.run_id, v.state]), [[first.run_id, 'succeeded'], [second.run_id, 'succeeded']])
+  await receipt.getByRole('button', { name: '查看运行' }).first().click()
+  await runHistory.locator('div[data-history-run="' + first.run_id + '"]').getByText('左手持伞', { exact: true }).first().waitFor()
+  const { runs } = await request('/runtime')
+  assert.deepEqual(runs.map(r => r.id).sort(), [first.run_id, second.run_id].sort())
+  assert.ok(runs.every(r => r.nodes[0].text === '左手持伞'))
+  assert.equal(repairGenerations.length, 2)
+  console.log('Stopped variants', original.request_id, runs.map(r => [r.id, r.nodes[0].task_id]))
+}

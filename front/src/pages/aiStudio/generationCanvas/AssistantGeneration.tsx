@@ -67,6 +67,12 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
   }
   return <div className="canvas-assistant-generation" role="status" aria-label={uiText("生成回执")}>
     <div>{uiText("已授权生成版本数")} {generation.requested_count} · {states[generation.state]}</div>
+    {generation.state === 'stopped' && <small>
+      {uiText('未提交 {{count}} 版，授权已失效。继续生成需重新授权。', {
+        count: generation.requested_count - (generation.versions?.length ?? 0),
+      })}
+      {!!generation.versions?.length && uiText('已受理的生成可能计费，停止后续执行不会取消这些任务。')}
+    </small>}
     {(generation.versions ?? []).map(version => <div key={version.request_id}>
       {uiText("版本")} {version.version} · {versionStates[version.state] ?? version.state}
       <WorkbenchButton variant="quiet" onClick={() => openRun(version.run_id)}>{uiText("查看运行")}</WorkbenchButton>
