@@ -1,7 +1,7 @@
 import { useUiText, uiText as translate } from '../../../uiText'
 import { Alert, Space } from 'antd'
-import { StudioFilesService } from '../../../services/generated'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useHistoricalFile } from './useHistoricalFile'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
 import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasPrecheck, MediaReference, NamedImageMapping } from '../../../services/generated'
@@ -119,14 +119,7 @@ function RuntimeMedia({ reference, label }: { reference: MediaReference; label: 
 function HistoricalMedia({ reference, label }: { reference: MediaReference; label: string }) {
   const uiText = useUiText()
   const fileId = reference.file_id
-  const [status, setStatus] = useState<'pending' | 'deleted' | 'available' | 'unknown'>()
-  useEffect(() => {
-    let active = true
-    StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId }).then(({ data }) => {
-      if (active) setStatus(data?.deletion_status ?? (data && !data.deleted ? 'available' : 'unknown'))
-    }).catch(() => { if (active) setStatus('unknown') })
-    return () => { active = false }
-  }, [fileId])
+  const status = useHistoricalFile(fileId)
   if (status === 'available') return <RuntimeMedia reference={reference} label={label} />
   const message = status === 'deleted' ? '原件已删除，请重新选择参考、预检并确认生成。'
     : status === 'pending' ? '原件正在删除' : status === 'unknown' ? '原件状态未核清' : '加载中'

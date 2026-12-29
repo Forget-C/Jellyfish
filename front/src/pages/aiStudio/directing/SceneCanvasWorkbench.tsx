@@ -108,7 +108,7 @@ function SceneCanvasHost({ projectId, chapterId, sequenceId, canvasId }: Scope &
       }}
       renderSceneActions={({ current, document, editable, saving, prepareReview, applyReview, reloadReview }) => {
         if (!current || !document?.fixed_source) return null
-        return <><CheckArchive projectId={projectId} canvasId={current.id} revision={current.revision}
+        return <><CheckArchive notes={document.material_notes} projectId={projectId} canvasId={current.id} revision={current.revision}
           targetReportId={current.document.cards?.some(card => card.id === query.get('check') && card.type === 'review.check') ? undefined : query.get('report') || undefined} />
           {candidate?.candidate && candidate.canvas_id === canvasId && candidate.task_id !== current.document.storyboard?.task_id &&
             <SceneStoryboardReview key={candidate.task_id} scope={{ projectId, chapterId, sequenceId, taskId: candidate.task_id }}

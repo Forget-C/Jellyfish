@@ -225,7 +225,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
       {reportPending(report) && <Button size="small" loading={cancelling} disabled={disabled || cancelling} onClick={() => void cancel(report.id)}>{uiText("取消本轮检查")}</Button>}
       {!connected && <p role="status">{uiText("请在连接全部原目标的验收卡中重验。")}</p>}
       {connected && !report.joint_products?.length && <BatchCheck key={report.id} stage={isPostReport(report) ? 'post' : 'pre'} original={report} />}
-      {hasReportItem ? <CheckReportDetails report={report} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={isPostReport(report) ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} repairContext={connected ? repairContext : undefined}
+      {hasReportItem ? <CheckReportDetails report={report} notes={state.document.material_notes} itemId={selectedItemId} showContext active={visible && tab === 'history'} models={state.models} applicability={isPostReport(report) ? item => productApplicability(report, item, state.document, state.modelOutputs) : applicability(report)} repairContext={connected ? repairContext : undefined}
         sourceAction={item => <>
           {!isPostReport(report) && state.targets.includes(report.basis.target_card_id) &&
             <Button size="small" variant="quiet" onClick={() => {
