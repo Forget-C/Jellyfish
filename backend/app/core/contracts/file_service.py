@@ -175,11 +175,10 @@ class FileDownload:
 
 @dataclass(frozen=True)
 class PendingFileDeletion:
-    """等待清理的不可变文件标识与逻辑 key。"""
+    """已受理文件及本轮应删除的对象。共用对象仍需保留时可为空。"""
 
     id: str
-    storage_key: str
-    thumbnail_key: str | None
+    keys: tuple[str, ...]
 
 
 class FileMetadataRepository(Protocol):
