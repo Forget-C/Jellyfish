@@ -302,12 +302,17 @@ export class StudioFilesService {
     public static deleteFileApiApiV1StudioFilesFileIdDelete({
         fileId,
         projectId,
+        confirmedProjectIds,
     }: {
         fileId: string,
         /**
          * 确认删除的唯一归属项目，省略时沿用全局核对
          */
         projectId?: (string | null),
+        /**
+         * 全局核对多个归属时逐项提交已确认的全部项目编号
+         */
+        confirmedProjectIds?: (Array<string> | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -317,6 +322,7 @@ export class StudioFilesService {
             },
             query: {
                 'project_id': projectId,
+                'confirmed_project_ids': confirmedProjectIds,
             },
             errors: {
                 409: `文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法`,

@@ -249,12 +249,13 @@ async def update_file_meta(
 async def delete_file_api(
     file_id: str,
     project_id: str | None = Query(None, min_length=1, description="确认删除的唯一归属项目，省略时沿用全局核对"),
+    confirmed_project_ids: list[str] | None = Query(None, description="全局核对多个归属时逐项提交已确认的全部项目编号"),
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可删除文件")
     try:
-        await request_file_deletion(db, file_id, project_id)
+        await request_file_deletion(db, file_id, project_id, confirmed_project_ids)
     except FileConflict as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     return empty_response()
