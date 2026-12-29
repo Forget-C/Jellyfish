@@ -39,10 +39,12 @@ export function FileAssetLocations({ detail }: { detail: FileDetailRead }) {
         ? uiText("长期参考（{{role}}）· 打开资产详情", { role: uiText(roles[role] ?? role) })
         : uiText(row.kind === 'character' ? '角色档案照' : '图片')
       const member = row.look_image_id ?? row.image_id ?? row.source_image_id
+      const angle = row.view_angle && uiText(angleLabels[row.view_angle] ?? row.view_angle)
       const usage = row.look_id ? [
         uiText(row.borrowed ? '借用定妆照' : '定妆照'), row.look_name,
-        row.view_angle && uiText(angleLabels[row.view_angle] ?? row.view_angle), row.borrowed_purpose, role && label,
-      ].filter(Boolean).join(' · ') : label
+        angle, row.borrowed_purpose, role && label,
+      ].filter(Boolean).join(' · ') : row.kind === 'actor' && row.image_id
+        ? [uiText("档案照"), angle].filter(Boolean).join(' · ') : label
       return <div key={JSON.stringify([row.kind, row.asset_id, row.look_id, member, role])}>
         <a target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', paddingBlock: 6 }}
           href={destination(row, detail.id)}>

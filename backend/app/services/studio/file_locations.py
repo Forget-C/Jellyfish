@@ -45,15 +45,16 @@ async def asset_locations(db: TenantAsyncSession, file_id: str) -> tuple[list[Fi
         owners = select(model.id, model.name, model.project_id, Project.name).select_from(model).outerjoin(
             Project, Project.id == model.project_id,
         ).order_by(model.id)
-        query = owners.add_columns(image.id).join(
+        query = owners.add_columns(image.id, image.view_angle).join(
             image, getattr(image, spec.id_field) == model.id,
         ).where(image.file_id == file_id).order_by(image.id)
-        for owner, name, pid, project, member in await db.execute(query):
+        for owner, name, pid, project, member, angle in await db.execute(query):
             if pid is not None and pid not in projects:
                 hidden = True
                 continue
             result.append(FileAssetLocation(
                 kind=kind, project_id=pid, project_name=project, asset_id=owner, asset_name=name, image_id=member,
+                view_angle=angle if kind == "actor" else None,
             ))
         references = owners.add_columns(model.references).where(
             saved_reference_matches(db, model, {"file_id": file_id}),
