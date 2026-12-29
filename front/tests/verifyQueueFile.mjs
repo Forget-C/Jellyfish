@@ -22,6 +22,20 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
   }
   const red = await upload('red')
   const blue = await upload('blue')
+  const batch = process.argv.includes('--batch-input')
+  const confirmed = async ({ id }) => {
+    const url = files + id + '?project_id=' + project_id
+    if (!batch) return url
+    const detail = await read(files + id)
+    assert.ok(detail.batch_revision)
+    return url + '&batch_revision=' + detail.batch_revision
+  }
+  const redDelete = await confirmed(red)
+  const blueDelete = await confirmed(blue)
+  if (batch) {
+    const { verifyImageChanges } = await import('./batchChanges.mjs')
+    await verifyImageChanges({ studio, read, send, upload, confirmed, reader, project_id, b, save })
+  }
   const ids = []
   const prepared = await save(b, doc => {
     for (const [i, row] of first.added.entries()) {
@@ -80,7 +94,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
     const { queuedWrites } = await import('./personLockRace.mjs')
     const [receipt, blocked] = await queuedWrites('file', red.id,
       () => send(b('/runs'), command),
-      () => reader.request.delete(files + red.id + '?project_id=' + project_id))
+      () => reader.request.delete(redDelete))
     assert.equal(blocked.status(), 409)
     return receipt
   }
@@ -132,6 +146,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
   assert.deepEqual(target, document)
   for (const file of [red, blue]) assert.ok(!JSON.stringify(target).includes(file.id))
   await inspect('queued')
+  if (batch) assert.equal((await reader.request.delete(redDelete)).status(), 409)
   assert.deepEqual((await read(controls)).media_calls.map(c => c.body.prompt), ['雨夜', '天亮'])
   if (cancelFile) {
     const status = () => read(api + '/api/v1/film/tasks/' + queued.task_ids[0] + '/status')
@@ -316,7 +331,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
     const previous = await runs()
     const [rejected, accepted] = await queuedWrites('canvas', first.canvas_id,
       () => reader.request.post(b('/runs'), { data: { request_id: crypto.randomUUID(), preview_token: stale.preview_token } }),
-      () => reader.request.delete(files + blue.id + '?project_id=' + project_id))
+      () => reader.request.delete(blueDelete))
     console.log('旧预检', rejected.status(), await rejected.text(), '删除', accepted.status())
     assert.equal(accepted.status(), 200)
     assert.equal(rejected.status(), 409)
