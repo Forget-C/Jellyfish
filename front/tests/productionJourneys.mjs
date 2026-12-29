@@ -8,6 +8,7 @@ const batchTickets = {
   '': 6, '--dynamic': 17, '--selection': 22, '--subset': 23, '--usage': 24, '--queue': 26,
   '--lost-runs': 28, '--worker-restart': 29, '--external-unknown': 30, '--cancellation': 32,
   '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
+  '--archive-file': { prefix: 's12b27-', port: 41227, apiPort: 51227 },
   '--recover-file': { prefix: 's12b26-', port: 41226, apiPort: 51226 },
 }
 
@@ -16,12 +17,13 @@ export function batchJourney(args) {
   if (args.length > 1 || !Object.hasOwn(batchTickets, mode)) throw new Error('请选择单个批量制作场景')
   const targetExit = mode === '--target-exit'
   const recoverFile = mode === '--recover-file'
-  const queueFile = recoverFile || targetExit || mode === '--queue-file'
+  const archiveFile = mode === '--archive-file'
+  const queueFile = archiveFile || recoverFile || targetExit || mode === '--queue-file'
   const ownership = mode === '--ownership'
   const dynamic = mode === '--dynamic'
   return {
-    server: recoverFile ? batchTickets[mode] : server(batchTickets[mode]),
-    recoverFile, selection: !!mode && !dynamic, dynamic,
+    server: archiveFile || recoverFile ? batchTickets[mode] : server(batchTickets[mode]),
+    archiveFile, recoverFile, selection: !!mode && !dynamic, dynamic,
     usage: mode === '--usage', subset: mode === '--subset', lostRuns: mode === '--lost-runs',
     restart: mode === '--worker-restart', external: mode === '--external-unknown', cancellation: mode === '--cancellation',
     queue: queueFile || mode === '--queue', queueFile, targetExit, ownership, publication: ownership || mode === '--publication',

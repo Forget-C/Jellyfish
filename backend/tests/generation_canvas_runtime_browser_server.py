@@ -1760,7 +1760,7 @@ async def set_control(body: dict = Body(...)):
         await storage.upload_file(key=target, data=await storage.download_file(key=source), content_type='image/png')
         await storage.delete_file(key=source)
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
+        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'hold_download', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -2205,6 +2205,8 @@ async def lifespan(_app):
                 return httpx.Response(200, json={'status': 'succeeded', 'creations': [{'url': 'https://media.test/storyboard.mp4'}]})
             if storyboard_video_fixture and request.url.host == 'media.test':
                 control.setdefault('video_downloads', []).append(request.url.path)
+                while control.get('hold_download'):
+                    await asyncio.sleep(.02)
                 if interrupt_archive('download'):
                     raise httpx.ReadError('download interrupted', request=request)
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
