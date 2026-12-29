@@ -53,7 +53,7 @@ def candidate_options(candidates, context):
             continue
         card = cards[card_id]
         title = visible_card_name(card, titles.get(card_id))
-        label = f"{len(options) + 1}. {title} · {CARD_TITLES[card['type']]}"
+        label = f"{len(options) + 1}. {title} · {CARD_TITLES[card['type']]} · {card_id}"
         if candidate.get('summary'):
             label += ' · ' + candidate['summary']
         options[label] = card_id
