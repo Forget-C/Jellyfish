@@ -1697,7 +1697,7 @@ try {
     assert.doesNotMatch(received, /铜扣/)
     const reader = await browser.newContext()
     try {
-      const read = async path => (await (await reader.request.get(url + path)).json()).data
+      const read = async path => (await (await reader.request.get(canvasApi + '/' + free.id + path)).json()).data
       const after = await read('')
       const expected = structuredClone(before.document.cards)
       expected.find(card => card.id === 'target').prompt.segments[0].text = '右手持伞'
