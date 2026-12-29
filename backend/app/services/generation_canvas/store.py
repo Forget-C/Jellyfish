@@ -369,6 +369,13 @@ class CanvasStore:
             raise diagnostic('EMPTY_CANVAS', '请先添加画布内容或修改设置', {'canvas_id': canvas_id})
         if canvas.sequence_id and prepared.document.name != prepared.previous_document.name and not prepared.document.name.strip():
             raise diagnostic('INVALID_CANVAS_NAME', '场次画布名称不能为空白', {'canvas_id': canvas_id, 'path': ['name']})
+        # 备注不是媒体引用。只串行化发生变化的备注与删除核对，保留缺失原件的文字和其他编辑。
+        old_notes = prepared.previous_document.material_notes or {}
+        notes = prepared.document.material_notes or {}
+        changed_notes = sorted(key for key in notes.keys() | old_notes.keys() if notes.get(key) != old_notes.get(key))
+        if changed_notes:
+            await self.db.execute(select(FileItem.id).where(FileItem.id.in_(changed_notes))
+                                  .order_by(FileItem.id).with_for_update(read=True))
         await self._sync_plan(prepared.previous_document, prepared.document, command.expected_revision)
         previous = prepared.previous_document.storyboard
         if canvas.sequence_id and evidence is None and previous and previous.visual_continuity:

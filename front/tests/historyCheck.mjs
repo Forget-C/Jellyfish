@@ -123,8 +123,11 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
   assert.deepEqual((await runtime()).runs, current.runs)
   assert.equal((await runtime()).current_outputs[second.card_id][0].file_id, fourth.file_id)
   assert.equal((await precheck()).input.video_media.frames.first.file_id, check.input.video_media.frames.first.file_id)
-  if (process.argv.includes('--delete-output')) {
-    const { verifyOutputDeletion } = await import('./outputDeletion.mjs')
+  if (process.argv.includes('--delete-output') || process.argv.includes('--delete-note')) {
+    const { verifyOutputDeletion, verifyNewReport } = await import('./outputDeletion.mjs')
+    if (process.argv.includes('--delete-note')) {
+      await verifyNewReport({ page, api, read, b, save, copy, reports, third: versions[2] })
+    }
     return verifyOutputDeletion({ page, b, read, runtime, download, controls, api, versions, tasks })
   }
   if (process.argv.includes('--file-impacts')) {

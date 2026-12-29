@@ -46,9 +46,16 @@ async def report_impacts(db, file_id, canvases):
     return impacts, hidden
 
 
-async def has_history_impact(db, file_id: str) -> bool:
+async def has_history_impact(db, file_id: str, confirmed=None) -> bool:
     """登记删除前也检查未向操作者展示的画布。仅返回阻止信号。"""
     if await db.scalar(select(CanvasCheckReport.id).where(_report_material(db, file_id)).limit(1)):
         return True
     value = GenerationCanvas.document["material_notes"][file_id].as_string()
-    return any(not isinstance(note, str) or note.strip() for note in await db.scalars(select(value).where(value.is_not(None))))
+    expected = confirmed.material_notes if confirmed and confirmed.id == file_id else {}
+    notes = {}
+    for canvas_id, note in await db.execute(select(GenerationCanvas.id, value).where(value.is_not(None))):
+        if not isinstance(note, str):
+            return True
+        if note.strip():
+            notes[canvas_id] = note
+    return notes != expected

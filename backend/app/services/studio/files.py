@@ -377,7 +377,7 @@ class StudioFileService:
         return record
 
 
-def build_file_service(db: AsyncSession) -> FileService:
+def build_file_service(db: AsyncSession, *, confirmed_history=None) -> FileService:
     """把文件服务绑定到调用方已有的数据库事务和存储后端。"""
     if isinstance(db, TenantAsyncSession):
         backend = db.access.storage
@@ -385,7 +385,7 @@ def build_file_service(db: AsyncSession) -> FileService:
         backend = TenantStorageBackend(storage.storage_backend, db.sync_session)
     else:
         raise ValueError("文件操作需要租户会话")
-    return StudioFileService(SqlAlchemyFileMetadataRepository(db), backend, db.begin)
+    return StudioFileService(SqlAlchemyFileMetadataRepository(db, confirmed_history=confirmed_history), backend, db.begin)
 
 
 async def upload_file(
