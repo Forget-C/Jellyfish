@@ -93,6 +93,12 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
     await modal.getByText('仅核对当前文件，关闭详情后取消选择，不会删除原件。').waitFor({ timeout: 5000 })
     assert.equal(await include.isChecked(), true)
   }
+  if (process.argv.includes('--layout-matrix')) {
+    await files.close()
+    const { verifyLayouts } = await import('./fileReviewLayouts.mjs')
+    await verifyLayouts({ page, versions, read, file, reports, download, b })
+    return verifyNoCalls(await read(controls))
+  }
   if (batch) {
     const { verifyBatchReview } = await import('./batchReview.mjs')
     await verifyBatchReview({ files, versions, page, read, file, reports, controls, b, save, download })

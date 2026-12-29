@@ -1,8 +1,10 @@
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
+import { fileLayoutSizes } from './fileReviewLayouts.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { readFile, writeFile, rename } from 'node:fs/promises'
+import { createImageProvider } from './fileGeneration.helpers.mjs'
 import { chromium, request } from 'playwright'
 
 const { SYNTH_GRANTS: grants, S12A_FRONT: web, S12A_API: baseURL } = process.env
@@ -31,7 +33,9 @@ async function upload(name) {
 }
 const saved = await readFile(grants)
 const browser = await chromium.launch()
+let provider
 try {
+  provider = await createImageProvider(admin)
   for (const id of [a, b]) await data(await admin.post(studio + '/projects', { data: { id, name: id, style: '真人都市' } }))
   await grant('operate', 'none')
   const image = await upload('-' + 'architecture'.repeat(10) + '-收尾')
@@ -46,7 +50,7 @@ try {
     uses.push(item.id)
   }
   console.log(run, image.id, uses)
-  async function verify() {
+  const verify = async () => {
     const [full, partial] = await Promise.all([admin.get(path).then(data), member.get(path).then(data)])
     assert.deepEqual(Object.keys(full.projects).sort(), [a,b])
     assert.equal(full.usage_count, 5)
@@ -59,9 +63,7 @@ try {
   await new Promise(resolve => setTimeout(resolve, 1100))
   for (let i = 0; i < 20; i++) await upload('-extra-' + i)
   await upload('excluded')
-  const sizes = [[1920,1080], [1024,440], [683,384], [375,768], [1440,900], [1366,768], [1024,768],
-    [390,844], [767,800], [768,800]]
-  async function check(locale, theme) {
+  const check = async (locale, theme) => {
     const zh = locale === 'zh-CN'
     const page = await browser.newPage({ locale, extraHTTPHeaders: headers, hasTouch: true })
     page.setDefaultTimeout(10000)
@@ -73,7 +75,7 @@ try {
     const preview = page.getByRole('button', { name: (zh ? '预览' : 'Preview ') + image.name, exact: true })
     const modal = page.getByRole('dialog')
     const focus = async locator => page.waitForFunction(el => document.activeElement === el, await locator.elementHandle())
-    for (const [width, height] of sizes) {
+    for (const [width, height] of fileLayoutSizes) {
       await page.setViewportSize({ width, height })
       const mode = width === 375 || width === 1440 ? (zh ? theme === 'mist' ? 'keyboard' : 'tap' : 'click') : width < 768 ? 'tap' : 'click'
       const activate = async locator => {
@@ -91,7 +93,7 @@ try {
         await complete.waitFor()
         await focus(search)
         assert.equal(await page.locator('.app-shell').getAttribute('data-appearance'), theme)
-        if (!project && (width === 1440 || width === 375)) {
+        if (!project) {
           const refreshed = page.waitForResponse(res => new URL(res.url()).pathname === files && res.request().method() === 'GET')
           await page.getByRole('button', { name: zh ? /刷\s*新/ : /Refresh/ }).click()
           await search.focus()
@@ -143,7 +145,9 @@ try {
     await page.close()
   }
   await Promise.all(['mist','solid'].flatMap(theme => ['zh-CN','en-US'].map(locale => check(locale, theme))))
+  assert.equal(provider.calls.length, 0)
 } finally {
+  provider?.close()
   await browser.close()
   await writeFile(grants + '.new', saved)
   await rename(grants + '.new', grants)
