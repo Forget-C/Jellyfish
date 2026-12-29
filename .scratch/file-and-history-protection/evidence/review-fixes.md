@@ -56,3 +56,11 @@ S01b 18 用请求、入口、批号和文件身份核对登记、跳过、受理
 ## 335faf24e 英文复审
 
 首次全量前端单测的英文词条覆盖检查报告 15 处调用缺少 13 个不同译文。补齐原单状态和统计、翻页与核对反馈。375×768 下把未知数移到纳入数量同行，释放估算单列。沿上文 94 重建，t94.Fx8BkW 因只设置浏览器 locale 而没有设置应用语言，等待英文入口超时。t94.OJZ3Ht 明确选择 en-US 后通过。英文空单、阻断读取后的错误、历史原单无中文混排、刷新统计入口与两行摘要均通过。仅在显示测试中用浏览器替换一份合成原件的大小为 9007199254740991，未上传或申请删除超大文件。中文逐项及断线、重开和实际 Worker 复验通过，提供方实收 0。Node 24.22.1 运行 pnpm --dir front run test:unit 初次受沙箱回环及 Chromium 权限限制，独立本机环境最终 157/157。typecheck 通过，定向 ESLint 0 错误、2 条测试日志警告。无后端或契约改动。
+
+## 533d55a6b 后端全量复验的两个 409
+
+- 多项目旧测试在首单受理后再次用相同版本要求 200。按已修订的受理契约检查第一次 200，项目已解除且 pending，重放 409，重读整个详情与重放前一致。
+- 独立画布删除会解除运行登记。原始测试无版本请求得到 409，追加详情检查首败为 history、零使用、无归属但 retain 且无版本。现仅在完整核实无其他用途、无登记、无额外影响后，核对本人非旧版无项目画布节点任务、单一历史输出、发布状态、输出序号和原件存储键。节点缺失本身不赋予删除资格。该路径不区分节点消失的具体原因，判断依据为独立核实的已发布历史原件。来源键错配时详情无资格，持此前版本仍 409。
+- 无项目也按锁内详情核对 confirmed_revision。FileDeletion.tsx 第 31～36 行不依赖项目传递批号、批次版本和确认版本。HTTP 测试按同样参数先校验遗漏和错误版本各 409，再登记本人原单，正确版本 200、原单 accepted、文件 pending，画布退出后的任务历史逐项不变。未另跑独立画布浏览器。
+- backend 下用本树 .venv/bin/python -m pytest -q 运行 tests/test_independent_canvases.py、tests/test_image_source_assets_api.py、tests/test_file_deletion_api.py、tests/test_files_catalog_api.py、tests/test_generation_canvas_images.py，99 通过 7 跳过。追加来源错配和本人清单断言后重跑前两个完整文件 58 通过 4 跳过。另用 bash /private/tmp/jf12-fixind-run 在空库 s12bfixpy.BvqXzN3f（33296、39396）迁移，前两文件及 tests/test_file_access_api.py、tests/services/test_task_files.py 82 通过。该轮在追加断言前，应用代码一致。uv run pylint app 误用宿主旧 astroid，visit_typealias 失败，明确选用本树 .venv/bin/python -m pylint app 得 10.00/10。
+- S02g.2 第 20 票新增核对 Task.id、initiator_user_id、project_id、target_type、target_id、is_legacy，TaskOutput.task_id、file_id、delivery_status、ordinal，CanvasRunNode.id 与 FileItem.storage_key。切表后同版复验本人权限、异常来源、无确认与重放。未改变任务公共字段、写入、领取、终态、迁移或 API 参数。S01b 仍按本人批号、文件身份及业务回执核实，不读 Trace。
