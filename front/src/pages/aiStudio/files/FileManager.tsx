@@ -1,3 +1,4 @@
+import { FileBatchReview } from './components/FileBatchReview'
 import { useSearchParams } from 'react-router-dom'
 import { useFileReturn } from './components/useFileReturn'
 import { FileDeletionFailures, FileDeletionProgress } from './components/FileDeletionProgress'
@@ -206,6 +207,7 @@ export default function FileManager() {
           <span role="status">{uiText("已选")} {selectedIds.size} {uiText("项")}</span>
           <Button size="small" disabled={busy || selecting || !!error} onClick={() => setSelectedIds(new Set(visible.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>
           {!DEMO_MODE && <Button size="small" loading={selecting} disabled={busy || !!error} onClick={data.selectAll}>{uiText("全选筛选结果")}</Button>}
+          {!DEMO_MODE && <FileBatchReview ids={selectedIds} disabled={busy || selecting || !!error} onCancel={() => setSelectedIds(new Set())} />}
           {data.selectionFailed && <span role="alert">{uiText("全选失败，请重试")}</span>}
           <Button size="small" disabled>{uiText("批量标记（暂未接入）")}</Button>
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>

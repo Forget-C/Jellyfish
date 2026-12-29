@@ -1,0 +1,96 @@
+import { localChoice } from '../../../../components/localChoice'
+import { useEffect, useState } from 'react'
+import { Button, Checkbox, Modal, Spin } from 'antd'
+import { StudioFilesService, type FileDetailRead } from '../../../../services/generated'
+import { useUiText } from '../../../../uiText'
+import { FileHistoryImpacts } from './FileHistoryImpacts'
+import { FileUsageLabel } from './FileFilters'
+import { FileCanvasLocations } from './FileCanvasLocations'
+import { FileAssetLocations } from './FileAssetLocations'
+import { FileFixedLocations } from './FileFixedLocations'
+import { FilePlanLocations } from './FilePlanLocations'
+import { FileTaskLocations } from './FileTaskLocations'
+
+const groups = ['可删除', '需额外确认', '受保护'] as const
+type Item = { id: string; detail?: FileDetailRead; group: typeof groups[number] }
+
+function classify(detail: FileDetailRead, projectId?: string): Item['group'] {
+  if (detail.deleted || detail.deletion_status || detail.usage_count !== 0 ||
+    !(projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion)) return '受保护'
+  if (detail.usage_status === 'unused') return '可删除'
+  if (detail.usage_status !== 'history' || !detail.deletion_revision) return '受保护'
+  if (detail.history_eligibility === 'extra_confirmation') return '需额外确认'
+  return detail.history_eligibility === 'eligible' ? '可删除' : '受保护'
+}
+
+export function FileBatchReview({ ids, projectId, disabled, onCancel }: {
+  ids: Set<string>; projectId?: string; disabled: boolean; onCancel: () => void
+}) {
+  const uiText = useUiText()
+  const [open, setOpen] = useState(false)
+  const [items, setItems] = useState<Item[]>()
+  const [choices, setChoices] = useState(new Map<string, boolean>())
+  const included = new Set(items?.filter(({ id, group }) => localChoice({
+    blocked: group === '受保护', separate: group === '需额外确认', initial: true,
+  }, choices.get(id))).map(row => row.id))
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    const entries = Array.from(ids)
+    async function load() {
+      const rows: Item[] = []
+      // 跨页名单只读固定身份，限制并发。单件失权或读取失败不影响其余原件。
+      for (let i = 0; active && i < entries.length; i += 4) {
+        rows.push(...await Promise.all(entries.slice(i, i + 4).map(async (id): Promise<Item> => {
+          const { data } = await StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId: id })
+            .catch(() => ({ data: null }))
+          if (data?.id !== id || (projectId && !data.projects?.[projectId])) return { id, group: '受保护' }
+          return { id, detail: data, group: classify(data, projectId) }
+        })))
+      }
+      if (!active) return
+      setItems(rows)
+    }
+    void load()
+    return () => { active = false }
+  }, [open, ids, projectId])
+  const cancel = () => {
+    setOpen(false)
+    setItems(undefined)
+    setChoices(new Map())
+    onCancel()
+  }
+  return <>
+    <Button danger disabled={disabled || !ids.size} onClick={() => setOpen(true)}>{uiText('删除文件')}</Button>
+    <Modal open={open} title={uiText('删除文件')} onCancel={cancel} width={760}
+      footer={<Button onClick={cancel}>{uiText('取消整单')}</Button>}>
+      <p>{uiText('将解除所列归属并永久删除纳入的原件。记录保留，原件不可恢复，无法再复看。')}</p>
+      {!items ? <Spin /> : <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+        {groups.map(group => <section key={group}>
+          <h3>{uiText(group)}</h3>
+          {items.filter(item => item.group === group).map(({ id, detail }) =>
+            <article key={id} data-review-id={id} data-group={group}>
+              <Checkbox checked={included.has(id)} disabled={group === '受保护'} onChange={event => {
+                if (group === '受保护') return
+                setChoices(new Map(choices).set(id, event.target.checked))
+              }}>{detail?.name} · #{id}</Checkbox>
+              {!detail ? <p>{uiText('无法读取文件详情')}</p> : detail.deleted || detail.deletion_status
+                ? <p>{uiText('文件不可用')}</p> : <>
+                  <div><FileUsageLabel status={detail.usage_status} /></div>
+                  {Object.entries(detail.projects ?? {}).map(([key, name]) => <div key={key}>{name} · #{key}</div>)}
+                  <FileHistoryImpacts detail={detail} />
+                  <details>
+                    <summary>{uiText('当前可见范围')}</summary>
+                    <FileCanvasLocations detail={detail} />
+                    <FileAssetLocations detail={detail} />
+                    <FileFixedLocations detail={detail} />
+                    <FilePlanLocations detail={detail} />
+                    <FileTaskLocations detail={detail} />
+                  </details>
+                </>}
+            </article>)}
+        </section>)}
+      </div>}
+    </Modal>
+  </>
+}
