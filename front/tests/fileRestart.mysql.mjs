@@ -8,6 +8,7 @@ import { createImageProvider } from './fileGeneration.helpers.mjs'
 import { run } from './fileRace.helpers.mjs'
 
 const { S12A_API: baseURL, S12A_FRONT: web, S12A_PYTHON: python } = process.env
+const meter = process.argv.includes('--meter') ? await import('./fileMeter.mjs') : null
 const accounting = process.argv.includes('--accounting')
 const suffix = baseURL.slice(-2)
 assert.equal(process.env.DATABASE_URL, 'mysql+aiomysql://synth:synth@127.0.0.1:332' + suffix + '/synth')
@@ -92,7 +93,9 @@ let provider
 try {
   await new Promise(resolve => proxy.listen(Number('392' + suffix), host, resolve))
   assert.deepEqual(objects(), [])
+  await meter?.firstReads(client)
   provider = await createImageProvider(client)
+  const started = new Date()
   const [image, preview] = provider.images
   const page = await browser.newPage({ locale: 'zh-CN' })
   await page.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
@@ -104,6 +107,7 @@ try {
   const ids = [await upload(client), await upload(client), await upload(client)].sort()
   const sibling = await upload(client)
   const foreign = await upload(other)
+  if (meter) console.log('uploads', started, new Date(), provider.received)
   // 旧数据含独立和共享预览，公开上传不能指定。
   const independent = 'previews/' + ids[0] + '.png'
   const shared = 'previews/' + ids[1] + '.png'
@@ -120,6 +124,7 @@ with db.cursor() as c:
         assert c.execute("UPDATE files SET thumbnail_key=%s WHERE id=%s AND tenant_id='default' AND thumbnail_key IS NULL", (key, file_id)) == 1
 db.commit()
 `, ...ids, independent, shared], { input: preview })
+  if (meter) console.log('review starts', new Date(), ids, provider.received)
   const detail = async id => data(await client.get(files + id))
   const batch = crypto.randomUUID()
   const endpoint = files + 'deletion/batches'
@@ -171,6 +176,7 @@ with pymysql.connect(host="127.0.0.1", port=33259, user="synth", password="synth
     .map(key => [key, image.length])
   const targets = [...ids.map(id => [original(id), accounting && id === ids[1] ? 0 : image.length]), [independent, preview.length], [shared, preview.length]]
   assert.deepEqual(objects(), [...targets, ...retained].sort())
+  if (meter) console.log('cleanup starts', new Date(), provider.received)
   const first = start()
   await until(() => held.length)
   await stop(first)
@@ -218,6 +224,7 @@ with pymysql.connect(host="127.0.0.1", port=33259, user="synth", password="synth
     await dialog.getByText('原件已释放 ' + image.length + ' B', { exact: true }).waitFor()
   }
   await data(await client.delete(files + ids[2]))
+  if (meter) console.log('retry', new Date(), provider.received)
   deniedKey = undefined
   start()
   start()
@@ -270,6 +277,11 @@ s3.delete_object(Bucket="synth-files", Key=sys.argv[1])
   }
   assert.equal(provider.calls.length, 0)
   console.log('released', targets, 'retained', retained, 'generation', provider.calls.length)
+  if (meter) {
+    console.log('recovered', new Date(), provider.received)
+    assert.deepEqual(provider.received, [])
+    await meter.checkProductionAndRemoval({ provider, client, web, page })
+  }
 } finally {
   await Promise.all([...workers].map(stop))
   provider?.close()
