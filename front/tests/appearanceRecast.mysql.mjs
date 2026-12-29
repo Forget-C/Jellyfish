@@ -291,7 +291,7 @@ try {
   const stale = await send(api + '/api/v1/film/tasks/' + editTask + '/result')
   assert.equal(stale.outputs[0].delivery_status, 'conflicted')
   assert.deepEqual(await send(shared), reclassified)
-  assert.equal((await send(studio + '/files/' + stale.outputs[0].file_id)).usage_count, 0)
+  assert.equal((await send(studio + '/files/' + stale.outputs[0].file_id)).usage_count, 1)
   assert.equal((await send(controls)).media_calls.length, 4)
   assert.deepEqual((await send(controls)).calls, [])
   record({ request: edit.request().headers()['idempotency-key'], editTask, stale: stale.outputs[0] })

@@ -111,7 +111,7 @@ try {
   assert.equal(result.status, 'succeeded')
   const file = await send(studio + '/files/' + result.outputs[0].file_id)
   assert.deepEqual(file.asset_locations, [])
-  assert.equal(file.usage_status, 'history')
+  assert.equal(file.usage_status, 'in_use')
   assert.deepEqual((await send(studio + '/entities/actor?project_id=' + project.id)).items, [])
   const { media_calls, calls } = await send(controls)
   assert.deepEqual(calls, [])

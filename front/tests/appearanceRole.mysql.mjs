@@ -51,7 +51,7 @@ try {
     const file = result.outputs[0].file_id
     const detail = await send(studio + '/files/' + file)
     assert.deepEqual(detail.projects, { [project.id]: project.name })
-    assert.equal(detail.usage_status, 'history')
+    assert.equal(detail.usage_status, 'in_use')
     assert.deepEqual(detail.asset_locations, [])
     assert.equal((await send(entity)).description, role.description)
     assert.equal((await send(entity)).default_actor_id, null)

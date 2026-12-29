@@ -129,7 +129,7 @@ class FileTaskLocation(BaseModel):
 
     task_id: str
     role: Literal["input", "output"]
-    state: Literal["queued", "running", "pending", "unknown", "history"]
+    state: Literal["queued", "running", "pending", "unknown", "recoverable", "history"]
 
 
 class FilePlanLocation(BaseModel):

@@ -114,7 +114,7 @@ try {
   assert.ok([red, blue, green].every(file => photos.some(url => url.includes(file.id))))
   assert.ok((await region('外貌候选').getByRole('img').getAttribute('src')).includes(output))
   await region('任务执行记录').getByText('任务编号 · ' + task_id).waitFor({ timeout: 4000 })
-  assert.equal((await send(studio + '/files/' + output)).usage_status, 'history')
+  assert.equal((await send(studio + '/files/' + output)).usage_status, 'in_use')
   await open('江涛')
   assert.deepEqual(await reread(), initial)
   await page.goto(origin)

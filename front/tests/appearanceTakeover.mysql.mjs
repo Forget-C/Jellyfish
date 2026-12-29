@@ -158,7 +158,7 @@ try {
     const file = studio + '/files/' + output.file_id
     const detail = await read(file)
     assert.deepEqual(detail.projects, { [project.id]: project.name })
-    assert.equal(detail.visible_usage_count, id === remote ? 1 : 0)
+    assert.equal(detail.visible_usage_count, 1)
     const bytes = await tab.request.get(file + '/download')
     assert.equal(bytes.status(), 200)
     assert.equal(createHash('sha256').update(await bytes.body()).digest('hex'), records[0].digest)
