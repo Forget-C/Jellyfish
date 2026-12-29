@@ -247,6 +247,10 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
   }
 
   const unresolved = selection?.some(item => item.status === 'unknown')
+  const missingCard = (shotId: string) => <Flex wrap align="center" gap="small">
+    <small>{t('尚未建卡')}</small>
+    <Button size="small" onClick={() => onLocate(shotId)}>{t('定位镜头')}</Button>
+  </Flex>
   const statusLabels = { skipped: '未提交', accepted: '已受理', busy: '占用中', stale: '输入过期', blocked: '受阻', unknown: '待核实' }
   if (review && checkCards && review.length === checked.length &&
       review.every(({ card_id }, index) => card_id === checked[index] && byId.has(card_id))) {
@@ -403,14 +407,14 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
                 const card = byId.get(item.model_card_id)
                 return card && row(card)
               })}
-              {!linked.length && !position.external_sources?.length && <small>{t('尚未建卡')}</small>}
+              {!linked.length && !position.external_sources?.length && missingCard(shot.id)}
             </div>
           })}
           {productions.filter(item => !item.position_id && visible(item.model_card_id)).map(item => {
             const card = byId.get(item.model_card_id)
             return card && <div key={card.id}><strong>{t(productionLabels[item.role])}</strong>{row(card)}</div>
           })}
-          {!positions.length && !productions.length && <small>{t('尚未建卡')}</small>}
+          {!positions.length && !productions.length && missingCard(shot.id)}
         </Flex>}
       </section>
     })}

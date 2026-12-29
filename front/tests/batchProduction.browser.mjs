@@ -6,14 +6,16 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-const selection = process.argv.includes('--selection')
+const subset = process.argv.includes('--subset')
+const selection = subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
-  env: { CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
+  ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
+  env: { ...(subset && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -55,6 +57,8 @@ async function run() {
   let plan = { revision: 0 }
   const update = async data => { plan = await send(target, { ...base, revision: plan.revision, ...data }, 'PUT') }
   await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
+    ...(subset && { first_frame: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+      max_references: 1, duration_by_resolution: { '720p': [8] } } }),
     text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [8] } },
   } } }, 'PATCH')
   await update({ shooting_order: order })
@@ -72,6 +76,7 @@ async function run() {
     }
     await update({ plan_video: [{ ...owner, position: { position_id, purpose: 'video', start: '静止', end: names[i], intent: names[i] },
       segment: {}, start_seconds: 0, end_seconds: 8, model_id, mode: 'text_to_video', resolution: '720p', ratio: '16:9', seconds: 8 }] })
+    if (subset && i === 1) continue
     await update({ write_prompt: { ...owner, position_id, purpose: 'video', text: names[i] } })
   }
   if (dynamic) for (const [shot_id, rows] of Object.entries(plan.shot_designs)) {
@@ -189,6 +194,10 @@ async function run() {
     return receipt
   }
   const first = await deliver(1, true)
+  if (subset) {
+    const { verifySubset } = await import('./verifySubset.mjs')
+    return verifySubset({ page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history })
+  }
   if (selection) {
     const { verifySelection } = await import('./verifySelection.mjs')
     return verifySelection({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls, studio, trialPick, a, original, history })
