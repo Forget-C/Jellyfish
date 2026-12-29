@@ -72,6 +72,7 @@ class FileItem(Base, TimestampMixin):
     duration_ms: Mapped[int | None] = mapped_column(BigInteger)
     is_project_cover: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     delete_storage_failed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    deletion_sizes: Mapped[dict[str, int | None] | None] = mapped_column(JSON, deferred=True)
     delete_requested_at: Mapped[datetime | None] = mapped_column(DateTime)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime)
     content_hash: Mapped[str | None] = mapped_column(String(128), nullable=True, comment="文件内容哈希")

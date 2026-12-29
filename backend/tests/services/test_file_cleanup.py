@@ -65,6 +65,8 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
     async def list_page(*, prefix, cursor, limit):
         """返回受控分页，不连接真实对象存储。"""
         assert transactions == 0
+        if limit == 1 and prefix in deleted:
+            return [], None
         seen.append((prefix, cursor))
         return pages[(prefix, cursor)]
 
@@ -254,7 +256,10 @@ async def test_unverified_scope_skips_orphan_scan_but_processes_requested_delete
         deleted.append(key)
 
     async def list_page(**_kwargs):
-        pytest.fail("An unverified database must not scan the shared bucket")
+        # 只能在 DELETE 后核实已受理的单个键，禁止孤儿扫描。
+        assert _kwargs == {"prefix": "files/requested", "cursor": None, "limit": 1}
+        assert deleted == ["files/requested"]
+        return [], None
 
     async def info(*, key):
         return storage.StoredFileInfo(key=key, url="unused")

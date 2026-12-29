@@ -237,7 +237,17 @@ class FileBatchManifest(BaseModel):
                     Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=1)
 
 
+class FileDeletionAccounting(BaseModel):
+    """按对象长度核实变化，无法推算物理磁盘或计费变化。"""
+
+    state: Literal["unknown", "rejected", "pending", "failed", "deleted"]
+    estimated_bytes: int | None
+    original_bytes: int | None
+    thumbnail_bytes: int | None
+
+
 class FileBatchReceipt(BaseModel):
+    accounting: dict[str, FileDeletionAccounting]
     batch_id: str
     older_batch_id: str | None
     results: dict[str, Literal["accepted", "rejected", "unknown"]]
