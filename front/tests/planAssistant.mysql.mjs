@@ -10,7 +10,8 @@ assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const eligibility = process.argv.includes('--eligibility')
 const requests = []
 const openGoal = eligibility || process.argv.includes('--open-goal')
-const partial = process.argv.includes('--partial')
+const workspaceReturn = process.argv.includes('--workspace-return')
+const partial = workspaceReturn || process.argv.includes('--partial')
 const deliver = partial || process.argv.includes('--full')
 const advice = '第一场沿用固定全景。第二场敲门缺摄影，拟提交一次摄影候选，停在核对。第三场开门待选空镜或跟拍。未受理。'
 const received = []
@@ -43,7 +44,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -287,6 +288,27 @@ async function run() {
   await click('返回画布列表')
   if (deliver) {
     const tasks = await reread(api + '/api/v1/film/tasks')
+    if (workspaceReturn) {
+      await page.goto(origin + '/projects/canvas-project?tab=dashboard')
+      await page.getByRole('group', { name: '选择章节' }).getByRole('button', { name: '雨夜' }).click()
+      await click('画布')
+      await click('门外长镜')
+      await click('编辑摄影方向')
+      await click('返回画布列表')
+      await click('返回')
+      await page.waitForURL('**/canvas-project?tab=dashboard')
+      await page.goto(url)
+      await click(/雨夜 · 编辑章节/)
+      await click('剧本')
+      await click('查看画布')
+      await click('门外长镜')
+      await click('编辑摄影方向')
+      await click('返回画布列表')
+      await click('返回')
+      await page.getByRole('button', { name: '查看画布', exact: true }).waitFor()
+      assert.deepEqual(await reread(a), before)
+      assert.deepEqual(await reread(canvases), original)
+    }
     await open('门外长镜')
     for (const i of partial ? [2] : [1, 2]) await page.getByLabel('拟交付第 ' + i + ' 场', { exact: true }).check()
     const submitted = page.waitForResponse(r => r.url().includes('/first-delivery?'))
@@ -303,6 +325,50 @@ async function run() {
     const delivered = await reread(canvases)
     assert.equal(delivered.items.length, original.items.length + 1)
     assert.equal(delivered.items[0].id, canvas_id)
+    if (workspaceReturn) {
+      const originalPlan = await reread(a)
+      const manuscript = structuredClone(scenes)
+      manuscript[0].items[0].text = '第一场改为开灯'
+      await send(path, { structured_script: { scenes: manuscript } }, 'PATCH')
+      const revised = await reread(path)
+      const tab = await device({ viewport: { width: 1440, height: 900 } })
+      const button = name => tab.getByRole('button', { name, exact: true })
+      await tab.goto(url)
+      await tab.getByRole('row').filter({ hasText: '雨夜' }).getByRole('button', { name: '画布', exact: true }).click()
+      const pair = tab.getByRole('link', { name: before.name, exact: true })
+      await pair.waitFor()
+      assert.equal(await tab.getByText(before.name, { exact: true }).count(), 1)
+      await button('返回').click()
+      await button('任务中心').click()
+      await tab.getByRole('dialog', { name: '任务中心' }).getByRole('button', { name: /历\s*史/ }).click()
+      const history = tab.getByRole('dialog', { name: '任务历史' })
+      await history.getByRole('row').filter({ hasText: before.name }).getByText('查看', { exact: true }).click()
+      const receipt = tab.locator(':focus').filter({ hasText: candidate.id.slice(0, 8) })
+      await receipt.waitFor({ timeout: 5000 })
+      assert.match(await receipt.innerText(), /门外长镜.*第 1 场.*摄影/)
+      await button('定位摄影').click()
+      assert.equal(await tab.getByLabel('摄影场次').inputValue(), 's0')
+      await button('打开方案助手').click()
+      await button('查证上游资料').click()
+      const source = tab.getByRole('region', { name: '上游查证' })
+      await source.getByText('第一场关灯').waitFor()
+      assert.doesNotMatch(await source.innerText(), /改为开灯/)
+      await source.getByRole('checkbox', { name: '本轮对照当前正式剧本和原文' }).check()
+      await source.getByText('第一场改为开灯').waitFor()
+      await button('收起方案助手').click()
+      assert.equal(await tab.getByLabel('摄影场次').inputValue(), 's0')
+      await button('返回画布列表').click()
+      await pair.waitFor()
+      assert.deepEqual(await reread(a), originalPlan)
+      assert.deepEqual(await reread(path), revised)
+      assert.deepEqual((await reread(canvas)).document, paired.document)
+      assert.deepEqual(await reread(candidate.endpoint), candidate.result)
+      assert.deepEqual(await reread(api + '/api/v1/film/tasks'), tasks)
+      assert.deepEqual((await reread(controls)).media_calls, [])
+      assert.equal(received.length, 2)
+      console.log('workspace', id, before.id, canvas_id, candidate.id, received.length)
+      return
+    }
     const trial = await send(canvases + '&request_id=' + crypto.randomUUID(), {})
     await send(path + '/canvases/' + trial.id + '/name?project_id=canvas-project',
       { name: paired.document.name, expected_revision: trial.revision }, 'PATCH')
