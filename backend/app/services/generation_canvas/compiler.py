@@ -144,8 +144,13 @@ def compile_inputs(canvas_id: str, prepared, capability: CanvasModelCapability |
             message = '引用的来源位置暂无实际输出'
             if ref.source.card_id in prepared.scene_image_sources:
                 message = '场次对象的所选图片不可用，请重新选择资源或图片'
-            elif source.frame_selection:
-                message = '等待选帧' if source.processing_status == 'awaiting_selection' else source.processing_error or '等待源视频'
+            elif source.processing_status:
+                message = {
+                    'waiting': '等待源视频',
+                    'awaiting_selection': '等待选帧',
+                    'processing': '媒体处理中',
+                    'failed': source.processing_error or '处理失败',
+                }.get(source.processing_status, message)
             issue('OUTPUT_MISSING', message, ref.id, path)
             if source.processing_status or ref.source.card_id in prepared.scene_image_sources:
                 result.diagnostics[-1].target['source_card_id'] = ref.source.card_id
