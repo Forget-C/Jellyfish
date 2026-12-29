@@ -3,7 +3,7 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from app.schemas.canvas_assistant_generation import CanvasAssistantSkillUse
 
@@ -16,6 +16,29 @@ class PlanRoleReference(BaseModel, extra="forbid"):
     details: bool = Field(strict=True)
 
 
+class BorrowCard(BaseModel, extra="forbid"):
+    kind: Literal["card"]
+    chapter_id: str = Field(min_length=1)
+    canvas_id: str = Field(min_length=1)
+    revision: int = Field(ge=0)
+    card_id: str = Field(min_length=1)
+
+
+class BorrowScene(BaseModel, extra="forbid"):
+    kind: Literal["scene"]
+    chapter_id: str = Field(min_length=1)
+    plan_id: UUID
+    revision: int = Field(ge=1)
+    scene_id: str = Field(min_length=1)
+
+
+class BorrowExchange(BaseModel, extra="forbid"):
+    kind: Literal["exchange"]
+    chapter_id: str = Field(min_length=1)
+    plan_id: UUID
+    request_id: UUID
+
+
 class PlanDiscussion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -23,8 +46,16 @@ class PlanDiscussion(BaseModel):
     revision: int = Field(ge=1)
     scene_id: str = Field(min_length=1)
     department: Literal["camera", "art"]
+    borrow: BorrowCard | BorrowScene | BorrowExchange | None = Field(None, exclude_if=lambda value: value is None)
     role_reference: PlanRoleReference | None = Field(None, exclude_if=lambda value: value is None)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
+
+    @model_validator(mode="after")
+    def single_reference(self):
+        """一轮只允许点名一份外部资料或一个角色。"""
+        if self.borrow and self.role_reference:
+            raise ValueError("每轮仅可选择一份引用")
+        return self
 
 
 class PlanExchange(BaseModel):
