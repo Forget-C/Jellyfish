@@ -102,6 +102,7 @@ def task_file_state():
     """查询和释放保护共用的文件依赖状态。执行中断不证明外部调用已结束。"""
     uncertain = or_(
         Task.stage == SUBMISSION_UNKNOWN,
+        Task.remote_status == SUBMISSION_UNKNOWN,
         Task.error_code.in_([TASK_TRACKING_INTERRUPTED, SUBMISSION_UNKNOWN, "execution_interrupted",
                              "execution_timeout", "submission_interrupted", "chapter_request_unknown"]),
         and_(Task.status == "cancelled", Task.provider_task_id.is_not(None),

@@ -2,8 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-export async function verifyQueueFile({ page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
+export async function verifyQueueFile({ targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
   console.log('保留雨夜，天亮占槽，开门仅用红图，关门取消勾选。撤去两图后只保护红图，不补发。')
+  if (targetExit) console.log('开门停止后才收编号，天亮重做待核实时收编号再取消，关门撤镜并确认取消后移除生成卡。旧结果不发布、不改选片。')
   await calls()
   const initial = await read(controls)
   const { document } = await read(b())
@@ -54,11 +55,11 @@ export async function verifyQueueFile({ page, first, b, list, save, read, send, 
     if (await button.getAttribute('aria-expanded', { timeout: 5000 }) === 'false') await button.click()
     const check = panel.getByRole('checkbox', { name: '选择' + name, exact: true })
     await check.check({ timeout: 5000 })
-    if (i === 2) await check.uncheck()
+    if (i > 0) await check.uncheck()
   }
   await click('核对本次生成')
   await panel.getByText('费用未知', { exact: true }).waitFor({ timeout: 5000 })
-  assert.match(await panel.innerText(), /可提交.*2 次.*2 个视频.*16 秒/)
+  assert.match(await panel.innerText(), /可提交.*1 次.*1 个视频.*8 秒/)
   assert.deepEqual(await runs(), [])
   await calls()
   await send(controls, { media_hold: true, media_hold_prompts: ['开门'], media_cancel_reply: 'accepted' })
@@ -67,12 +68,17 @@ export async function verifyQueueFile({ page, first, b, list, save, read, send, 
   const response = await pending
   const commands = response.request().postDataJSON()
   const results = (await response.json()).data
-  assert.deepEqual(results.map(row => row.status), ['accepted', 'accepted'])
-  const receipts = results.map(row => row.receipt)
-  assert.deepEqual(commands.map(row => row.card_id), ids.slice(0, 2))
+  assert.deepEqual(results.map(row => row.status), ['accepted'])
+  assert.deepEqual(commands.map(row => row.card_id), [ids[0]])
+  // 同秒受理的任务按编号排序，先等天亮占槽再独立确认开门，固定排队次序。
+  await wait(async () => (await read(controls)).media_calls.length === 2)
+  const { preview_token } = await send(b('/precheck'), { card_id: ids[1] })
+  const command = { request_id: crypto.randomUUID(), preview_token }
+  const queued = await send(b('/runs'), command)
+  commands.push(command)
+  const receipts = [results[0].receipt, queued]
   console.log(first.canvas_id, red.id, blue.id, receipts)
   assert.deepEqual(receipts.map(r => r.card_id), ids.slice(0, 2))
-  await wait(async () => (await read(controls)).media_calls.length === 2)
   for (const [i, file] of [red, blue].entries()) {
     const detail = await read(files + file.id)
     assert.deepEqual(detail.canvas_locations.map(row => row.card_id).sort(), [file.color, ids[i + 1]].sort())
@@ -90,7 +96,8 @@ export async function verifyQueueFile({ page, first, b, list, save, read, send, 
     assert.deepEqual(detail.task_locations, [{ task_id: receipts[1].task_ids[0], role: 'input', state }])
     for (const key of ['canvas_locations', 'fixed_locations', 'asset_locations', 'plan_locations', 'unverified_directing_usages'])
       assert.deepEqual(detail[key], [])
-    assert.equal(detail.usage_count, state === 'history' ? 0 : 1)
+    assert.equal(detail.visible_usage_count, state === 'history' ? 0 : 1)
+    assert.equal(detail.usage_count, state === 'unknown' ? null : detail.visible_usage_count)
     assert.equal(detail.usage_status, state === 'history' ? 'history' : 'in_use')
     assert.equal(detail.can_request_deletion, false)
     assert.equal(detail.deletion_project_id, null)
@@ -108,19 +115,47 @@ export async function verifyQueueFile({ page, first, b, list, save, read, send, 
   }
   await inspect('queued')
   assert.deepEqual((await read(controls)).media_calls.map(c => c.body.prompt), ['雨夜', '天亮'])
-  await send(controls, { media_hold: false })
-  await wait(async () => (await read(controls)).video_queries.some(q => q.includes('held-video-3')))
-  await inspect('running')
-  await send(controls, { media_hold_prompts: [] })
-  await wait(async () => (await runs()).every(r => r.lifecycle === 'finished'))
+  if (targetExit) {
+    await send(controls, { media_hold: false, media_submit_reply: 'hold' })
+    await wait(async () => (await read(controls)).media_calls.length === 3)
+    await wait(async () => (await runs()).find(r => r.id === receipts[0].run_id).lifecycle === 'finished')
+    await send(controls, { restart_worker: 'takeover_submit' })
+    const receipt = receipts[1]
+    const node = async () => (await runs()).find(r => r.id === receipt.run_id).nodes[0]
+    await wait(async () => (await node()).stage === 'submission_unknown')
+    await inspect('unknown')
+    await send(b('/runs/' + receipt.run_id + '/cancel'), undefined, 'POST')
+    await wait(async () => (await node()).stage === 'tracking_stopped')
+    await inspect('unknown')
+    await send(controls, { media_hold: false })
+    await wait(async () => (await read(controls)).late_worker_done)
+    await inspect('unknown')
+    assert.equal((await node()).stage, 'tracking_stopped')
+    const { verifyTargetExit } = await import('./verifyTargetExit.mjs')
+    await verifyTargetExit({ b, read, send, controls, save, ids, first, wait, api, reader, commands, receipts })
+  } else {
+    await send(controls, { media_hold: false })
+    await wait(async () => (await read(controls)).video_queries.some(q => q.includes('held-video-3')))
+    await inspect('running')
+    await send(controls, { media_hold_prompts: [] })
+    await wait(async () => (await runs()).every(r => r.lifecycle === 'finished'))
+  }
   await page.reload()
-  await inspect('history')
+  await inspect(targetExit ? 'unknown' : 'history')
   const finished = await runs()
-  assert.equal(finished.length, 2)
+  assert.equal(finished.length, targetExit ? 4 : 2)
   for (const [i, receipt] of receipts.entries()) {
     const { request_id, preview_token } = commands[i]
     assert.deepEqual(await read(b('/run-receipt'), { request_id, preview_token }), receipt)
     const { nodes } = finished.find(run => run.id === receipt.run_id)
+    if (targetExit && i) {
+      const [node] = nodes
+      assert.deepEqual([node.status, node.card_id, node.task_id], ['cancelled', receipt.card_id, receipt.task_ids[0]])
+      assert.deepEqual(node.outputs, [])
+      assert.ok(!node.current_output_updated)
+      assert.ok((await read(api + '/api/v1/film/tasks/' + node.task_id + '/status')).cancel_requested)
+      continue
+    }
     assert.deepEqual(nodes.map(n => [n.status, n.card_id, n.task_id]), [['succeeded', ids[i], receipt.task_ids[0]]])
     const [node] = nodes
     const task = await read(api + '/api/v1/film/tasks/' + node.task_id + '/result')
@@ -131,17 +166,23 @@ export async function verifyQueueFile({ page, first, b, list, save, read, send, 
   }
   const state = await read(controls)
   console.log(state.video_queries, state.video_downloads)
-  assert.deepEqual(state.media_calls.map(c => c.body.prompt), ['雨夜', '天亮', '开门'])
+  assert.deepEqual(state.media_calls.map(c => c.body.prompt), ['雨夜', '天亮', '开门', ...(targetExit ? ['天亮', '关门'] : [])])
   assert.equal(state.media_calls[1].path, '/ent/v2/text2video')
   assert.equal(state.media_calls[2].path, '/ent/v2/img2video')
   const { images } = state.media_calls[2].body
   assert.equal(images.length, 1)
   assert.deepEqual(Buffer.from(images[0].split(',')[1], 'base64'), red.buffer)
-  assert.equal(state.video_posts.length, 3)
-  assert.equal(state.video_downloads.length, 3)
-  for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_cancellations'])
+  assert.equal(state.video_posts.length, targetExit ? 7 : 3)
+  assert.equal(state.video_downloads.length, targetExit ? 2 : 3)
+  for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls'])
     assert.deepEqual(state[key], initial[key])
-  assert.deepEqual((await read(b())).document, document)
+  if (targetExit) {
+    assert.deepEqual(state.video_cancellations, ['storyboard-video-4', 'storyboard-video-5'])
+    assert.deepEqual(state.video_queries, ['', '-2', '-4', '-4', '-5'].map(s => '/ent/v2/tasks/storyboard-video' + s + '/creations'))
+  } else {
+    assert.deepEqual(state.video_cancellations, initial.video_cancellations)
+    assert.deepEqual((await read(b())).document, document)
+  }
   assert.deepEqual(await read(a()), original)
   assert.deepEqual((await read(a('/runtime'))).runs, history.runs)
 }

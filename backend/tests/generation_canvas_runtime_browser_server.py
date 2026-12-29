@@ -2160,6 +2160,8 @@ async def lifespan(_app):
             if storyboard_video_fixture and request.url.host == 'video.test':
                 if request.method == 'POST':
                     reply = control.pop('media_submit_reply', None)
+                    if reply == 'hold':
+                        control['media_hold'] = True
                     remote = 'storyboard-video'
                     if control.get('media_cancel_reply') or control.get('archive_pending'):
                         remote += '-' + str(len(control['media_calls']))
@@ -2316,9 +2318,11 @@ async def lifespan(_app):
                         job.cancel()
                     await dispatch
                 jobs = list(worker.jobs.values())
-                if restart == 'takeover':
-                    # 停止旧 Worker 的调度，保留其尚未返回的轮询直到新 Worker 交付。
-                    assert len(jobs) == 1 and list(worker.phases.values()) == ['poll']
+                if restart in ('takeover', 'takeover_submit'):
+                    # 暂扣旧请求的提交回执或轮询结果，直到接管后主动放行。
+                    phase = 'submit' if restart == 'takeover_submit' else 'poll'
+                    assert len(jobs) == 1 and list(worker.phases.values()) == [phase]
+                    control['late_worker_done'] = False
                     late_jobs.extend(jobs)
                     jobs[0].add_done_callback(lambda _: control.update(late_worker_done=True))
                 else:
