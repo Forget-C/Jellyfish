@@ -104,3 +104,39 @@ e2aa22fd8 首次复跑方案 004750b0、画布 4aae6d20、任务 a254da8f，40 �
 - 同步第 77、78、80 票后，用第 75 票的隔离环境分别执行 `CANVAS_ASSISTANT_PARAMETER_ONLY=partial-recover node front/tests/canvasAssistant.browser.mjs --handoff`，窄屏加 `--narrow`。两个窗口均采用相应尺寸。1440×900 画布 52dffd9e、操作 95c4ceb4，390×844 画布 fa74cd83、操作 25230357。创作问题待答时由第二窗取得编辑权再交回，窄屏先关闭遮罩助手，原窗重开，答一次，并发同答两次收到同一个 202 结果。批准两张卡，最后一次批准服务端成功后中断返回连接。重开后仅一份已写入两张回执，3 秒及构图正文、两组 applied 和修订只增加 2 均核实，再次重开无新增实收，活跃消耗 100 秒。鼠标与键盘，未模拟触控。这里验证响应丢失，未证执行失败后重做。
 - 独立自由画布历史和附件另计。第 75 票隔离环境改用 18986/14986，在 tests 同目录临时复制 canvasAssistant.browser.mjs 及 canvasAssistantMatrix.mjs，将前者引用指向副本，后者两处 `['solid', 'dark']` 改为 `['solid', 'mist']`，两处附件基名 `'blue'` 改成 `'雨巷长文件名摄影方向'.repeat(5)`。依次运行 `CANVAS_ASSISTANT_PARAMETER_ONLY=history` 和 `matrix`，不改原套件。历史画布 a9cab686，40 格各查看原回执、长文、定位两张卡，助手请求保持 8→8，无聊天写入。附件 40 格各重新打开提问、键盘批准两张卡、查看回执、打开附件菜单、上传不支持的文本再上传两张图片、移除长文件名图片、发送后在流式首段停止，逐格重读 stopped 和两组 applied，全部通过。含 1024×440 低高度和 683×384 横屏，鼠标与键盘，不含全屏素材退出。
 - 这些样本不抵扣主矩阵，也未覆盖所有交叉状态。未证逐格混合通知到达和受限提示、软键盘、真机、横屏素材全屏退出、低高度取消、费用核对和两组之间键盘批准防误触。保留复合条件未勾选。
+
+### 工作台 100 项分列
+
+Node 24.22.1、Chrome，清空业务环境、新 TMPDIR 和独立输出，复用只读 Python 依赖，沿用各用例自带合成样本与服务方式。执行 `PLAYWRIGHT_CHANNEL=chrome pnpm --dir front run test:workbench-ui`，首预检 uv 不在 PATH，补齐路径后通过。第 3 项首败后按 front/tests/browser-suites.json 的 workbench 名单以 `node front/tests/run-browser.mjs <用例>` 逐项独立串行，未修改超时、未跳过预检。运行期间同步过 76f314944，名单不变。此为分批复验，不计为同一提交一次全绿。
+
+首次逐项收集 37 通过，63 未通过。页面加载或端口中断的 5 项单独复验，其中 2 项通过，最终 **39 通过，61 未通过**。保留首败，不以重跑扩大分母。角色相册或档案照停用占 33 项。未逐项与基线对跑，不推断均属历史失败，未修改无关样本和产品入口。第 85 票样式变更后 `pnpm --dir front run typecheck` 通过。其后新增浏览器脚本均经实际运行。
+
+| 观察到的结果 | 项数 | 用例 |
+| --- | ---: | --- |
+| 通过 | 37 | chapter-semantic、chapter-source-summary、batch-comparison、generation-comparison、linked-comparison、list-comparison、resource-comparison、source-comparison、source-stale、chapter-canvas、chapter-independent、storyboard-draft、storyboard-predecessor、storyboard-chains、storyboard-continuity-consent、storyboard-range-continuity、storyboard-reading、storyboard-browse、storyboard-range、storyboard-shot-appearance、storyboard-production-groups、production-suggestions、storyboard-ambiguity、storyboard-sync、storyboard-retained-notes、storyboard-confirmation-planning、storyboard-suggestions、storyboard-formal、storyboard-mirror、storyboard-appearance、storyboard-appearance-description、storyboard-preset、storyboard-availability、chapter-object-reading、scene-canvas-legacy-routes、scene-canvas-workbench、workbench-ui |
+| 409 角色相册已停用 | 26 | storyboard-appearance-update、storyboard-review-arrival、storyboard-update-location、storyboard-responsive、storyboard-evidence、storyboard-object-journey、storyboard-appearance-video、storyboard-delivery-scope、storyboard-unquoted、storyboard-single-identity、storyboard-split、storyboard-single-confirmation、storyboard-appearance-planning、storyboard-partial、storyboard-merge、storyboard-dissolve、storyboard-member-move、storyboard-reference-repair、storyboard-reference-batch、storyboard-link、storyboard-duplicate、storyboard-deletion、chapter-delivery-repair、chapter-object-description、chapter-pending-groups、chapter-cross-edits |
+| 409 角色档案照已停写 | 7 | storyboard-object-layout、storyboard-gallery、storyboard-scope、scene-storyboard-media、storyboard-references、scene-storyboard、scene-storyboard-sources |
+| 等待对象详情内选用操作超时 | 3 | storyboard-mixed-delivery、storyboard-independent、storyboard-reextract |
+| 仅见信封，缺阿同 | 3 | storyboard-video-first-layout、storyboard-reference-switch、storyboard-visual-continuity |
+| 403 跨项目图片 | 2 | storyboard-resource-create、chapter-object |
+| 页面加载超时，复跑通过 | 2 | workbench-canvas-rename、workbench-canvas-deletion |
+| 入口加载超时，单跑进入新建章节后未见原文标题 | 1 | chapter-list-editor |
+| 等待“智能精简”超时 | 1 | chapter-simplification |
+| 等待“原文一致性检查”超时 | 1 | chapter-source-repair |
+| 比预期多两次 source-preview | 1 | source-adoption |
+| 等待正在确认画布创建结果超时 | 1 | storyboard-appearance-delivery |
+| 4815 端口占用，复跑等待“选用参考”超时 | 1 | storyboard-manual |
+| 等待“绑定参考图”超时 | 1 | storyboard-member-reference |
+| 等待“批量配置参考”超时 | 1 | storyboard-reference-scope |
+| 断言 2 ≠ 5 | 1 | storyboard-identity |
+| 等待 4/4 超时 | 1 | storyboard-impact |
+| 后台任务 c 失败，未按期收到结果 | 1 | storyboard-organization |
+| 等待小雨的项目参考超时 | 1 | chapter-delivery |
+| 等待“雨中人的项目参考”超时 | 1 | chapter-delivery-progress |
+| 等待甲七的项目参考超时 | 1 | chapter-identity |
+| 位置 y 实为 230，预期 252 | 1 | chapter-reextract |
+| 断言 9 ≠ 12 | 1 | chapter-object-filters |
+| 断言 0 ≠ 325 | 1 | chapter-object-picker |
+| 等待老李的项目参考超时 | 1 | chapter-candidates |
+| 对象参考按钮定位不唯一 | 1 | chapter-candidate-protection |
+| 页面加载超时，复跑等待对象提取超时 | 1 | chapter-object-batch |
