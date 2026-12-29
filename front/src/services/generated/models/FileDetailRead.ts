@@ -87,7 +87,7 @@ export type FileDetailRead = {
      */
     deletion_revision?: (string | null);
     /**
-     * 可在全局核对删除。单项目历史输出提交所属项目，多项目须确认全部归属
+     * 可在全局核对删除。单项目历史原件提交所属项目，多项目须确认全部归属
      */
     can_request_deletion?: boolean;
     /**

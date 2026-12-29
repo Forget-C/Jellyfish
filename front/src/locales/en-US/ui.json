@@ -3206,6 +3206,8 @@
   "删除后保留备注文字，无法再复看原件。": "Note text will remain, but the original will no longer be available for review.",
   "仅历史使用": "History only",
   "仅历史使用。删除后保留生成条件和原结论，不能再播放、下载、另存或选用原件。": "History only. Generation settings and conclusions are kept. The original can no longer be played, downloaded, saved as a copy, or selected.",
+  "原件已删除，请重新选择参考、预检并确认生成。": "Original deleted. Select a new reference, run preflight, and confirm generation.",
+  "原件状态未核清": "Original status unverified",
   "原件已删除": "Original deleted",
   "原件正在删除": "Original being deleted",
   "查看生成任务": "View generation task",
