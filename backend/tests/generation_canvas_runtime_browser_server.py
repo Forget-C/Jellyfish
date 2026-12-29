@@ -84,6 +84,22 @@ def inspect_check_media(blocks):
     return pixels, audio, glasses
 
 
+def judgment_results(requirements):
+    """受控报告只验证结论、证据和建议的传递，不从合成色片识别动作。"""
+    rows = {
+        'judgment-0': dict(outcome='nonconforming', message='第三次落手前已经转身',
+                           visible_evidence='人物先转身，随后手第三次落下', evidence_start_ms=1000, evidence_end_ms=3000,
+                           suggestion='可能原因是动作提示未标明时点，可复核转身提示'),
+        'judgment-1': dict(outcome='indeterminate', message='脸部被遮挡，无法判断表情',
+                           visible_evidence='前景遮脸', evidence_start_ms=3000, evidence_end_ms=4000),
+        'judgment-3': dict(outcome='conforming', message='未见眨眼', visible_evidence='采样间隙',
+                           evidence_start_ms=4000, evidence_end_ms=4100),
+        'judgment-4': dict(outcome='indeterminate', message='无法判断归属和认知',
+                           visible_evidence='左侧人物向右侧人物递出眼镜', evidence_start_ms=5000, evidence_end_ms=6000),
+    }
+    return [dict(item_id=item['item_id'], **rows[item['field_id']]) for item in requirements]
+
+
 def group_check_reply(payload, blocks):
     import httpx
 
@@ -1968,6 +1984,8 @@ async def lifespan(_app):
                 outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
                 results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
                             'suggestion': '保留原件', **evidence} for item in payload['requirements']]
+                if os.getenv('CANVAS_JUDGMENT_CHECK'):
+                    results = judgment_results(payload['requirements'])
                 if payload.get('pixels') and len(results) == 2 and os.getenv('CANVAS_BROWSER_ASSISTANT_PROVIDER'):
                     results[1].update(message='未选花纹问题', suggestion='未选花纹建议', visible_evidence='未选花纹证据')
                 return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {

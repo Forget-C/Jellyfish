@@ -51,13 +51,16 @@ const historyCheck = process.argv.includes('--history-check')
 const replaceCheck = process.argv.includes('--replace-check')
 if (replaceCheck && !historyCheck) throw new Error('--replace-check 需配合 --history-check 使用')
 if (historyCheck && !fiveVersions) throw new Error('--history-check 需配合 --five-versions 使用')
+const judgmentCheck = process.argv.includes('--judgment-check')
+if (judgmentCheck && !fiveVersions) throw new Error('--judgment-check 需配合 --five-versions 使用')
 const segmentCheck = process.argv.includes('--segment-check')
 if (segmentCheck && !fiveVersions) throw new Error('--segment-check 需配合 --five-versions 使用')
 const syncSelection = process.argv.includes('--sync-selection')
 const frameVersions = syncSelection || fiveVersions || process.argv.includes('--frame-versions')
 const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
 const replaceFrame = process.argv.includes('--replace-frame')
-const manualSeven = !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
+const originalBytes = process.argv.includes('--original-bytes')
+const manualSeven = originalBytes || !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
@@ -142,6 +145,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
   ...(playback && { prefix: 's10b48-', port: 24802, apiPort: 24803 }),
   ...(manualSeven && { prefix: 's10b33-', port: 23302, apiPort: 23303 }),
+  ...(originalBytes && { prefix: 's10b51-', port: 25102, apiPort: 25103 }),
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
@@ -167,8 +171,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(process.argv.includes('--review-media') && { prefix: 's10b49-', port: 24902, apiPort: 24903 }),
   ...(historyCheck && { prefix: 's10b55-', port: 25502, apiPort: 25503 }),
   ...(replaceCheck && { prefix: 's10b56-', port: 25602, apiPort: 25603 }),
+  ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
-  env: { ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
