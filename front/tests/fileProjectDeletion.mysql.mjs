@@ -1,3 +1,4 @@
+import { createImageProvider } from './fileGeneration.helpers.mjs'
 import { reviewedPhotos } from './actorPhotoReview.mjs'
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
 import assert from 'node:assert/strict'
@@ -17,6 +18,7 @@ const [a, b] = ['-a', '-b'].map(s => run + s)
 const admin = await request.newContext({ baseURL })
 const headers = { 'X-Synth-User': 'operator' }
 const member = await request.newContext({ baseURL, extraHTTPHeaders: headers })
+const reader = await request.newContext({ baseURL, extraHTTPHeaders: { 'X-Synth-User': 'reader' } })
 const projects = studio + '/projects'
 const actors = studio + '/entities/actor'
 const replacement = run + '-new'
@@ -44,16 +46,24 @@ async function attach(project, image) {
 async function check(client, image, owners, actor) {
   const path = files + '/' + image.id
   const detail = await data(await client.get(path))
+  assert.equal(detail.deletion_status, null)
+  assert.equal(detail.deleted, false)
   assert.deepEqual(Object.keys(detail.projects).sort(), owners)
   assert.equal(detail.visible_usage_count, actor ? 1 : 0)
-  if (actor) assert.equal(detail.asset_locations[0].asset_id, actor)
+  if (actor) {
+    assert.equal(detail.asset_locations[0].asset_id, actor)
+    const photos = await data(await client.get(actors + '/' + actor + '/images'))
+    assert.deepEqual(reviewedPhotos(photos).map(item => item.file_id), [image.id])
+  }
   assert.deepEqual(await (await client.get(path + '/download')).body(), image.buffer)
 }
 const browser = await chromium.launch()
+let provider
 try {
+  provider = await createImageProvider(admin)
   await create(a)
   await create(b)
-  await writeFile(grants + '.new', JSON.stringify({ default: { operator: { [a]: 'read', [b]: 'read', [replacement]: 'read' } } }))
+  await writeFile(grants + '.new', JSON.stringify({ default: { reader: { [a]: 'read' }, operator: { [a]: 'read', [b]: 'read', [replacement]: 'read' } } }))
   await rename(grants + '.new', grants)
   const original = await upload('source', 'red')
   const source = await attach(a, original)
@@ -72,14 +82,31 @@ try {
   console.log(run, original.id, shared.id, personal.id, copy.id)
   await check(member, original, [a], source)
   await check(member, shared, [a, b], target)
+  // 同一份个人原件只借甲展示，移除甲后持有人保留原件，项目读者立即失去访问。
+  const personalPath = files + '/' + personal.id
+  const membership = personalPath + '/projects/' + a + '?request_id='
+  await data(await admin.put(membership + randomUUID()))
+  await check(reader, personal, [a])
+  assert.equal((await data(await reader.get(personalPath))).read_basis, 'project')
+  const page = await browser.newPage({ locale: 'zh-CN' })
+  page.setDefaultTimeout(15000)
+  await page.goto(web + '/projects/' + a + '?tab=files')
+  await page.getByRole('button', { name: '预览' + personal.name }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '从项目移除' }).click()
+  const removed = page.waitForResponse(r => r.url().startsWith(baseURL + membership) && r.request().method() === 'DELETE')
+  await dialog.getByRole('button', { name: '确认移除' }).click()
+  await data(await removed)
+  await dialog.waitFor({ state: 'hidden' })
   await check(member, personal, [])
+  assert.equal((await data(await member.get(personalPath))).read_basis, 'owner')
+  for (const suffix of ['', '/download', '/thumbnail']) {
+    assert.equal((await reader.get(personalPath + suffix)).status(), 404)
+  }
   await check(member, copy, [], library.id)
   assert.equal((await member.delete(projects + '/' + a)).status(), 403)
-  const page = await browser.newPage({ locale: 'zh-CN' })
-  page.setDefaultTimeout(10000)
   await page.goto(web + '/projects')
   const remove = page.getByRole('button', { name: '删除 ' + a })
-  const dialog = page.getByRole('dialog')
   await remove.click()
   await dialog.getByRole('button', { name: /取\s*消/ }).click()
   await dialog.waitFor({ state: 'hidden' })
@@ -90,6 +117,7 @@ try {
   await dialog.getByRole('button', { name: /删\s*除/ }).click()
   await data(await deleting)
   await check(admin, original, [])
+  await check(admin, personal, [])
   await check(member, shared, [b], target)
   await check(member, personal, [])
   await check(member, copy, [], library.id)
@@ -125,7 +153,11 @@ try {
     await preview.waitFor({ state: 'hidden' })
   }
   assert.equal(await card(original).count(), 0)
+  assert.deepEqual(provider.calls, [])
+  console.log('B-06', run, 'no pending or completed deletion, provider calls', provider.calls.length)
 } finally {
+  provider?.close()
+  await reader.dispose()
   await browser.close()
   await member.dispose()
   await admin.dispose()
