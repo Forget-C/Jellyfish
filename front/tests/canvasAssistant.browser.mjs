@@ -37,8 +37,10 @@ let elapsed = 0
 const parameterMode = process.env.CANVAS_ASSISTANT_PARAMETER_ONLY
 const partialPreview = parameterMode?.startsWith('partial')
 const expireAnswer = parameterMode === 'partial-expire'
+const lastCorrection = parameterMode === 'partial-final'
 const repeatAnswer = parameterMode === 'partial-repeat'
 const retryAnswer = repeatAnswer || parameterMode === 'partial-retry'
+let linkedCorrection = false
 let previewReports
 async function advanceClock(seconds) {
   elapsed += seconds
@@ -765,7 +767,10 @@ const provider = createHttpServer(async (request, response) => {
       })] })
       let call
       let content
-      if (!received.has('parameter-preview')) {
+      if (linkedCorrection) {
+        if (received.has('linked-preview')) content = '保留构图说明'
+        else call = ['linked-preview', preview([{ ...duration('3'), title: '另行重试' }])]
+      } else if (!received.has('parameter-preview')) {
         call = ['parameter-preview', preview([duration('2.5'), {
           title: '构图说明', changes: [editChange({
             card_id: 'parameter-notes', target: { kind: 'card_text' }, text: '确认右侧构图',
@@ -780,8 +785,10 @@ const provider = createHttpServer(async (request, response) => {
         const index = [...received.keys()].filter(id => id.startsWith('retry-')).length
         const attempts = repeatAnswer ? ['2.5', '4.5', '5'] : ['3.5', '4.5', '5']
         call = ['retry-' + (index + 1), preview([{ ...duration(attempts[index]), title: '再试' + index }])]
+      } else if (lastCorrection && !received.has('retry-1')) {
+        call = ['retry-1', preview([{ ...duration('3.5'), title: '另试时长' }])]
       } else if (!retryAnswer && received.get('parameter-answer') === parameterChoices[0] && !received.has('parameter-update')) {
-        call = ['parameter-update', preview([duration('3')])]
+        call = ['parameter-update', preview([duration(lastCorrection ? '3.0' : '3')])]
       } else {
         content = matrix ? layoutMarkdown : received.get('parameter-answer')
       }
@@ -2947,7 +2954,7 @@ try {
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
     const stale = process.env.CANVAS_ASSISTANT_STALE_ONLY
     const cases = matrix || stale ? [] : [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
-    if (expireAnswer || retryAnswer) cases.pop()
+    if (expireAnswer || retryAnswer || lastCorrection) cases.pop()
     const answers = partialPreview ? [] : stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
     const layouts = matrix && await import('./canvasAssistantMatrix.mjs')
     for (const item of matrix ? layouts.layoutCases() : answers) {
@@ -3131,7 +3138,8 @@ try {
       const previews = events.filter(event => event.type === 'tool.completed' && event.payload.tool === 'preview_canvas_changes')
       assert.deepEqual(previews.map(event => event.payload.tool_call_id),
         retryAnswer ? ['parameter-preview', 'retry-1', 'retry-2', 'retry-3']
-          : written === 2 ? ['parameter-preview', 'parameter-update'] : ['parameter-preview'])
+          : lastCorrection ? ['parameter-preview', 'retry-1', 'parameter-update']
+            : written === 2 ? ['parameter-preview', 'parameter-update'] : ['parameter-preview'])
       const asked = events.filter(event => event.type === 'question.asked')
       assert.deepEqual(asked.map(event => event.detail.question.id), [waiting.pending_question.id])
       console.log(choice, canvas.id, turnId, waiting.pending_question.id, budget.remaining_seconds, sent, parameterRequests)
@@ -3143,10 +3151,10 @@ try {
         continue
       }
       if (partialPreview) {
-        const used = expireAnswer ? 300 : retryAnswer ? 140 : written === 2 ? 100 : 80
+        const used = expireAnswer ? 300 : retryAnswer ? 140 : lastCorrection ? 120 : written === 2 ? 100 : 80
         assert.deepEqual(turn.progress.execution_budget,
           { limit_seconds: 300, used_seconds: used, remaining_seconds: 300 - used, running: false })
-        assert.equal(turn.operation.settled_requests, expireAnswer ? 4 : retryAnswer ? 8 : written + 4)
+        assert.equal(turn.operation.settled_requests, expireAnswer ? 4 : retryAnswer ? 8 : lastCorrection ? 7 : written + 4)
         assert.equal(turn.operation.reserved_requests, 0)
         assert.equal(turn.error_code, expireAnswer ? 'ASSISTANT_MODEL_TIMEOUT' : undefined)
         assert.ok(turn.proposal.groups.every(group => group.state === 'pending'))
@@ -3163,7 +3171,43 @@ try {
       const preserved = turn.proposal.groups.find(group => group.title === '构图说明')
       assert.deepEqual(preserved.edits, waiting.pending_question.preview.proposal.groups[0].edits)
       assert.equal(turn.proposal.groups.length, written)
-      if (expireAnswer || retryAnswer) continue
+      if (expireAnswer || retryAnswer || lastCorrection) {
+        const observer = await browser.newContext()
+        try {
+          const snapshot = await observer.request.get(api + session + '/snapshot')
+          const observed = (await snapshot.json()).data.history.turns.find(item => item.request_id === turnId)
+          assert.deepEqual(observed.proposal, turn.proposal)
+          assert.deepEqual(observed.approval_audit ?? [], [])
+          const current = (await (await observer.request.get(canvasUrl)).json()).data
+          assert.equal(current.document.cards.find(card => card.id === 'parameter-shot').config.seconds, 8)
+          assert.equal(current.document.cards.find(card => card.id === 'parameter-notes').text, '构图初稿')
+        } finally {
+          await observer.close()
+        }
+        if (parameterMode === 'partial-retry') {
+          const scope = previewReports[0].scope
+          linkedCorrection = true
+          const retry = await fetch(api + session + '/turns', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ request_id: 'linked-choice', text: parameterRequest, stream_reply: true,
+              retry: { mode: 'linked', source_request_id: turnId },
+              context: { draft, revision, scope: 'selection', card_ids: ['parameter-shot', 'parameter-notes'] } }),
+          })
+          assert.equal(retry.status, 202, await retry.clone().text())
+          let successor
+          for (let i = 0; i < 80 && !successor; i++) {
+            successor = (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === 'linked-choice')
+            if (!successor) await delay(100)
+          }
+          assert.equal(successor?.operation.id, turn.operation.id)
+          assert.deepEqual(previewReports.map(item => [item.scope, item.used, item.remaining, item.reason]),
+            [[scope, 3, 0, 'limit_reached']])
+          assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
+        }
+        if (!lastCorrection) continue
+        assert.deepEqual(turn.proposal_issues ?? [], [])
+        assert.deepEqual(turn.proposal.groups.flatMap(group => group.edits.map(edit => edit.after)).sort(), ['3', '确认右侧构图'])
+      }
       await proposal.getByText('当前问题', { exact: true }).waitFor()
       assert.ok(await proposal.evaluate(el => el.scrollWidth <= el.clientWidth))
       const write = proposal.getByRole('button', { name: '同意', exact: true })

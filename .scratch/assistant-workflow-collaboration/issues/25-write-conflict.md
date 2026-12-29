@@ -29,3 +29,7 @@ PLAYWRIGHT_CHANNEL=chrome CANVAS_ASSISTANT_CONFLICT_ONLY=reopen CANVAS_ASSISTANT
 pnpm --dir front run typecheck
 git diff --check
 ```
+
+### 同步第 26 票复核实时入口
+
+13052a6ae 上按上文原 CANVAS_ASSISTANT_CONFLICT_ONLY=1 运行，API 18936、页面 14936、独立 MySQL 库尾号 5258。自由 61abb053 和分镜 45ec4a0d 均通过，原冲突面板在发起前已打开，四组冲突，再次手改后按原用例刷新，核对第 1 / 3 张和四种值，完成三张处理。两条审批决定。此前超时未复现，仍缺不刷新时逐条到达的稳定证据，未改变已展示范围或审批选择。保留上文未验项。
