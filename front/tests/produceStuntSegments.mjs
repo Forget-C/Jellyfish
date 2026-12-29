@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, expectedDocument }) {
+export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument }) {
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
   const ready = await read(endpoint(''))
   const original = await page.request.get(studio + '/files/' + stuntFile.id + '/download')
@@ -29,7 +29,7 @@ export async function produceStuntSegments({ page, studio, query, read, controls
       const { subjects = [], reference_images = [] } = check.input.video_media
       assert.deepEqual(subjects.map(g => [g.name, g.media.map(m => m.file_id)]),
         i ? [] : [['player0', [image]], ['player1', [image]]])
-      assert.deepEqual(reference_images.map(m => m.file_id), i ? [stuntFile.id, image] : [])
+      assert.deepEqual(reference_images.map(m => m.file_id), i ? (renameReferences ? [image, stuntFile.id] : [stuntFile.id, image]) : [])
     } else assert.deepEqual(check.input.media.map(m => m.file_id), i ? [stuntFile.id] : [])
     assert.equal((await read(controls)).media_calls.length, i + initial)
     const dialog = page.getByRole('dialog', { name: '运行预检' })
@@ -68,7 +68,8 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     assert.deepEqual(subjects?.map(g => [g.name, g.images.length]), texts && !i ? [['player0', 1], ['player1', 1]] : undefined)
     if (subjects) assert.ok(subjects.every(g => g.images[0] === png(sameContent) && !g.videos))
     assert.equal(images?.length, i ? (texts ? 2 : 1) : undefined)
-    if (i) assert.ok(images[0] === png(bytes) && (!texts || images[1] === png(sameContent)))
+    if (i && renameReferences) assert.ok(images[0] === png(sameContent) && images[1] === png(bytes))
+    else if (i) assert.ok(images[0] === png(bytes) && (!texts || images[1] === png(sameContent)))
     for (const key of ['video_posts', 'video_queries', 'video_downloads']) assert.equal(calls[key].length, i + 1)
     assert.deepEqual(await read(endpoint('/run-receipt'), command), data)
     await page.reload()

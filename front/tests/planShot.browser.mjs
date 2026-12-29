@@ -16,8 +16,9 @@ const lane = (process.argv.includes('--second-lane') ? 100 : 0) + Number(touch)
 const navigation = !!matrixCases || process.argv.includes('--navigation')
 const placement = navigation || process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
-const produceSubjects = process.argv.includes('--produce-subjects')
-const distinct = produceSubjects && process.argv.includes('--distinct')
+const renameReferences = process.argv.includes('--rename-references')
+const produceSubjects = renameReferences || process.argv.includes('--produce-subjects')
+const distinct = renameReferences || produceSubjects && process.argv.includes('--distinct')
 const subjects = produceSubjects || process.argv.includes('--deliver-subjects')
 const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
@@ -117,7 +118,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
-  ...(produceSubjects && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
+  ...(renameReferences && { prefix: 's10b18-', port: 21802, apiPort: 21803 }),
+  ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   env: { ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
@@ -2876,7 +2878,7 @@ async function run(layout, index) {
     if (produceSubjects) {
       const { produceSubjectsTrial } = await import('./produceSubjects.mjs')
       return produceSubjectsTrial({ page, list, send, studio, query, read, controls, canvas, shot, videoOwners,
-        stuntFile, image, sameContent, distinct, detail, receipt })
+        stuntFile, image, sameContent, distinct, renameReferences, detail, receipt })
     }
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')

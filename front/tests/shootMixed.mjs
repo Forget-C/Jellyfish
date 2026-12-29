@@ -4,20 +4,20 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function prepareVideo(copy) {
+export async function prepareVideo(copy, latePrompt) {
   const folder = await mkdtemp(tmpdir() + (copy ? '/s10b07-' : '/s10b05-'))
   const path = folder + '/sample.mp4'
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264', path])
-  if (copy) console.log('改稿补查身份一次，原稿进门抬手、新稿进门挥手各一次，受限镜头不交付，近景同源，试拍、待答、候选及另一侧选片保持。禁止其他制作。')
+  if (latePrompt) console.log('仅改前段手稿和独立图卡，助手两轮各三笔。禁止旧稿、未定稿、额外编写和制作。仅按前段手稿生成视频一次。')
+  else if (copy) console.log('改稿补查身份一次，原稿进门抬手、新稿进门挥手各一次，受限镜头不交付，近景同源，试拍、待答、候选及另一侧选片保持。禁止其他制作。')
   else console.log('仅进门抬手前段授权一次 5 秒文字视频。院门、仓库、待选帧、雨声和候选保持，不得新增其他任务或调用。')
   return { path, cleanup: () => rm(folder, { recursive: true }) }
 }
 
-export async function shootDelivered({ page, list, canvas, read, studio, query, fixture, controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting, previous }) {
+export async function shootDelivered({ page, list, canvas, read, studio, query, fixture, controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting, previous, prompt = previous ? '进门挥手' : '进门抬手', gatePrompt = '院门远景' }) {
   const cards = canvas.document.cards
   const shots = cards.filter(c => c.type === 'direction.shot')
   const shot = shots[previous ? 0 : 1]
-  const prompt = previous ? '进门挥手' : '进门抬手'
   const card = position => shot.productions.find(p => p.position_id === position).model_card_id
   const url = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
   const reopen = async () => {
@@ -36,7 +36,7 @@ export async function shootDelivered({ page, list, canvas, read, studio, query, 
   if (!previous) {
     const gate = shot.productions.find(p => p.role === 'image').model_card_id
     const opening = shots[2].productions[0].model_card_id
-    for (const [id, text] of [[gate, '院门远景'], [opening, '雨中仓库'], [card('front'), '进门抬手']]) {
+    for (const [id, text] of [[gate, gatePrompt], [opening, '雨中仓库'], [card('front'), prompt]]) {
       assert.deepEqual(cards.find(c => c.id === id).prompt.segments.map(s => s.text), [text])
     }
     await blocked(gate, 'MODEL_REQUIRED')

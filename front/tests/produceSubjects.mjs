@@ -13,6 +13,10 @@ export async function produceSubjectsTrial(context) {
   await page.setViewportSize({ width: 1440, height: 1280 })
   await page.goto(list)
   const save = revision => send(url + query, { request_id: crypto.randomUUID(), expected_revision: revision, document }, 'PUT')
+  if (context.renameReferences) {
+    const { renameReferences } = await import('./renameReferences.mjs')
+    return renameReferences(context, document, front, rear, save)
+  }
   rear.input_bindings.reverse()
   document.input_order[rear.id].reference_image.reverse()
   const swapped = await save(canvas.revision)
