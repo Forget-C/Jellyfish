@@ -61,7 +61,7 @@ try {
   page.on('request', request => {
     if (request.method() === 'POST' && request.url().endsWith('/turns')) submitted++
   })
-  const ambiguous = '请帮本章补镜'
+  const ambiguous = '给这章补个镜头'
   await ask(ambiguous)
   await button('在当前画布补充').waitFor()
   const plan = page.getByRole('link', { name: '另建正式拍摄方案' })
