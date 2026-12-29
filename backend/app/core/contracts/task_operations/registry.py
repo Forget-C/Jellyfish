@@ -23,6 +23,8 @@ class OperationRegistry:
             ref = item.operation_key, item.operation_version
             if ref in entries:
                 raise ValueError(f"duplicate_operation: {item.operation_key}@{item.operation_version}")
+            if not callable(item.execute):
+                raise ValueError(f"invalid_executor: {item.operation_key}@{item.operation_version}")
             entries[ref] = item
         self._definitions = MappingProxyType(entries)
 
@@ -47,3 +49,37 @@ class OperationRegistry:
     ) -> object:
         """执行一次并直接返回本次输出。"""
         return self.lookup(operation_key, operation_version).run_validated(payload)
+
+    @classmethod
+    def assemble_pair(
+        cls,
+        api: Iterable[OperationDefinition[Any]],
+        worker: Iterable[OperationDefinition[Any]],
+    ) -> tuple["OperationRegistry", "OperationRegistry"]:
+        """核对两端显式声明后整体返回，执行器和动作实现由各端注入。"""
+        left, right = cls(api), cls(worker)
+        entries, targets = left._definitions, right._definitions
+        gaps = [
+            f"worker_missing: {key}@{version}"
+            for key, version in sorted(entries.keys() - targets.keys())
+        ]
+        gaps.extend(
+            f"api_missing: {key}@{version}"
+            for key, version in sorted(targets.keys() - entries.keys())
+        )
+        if gaps:
+            raise ValueError(", ".join(gaps))
+        for ref, expected in entries.items():
+            actual = targets[ref]
+            checks = {
+                "actions": expected.actions.keys() == actual.actions.keys(),
+                "required_actions": expected.required_actions == actual.required_actions,
+                "resources": expected.resources == actual.resources,
+                "provider_mode": expected.provider_mode == actual.provider_mode,
+                "return_mode": expected.return_mode == actual.return_mode,
+                "call_mode": expected.call_mode == actual.call_mode,
+            }
+            for name, matches in checks.items():
+                if not matches:
+                    raise ValueError(f"capability_mismatch: {ref[0]}@{ref[1]} {name}")
+        return left, right
