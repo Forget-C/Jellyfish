@@ -35,6 +35,9 @@ export async function respond(body, response) {
     opinion, opinion,
     { role: 'assistant', content: designOpinion },
     tool('choice', 'ask_canvas_question', { question, options: ['远景', '近景'] }),
+    tool('fifth', 'delegate_canvas_tasks', { tasks: [
+      { id: 'transition', role: 'storyboard-design', task: '为远景选择角度', card_ids: ['cut'] },
+    ] }),
     { role: 'assistant', content: reply },
     tool('resume', 'delegate_canvas_tasks', { tasks: [{ ...pickup, id: 'new-review' }] }),
     { role: 'assistant', content: resolved },
@@ -134,7 +137,9 @@ export async function verify(page, canvas, api, browserBase) {
   assert.equal(tasks.design.result, designOpinion)
   assert.equal(turn.proposal, null)
   assert.equal(turn.question_answers[0].question_id, paused.pending_question.id)
-  assert.equal(calls.length, 6)
+  assert.ok(calls[6].tools?.length)
+  assert.match(calls[6].messages.at(-1).content, /at most four specialist tasks/)
+  assert.equal(calls.length, 7)
   const [main, , , design, synthesis, answered] = calls
   const concurrent = calls.slice(1, 3)
   const review = concurrent.find(body => Array.isArray(body.messages.at(-1).content))
@@ -184,13 +189,13 @@ export async function verify(page, canvas, api, browserBase) {
   assert.match(results.renamed.result, /无新增依据/)
   assert.deepEqual(results.renamed.evidence, [])
   assert.equal(latest.proposal, null)
-  assert.equal(calls.length, 10)
-  assert.deepEqual(calls.slice(6).map(call => !!call.tools?.length), [true, false, true, true])
-  assert.equal(videos(calls[7]).length, 1)
-  assert.deepEqual(videos(calls[7]), videos(calls[6]))
-  assert.match(JSON.stringify(calls[7]), /保留窗边构图/)
-  assert.doesNotMatch(JSON.stringify(calls[7]), /保留左手持伞|建议近景/)
-  assert.match(JSON.stringify(calls[9]), /无新增依据/)
+  assert.equal(calls.length, 11)
+  assert.deepEqual(calls.slice(7).map(call => !!call.tools?.length), [true, false, true, true])
+  assert.equal(videos(calls[8]).length, 1)
+  assert.deepEqual(videos(calls[8]), videos(calls[7]))
+  assert.match(JSON.stringify(calls[8]), /保留窗边构图/)
+  assert.doesNotMatch(JSON.stringify(calls[8]), /保留左手持伞|建议近景/)
+  assert.match(JSON.stringify(calls[10]), /无新增依据/)
   console.log(latest.request_id, latest.subtasks.map(t => t.status))
   const saved = (await (await fetch(api + '/api/v1/studio/generation-canvases/' + canvas.id)).json()).data
   assert.deepEqual(saved.document, canvas.document)
