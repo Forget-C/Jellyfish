@@ -83,9 +83,13 @@ def task_writes(path, source):
                     return "task-row"
                 if first == "Task" and name in {"query", "select"}:
                     return "task-query"
+                if name in {"execute", "scalars"} and first == "task-query":
+                    return "task-query"
                 if name == "scalar" and first == "task-query":
                     return "task-row"
                 if isinstance(node.func, ast.Attribute) and self.kind(node.func.value) == "task-query":
+                    if name in {"scalar", "scalar_one", "scalar_one_or_none", "first", "one", "one_or_none"}:
+                        return "task-row"
                     return "task-query"
             return ""
 
@@ -211,3 +215,17 @@ def finish(task: Task):
     row.status = 'done'
 """
     assert task_writes("services/run.py", source) == ["services/run.py:5 row.status"]
+
+
+def test_query_results_distinguish_task_rows_from_column_projections():
+    source = """from app.models.task import Task
+async def write(db):
+    result = await db.execute(select(Task).where(Task.id == key))
+    row = result.scalar_one()
+    row.status = "failed"
+    other = db.query(Task).first()
+    other.progress = 42
+    value = (await db.execute(select(Task.kind))).scalar_one()
+    value.status = "ok"
+"""
+    assert task_writes("service.py", source) == ["service.py:5 row.status", "service.py:7 other.progress"]

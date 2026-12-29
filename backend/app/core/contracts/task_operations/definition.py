@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Generic, Literal, TypeVar, cast, get_args
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, RootModel, ValidationError
 
 from .feedback import Feedback, FeedbackBinding, FeedbackError, Waiting
 from .remote import Action, ActionHandler, RemoteReceipt
@@ -110,10 +110,14 @@ class OperationDefinition(Generic[InputT]):
 
     def run_validated(
         self, payload: Mapping[str, object], feedback: FeedbackBinding | None = None,
-        *, target: str | None = None,
+        *, target: str | None = None, expected_parameters: Mapping[str, object] | None = None,
     ) -> object:
         """只向执行器传递符合本版约定的输入。"""
         data = self.validate_input(payload, target=target)
+        if expected_parameters is not None:
+            actual_parameters = data.model_dump(mode="json")
+            if actual_parameters != expected_parameters:
+                raise ValueError("snapshot_mismatch")
         if self.feedback:
             if feedback is None:
                 raise ValueError("missing_feedback")
@@ -178,7 +182,10 @@ class OperationDefinition(Generic[InputT]):
             return result
         try:
             if isinstance(result, self.output_model):
-                result = result.model_dump()
+                # 实例可能被修改或跳过校验构造。核对实际字段，不能用重验后的转换值替换原成果。
+                fields = result.root if isinstance(result, RootModel) else dict(result)
+                self.output_model.model_validate(fields, strict=True, extra="forbid", by_name=True)
+                return result
             return self.output_model.model_validate(result, strict=True, extra="forbid")
         except ValidationError:
             raise ExecutionFailure("invalid_output") from None

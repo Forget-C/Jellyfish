@@ -1,7 +1,7 @@
 """D-03 通过受理快照与真实登记入口观察执行器实收。"""
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.snapshot import FileInput, WaitingDecision, capture_input
@@ -94,3 +94,63 @@ def test_resolved_input_cannot_bypass_validation(bad: dict[str, object]) -> None
     with rejected(ValueError, match="invalid_input|invalid_submission"):
         capture_input(registry_for(received), SCOPE, REQUEST, bad)
     assert not received
+
+
+class Position(BaseModel):
+    offset: int = Field(alias="externalOffset")
+    slot: int = Field(default=0, exclude=True)
+
+    @field_validator("offset")
+    @classmethod
+    def zero_based(cls, value: int) -> int:
+        return value - 1
+
+
+def test_snapshot_preserves_resolved_position_on_each_call() -> None:
+    seen: list[Position] = []
+    registry = OperationRegistry([OperationDefinition("extract", 1, Position, seen.append)])
+    payload = {"externalOffset": 3, "slot": 2}
+    snapshot = capture_input(registry, SCOPE, REQUEST | {"payload": payload}, payload)
+    snapshot.invoke(registry)
+    snapshot.invoke(registry)
+    assert [(item.offset, item.slot) for item in seen] == [(2, 2), (2, 2)]
+
+
+def test_instance_and_mapping_outputs_preserve_the_same_position() -> None:
+    for result in (Position(externalOffset=3, slot=2), {"externalOffset": 3, "slot": 2}):
+        registry = OperationRegistry([OperationDefinition(
+            "extract", 1, Input, lambda _, value=result: value, output_model=Position,
+        )])
+        output = registry.invoke("extract", 1, {"texts": []})
+        assert isinstance(output, Position)
+        assert (output.offset, output.slot) == (2, 2)
+
+
+def test_bare_models_cannot_be_assembled() -> None:
+    with rejected(ValueError, match="invalid_input_model: extract@1"):
+        OperationRegistry([OperationDefinition("extract", 1, BaseModel, lambda _: None)])
+    with rejected(ValueError, match="invalid_output_model: extract@1"):
+        OperationRegistry([OperationDefinition("extract", 1, Input, lambda _: None, output_model=BaseModel)])
+
+
+def test_invalid_model_instance_is_not_delivered() -> None:
+    broken = Input.model_construct(texts=[42])
+    registry = OperationRegistry([OperationDefinition(
+        "extract", 1, Input, lambda _: broken, output_model=Input,
+    )])
+    with rejected(ValueError, match="invalid_output"):
+        registry.invoke("extract", 1, {"texts": []})
+
+
+def test_changed_defaults_refuse_snapshot_before_execution() -> None:
+    seen: list[Input] = []
+    registry = registry_for(seen)
+    snapshot = capture_input(registry, SCOPE, REQUEST, {"texts": ["original"]})
+
+    class Changed(Input):
+        limit: int = 11
+
+    changed = OperationRegistry([OperationDefinition("extract", 1, Changed, seen.append)])
+    with rejected(ValueError, match="snapshot_mismatch"):
+        snapshot.invoke(changed)
+    assert seen == []

@@ -15,7 +15,7 @@ class TrustedContext(AuthorizedScope):
 
     def dispatch(
         self, registry: OperationRegistry, request_id: str, payload: Mapping[str, object],
-        feedback: FeedbackBinding | None = None,
+        feedback: FeedbackBinding | None = None, *, expected_parameters: Mapping[str, object] | None = None,
     ) -> object:
         """只执行本次核准的操作版本，校验后交给登记执行器。"""
         if feedback is not None and (
@@ -23,7 +23,9 @@ class TrustedContext(AuthorizedScope):
         ):
             raise ValueError("feedback_denied")
         operation = registry.lookup(self.operation_key, self.operation_version)
-        return operation.run_validated(payload, feedback, target=self.target)
+        return operation.run_validated(
+            payload, feedback, target=self.target, expected_parameters=expected_parameters,
+        )
 
 
 # 只保护平台控制字段。业务模型仍需约束自身的资料语义，不按正文内容推断权限。

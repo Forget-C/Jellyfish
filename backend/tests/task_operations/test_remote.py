@@ -11,12 +11,16 @@ from tests.task_operations.evidence import rejected
 ACTIONS: tuple[Action, ...] = ("submit", "query", "poll", "cancel", "download")
 
 
+class RemoteInput(BaseModel):
+    """远端动作样本无需业务字段。"""
+
+
 def remote(calls: list[tuple[str, str]], *, omit: Action | None = None):
     def receiver(action: Action) -> ActionHandler:
         return lambda ref: calls.append((action, ref))
 
     definition = OperationDefinition(
-        "sample", 1, BaseModel, lambda _: None, provider_mode="remote",
+        "sample", 1, RemoteInput, lambda _: None, provider_mode="remote",
         actions={key: receiver(key) for key in ACTIONS if key != omit},
     )
     return OperationRegistry([definition]).lookup("sample", 1)
@@ -84,7 +88,7 @@ def test_query_requires_remote_mode_and_current_permission() -> None:
     calls: list[tuple[str, str]] = []
     operation = remote(calls)
     direct = OperationDefinition(
-        "sample", 1, BaseModel, lambda _: None, actions=operation.actions,
+        "sample", 1, RemoteInput, lambda _: None, actions=operation.actions,
     )
     receipt = RemoteReceipt("original", "unknown")
     with rejected(ValueError, match="remote_action_denied"):

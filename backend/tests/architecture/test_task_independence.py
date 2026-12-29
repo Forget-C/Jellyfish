@@ -192,7 +192,12 @@ def business_dispatch(tree):
                         selectors.add(param.arg)
     for node in nodes:
         if isinstance(node, ast.Compare) and uses_selector(node):
-            if any(isinstance(item, ast.Constant) and item.value is not None for item in ast.walk(node)):
+            if any(
+                isinstance(item, ast.Constant) and item.value is not None
+                or isinstance(item, ast.Name) and item.id.isupper()
+                or isinstance(item, ast.Attribute) and item.attr.isupper()
+                for item in ast.walk(node)
+            ):
                 yield node
         if isinstance(node, ast.Match) and uses_selector(node.subject):
             yield node
@@ -255,3 +260,12 @@ handlers[alias]()
 key = (request.operation_key, request.operation_version)
 definitions[key]
 """)
+
+
+def test_named_business_value_cannot_hide_dispatch():
+    tree = ast.parse("""SPECIAL = 'chapter'
+if request.target_type == SPECIAL: run()
+if request.kind == Kind.CHAPTER: run()
+if request.target == claim.target: verify()
+""")
+    assert [node.lineno for node in business_dispatch(tree)] == [2, 3]

@@ -5,6 +5,8 @@ from inspect import signature
 from types import MappingProxyType
 from typing import Any
 
+from pydantic import BaseModel
+
 from .definition import OperationDefinition
 from .feedback import FeedbackBinding
 
@@ -24,6 +26,11 @@ class OperationRegistry:
             if not isinstance(item.operation_key, str) or not item.operation_key.strip():
                 raise ValueError("invalid_key")
             _check_version(item.operation_key, item.operation_version)
+            for role, model in (("input", item.input_model), ("output", item.output_model)):
+                if role == "output" and model is None:
+                    continue
+                if not isinstance(model, type) or model is BaseModel or not issubclass(model, BaseModel):
+                    raise ValueError(f"invalid_{role}_model: {item.operation_key}@{item.operation_version}")
             ref = item.operation_key, item.operation_version
             if ref in entries:
                 raise ValueError(f"duplicate_operation: {item.operation_key}@{item.operation_version}")

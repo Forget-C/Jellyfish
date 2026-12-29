@@ -148,3 +148,8 @@
 6 0 delivery::test_receipt_precedes_final_model[input-async]
 4 0 delivery::test_receipt_precedes_final_model[root-sync]
 6 0 delivery::test_receipt_precedes_final_model[root-async]
+1 0 snapshot::test_snapshot_preserves_resolved_position_on_each_call
+4 0 snapshot::test_instance_and_mapping_outputs_preserve_the_same_position
+0 2 snapshot::test_bare_models_cannot_be_assembled
+0 1 snapshot::test_invalid_model_instance_is_not_delivered
+1 1 snapshot::test_changed_defaults_refuse_snapshot_before_execution

@@ -50,6 +50,7 @@ class InputSnapshot:
     request_id: str
     intent: str
     parameters: str
+    resolved: str
     files: tuple[FileInput, ...]
     waiting: WaitingDecision | None
     decision: Decision | None = None
@@ -69,7 +70,11 @@ class InputSnapshot:
         self, registry: OperationRegistry, *, feedback: FeedbackBinding | None = None
     ) -> object:
         """仅交给原操作版本，每次从冻结参数独立解码。"""
-        return self.context.dispatch(registry, self.request_id, json.loads(self.parameters), feedback)
+        # 从解析时的原始字段重建，避免再次转换已归一化的值，并核对默认值未漂移。
+        return self.context.dispatch(
+            registry, self.request_id, json.loads(self.resolved), feedback,
+            expected_parameters=json.loads(self.parameters),
+        )
 
 
 def capture_input(
@@ -90,5 +95,5 @@ def capture_input(
         raise ValueError("duplicate_file_position")
     return InputSnapshot(
         context, original.request_id, intent, json.dumps(fixed.payload, sort_keys=True),
-        references, waiting,
+        encode_intent(actual.payload), references, waiting,
     )

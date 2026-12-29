@@ -36,11 +36,11 @@ services/directing/review_revision.py:428 task.input_snapshot
 services/directing/scene_objects.py:487 task.result
 services/directing/scene_objects.py:515 task.result
 services/directing/task_budget.py:220 root.execution_state
-services/generation_canvas/assistant.py:294 origin.execution_progress
-services/generation_canvas/assistant.py:1507 turn.execution_progress
+services/generation_canvas/assistant.py:295 origin.execution_progress
+services/generation_canvas/assistant.py:1529 turn.execution_progress
 services/generation_canvas/assistant_execution.py:377 turn.execution_progress
 services/generation_canvas/assistant_execution.py:380 latest.execution_progress
-services/generation_canvas/assistant_execution.py:530 turn.execution_progress
-services/generation_canvas/assistant_execution.py:628 origin.execution_progress
-services/generation_canvas/assistant_execution.py:645 row.execution_progress
+services/generation_canvas/assistant_execution.py:533 turn.execution_progress
+services/generation_canvas/assistant_execution.py:631 origin.execution_progress
+services/generation_canvas/assistant_execution.py:648 row.execution_progress
 services/task_events.py:23 task.event_cursor

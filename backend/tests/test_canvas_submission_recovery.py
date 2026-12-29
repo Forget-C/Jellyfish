@@ -13,6 +13,7 @@ from app.models.generation_canvas import CanvasResultSet
 
 from app.api.v1.routes.studio.files import router
 from app.core.identity import IdentityUnavailable
+from app.models.task import Task
 from app.models.llm import Model, Provider
 from app.services.task_claim import TaskClaim, maintain_queue
 from app.task_worker import TaskWorker
@@ -103,7 +104,10 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
             raise IdentityUnavailable
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(remote)) as client:
+        first_window = None
+
         async def restart_and_tick(claim_only=False, identities=None, idle=False):
+            nonlocal first_window
             worker = TaskWorker(runtime.sessions, client=client, identity_provider=identities)
             try:
                 await maintain_queue(runtime.sessions, restart=worker.worker_id)
@@ -111,6 +115,14 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
                     claim = TaskClaim(engine, 'default', task_id, worker.worker_id, False)
                     seconds = 3 if interruption == 'remaining-time' else worker.limits.execution_seconds
                     assert await claim.recover(worker.identity_provider, worker.policy, seconds)
+                    async with runtime.sessions() as db:
+                        claimed = await db.get(Task, task_id)
+                        window = claimed.started_at, claimed.deadline_at
+                        assert all(window)
+                        if first_window is None:
+                            first_window = window
+                        else:
+                            assert window == first_window
                     return
                 await worker.tick()
                 if idle:
@@ -227,6 +239,8 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
             assert by_task[task_id]['stage'] == 'tracking_stopped'
             assert by_task[second['task_ids'][0]]['basis'][key] == task_id
             return
+        if interruption == 'before-send':
+            await restart_and_tick(claim_only=True)
         await restart_and_tick(identities=Unavailable())
         assert len(calls) == int(lost)
         assert (await reread())['stage'] == ('submission_unknown' if lost else 'queued')
