@@ -6,13 +6,17 @@ import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
+const librarySource = process.argv.includes('--library')
+const produce = process.argv.includes('--produce')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s09b44_\w*$/,
+  produce
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:204[01]1\/jellyfish_check_s10b04_\w+$/
+    : /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s09b44_\w*$/,
 )
 
 const trace = process.argv.includes('--trace')
-const port = process.argv.includes('--library') ? 32445 : 32444
+const port = produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -45,12 +49,18 @@ const {
 } = await chapterDeliveryRuntime({
   prefix: 'joint44-',
   port,
-  apiPort: port + 100,
-  env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+  apiPort: produce ? port + 1 : port + 100,
+  env: {
+    PORTRAIT_BROWSER_FIXTURE: '1',
+    CHAPTER_IDENTITY_TEST: '1',
+    CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
+    ...(produce && { RECORD_IMAGE_DIGEST: '1', LOOK_ANGLE_FIXTURE: '1' }),
+  },
 })
 const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
+  if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
   const page = await device({ viewport: { width: 1366, height: 768 } })
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
@@ -59,9 +69,9 @@ async function run() {
   browserPage = page
   console.log(output)
   const project_id = 'canvas-project'
-  const read = storyboardRequests(await device()).send
+  const read = storyboardRequests(await device(), controls).send
   let actor, lib, callsBefore, tasksBefore, canvasUrl
-  if (!process.argv.includes('--library')) {
+  if (!librarySource) {
     const project = origin + '/projects/' + project_id
     await page.goto(project + '?tab=actors')
     await button('新建').first().click()
@@ -274,7 +284,9 @@ async function run() {
       {
         id: 'gate',
         participants: [person('young', '青年林渡', '门左'), person('old', '老年林渡', '门右', 1)],
-        items: [
+        items: produce ? [
+          { id: 'give', kind: 'action', text: lines.slice(0, 2).join(''), participant_ids: ['young', 'old'] },
+        ] : [
           { id: 'give', kind: 'action', text: lines[0], participant_ids: ['young'] },
           { id: 'take', kind: 'action', text: lines[1], participant_ids: ['old'] },
         ],
@@ -370,7 +382,7 @@ async function run() {
   }
   await save('保存方案')
   page.setDefaultTimeout(7000)
-  const place = (label) => '.*· ' + (label === '老年林渡' ? 2 : 1) + ' · #. ' + label
+  const place = (label) => '.*· ' + (!produce && label === '老年林渡' ? 2 : 1) + ' · #. ' + label
   const open = (label) => button(new RegExp('选用定妆照' + place(label))).click()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })
   const choose = async (label, role, angle, purpose, order, reuse) => {
@@ -441,8 +453,10 @@ async function run() {
 
   {
     for (const [id, names] of [
-      ['give', ['青年林渡 · 门左']],
-      ['take', ['老年林渡 · 门右']],
+      ...(produce ? [['give', ['青年林渡 · 门左', '老年林渡 · 门右']]] : [
+        ['give', ['青年林渡 · 门左']],
+        ['take', ['老年林渡 · 门右']],
+      ]),
       ['pass', ['递表者 · 窗左', '接表者 · 窗右']],
       ['say', ['递表者 · 窗左']],
       ['jump', ['递表者 · 窗左']],
@@ -464,7 +478,7 @@ async function run() {
         await page
           .getByLabel('动作', { exact: true })
           .nth(i)
-          .fill(id === 'pass' ? (i ? '接表' : '递表') : id)
+          .fill((id === 'pass' || (produce && id === 'give')) ? (i ? '接表' : '递表') : id)
         await page
           .getByLabel('出入时段', { exact: true })
           .nth(i)
@@ -489,6 +503,12 @@ async function run() {
         await page.getByLabel('片段替身').fill('阿武')
       }
       const result = await save('保存镜头')
+      if (produce && id === 'give') {
+        await button('图片与外部制作').last().click()
+        await page.getByLabel('制作用途').selectOption('image')
+        await page.getByLabel('制作要求').fill('青年递表，老年接表')
+        await save('保存制作位置')
+      }
       console.log('shot', result.revision, JSON.stringify(result.shots.at(-1).staging))
     }
   }
@@ -526,6 +546,14 @@ async function run() {
       { young: ['递表', 1, 'RIGHT'], left: ['手势', 1, 'RIGHT'], right: ['表情', 2, 'RIGHT'] },
     )
     await button('适应全部').waitFor()
+    if (produce) {
+      const { produceCasting } = await import('./produceCasting.mjs')
+      return produceCasting({
+        page, read, send, studio, controls, api, canvasUrl, target, cv, rec, librarySource,
+        callsBefore, tasksBefore, young, old, actor, buffers,
+        list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id,
+      })
+    }
   }
 
   {
