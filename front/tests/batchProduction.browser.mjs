@@ -7,7 +7,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-const { server, usage, subset, archiveFile, cancelFile, recoverFile, targetExit, queueFile, queue, lostRuns, restart, external, cancellation,
+const { server, usage, subset, queueRace, archiveFile, cancelFile, recoverFile, targetExit, queueFile, queue, lostRuns, restart, external, cancellation,
   ownership, publication, selection, dynamic } = batchJourney(process.argv.slice(2))
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
@@ -235,7 +235,7 @@ async function run() {
   }
   if (queueFile) {
     const { verifyQueueFile } = await import('./verifyQueueFile.mjs')
-    return verifyQueueFile({ archiveFile, cancelFile, recovery: recoverFile && { path, target }, targetExit, page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie })
+    return verifyQueueFile({ queueRace, archiveFile, cancelFile, recovery: recoverFile && { path, target }, targetExit, page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie })
   }
   if (queue) {
     const { verifyQueue } = await import('./verifyQueue.mjs')
