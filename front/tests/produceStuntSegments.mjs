@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, expectedDocument }) {
+export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, expectedDocument, effectiveSettings, send }) {
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
+  const revisions = effectiveSettings && await (await import('./effectiveSettings.mjs')).reviseVideos({
+    page, endpoint, read, send, videoOwners, controls, stuntFile,
+  })
   const ready = await read(endpoint(''))
   const original = await page.request.get(studio + '/files/' + stuntFile.id + '/download')
   assert.ok(original.ok())
@@ -24,6 +27,10 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     const { data: check } = await (await preview).json()
     console.log('视频预检', card, check.input.text, check.model, check.diagnostics)
     assert.ok(check.can_run)
+    if (revisions) {
+      assert.deepEqual(check.model, revisions[i].model)
+      assert.deepEqual(check.input, { ...revisions[i].input, revision: ready.revision })
+    }
     assert.equal(check.input.text, prompt)
     if (texts) {
       const { subjects = [], reference_images = [] } = check.input.video_media
@@ -64,7 +71,9 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     const { images, subjects, ...params } = body
     console.log('视频实收', data, path, params, images?.length, node.result_set_id, node.outputs[0].file_id)
     assert.equal(path, i || texts ? '/ent/v2/reference2video' : '/ent/v2/text2video')
-    assert.deepEqual(params, { model: i ? 'viduq3-turbo' : texts ? 'viduq3' : 'viduq2', prompt, aspect_ratio: '16:9', duration: i ? 5 : 8, resolution: '720p' })
+    assert.deepEqual(params, effectiveSettings && !i
+      ? { model: 'viduq3-turbo', prompt, aspect_ratio: '9:16', duration: 6, resolution: '1080p', seed: 376 }
+      : { model: i ? 'viduq3-turbo' : texts ? 'viduq3' : 'viduq2', prompt, aspect_ratio: '16:9', duration: i ? 5 : 8, resolution: '720p' })
     assert.deepEqual(subjects?.map(g => [g.name, g.images.length]), texts && !i ? [['player0', 1], ['player1', 1]] : undefined)
     if (subjects) assert.ok(subjects.every(g => g.images[0] === png(sameContent) && !g.videos))
     assert.equal(images?.length, i ? (texts ? 2 : 1) : undefined)

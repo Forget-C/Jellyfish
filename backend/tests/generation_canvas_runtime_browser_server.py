@@ -2073,6 +2073,11 @@ async def lifespan(_app):
                     from hashlib import sha256
                     call['digest'] = sha256(result.getvalue()).hexdigest()
                 response_body = {'data': [{'b64_json': b64encode(result.getvalue()).decode()}]}
+                if os.getenv('RECORD_IMAGE_DIGEST') == '1' and os.getenv('CANVAS_IMAGE_PAIR') and payload.get('n') == 2:
+                    second = BytesIO()
+                    Image.new('RGB', (64, 96), 'olive').save(second, 'PNG')
+                    response_body['data'].append({'b64_json': b64encode(second.getvalue()).decode()})
+                    call['second_digest'] = sha256(second.getvalue()).hexdigest()
                 if os.getenv('PORTRAIT_TEST_BILLING') == '1':
                     usage = {'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40}
                     response_body['usage'] = usage
