@@ -142,13 +142,39 @@ try {
   assert.equal(await managerLink.count(), 1)
   assert.equal(await managerLink.getAttribute('href'), '/files?file=' + frame.file_id)
   assert.ok(!(await handoff.innerText()).includes(copy.file_id))
-  await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
-  await frameUsage.click()
-  await handoff.getByRole('alert').waitFor({ timeout: 4000 })
-  assert.equal(await handoff.locator('a, img, video').count(), 0)
-  assert.ok(!(await handoff.innerText()).includes('可见位置'))
-  await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
   await manager.close()
+  // 在点击后的真实请求发出前换主体，避免按钮先随原页面卸载。
+  const detail = url => url.pathname.endsWith('/files/' + frame.file_id)
+  await page.route(detail, async route => {
+    await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+    await route.continue()
+  }, { times: 1 })
+  // 回焦时重查主体可能卸载整个画布。两种提示都必须撤下上一次的用途和跳转。
+  const [refused] = await Promise.all([
+    page.waitForResponse(res => detail(new URL(res.url()))),
+    frameUsage.click(),
+  ])
+  assert.equal(refused.status(), 404)
+  const changed = page.getByText('当前身份已改变，请重新进入工作区。', { exact: true })
+  await handoff.getByRole('alert').or(changed).first().waitFor({ timeout: 4000 })
+  assert.equal(await handoff.locator('a, img, video').count(), 0)
+  assert.equal(await handoff.getByText(/可见位置/).count(), 0)
+  await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+  const prior = await send(path())
+  const replacement = structuredClone(prior.document)
+  replacement.cards.find(card => card.id === 'door').alternatives[0].production_positions[0].selection = third
+  const adopt = { request_id: crypto.randomUUID(), expected_revision: prior.revision, document: replacement }
+  await send(controls, { subject: ['default', 'admin'], read_only: true })
+  assert.deepEqual(await send(path()), prior)
+  assert.equal((await page.request.put(path(), { data: adopt })).status(), 403)
+  const snapshot = studio + '/chat/sessions/canvas/' + id + '/snapshot'
+  await send(controls, { subject: ['other', 'admin'] })
+  for (const url of [path(), snapshot, target, ...[frame, copy].map(file => studio + '/files/' + file.file_id + '/download')]) {
+    const result = await page.request.get(url)
+    assert.ok([403, 404].includes(result.status()), url + ' ' + result.status())
+  }
+  await send(controls, { subject: ['default', 'admin'] })
+  assert.deepEqual(await send(path()), prior)
   assert.deepEqual((await send(target)).canvas_locations, beforeUsage.canvas_locations)
   await verify(false)
   await page.reload()
@@ -160,6 +186,8 @@ try {
   await click('切换为备选 1')
   await click('确认切换')
   await saved()
+  await verify(true)
+  assert.equal((await page.request.put(path(), { data: adopt })).status(), 409)
   await verify(true)
   await page.reload()
   await click('画布成果')
