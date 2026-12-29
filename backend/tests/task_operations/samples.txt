@@ -142,3 +142,9 @@
 3 1 delivery::test_async_delivery_waits_for_validated_output[invalid]
 2 3 delivery::test_stream_has_no_final_delivery
 7 0 delivery::test_remote_receipts_never_request_delivery
+0 2 capabilities::test_action_requires_reference_argument
+2 1 capabilities::test_stream_matches_call_mode
+4 0 delivery::test_receipt_precedes_final_model[input-sync]
+6 0 delivery::test_receipt_precedes_final_model[input-async]
+4 0 delivery::test_receipt_precedes_final_model[root-sync]
+6 0 delivery::test_receipt_precedes_final_model[root-async]

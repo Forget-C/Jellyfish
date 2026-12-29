@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Iterator
 from dataclasses import replace
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.definition import ReportedFailure
@@ -205,3 +205,29 @@ def test_remote_receipts_never_request_delivery():
                                         provider_mode="remote")
         assert delivery.invoke(OperationRegistry([operation]), CONTEXT, REQUEST) is receipt
     assert events == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("model", [Input, RootModel[RemoteReceipt]], ids=["input", "root"])
+async def test_receipt_precedes_final_model(mode, model):
+    events: list[object] = []
+    delivery = Delivery(
+        FeedbackBinding(CLAIM, lambda: CLAIM, lambda *_: None),
+        lambda claim, action: events.append(action) or claim,
+        deliver=lambda _, result: events.append(result), cleanup=events.append,
+    )
+    for receipt in (RemoteReceipt("req", "unknown"), RemoteReceipt("req", "accepted", "job")):
+        async def execute(_: Input, value=receipt):
+            return value
+
+        operation = OperationDefinition(
+            "copy", 1, Input, execute if mode == "async" else lambda _, value=receipt: value,
+            call_mode=mode, provider_mode="remote", output_model=model,
+        )
+        result = delivery.invoke(OperationRegistry([operation]), CONTEXT, REQUEST)
+        if mode == "async":
+            assert isinstance(result, Awaitable)
+            result = await result
+        assert result is receipt
+        assert events == []

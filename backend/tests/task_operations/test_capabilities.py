@@ -1,6 +1,6 @@
 """B-03、B-04：调用、返回、资源和提供方互不推导。"""
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import replace
 from inspect import isawaitable
 
@@ -77,3 +77,24 @@ def test_invalid_declaration_cannot_be_assembled(field: str) -> None:
     invalid = {"other": measure} if field == "actions" else "other"
     with rejected(ValueError, match=f"invalid_{field}: measure@1"):
         replace(LOCAL, **{field: invalid})
+
+
+def test_action_requires_reference_argument():
+    for required in (frozenset(), frozenset({"query"})):
+        with rejected(ValueError, match="invalid_action: measure@1 query"):
+            OperationRegistry([replace(LOCAL, actions={"query": lambda: None},
+                                       required_actions=required)])
+
+
+@pytest.mark.asyncio
+async def test_stream_matches_call_mode():
+    async def stream(data: Source):
+        yield data.text
+
+    operation = replace(LOCAL, execute=stream, return_mode="incremental")
+    with rejected(ValueError, match="invalid_output"):
+        OperationRegistry([operation]).invoke("measure", 1, PAYLOAD)
+    asynchronous = replace(operation, call_mode="async")
+    result = OperationRegistry([asynchronous]).invoke("measure", 1, PAYLOAD)
+    assert isinstance(result, AsyncIterator)
+    assert [chunk async for chunk in result] == ["星光"]

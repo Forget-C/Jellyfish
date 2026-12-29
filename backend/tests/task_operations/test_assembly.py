@@ -57,7 +57,7 @@ def test_incomplete_pair_is_rejected_before_use(change: str, reason: str) -> Non
     else:
         values = {
             "required_actions": frozenset(),
-            "actions": {"query": str, "poll": str},
+            "actions": {"query": lambda ref: str(ref), "poll": lambda ref: str(ref)},
             "resources": frozenset({"private-data"}),
             "provider_mode": "remote",
             "return_mode": "incremental",

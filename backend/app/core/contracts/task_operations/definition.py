@@ -8,9 +8,8 @@ from typing import Any, Generic, Literal, TypeVar, cast, get_args
 from pydantic import BaseModel, ValidationError
 
 from .feedback import Feedback, FeedbackBinding, FeedbackError, Waiting
+from .remote import Action, ActionHandler, RemoteReceipt
 
-Action = Literal["submit", "query", "poll", "cancel", "download", "resume", "answer"]
-ActionHandler = Callable[[str], object]
 InputT = TypeVar("InputT", bound=BaseModel)
 
 
@@ -159,11 +158,17 @@ class OperationDefinition(Generic[InputT]):
     def _validate_result(self, result: object, feedback: FeedbackBinding | None) -> object:
         if isinstance(result, ReportedFailure):
             raise ExecutionFailure("reported_failure")
+        # 受理或查回仅保留引用，不送入最终业务模型，也不触发收尾。
+        if isinstance(result, RemoteReceipt):
+            return result
         if isinstance(result, Waiting):
             if feedback is None or "wait" not in self.feedback:
                 raise FeedbackError("feedback_denied")
             return feedback.accept_wait(result)
         if isinstance(result, (Iterator, AsyncIterator)) != self.incremental:
+            raise ExecutionFailure("invalid_output")
+        stream_type = AsyncIterator if self.call_mode == "async" else Iterator
+        if self.incremental and not isinstance(result, stream_type):
             raise ExecutionFailure("invalid_output")
         if isinstance(result, Awaitable):
             if isinstance(result, Coroutine):

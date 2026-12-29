@@ -1,9 +1,20 @@
 """按可信的远端事实选择原工作引用，不维护本地任务状态。"""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal, Protocol
 
-from .definition import Action, OperationDefinition
+Action = Literal["submit", "query", "poll", "cancel", "download", "resume", "answer"]
+ActionHandler = Callable[[str], object]
+
+
+class RemoteOperation(Protocol):
+    """回执仅依赖提供方模式与按名核实的动作。"""
+
+    @property
+    def provider_mode(self) -> str: ...
+
+    def require_action(self, action: Action) -> ActionHandler: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,7 +44,7 @@ class RemoteReceipt:
             raise ValueError("invalid_remote_receipt")
 
     def invoke(
-        self, operation: OperationDefinition[Any], action: Action, *, authorized: bool,
+        self, operation: RemoteOperation, action: Action, *, authorized: bool,
     ) -> object:
         """可信调用方逐次核权，动作结果仅返回给调用方。"""
         handler = operation.require_action(action)

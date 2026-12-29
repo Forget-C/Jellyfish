@@ -31,6 +31,13 @@ class OperationRegistry:
                 signature(item.execute).bind(*((None, None) if item.feedback else (None,)))
             except (TypeError, ValueError):
                 raise ValueError(f"invalid_executor: {item.operation_key}@{item.operation_version}") from None
+            for action, handler in item.actions.items():
+                try:
+                    signature(handler).bind(None)
+                except (TypeError, ValueError):
+                    raise ValueError(
+                        f"invalid_action: {item.operation_key}@{item.operation_version} {action}"
+                    ) from None
             entries[ref] = item
         self._definitions = MappingProxyType(entries)
 

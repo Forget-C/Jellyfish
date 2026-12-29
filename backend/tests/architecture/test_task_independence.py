@@ -173,7 +173,8 @@ def business_dispatch(tree):
         for node in nodes:
             if (
                 isinstance(node, (ast.Assign, ast.AnnAssign))
-                and isinstance(node.value, (ast.Name, ast.Attribute, ast.Subscript, ast.Call))
+                and isinstance(node.value, (ast.Name, ast.Attribute, ast.Subscript, ast.Call, ast.Tuple))
+                and not exact_lookup(node.value)
                 and uses_selector(node.value)
             ):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -242,3 +243,15 @@ definitions.get((operation_key, operation_version))
 ])
 def test_signature_check_cannot_import_reflection(source):
     assert violations(TASK + "registry.py", source)
+
+
+def test_tuple_alias_preserves_dispatch_source():
+    assert violations(TASK + "sample.py", """
+key = (request.target, request.operation_version)
+alias = key
+handlers[alias]()
+""")
+    assert not violations(TASK + "sample.py", """
+key = (request.operation_key, request.operation_version)
+definitions[key]
+""")
