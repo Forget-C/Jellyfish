@@ -4,12 +4,11 @@ import { WorkbenchButton as Button } from '../../../components/workbench/Workben
 import { StudioGenerationCanvasesService as Canvases, StudioFilesService as Files, type CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { arrangedPositions, officialPositions, positionLabels, positionText } from './ShotPositions'
-import { presentationShots } from './shotPresentation'
+import { presentationShots, shotScenes } from './shotPresentation'
 
 function originals(canvas: CanvasDocument, t: ReturnType<typeof useUiText>) {
   return presentationShots(canvas).flatMap((shot, index) => {
-    const shotId = canvas.storyboard?.shots.find(row => row.card_id === shot.id)?.shot_id ?? shot.shot_id ?? shot.id
-    const scene = canvas.storyboard?.scenes?.find(row => row.shot_ids.includes(shotId))
+    const scenes = shotScenes(canvas, shot, t)
     const number = String(index + 1).padStart(3, '0')
     const official = officialPositions(shot)
     const other = arrangedPositions(shot).filter(item => !official.some(row => row.position_id === item.position_id))
@@ -18,15 +17,15 @@ function originals(canvas: CanvasDocument, t: ReturnType<typeof useUiText>) {
       const fileId = item.selection?.file_id
       const purpose = t(positionLabels[item.purpose])
       const key = JSON.stringify([shot.id, item.position_id, fileId])
-      const label = [number, shot.name || shot.id, t(formal ? '正式' : '备选'), positionText(t, item)].join(' · ')
+      const label = [...scenes.map(scene => scene.title), number, shot.name || shot.id, t(formal ? '正式' : '备选'), positionText(t, item)].join(' · ')
       const stem = [number, purpose, String(i + 1).padStart(3, '0'), formal ? 'main' : 'alt', fileId?.slice(0, 8)].join('-')
-      return { key, number, scene, shot, item, purpose, label, stem, formal, fileId }
+      return { key, number, scenes, shot, item, purpose, label, stem, formal, fileId }
     })
   })
 }
 
 type Entry = ReturnType<typeof originals>[number]
-type Reviewed = Entry & { filename?: string; seconds?: number; note?: string }
+type Reviewed = Entry & { sourceName?: string; filename?: string; seconds?: number; note?: string }
 
 // 只读已领取的原件，不把预计使用时长或生成参数当成实长。
 function measuredSeconds(url: string): Promise<number | undefined> {
@@ -91,17 +90,17 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
   }
   const prepare = async () => {
     setBusy('review')
-    const available = new Set<string>()
+    const available = new Map<string, string>()
     for (const fileId of new Set(chosen.map(row => row.fileId))) {
       if (!fileId) continue
       try {
         const { data } = await Files.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
         if (data && !data.deleted && !data.deletion_status) {
-          available.add(fileId)
+          available.set(fileId, data.name)
         }
       } catch { /* 无法核实的原件按缺项展示，不替换为其他结果。 */ }
     }
-    setReview(chosen.map(row => ({ ...row, filename: row.fileId && available.has(row.fileId)
+    setReview(chosen.map(row => ({ ...row, sourceName: row.fileId && available.get(row.fileId), filename: row.fileId && available.has(row.fileId)
       ? row.stem : undefined })))
     setBusy(undefined)
   }
@@ -131,6 +130,7 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
     } finally { setBusy(undefined) }
   }
   const formal = rows.filter(row => row.formal)
+  const scenes = new Map(formal.flatMap(row => row.scenes.map(scene => [scene.scene_id, scene.title] as const)))
   return <Flex vertical gap="small" role="region" aria-label={t('原件交接')} style={{ overflowY: 'auto', overflowWrap: 'anywhere' }}>
     {review ? <section aria-label={t('核对原件')}>
       <Button disabled={!!busy} onClick={() => setReview(undefined)}>{t('返回选择')}</Button>
@@ -147,6 +147,9 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
             const note = event.target.value
             setReview(list => list?.map(entry => entry.key === row.key ? { ...entry, note } : entry))
           }} />}
+        {row.sourceName && <div>{row.sourceName}
+          {review.some(other => other.fileId !== row.fileId && other.sourceName === row.sourceName) && <strong> {t('重名')}</strong>}
+        </div>}
         {row.fileId && review.filter(other => other.fileId === row.fileId).length > 1 && <strong>{t('重复使用')}</strong>}
         {row.filename ? <Flex wrap align="center" gap="small">{row.filename}
           <Button size="small" disabled={!!busy} loading={busy === row.key} onClick={() => download(row)}>{t('下载原件')}</Button>
@@ -155,9 +158,9 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
     </section> : <>
       <Button disabled={!chosen.length} loading={!!busy} onClick={prepare}>{t('核对原件')}</Button>
       {!!formal.length && group(t('全部正式原件'), formal)}
-      {canvas.storyboard?.scenes?.map(scene => {
-        const items = formal.filter(row => row.scene === scene)
-        return !!items.length && <div key={scene.scene_id}>{group(scene.title, items)}</div>
+      {[...scenes].map(([id, title]) => {
+        const items = formal.filter(row => row.scenes.some(item => item.scene_id === id))
+        return <div key={id}>{group(title, items)}</div>
       })}
       <Flex wrap gap="small">{[...new Set(formal.map(row => row.purpose))].map(purpose =>
         <div key={purpose}>{group(purpose, formal.filter(row => row.purpose === purpose))}</div>)}</Flex>
