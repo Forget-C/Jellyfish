@@ -27,11 +27,11 @@ export async function shootDelivered({ page, list, canvas, read, studio, query, 
   }
   await reopen()
   const tasksUrl = api + '/api/v1/film/tasks'
-  const blocked = async (card_id, reason) => {
+  const blocked = async (card_id, ...reasons) => {
     const preview = await read(url('/precheck'), { card_id })
     assert.equal(preview.can_run, false)
-    assert.deepEqual(preview.diagnostics.map(d => [d.target.card_id, d.code]), [[card_id, reason]])
-    console.log(card_id, reason)
+    assert.deepEqual(preview.diagnostics.map(d => [d.target.card_id, d.code]), reasons.map(reason => [card_id, reason]))
+    console.log(card_id, reasons)
   }
   if (!previous) {
     const gate = shot.productions.find(p => p.role === 'image').model_card_id
@@ -42,7 +42,7 @@ export async function shootDelivered({ page, list, canvas, read, studio, query, 
     await blocked(gate, 'MODEL_REQUIRED')
     await blocked(opening, 'MODEL_REQUIRED')
   }
-  await blocked(card('back'), 'TEXT_REQUIRED')
+  await blocked(card('back'), 'TEXT_REQUIRED', 'BRIDGE_FRAME_REQUIRED')
   const editor = await openCanvasCard(page, card('front'))
   await editor.getByRole('button', { name: '预检运行', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '运行预检' })
