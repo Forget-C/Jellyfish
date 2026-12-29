@@ -34,8 +34,8 @@ function ReviewSummary({ items, included }: { items: Item[]; included: Set<strin
     else bytes += BigInt(size)
   }
   if (!md) return <div role="status">
-    <div>{uiText('实际纳入')} {included.size} / {items.length}</div>
-    <div>{uiText('预计释放')} {bytes.toString()} B · {uiText('大小未知')} {unknown}</div>
+    <div>{uiText('实际纳入')} {included.size} / {items.length} · {uiText('大小未知')} {unknown}</div>
+    <div>{uiText('预计释放')} {bytes.toString()} B</div>
   </div>
   return <div role="status" style={{ overflowWrap: 'anywhere' }}>
     {uiText('所选原件')} {items.length}

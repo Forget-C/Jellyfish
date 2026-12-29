@@ -64,6 +64,37 @@ try {
   await cancel.click()
   const sibling = await upload('sibling')
   const omitted = await upload('omitted')
+  const english = await browser.newPage({ locale: 'en-US', viewport: { width: 375, height: 768 } })
+  await english.addInitScript(url => { localStorage.setItem('jellyfish_language', 'en-US'); window.__ENV = { BACKEND_URL: url } }, baseURL)
+  const englishDialog = english.getByRole('dialog')
+  const button = name => english.getByRole('button', { name, exact: true })
+  const history = async () => {
+    await english.goto(web + '/files')
+    await button('Manage multiple projects').click()
+    await button('View deletion requests').click()
+  }
+  await history()
+  await englishDialog.getByText('No deletion requests yet').waitFor()
+  await english.route('**/files/deletion/batches', route => route.abort(), { times: 1 })
+  await history()
+  await englishDialog.getByText('Could not load deletion requests').waitFor()
+  await english.keyboard.press('Escape')
+  await englishDialog.waitFor({ state: 'hidden' })
+  // 仅模拟大文件显示长度，不实际上传大文件或递交删除。
+  await english.route('**/files/' + sibling.id, async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    json.data.size_bytes = Number.MAX_SAFE_INTEGER
+    await route.fulfill({ response, json })
+  })
+  await button('Select all results').click()
+  await button('Delete file').click()
+  const summary = englishDialog.getByRole('status')
+  await summary.getByText(/Unknown size/).waitFor()
+  assert.match(await summary.innerText(), /9007/)
+  assert.ok(await summary.evaluate(el => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) * 2.1),
+    'English summary exceeds two lines')
+  await english.unrouteAll()
   await page.goto(web + '/files')
   for (const review of ['review=', 'review=' + sibling.id + '&review=%2F']) {
     await page.goto(web + '/files?' + review)
@@ -120,6 +151,11 @@ try {
   await click('查看删除申请')
   await verify()
   assert.deepEqual(submitted.map(url => new URL(url).pathname), [files + sibling.id])
+  await history()
+  await englishDialog.getByText(/Originals removed/).waitFor()
+  await button('Refresh totals').waitFor()
+  assert.doesNotMatch(await englishDialog.innerText(), /[一-龥]/)
+  await english.close()
   submitted.length = 0
   await page.goto(web + '/files?file=' + saved.id)
   await review.waitFor()
