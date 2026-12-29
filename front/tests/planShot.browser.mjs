@@ -34,7 +34,8 @@ const stalePreview = process.argv.includes('--stale-preview')
 const replacePrompt = stalePreview || jointReview || process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
-const compareEntries = process.argv.includes('--compare-entries')
+const raceCard = process.argv.includes('--race-card')
+const compareEntries = raceCard || process.argv.includes('--compare-entries')
 const effectiveSettings = process.argv.includes('--effective-settings')
 const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
@@ -44,7 +45,7 @@ const stunt = deliverText || supplement || multi || process.argv.includes('--del
 const checkBridge = process.argv.includes('--check-bridge')
 const transition = checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
-const pairedVideo = lostDelivery || process.argv.includes('--paired-video')
+const pairedVideo = raceCard || lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
@@ -127,6 +128,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
+  ...(raceCard && { prefix: 's10b27-', port: 22702, apiPort: 22703 }),
   ...(checkBridge && { prefix: 's10b20-bridge-', port: 22005, apiPort: 22006 }),
   ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
@@ -2742,7 +2744,7 @@ async function run(layout, index) {
       if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id + (recovery ? '?card=' + receipt.card_id : ''))
-    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries })
+    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared, recovery, compareEntries, raceCard })
     for (const pass of ['first', 'reopen']) {
       if (pass === 'reopen') {
         await page.setViewportSize({ width: 375, height: 768 })
