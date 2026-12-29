@@ -93,6 +93,7 @@ try {
   await plan.getByRole('button', { name: '本次取消该要求' }).click()
   assert.equal(await check(action).isChecked(), false)
   await plan.getByText('已选 2 份 · 预计调用 3 次').waitFor()
+  assert.match(await plan.innerText(), /费用未知/)
   await check(action).check()
   await plan.getByRole('button', { name: '补齐所需材料' }).click()
   assert.ok(await check(transfer).isChecked())

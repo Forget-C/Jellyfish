@@ -80,10 +80,25 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
   saved.document.display_titles = { ...saved.document.display_titles, ['card:' + copy.id]: '历史第二版' }
   await save(b, saved)
   await page.goto(url)
-  await openCanvasCard(page, 'check')
-  await page.getByRole('tab', { name: '产物验收' }).click()
-  await page.getByRole('combobox', { name: /生成目标|验收目标/ }).click()
-  await page.locator('.ant-select-dropdown:visible').getByText('历史第二版', { exact: true }).click()
+  const chooseCopy = async () => {
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '产物验收' }).click()
+    await page.getByRole('combobox', { name: /生成目标|验收目标/ }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText('历史第二版', { exact: true }).click()
+  }
+  await chooseCopy()
+  if (process.argv.includes('--replace-check')) {
+    const dialog = page.getByRole('dialog', { name: '验收卡' })
+    await dialog.getByText(second.file_id, { exact: true }).waitFor()
+    const preview = await dialog.innerText()
+    assert.match(preview, /确认画面光线/)
+    assert.match(preview, /预计调用 1 次/)
+    assert.match(preview, /qwen3-vl-plus/)
+    assert.match(preview, /费用未知/)
+    await closeCanvasDetails(page)
+    assert.deepEqual((await tasks()).map(t => t.task_id), initial.map(t => t.task_id))
+    await chooseCopy()
+  }
   assert.deepEqual(await reports(), [])
   assert.deepEqual((await read(controls)).check_calls, [])
   const accepted = page.waitForResponse(r => r.url().includes('/checks/') && r.request().method() === 'POST')
@@ -126,20 +141,41 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
   if (corridor) return report
   if (!process.argv.includes('--replace-check')) return
 
+  const originalRequest = response.request().postDataJSON()
+  const replay = async (status, data = originalRequest) => {
+    const result = await page.request.post(response.url(), { data })
+    assert.equal(result.status(), status)
+    if (status === 200) assert.equal((await result.json()).data.id, report.id)
+    if (status === 409) assert.match(await result.text(), /内容或验收配置已变/)
+    assert.deepEqual(await reports(), [report])
+    assert.deepEqual((await read(controls)).check_calls, final.check_calls)
+    assert.equal((await tasks()).length, initial.length + 1)
+  }
+  const setAccess = async denied_actions => {
+    const result = await page.request.post(controls, { data: { subject: ['default', 'admin'], denied_actions } })
+    assert.ok(result.ok())
+  }
+  await setAccess(['execute'])
+  try {
+    await replay(403)
+  } finally {
+    await setAccess([])
+  }
+
   const third = versions[2]
   const draft = await read(b())
   draft.document.cards.find(card => card.id === copy.id).file_id = third.file_id
   await save(b, draft)
+  // 同号只能取回原回执，另一次提交不得复用旧确认依据。
+  await replay(200)
+  await replay(409, { ...originalRequest, request_id: crypto.randomUUID() })
   await page.reload()
   const details = await openCanvasCard(page, copy.id)
   const origin = await details.getByText(new RegExp(second.run_id)).first().innerText()
   assert.match(origin, /卡片原始来源/)
   await details.getByText('当前内容 · ' + third.file_id, { exact: true }).waitFor()
   await closeCanvasDetails(page)
-  await openCanvasCard(page, 'check')
-  await page.getByRole('tab', { name: '产物验收' }).click()
-  await page.getByRole('combobox', { name: /生成目标|验收目标/ }).click()
-  await page.locator('.ant-select-dropdown:visible').getByText('历史第二版', { exact: true }).click()
+  await chooseCopy()
   assert.deepEqual(await reports(), [report])
   assert.deepEqual((await read(controls)).check_calls, final.check_calls)
   await page.getByRole('dialog', { name: '验收卡' }).getByText(third.file_id, { exact: true }).waitFor()
