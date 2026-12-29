@@ -28,7 +28,14 @@ const reply = '请在交付区核对当前可交范围。'
 const assistant = limited ? await (await import('./optimizeCheck.mjs')).fixture(27314, reply)
   : latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
 const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
-const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
+const crossFiles = process.argv.includes('--cross-files')
+if (crossFiles) {
+  assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39364')
+  assert.match(process.env.S3_BUCKET_NAME ?? '', /^jf64-[0-9]+$/)
+  assert.equal(process.env.CANVAS_BROWSER_PRIVATE_BUCKET, '1')
+  assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33264\/jellyfish_check_s12b64_\d+$/)
+}
+const mixedFirst = crossFiles || prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
 const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
@@ -47,7 +54,12 @@ const increment = dual || oldScript || progress || placement || compare || separ
 const pairDelete = process.argv.includes('--pair-delete')
 const naming = pairDelete || process.argv.includes('--naming')
 const raceFile = process.argv.includes('--race-file')
-const protectCopy = raceFile || process.argv.includes('--protect-copy')
+const fileExit = process.argv.includes('--file-exit')
+if (fileExit) {
+  assert.equal(process.env.CANVAS_BROWSER_PRIVATE_BUCKET, '1')
+  assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33219\/jellyfish_check_s12b19_\d+$/)
+}
+const protectCopy = fileExit || raceFile || process.argv.includes('--protect-copy')
 const deleteChapter = process.argv.includes('--delete-chapter')
 const copyPlan = deleteChapter || protectCopy || process.argv.includes('--copy-delivered')
 const partial = copyPlan || naming || increment || process.argv.includes('--partial')
@@ -88,6 +100,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
   ...(resumeProduction && { prefix: 's10b73-', port: 27302, apiPort: 27303 }),
   ...(limited && { prefix: 's11i81-', port: 27312, apiPort: 27313 }),
+  ...(crossFiles && { prefix: 's12b64-', port: 37464, apiPort: 37564 }),
+  ...(fileExit && { prefix: 's12b19-', port: 37419, apiPort: 37519 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst || keepCamera ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
     ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
@@ -816,6 +830,16 @@ journey: try {
     if (!mixedFirst) assert.doesNotMatch(JSON.stringify(canvas.document), /留存8/)
     if (mixedFirst) {
       const [design, mixed, complete] = receipt.added.map(row => cards.find(c => c.id === row.card_id))
+      if (crossFiles) {
+        await send(controls, { report_mode: '' })
+        await until(running, 'succeeded')
+        await send(api + '/api/v1/film/tasks/' + waiting + '/cancel', {})
+        await until(waiting, 'cancelled')
+        before = await read(controls)
+        const { crossProjectUses } = await import('./crossProjectUses.mjs')
+        await crossProjectUses({ page, origin, studio, send, read, verifyTraffic, controls, canvasPath, canvas, mixed, target })
+        break journey
+      }
       assert.deepEqual(design.productions ?? [], [])
       assert.equal(mixed.productions.length, 3)
       assert.equal(complete.productions.length, 1)
@@ -1706,6 +1730,28 @@ journey: try {
       assert.deepEqual(await read(file), usages)
       assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
       await preview()
+      if (fileExit) {
+        const created = page.waitForResponse(r => r.url().endsWith('/copies'))
+        await click('创建副本')
+        const draft = (await (await created).json()).data
+        const draftPath = path + '/shooting-plans/' + draft.id
+        assert.ok(!(await read(draftPath)).first_delivery)
+        assert.equal((await read(file)).plan_locations.filter(r => r.plan_id === draft.id).length, 2)
+        const released = page.waitForResponse(r => r.url().endsWith('/' + draft.id + '/editor') && r.request().postDataJSON().action === 'release')
+        await click('返回画布列表')
+        assert.ok((await released).ok())
+        await click('放弃方案 ' + draft.name)
+        const discarded = page.waitForResponse(r => r.url().includes('/shooting-plans/' + draft.id + '?') && r.request().method() === 'DELETE')
+        await click('确认放弃方案')
+        assert.ok((await discarded).ok())
+        assert.equal((await page.request.get(draftPath)).status(), 404)
+        assert.deepEqual(await read(file), usages)
+        assert.deepEqual(await read(sourceUrl), sourceCanvas)
+        assert.deepEqual(await read(trialUrl), original)
+        await verifyIdle()
+        console.log('首交前放弃', draft.id, file_id, batch.id, receipt.canvas_id, trial.id)
+        await preview()
+      }
       const saving = page.waitForResponse(r => r.url().endsWith('/copies'))
       await click('创建副本')
       const copy = (await (await saving).json()).data

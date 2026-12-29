@@ -64,6 +64,14 @@ try {
   const sizes = items.map(item => item.size_bytes)
   const bounds = { generated_from: from[0], generated_until: from[1], min_size_bytes: Math.min(...sizes), max_size_bytes: Math.max(...sizes) }
   for (const is_desc of [true, false]) {
+    const bySize = await list({ order: 'size_bytes', is_desc, page_size: 1, page: is_desc ? 4 : 1 })
+    assert.equal(bySize.pagination.total, 4)
+    assert.equal(bySize.items[0].id, zero.id)
+    const byTime = await list({ order: 'generated_at', is_desc })
+    assert.deepEqual(byTime.items.map(item => item.generated_at), [
+      ...(is_desc ? [...from].reverse() : from), undefined, undefined,
+    ])
+    assert.deepEqual(byTime.items.slice(2).map(item => item.id), [copy.id, zero.id].sort())
     const seen = []
     for (const page of [1, 2]) {
       const result = await list({ ...bounds, order: 'name', is_desc, page_size: 1, page })
@@ -89,6 +97,8 @@ try {
   const reader = await request.newContext({ baseURL: backend, extraHTTPHeaders: { 'X-Synth-User': 'reader' } })
   try {
     assert.equal((await data(await reader.get(target))).generated_at, undefined)
+    const restricted = await data(await reader.get(files, { params: { order: 'generated_at' } }))
+    assert.deepEqual(restricted.items.map(row => [row.id, row.generated_at]), [[first.id, undefined]])
     assert.equal((await data(await reader.get(files, { params: bounds }))).pagination.total, 0)
     assert.equal((await data(await reader.get(files, { params: { min_size_bytes: first.size_bytes } }))).pagination.total, 1)
   } finally {
@@ -97,11 +107,25 @@ try {
   for (const entry of [web + '/projects/' + id + '?tab=files', web + '/files']) {
     await page.goto(entry)
     await page.getByRole('button', { name: '时间与大小' }).click()
+    await page.getByRole('combobox', { name: '文件排序' }).click()
+    await page.locator('.ant-select-item-option-content:visible').filter({ hasText: '文件大小升序' }).click()
+    await page.getByRole('button', { name: '应用筛选' }).click()
+    const smallest = page.getByRole('button', { name: '预览' + zero.name, exact: true })
+    await smallest.waitFor()
+    assert.equal(await page.getByRole('button', { name: /^预览/ }).first().getAttribute('aria-label'), '预览' + zero.name)
+    await smallest.click()
+    await page.getByRole('dialog').getByText('文件大小 0 B', { exact: true }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '时间与大小' }).click()
+    await page.getByRole('combobox', { name: '文件排序' }).click()
+    await page.locator('.ant-select-item-option-content:visible').filter({ hasText: '生成时间降序' }).click()
     await page.getByLabel('生成起始时间').fill(from[0].slice(0, 19))
     await page.getByLabel('生成结束时间').fill(from[1].slice(0, 19))
     await page.getByLabel('最小字节数').fill(String(bounds.min_size_bytes))
     await page.getByLabel('最大字节数').fill(String(bounds.max_size_bytes))
+    const ordered = page.waitForResponse(response => response.url().includes('order=generated_at&is_desc=true'))
     await page.getByRole('button', { name: '应用筛选' }).click()
+    await ordered
     const preview = name => page.getByRole('button', { name: '预览' + name, exact: true })
     await preview(id + '-renamed').click()
     const dialog = page.getByRole('dialog')
@@ -156,6 +180,7 @@ try {
     console.log(locale, theme, '10 layouts, both directories')
     await layout.close()
   }
+  assert.equal(calls.length, 1)
 } finally {
   await browser.close()
   await client.dispose()

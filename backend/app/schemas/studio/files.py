@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -109,6 +109,9 @@ class FileCanvasLocation(BaseModel):
     card_id: str
     card_name: str
     kind: Literal[CanvasFileUsageReason, "cover"]
+    alternative_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    selection_ref: str | None = Field(default=None, exclude=True)
 
 
 class FileFixedLocation(BaseModel):
@@ -157,6 +160,15 @@ class FilePlanLocation(BaseModel):
     purpose: str
 
 
+class FileReportImpact(BaseModel):
+    """获准复看的验收报告位置。验收卡已移除时从画布归档找回。"""
+
+    report_id: str
+    canvas_id: str
+    project_id: str | None
+    check_card_id: str | None
+
+
 class FileDetailRead(FileRead):
     """含 file_usages 列表（详情接口）。"""
 
@@ -165,16 +177,23 @@ class FileDetailRead(FileRead):
     read_basis: Literal["tenant_admin", "owner", "project", "task", "asset"] | None = Field(
         None, description="当前主体的一项有效读取依据，不表示可删除或可查看全部用途",
     )
+    delete_storage_failed: bool = Field(False, description="未完成的删除遇到存储故障，将自动重试")
     deletion_status: Literal["pending", "deleted"] | None = Field(
         None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
     )
     canvas_locations: list[FileCanvasLocation] | None = None
+    history_eligibility: Literal["retain", "extra_confirmation", "eligible"] = Field(
+        "retain", description="历史原件资格预览，不授予删除权限。普通无历史文件仍按原入口核对",
+    )
+    report_impacts: list[FileReportImpact] = Field(default_factory=list)
+    material_notes: dict[str, str] = Field(default_factory=dict, description="按可见画布 ID 列出本原件的人工素材备注")
     task_locations: list[FileTaskLocation] = Field(default_factory=list)
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")
     projects: dict[str, str] = Field(default_factory=dict, description="可见项目归属，按项目 ID 映射名称")
     deletion_project_id: str | None = Field(None, description="可直接核对删除的唯一归属项目，申请时重新校验")
-    deletion_revision: str | None = Field(None, description="归属核对版本，非空时须随删除申请提交")
-    can_request_deletion: bool = Field(False, description="可在全局核对无归属或多项目原件，多项目申请须确认全部归属")
+    batch_revision: str | None = Field(None, description="本人批量清单中该原件的核对版本，批量确认时逐件提交")
+    deletion_revision: str | None = Field(None, description="归属或历史影响的核对版本，非空时须随删除申请提交")
+    can_request_deletion: bool = Field(False, description="可在全局核对删除。单项目历史原件提交所属项目，多项目须确认全部归属")
     removal_project_ids: list[str] = Field(default_factory=list, description="可申请移除归属的项目，提交时另核使用与保护")
     plan_locations: list[FilePlanLocation] = Field(default_factory=list)
     fixed_locations: list[FileFixedLocation] = Field(default_factory=list)
@@ -208,3 +227,27 @@ class FileProjectResult(BaseModel):
 
     changed: bool
     present: bool
+
+
+class FileBatchManifest(BaseModel):
+    """仅绑定核对版本，不能替代逐件确认。"""
+
+    project_id: str | None = Field(None, min_length=1, max_length=64)
+    revisions: dict[Annotated[str, Field(min_length=1, max_length=64)],
+                    Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=1)
+
+
+class FileDeletionAccounting(BaseModel):
+    """按对象长度核实变化，无法推算物理磁盘或计费变化。"""
+
+    state: Literal["unknown", "rejected", "pending", "failed", "deleted"]
+    estimated_bytes: int | None
+    original_bytes: int | None
+    thumbnail_bytes: int | None
+
+
+class FileBatchReceipt(BaseModel):
+    accounting: dict[str, FileDeletionAccounting]
+    batch_id: str
+    older_batch_id: str | None
+    results: dict[str, Literal["accepted", "rejected", "unknown"]]

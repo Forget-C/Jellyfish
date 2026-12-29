@@ -1,6 +1,6 @@
 import type { FileFiltersValue } from './components/FileFilters'
 import { uiText, useUiText } from '../../../uiText'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { StudioFilesService, type FileRead } from '../../../services/generated'
 import api from '../../../services/aiStudioApi'
 
@@ -16,6 +16,49 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
   fixedProject?: string, refreshKey = 0) {
   const projectId = fixedProject ?? chosenProject
   useUiText()
+  const { generatedFrom, generatedUntil, minSizeBytes, maxSizeBytes } = ranges ?? {}
+  // 仅筛选条件决定选择范围，排序、翻页与刷新只改变展示。
+  const scope = useMemo(() => ({
+    projectId, chapterTitle, chapterId, canvasId, fileType, search: query, tag,
+    generatedFrom, generatedUntil, minSizeBytes, maxSizeBytes,
+    ...(usageStatus === 'unselected' || usageStatus === 'deleted_card'
+      ? { shortcut: usageStatus } as const : { usageStatus }),
+  }), [projectId, chapterTitle, chapterId, canvasId, fileType, query, tag,
+    generatedFrom, generatedUntil, minSizeBytes, maxSizeBytes, usageStatus])
+  const [batchMode, setBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [selecting, setSelecting] = useState(false)
+  const [selectionFailed, setSelectionFailed] = useState(false)
+  const selection = useRef<ReturnType<typeof StudioFilesService.fileSelection>>()
+  useLayoutEffect(() => {
+    setSelectedIds(new Set())
+    setSelecting(false)
+    setSelectionFailed(false)
+    return () => {
+      selection.current?.cancel()
+      selection.current = undefined
+    }
+  }, [scope, batchMode])
+  useLayoutEffect(() => setBatchMode(false), [scope])
+  async function selectAll() {
+    if (selection.current) return
+    const pending = StudioFilesService.fileSelection(scope)
+    selection.current = pending
+    setSelecting(true)
+    setSelectionFailed(false)
+    try {
+      const { data } = await pending
+      if (!Array.isArray(data) || data.some(id => typeof id !== 'string' || !id)) throw new Error()
+      if (selection.current === pending) setSelectedIds(new Set(data))
+    } catch {
+      if (selection.current === pending) setSelectionFailed(true)
+    } finally {
+      if (selection.current === pending) {
+        selection.current = undefined
+        setSelecting(false)
+      }
+    }
+  }
   const [files, setFiles] = useState<FileEntry[]>([])
   const [tags, setTags] = useState<string[]>([])
   const [total, setTotal] = useState<number>()
@@ -44,13 +87,10 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     let latestTotal: number | undefined
     try {
       const demo = DEMO_MODE && !projectId ? normalize(await api.files.list()).filter(item => !fileType || item.type === fileType) : undefined
-      const usage = usageStatus === 'unselected' || usageStatus === 'deleted_card'
-        ? { shortcut: usageStatus } as const
-        : { usageStatus }
       // On return replay only the pages already requested, including explicit search rounds.
-      const limit = restore ? cursor.current.page : filtered ? 4 : 1
+      const limit = restore ? cursor.current.page : demo && filtered ? 4 : 1
       for (let round = 0; round < limit && next.more; round++) {
-        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, ...ranges, canvasId, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
+        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ ...scope, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true, ...ranges })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
         if (generation !== epoch.current) return
@@ -59,7 +99,7 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
         latestTotal = data.pagination?.total
         next = { page: next.page + 1, scanned: next.scanned + items.length, more: items.length > 0 && (latestTotal === undefined ? items.length === 24 : (next.page + 1) * 24 < latestTotal) }
         setTags(previous => [...new Set([...previous, ...items.flatMap(file => file.tags)])].sort())
-        const pageMatches = items.filter(file => (!query || file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) || file.tags.some(value => value.toLocaleLowerCase().includes(query.toLocaleLowerCase()))) && (!tag || file.tags.includes(tag)))
+        const pageMatches = demo ? items.filter(file => (!query || file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) || file.tags.some(value => value.toLocaleLowerCase().includes(query.toLocaleLowerCase()))) && (!tag || file.tags.includes(tag))) : items
         collected.push(...pageMatches)
         matched += pageMatches.length
         if (!refresh) {
@@ -87,7 +127,7 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
     } finally {
       if (generation === epoch.current) { working.current = false; setBusy(false) }
     }
-  }, [query, tag, filtered, projectId, chapterTitle, chapterId, usageStatus, ranges, canvasId, fileType])
+  }, [scope, query, tag, filtered, projectId, ranges, fileType])
   useEffect(() => { setTags([]) }, [projectId])
   useLayoutEffect(() => {
     activeLoad.current = load
@@ -109,5 +149,6 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
   const updateUsage = useCallback((id: string, status: FileRead['usage_status']) => {
     setFiles(previous => previous.map(file => file.id === id ? { ...file, usage_status: status } : file))
   }, [])
-  return { files, updateUsage, tags, countLabel, emptyLabel, more, busy, error, filtered, load }
+  return { batchMode, setBatchMode, selectedIds, setSelectedIds, selectAll, selecting, selectionFailed,
+    files, updateUsage, tags, countLabel, emptyLabel, more, busy, error, filtered, load }
 }

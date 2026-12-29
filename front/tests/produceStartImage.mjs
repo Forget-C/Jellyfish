@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStartImage({ receipts, page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings, archiveRecovery, comparePosition }) {
+export async function produceStartImage({ receipts, page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings, archiveRecovery, comparePosition, fileResultItems }) {
   const still = canvas.document.cards.find(c => c.type === 'model.image')
   const card_id = still.id
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
@@ -152,6 +152,10 @@ export async function produceStartImage({ receipts, page, list, canvas, shot, st
   for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'video_posts']) {
     assert.deepEqual(after[key], before[key])
     console.log(key, after[key]?.length)
+  }
+  if (fileResultItems) {
+    const { verifyResultItems } = await import('./fileResultItems.mjs')
+    await verifyResultItems({ page, read, send, endpoint, controls, receipt, node, studio, after })
   }
   if (comparePosition) {
     const { verifyPosition } = await import('./comparePosition.mjs')

@@ -106,8 +106,9 @@ def group_check_reply(payload, blocks):
     pixels, audio, glasses = inspect_check_media(blocks)
     control['check_calls'].append({**payload, 'pixels': pixels, 'audio': audio})
     if 'left' in payload:
+        end = payload['left'].get('duration_ms', 3000)
         reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
-                 'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
+                 'left': {'description': '红色片尾', 'start_ms': end - 1000, 'end_ms': end},
                  'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
         if os.getenv('CANVAS_JOINT_HISTORY'):
             # 用实际收件决定描述，再逐侧缺失时点，核对业务是否拒绝完整结论。
@@ -1764,11 +1765,32 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release', 'hold_file_check'):
         if key in body:
             control[key] = body[key]
+    if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1' and ('delivery_png' in body or 'selection_mp4' in body):
+        # 在本轮独占的测试桶内临时移走合成原件，保留原字节供恢复。
+        from app.core import storage
+        import re
+        video = 'selection_mp4' in body
+        file_id = body['selection_mp4' if video else 'delivery_png']
+        if not re.fullmatch(r'[a-f0-9]{32}', file_id):
+            raise ValueError('Expected a synthetic media id')
+        key = f'files/{file_id}.png'
+        if video:
+            from app.models.studio import FileItem
+            async with sessions() as db:
+                item = await db.get(FileItem, file_id)
+                if not item or item.type != 'video' or not item.storage_key.startswith('generated/'):
+                    raise ValueError('Expected a generated fixture video')
+                key = item.storage_key
+        offline = f'{key}.offline'
+        source, target = (offline, key) if body.get('restore') else (key, offline)
+        await storage.upload_file(key=target, data=await storage.download_file(key=source),
+                                  content_type='video/mp4' if video else 'image/png')
+        await storage.delete_file(key=source)
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
+        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'hold_download', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -2004,6 +2026,8 @@ async def lifespan(_app):
                         payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
                                              for part in parts[1:]]
                 control['check_calls'].append(payload)
+                while control.get('hold_file_check') and not control['check_release']:
+                    await asyncio.sleep(0.05)
                 outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
                 results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
                             'suggestion': '保留原件', **evidence} for item in payload['requirements']]
@@ -2213,6 +2237,8 @@ async def lifespan(_app):
                 return httpx.Response(200, json={'status': 'succeeded', 'creations': [{'url': 'https://media.test/storyboard.mp4'}]})
             if storyboard_video_fixture and request.url.host == 'media.test':
                 control.setdefault('video_downloads', []).append(request.url.path)
+                while control.get('hold_download'):
+                    await asyncio.sleep(.02)
                 if interrupt_archive('download'):
                     raise httpx.ReadError('download interrupted', request=request)
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
@@ -2543,7 +2569,50 @@ async def prepare():
 
 
 if __name__ == '__main__':
-    if os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
+    if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1':
+        from app.config import settings
+        import re
+
+        if not database_url or parsed.host != '127.0.0.1':
+            raise ValueError('Private browser storage requires isolated local MySQL')
+        # 既有演员和多图旅程保留原端口。其余文件保护旅程按票号隔离两段端口。
+        if parsed.port in (27401, 27411) and re.fullmatch(r'jellyfish_check_s10b74_\w+', parsed.database):
+            ticket, storage_port = 17, parsed.port + 4
+        else:
+            sample = re.fullmatch(r'jellyfish_check_s12b(1[89]|[2-6][0-9])_[0-9]+', parsed.database)
+            if not sample or parsed.port != 33200 + int(sample[1]):
+                raise ValueError('Expected a dedicated file protection database and port')
+            ticket = int(sample[1])
+            storage_port = 33224 if ticket == 20 else 39300 + ticket
+        if (settings.s3_endpoint_url != f'http://127.0.0.1:{storage_port}'
+                or settings.s3_bucket_name != f"jf{ticket}-{parsed.database.split('_')[-1].lower()}"
+                or settings.s3_orphan_cleanup_scope):
+            raise ValueError('Only a dedicated loopback fixture bucket is allowed')
+        Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE']).mkdir(parents=True, exist_ok=True)
+
+        if ticket in (30, 65):
+            from app.core import storage
+            from botocore.exceptions import ClientError
+
+            put = storage.upload_file
+
+            async def interrupted_put(*, key, **kwargs):
+                # 首次写入前拒绝，第二次真实写入私有桶后丢失回执。
+                generated = key.startswith('generated/')
+                if generated and control.pop('fail_media_upload', False):
+                    control['pause_worker'] = True
+                    control['archive_faults'].append('upload')
+                    raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, 'PutObject')
+                await put(key=key, **kwargs)
+                if generated and ticket == 65 and interrupt_archive("save"):
+                    raise TimeoutError("archive acknowledgement lost")
+                if generated and control.pop('media_upload_loss', False):
+                    control['pause_worker'] = True
+                    control['archive_faults'].append('save')
+                    raise TimeoutError('archive acknowledgement lost')
+
+            storage.upload_file = interrupted_put
+    elif os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
         from app.core import storage
         media_dir = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'])
         media_dir.mkdir(parents=True, exist_ok=True)
@@ -2602,6 +2671,15 @@ if __name__ == '__main__':
     # 同版本数据库的旧动态卡由旧版公开 API 制样，新进程只接管隔离库。
     if cutover != 'resume' and os.getenv('CANVAS_RESUME_HISTORY') != '1':
         asyncio.run(prepare())
+        if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1':
+            from app.core import storage
+            names = ['asset.png']
+            if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
+                names.extend(['costume.png', 'library.png'])
+            for filename in names:
+                data = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], filename).read_bytes()
+                asyncio.run(storage.upload_file(key='files/' + filename, data=data, content_type='image/png'))
+
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
     if os.getenv('CHAPTER_IDENTITY_TEST'):

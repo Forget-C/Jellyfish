@@ -6,6 +6,7 @@ import type { FileAssetLocation } from './FileAssetLocation';
 import type { FileCanvasLocation } from './FileCanvasLocation';
 import type { FileFixedLocation } from './FileFixedLocation';
 import type { FilePlanLocation } from './FilePlanLocation';
+import type { FileReportImpact } from './FileReportImpact';
 import type { FileTaskLocation } from './FileTaskLocation';
 import type { FileTypeEnum } from './FileTypeEnum';
 import type { FileUsageRead } from './FileUsageRead';
@@ -51,10 +52,23 @@ export type FileDetailRead = {
      */
     read_basis?: ('tenant_admin' | 'owner' | 'project' | 'task' | 'asset' | null);
     /**
+     * 未完成的删除遇到存储故障，将自动重试
+     */
+    delete_storage_failed?: boolean;
+    /**
      * deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件
      */
     deletion_status?: ('pending' | 'deleted' | null);
     canvas_locations?: (Array<FileCanvasLocation> | null);
+    /**
+     * 历史原件资格预览，不授予删除权限。普通无历史文件仍按原入口核对
+     */
+    history_eligibility?: 'retain' | 'extra_confirmation' | 'eligible';
+    report_impacts?: Array<FileReportImpact>;
+    /**
+     * 按可见画布 ID 列出本原件的人工素材备注
+     */
+    material_notes?: Record<string, string>;
     task_locations?: Array<FileTaskLocation>;
     /**
      * 可回看的项目生成任务 ID
@@ -69,11 +83,15 @@ export type FileDetailRead = {
      */
     deletion_project_id?: (string | null);
     /**
-     * 归属核对版本，非空时须随删除申请提交
+     * 本人批量清单中该原件的核对版本，批量确认时逐件提交
+     */
+    batch_revision?: (string | null);
+    /**
+     * 归属或历史影响的核对版本，非空时须随删除申请提交
      */
     deletion_revision?: (string | null);
     /**
-     * 可在全局核对无归属或多项目原件，多项目申请须确认全部归属
+     * 可在全局核对删除。单项目历史原件提交所属项目，多项目须确认全部归属
      */
     can_request_deletion?: boolean;
     /**

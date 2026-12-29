@@ -15,7 +15,8 @@ import { activeNode, canvasNodeLabel } from './useGenerationCanvasRuntime'
 
 const contentTypes = { text: '文本', image: '图片', video: '视频' } as const
 
-export function RunHistoryNode({ node, currentResult, disabled, saving, cancelling, feedback, onSave, onCancel, onWait, onCopy }: {
+export function RunHistoryNode({ notes, node, currentResult, disabled, saving, cancelling, feedback, onSave, onCancel, onWait, onCopy }: {
+  notes?: Record<string, string> | null
   node: CanvasNodeRead; currentResult: boolean; disabled: boolean; saving: string; cancelling: boolean; feedback?: ReactNode
   onSave: (node: CanvasNodeRead, position: number) => void; onCancel: () => void; onWait: () => void; onCopy: (text: string) => void
 }) {
@@ -63,6 +64,14 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
         <small className="generation-history-badge">{uiText("输入或发布条件有变，本次结果仅入历史")}</small>}
       {!active && node.status !== 'succeeded' && hasResult && <small className="generation-history-badge">{uiText("部分成果")}</small>}
     </div>
+    {node.outputs.map((item, index) => {
+      const state = item.file_id && node.output_deletions?.[item.file_id]
+      const note = item.file_id && notes?.[item.file_id]
+      return state && <div key={index}>
+        <p>{uiText('结果 {{index}}', { index: index + 1 })} · {uiText(state === 'deleted' ? '原件已删除' : '原件正在删除')}</p>
+        {note && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{note}</p>}
+      </div>
+    })}
     {hasResult && <div className="generation-history-result">
       {image && <div className="generation-drawer-media generation-history-media"><MediaPreview key={image} fileId={image} type="image" /></div>}
       {playableFile && playerType && <div className="generation-drawer-media generation-history-media" data-player-open={playerOpen}>
@@ -84,7 +93,7 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
         {index + 1}
       </WorkbenchButton>)}
     </div>}
-    {!hasResult && !error && !active && <p className="generation-history-empty">{node.outputs.length ? uiText("成果暂不可预览") : uiText("暂无成果")}</p>}
+    {!hasResult && !error && !active && !node.output_deletions && <p className="generation-history-empty">{node.outputs.length ? uiText("成果暂不可预览") : uiText("暂无成果")}</p>}
     {(text || image || canSave || canCancel) && <WorkbenchDialogActions className="generation-history-actions" secondary={<>
       {text && <WorkbenchButton variant="quiet" icon={<CopyOutlined />} onClick={() => onCopy(text)}>{uiText("复制正文")}</WorkbenchButton>}
       {image && <WorkbenchButton variant="quiet" icon={<ExpandOutlined />} onClick={() => setFullImage(true)}>{uiText("打开完整图片")}</WorkbenchButton>}
@@ -109,7 +118,7 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
         {inputOpen && <div className="generation-history-input">
           {settings.length > 0 && <small>{settings.join(' · ')}</small>}
           {input?.text && <section aria-label={uiText("历史实际输入")}><CanvasTextPreview text={input.text} label={uiText("历史输入")} lines={3} /></section>}
-          {input && <RunInputReferences input={input} regionLabel={input.video_media ? uiText("历史视频用途") : undefined} />}
+          {input && <RunInputReferences historical input={input} regionLabel={input.video_media ? uiText("历史视频用途") : undefined} />}
           {[...new Set(inputWarnings)].filter(warning => warning !== error).map(warning => <small key={warning}>{uiText(warning)}</small>)}
         </div>}
       </details>}

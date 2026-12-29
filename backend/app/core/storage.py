@@ -406,7 +406,7 @@ async def get_file_info(*, key: str) -> StoredFileInfo:
 
     meta = await to_thread.run_sync(_head)
 
-    size = int(meta.get("ContentLength") or 0)
+    size = int(meta["ContentLength"]) if meta.get("ContentLength") is not None else None
     content_type = meta.get("ContentType")
     etag = meta.get("ETag")
 

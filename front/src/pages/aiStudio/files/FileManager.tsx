@@ -1,9 +1,11 @@
+import { FileBatchReview } from './components/FileBatchReview'
 import { useSearchParams } from 'react-router-dom'
 import { useFileReturn } from './components/useFileReturn'
+import { FileDeletionFailures, FileDeletionProgress } from './components/FileDeletionProgress'
 import { FileOwnership } from './components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Empty, Modal, Skeleton, Tag } from 'antd'
 import { FileImageOutlined, FileOutlined, ReloadOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components'
@@ -74,18 +76,19 @@ function FileCard({ file, inView, selected, onSelect, onPreview }: {
 }
 
 export default function FileManager() {
-  const search = useSearchParams()
+  const [params] = useSearchParams()
   const uiText = useUiText()
-  // 未接入整单核对的版本不能把助手清单降级为全局列表。
-  if (search[0].has('review')) {
+  if (params.getAll('review').some(id => !/^[a-zA-Z0-9_-]{1,64}$/.test(id))) {
     return <Alert type="warning" message={uiText('无法打开清单，请返回助手逐件核对。')} />
   }
-  return <ManagedFiles search={search} />
+  return <ManagedFiles />
 }
 
-function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }) {
+function ManagedFiles() {
   const uiText = useUiText()
-  const [params, setParams] = search
+  const [params, setParams] = useSearchParams()
+  // 助手只传原件定位。与手选清单隔离，重新读取权限和使用情况。
+  const review = useMemo(() => new Set(params.getAll('review')), [params])
   const [filters, setFilters] = useState<FileFiltersValue>(() => params.get('canvas') ? {
     canvasId: params.get('canvas')!,
     chapterId: params.get('chapter') || undefined,
@@ -95,8 +98,6 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
   const uploadInput = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadFailed, setUploadFailed] = useState(false)
-  const [batchMode, setBatchMode] = useState(false)
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [preview, setPreview] = useState<FileEntry | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
   const [focusedId, setFocusedId] = useState<string>()
@@ -104,24 +105,32 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
   const root = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const data = useManagedFiles(filters, restore => {
-    setSelectedIds([]); setBatchMode(false); setFocusedId(undefined); setHintUsed(false)
+    setFocusedId(undefined); setHintUsed(false)
     if (!restore && root.current) root.current.scrollTop = 0
   })
+  const { batchMode, setBatchMode, selectedIds, setSelectedIds, selecting } = data
   const { files: visible, tags: allTags, busy, filtered, error, more, load } = data
   const fileReturn = useFileReturn(root, () => void data.load(true, true))
   // A project can link to a shared file beyond the first global page. Verify access before previewing.
   const globalTarget = params.has('canvas') ? null : params.get('file')
   const { remember } = fileReturn
   const pendingGlobal = useRef<ReturnType<typeof StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet>>()
+  const [deletedTarget, setDeletedTarget] = useState<string>()
   const [targetFailed, setTargetFailed] = useState(false)
   useEffect(() => {
+    setDeletedTarget(undefined)
+    setTargetFailed(false)
     if (!globalTarget || DEMO_MODE) return
     const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId: globalTarget })
     pendingGlobal.current = request
     void request.then(({ data: file }) => {
       if (pendingGlobal.current !== request) return
-      if (!file || file.id !== globalTarget || file.deleted) {
+      if (!file || file.id !== globalTarget) {
         setTargetFailed(true)
+        return
+      }
+      if (file.deleted) {
+        setDeletedTarget(file.id)
         return
       }
       remember(file.id)
@@ -152,8 +161,8 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
     observer.observe(sentinel.current)
     return () => observer.disconnect()
   }, [filtered, busy, error, more, load])
-  const selected = new Set(selectedIds)
-  const refresh = () => { void data.load(true) }
+  const [failureRefresh, setFailureRefresh] = useState(0)
+  const refresh = () => { void data.load(true); setFailureRefresh(value => value + 1) }
   const uploadPersonalFile = async (file: File) => {
     setUploading(true)
     setUploadFailed(false)
@@ -171,7 +180,6 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
   }
   const previewUrl = preview ? buildFileDownloadUrl(preview.id) : undefined
   const toggleBatchMode = () => {
-    if (batchMode) setSelectedIds([])
     setBatchMode(!batchMode)
   }
 
@@ -205,15 +213,25 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
         </div>
       </PageToolbar>
       {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
+      {!DEMO_MODE && !globalTarget && !filters.canvasId && review.size > 0 && (
+        <FileBatchReview key={params.toString()} fromAssistant refresh={refresh} ids={review}
+          disabled={busy || !!error} onCancel={() => setParams({}, { replace: true })} />
+      )}
       {batchMode && (
         <div className="file-batch-actions management-surface">
-          <span role="status">{uiText("已选")} {selected.size} {uiText("项")}</span>
-          <Button size="small" disabled={busy || !!error} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
+          <span role="status">{uiText("已选")} {selectedIds.size} {uiText("项")}</span>
+          <Button size="small" disabled={busy || selecting || !!error} onClick={() => setSelectedIds(new Set(visible.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>
+          {!DEMO_MODE && <Button size="small" loading={selecting} disabled={busy || !!error} onClick={data.selectAll}>{uiText("全选筛选结果")}</Button>}
+          {!DEMO_MODE && <FileBatchReview refresh={refresh} ids={selectedIds} disabled={busy || selecting || !!error} onCancel={() => setSelectedIds(new Set())} />}
+          {data.selectionFailed && <span role="alert">{uiText("全选失败，请重试")}</span>}
           <Button size="small" disabled>{uiText("批量标记（暂未接入）")}</Button>
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>
         </div>
       )}
       <WorkspaceScrollPanel ref={root} tabIndex={-1} className="management-panel">
+        {!DEMO_MODE && !globalTarget && !filters.canvasId && <FileDeletionFailures refresh={failureRefresh} />}
+        {deletedTarget && deletedTarget === globalTarget &&
+          <Alert type="info" message={<FileDeletionProgress key={deletedTarget} fileId={deletedTarget} />} />}
         {targetFailed && <Alert type="warning" message={uiText("无法读取文件详情")} />}
         {target && !busy && !visible.some(file => file.id === target && !file.deleted) &&
           <Alert type="info" showIcon message={uiText(!error && more
@@ -238,7 +256,7 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
               inView={inView}
               key={file.id}
               file={file}
-              selected={selected.has(file.id)}
+              selected={selectedIds.has(file.id)}
               onPreview={!error && !DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
                 pendingGlobal.current?.cancel()
                 pendingGlobal.current = undefined
@@ -247,9 +265,12 @@ function ManagedFiles({ search }: { search: ReturnType<typeof useSearchParams> }
                 setPreviewFailed(false)
                 setPreview(file)
               } : undefined}
-              onSelect={!error && batchMode ? checked => setSelectedIds(ids => checked
-                ? [...new Set([...ids, file.id])]
-                : ids.filter(id => id !== file.id)) : undefined}
+              onSelect={!error && !selecting && batchMode ? checked => setSelectedIds(ids => {
+                const next = new Set(ids)
+                if (checked) next.add(file.id)
+                else next.delete(file.id)
+                return next
+              }) : undefined}
             />}
           </FileVirtualGrid>
         )}

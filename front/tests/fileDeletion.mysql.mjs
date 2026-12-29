@@ -181,9 +181,9 @@ try {
   await review.getByRole('button', { name: '确认删除' }).click()
   await global.getByText(/删除申请已受理/).waitFor()
   const replay = sharedPath + query.replace(cancelled.deletion_revision, renewed.deletion_revision)
-  assert.ok((await reread.delete(replay)).ok())
+  assert.equal((await reread.delete(replay)).status(), 409)
   await verifyDeleted(sharedPath)
-  assert.ok((await reread.delete(replay)).ok())
+  assert.equal((await reread.delete(replay)).status(), 409)
   assert.equal((await data(await reread.get(sharedPath))).deletion_status, 'deleted')
   assert.deepEqual(await (await reread.get(orphan + '/download')).body(), buffer)
   assert.deepEqual((await data(await reread.get(orphan))).projects, { [a]: a, [b]: b })
@@ -286,7 +286,7 @@ try {
   assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth))
   await data(await admin.put(path + '/projects/' + b + '?request_id=' + randomUUID()))
   await confirm.click()
-  await dialog.getByText(/素材仍被业务使用/).waitFor()
+  await dialog.getByText(/请重新核对文件归属和使用/).waitFor()
   await data(await admin.post(studio + '/entities/scene', {
     data: { id: b, name: 'scene-' + b, project_id: b, references: [{ file_id: image.id, role: 'design' }] },
   }))

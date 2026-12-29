@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function verifyTargetExit({ b, read, send, controls, save, ids, first, wait, api, reader, commands, receipts }) {
+export async function verifyTargetExit({ files, project_id, b, read, send, controls, save, ids, first, wait, api, reader, commands, receipts }) {
   const runtime = () => read(b('/runtime'))
   const original = (await runtime()).current_outputs[ids[0]]
   assert.equal(original.length, 1)
@@ -49,14 +49,40 @@ export async function verifyTargetExit({ b, read, send, controls, save, ids, fir
     console.log(command.request_id, receipt.run_id, id, before.remote_cancellation)
     assert.ok(before.cancel_requested)
     assert.equal(before.remote_cancellation, i ? 'confirmed' : 'unconfirmed')
-    const expected = i ? await save(b, remove) : selected
-    if (i) assert.ok(!expected.document.cards.some(c => [card_id, first.added[i].card_id].includes(c.id)))
+    let expected = selected
+    if (i) {
+      const removed = await save(b, remove)
+      assert.ok(!removed.document.cards.some(c => [card_id, first.added[i].card_id].includes(c.id)))
+      expected = await save(b, doc => {
+        doc.cards.push({ id: 'after-exit', type: 'content.video', file_id: original[0].file_id })
+      })
+    }
+    const verifyExit = async () => {
+      const saved = await read(b())
+      assert.equal(saved.revision, expected.revision)
+      assert.deepEqual(saved.document, expected.document)
+      assert.deepEqual(await task(), before)
+      assert.deepEqual((await node()).outputs, [])
+      assert.equal((await node()).status, 'cancelled')
+      assert.deepEqual((await runtime()).current_outputs[ids[0]], original)
+      if (!i) return
+      const detail = await read(files + original[0].file_id)
+      assert.deepEqual(Object.keys(detail.projects), [project_id])
+      assert.equal(detail.deletion_status, null)
+      assert.deepEqual(detail.canvas_locations.map(row => [row.canvas_id, row.card_id, row.kind]).sort(), [
+        [first.canvas_id, ids[0], 'current_output'],
+        [first.canvas_id, first.added[0].card_id, 'selection'],
+        [first.canvas_id, 'after-exit', 'card_content'],
+      ].sort())
+    }
+    if (i) {
+      assert.deepEqual(await read(b('/run-receipt'), command), receipt)
+      await verifyExit()
+      assert.deepEqual(await read(b('/runs'), command), receipt)
+      await verifyExit()
+    }
     await send(controls, { hold_first_poll: false })
     await wait(async () => (await read(controls)).late_worker_done)
-    assert.deepEqual(await task(), before)
-    assert.deepEqual((await node()).outputs, [])
-    assert.equal((await node()).status, 'cancelled')
-    assert.deepEqual((await runtime()).current_outputs[ids[0]], original)
-    assert.deepEqual((await read(b())).document, expected.document)
+    await verifyExit()
   }
 }

@@ -9,10 +9,10 @@ const assertColor = (rgb, channel) => {
   assert.equal(rgb.length, 3)
   assert.ok(rgb.every((value, i) => i === channel ? value > 230 : value < 20), rgb.toString('hex'))
 }
-const duration = input => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=duration',
+const duration = input => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=duration', '-select_streams', 'v:0',
   '-of', 'csv=p=0', 'pipe:0'], { input }))
 
-export async function manualHandoff({ corridor, page, device, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
+export async function manualHandoff({ detail, corridor, page, device, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const button = name => page.getByRole('button', { name, exact: true })
   const download = async file => (await page.request.get(studio + '/files/' + file + '/download')).body()
@@ -49,6 +49,7 @@ export async function manualHandoff({ corridor, page, device, frameVersions, sen
   if (frameVersions) {
     const version = async (color, format = '') => {
       ffmpeg('-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8' + format,
+        ...(process.argv.includes('--derived-media') ? ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=8', '-movflags', '+faststart'] : []),
         '-vf', 'drawbox=c=blue:t=fill:enable=gte(t\\,7.5)', '-c:v', 'libx264', path)
       return generate(made.card_id)
     }
@@ -113,6 +114,10 @@ export async function manualHandoff({ corridor, page, device, frameVersions, sen
     return { image, check }
   }
   let { image, check } = await pick(7000, 1)
+  if (process.argv.includes('--file-versions')) {
+    const { verifyFileVersions } = await import('./fileVersions.mjs')
+    return verifyFileVersions({ detail, page, versions, path, ffmpeg, generate, b, read, runtime, precheck, download, controls, studio, image, check })
+  }
   if (corridor) return corridor.finish({ versions, path, ffmpeg, generate, runtime, precheck, download, image, check })
   if (process.argv.includes('--reopen-production')) {
     const { reopenProduction } = await import('./reopenProduction.mjs')

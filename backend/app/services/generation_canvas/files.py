@@ -20,6 +20,7 @@ from app.services.generation_canvas.catalog import CARD_TITLES
 from app.services.generation_canvas.file_usage import current_file_usage
 from app.services.generation_canvas.store import CanvasStore, free_canvas_scope
 from app.services.studio.project_access import allows_chapter
+from app.services.studio.file_history_impacts import material_notes
 from app.services.studio.file_access import file_condition
 from app.services.studio.file_scope import FREE_CANVAS_MCP, project_private_file_ids
 from app.services.studio.files import thumbnail_url
@@ -161,7 +162,10 @@ async def canvas_usage_chapter(db, canvas) -> Chapter | None:
     return chapter
 
 
-async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, list[FileCanvasLocation]], set[str]]:
+async def canvas_locations(
+    db, scopes: dict[str, set[str]], *, notes: dict[str, dict[str, str]] | None = None,
+    visible: dict[str, GenerationCanvas] | None = None,
+) -> tuple[dict[str, list[FileCanvasLocation]], set[str]]:
     """只在已获准的范围内重算卡片用途。旧文档无法核实时保留未知状态。"""
     projects = defaultdict(set)
     for file_id, scope in scopes.items():
@@ -177,10 +181,17 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, l
         ids = projects[canvas.project_id] if canvas.project_id else scopes.keys()
         try:
             chapter = await canvas_usage_chapter(db, canvas)
-            usage = await current_file_usage(db, canvas, ids)
+            selections = defaultdict(list)
+            usage = await current_file_usage(db, canvas, ids, selections=selections)
         except (HTTPException, ValidationError):
             incomplete.update(ids)
             continue
+        if visible is not None:
+            visible[canvas.id] = canvas
+        if notes is not None:
+            for file_id, text in material_notes(canvas.document).items():
+                if file_id in ids:
+                    notes.setdefault(file_id, {})[canvas.id] = text
         cards = {card['id']: card for card in canvas.document['cards']}
         cover = canvas.document.get("cover_file_id")
         if cover and cover in ids:
@@ -192,10 +203,19 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, l
         for file_id, uses in usage.items():
             for card_id, reasons in uses.items():
                 for reason in sorted(reasons):
-                    locations[file_id].append(FileCanvasLocation(
+                    location = FileCanvasLocation(
                         project_id=canvas.project_id, chapter_id=chapter.id if chapter else None,
                         chapter_title=chapter.title if chapter else None, canvas_id=canvas.id,
                         canvas_name=canvas.document['name'], card_id=card_id,
                         card_name=_source_view(canvas, card_id, cards).name, kind=reason,
-                    ))
+                    )
+                    # 画布内按卡片归纳，全局按拍法与制作位置分别计数。
+                    if reason == 'selection':
+                        for pick in selections[file_id, card_id]:
+                            locations[file_id].append(location.model_copy(update={
+                                'position_id': pick.position_id, 'alternative_id': pick.alternative_id,
+                                'selection_ref': pick.source_ref,
+                            }))
+                    else:
+                        locations[file_id].append(location)
     return locations, incomplete

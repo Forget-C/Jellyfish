@@ -11,9 +11,12 @@ test('批量旅程从单个场景确定端口和队列夹具', () => {
 })
 
 test('单镜旅程保留原有入口，区分画面和视频，拒绝不同夹具混用', () => {
+  assert.equal(shotJourney(['--five-versions', '--history-check', '--file-impacts', '--batch-review', '--mixed-recovery']).port, 41266)
   assert.deepEqual(shotJourney(['--shot-basis']), {})
   assert.equal(shotJourney(['--produce-still', '--archive-recovery']).port, 23105)
   assert.equal(shotJourney(['--archive-recovery', '--paired-video']).port, 23102)
+  assert.equal(shotJourney(['--frame-versions', '--file-versions']).port, 41224)
+  assert.equal(shotJourney(['--frame-versions', '--file-versions', '--file-race']).port, 41237)
   assert.equal(shotJourney(['--five-versions', '--history-check', '--replace-check']).port, 25602)
   assert.equal(shotJourney(['--narrow-delivery', '--delivery-layout=767,800,mist,en-US', '--touch']).port, 27102)
   assert.throws(() => shotJourney(['--produce-still', '--paired-video']))

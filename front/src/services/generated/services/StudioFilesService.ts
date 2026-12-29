@@ -5,13 +5,16 @@
 import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
+import type { ApiResponse_FileBatchReceipt_ } from '../models/ApiResponse_FileBatchReceipt_';
 import type { ApiResponse_FileDetailRead_ } from '../models/ApiResponse_FileDetailRead_';
 import type { ApiResponse_FilePositions_ } from '../models/ApiResponse_FilePositions_';
 import type { ApiResponse_FileProjectResult_ } from '../models/ApiResponse_FileProjectResult_';
 import type { ApiResponse_FileRead_ } from '../models/ApiResponse_FileRead_';
+import type { ApiResponse_list_str__ } from '../models/ApiResponse_list_str__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_FileRead__ } from '../models/ApiResponse_PaginatedData_FileRead__';
 import type { Body_upload_file_api_api_v1_studio_files_upload_post } from '../models/Body_upload_file_api_api_v1_studio_files_upload_post';
+import type { FileBatchManifest } from '../models/FileBatchManifest';
 import type { FileType } from '../models/FileType';
 import type { FileUpdate } from '../models/FileUpdate';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -19,11 +22,88 @@ import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioFilesService {
     /**
-     * 文件列表（分页）
-     * @returns ApiResponse_PaginatedData_FileRead__ Successful Response
+     * Register File Batch
+     * 固定本人清单，不受理删除。
+     * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */
-    public static listFilesApiApiV1StudioFilesGet({
+    public static registerFileBatch({
+        batchId,
+        requestBody,
+    }: {
+        batchId: string,
+        requestBody: FileBatchManifest,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/files/deletion/batches/{batch_id}',
+            path: {
+                'batch_id': batchId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Skip File Batch Item
+     * 本地未保存的选择阻断提交时，在本人原单记录未受理。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static skipFileBatchItem({
+        batchId,
+        fileId,
+    }: {
+        batchId: string,
+        fileId: string,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/files/deletion/batches/{batch_id}/skip/{file_id}',
+            path: {
+                'batch_id': batchId,
+                'file_id': fileId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read File Batch
+     * 按批号查回本人在此入口发起的申请，省略时返回最新一单。
+     * @returns ApiResponse_FileBatchReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static readFileBatch({
+        projectId,
+        batchId,
+    }: {
+        projectId?: (string | null),
+        batchId?: (string | null),
+    }): CancelablePromise<ApiResponse_FileBatchReceipt_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/deletion/batches',
+            query: {
+                'project_id': projectId,
+                'batch_id': batchId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * File Selection
+     * 固定当前筛选命中的可见文件身份，不授予删除或下载资格。
+     * @returns ApiResponse_list_str__ Successful Response
+     * @throws ApiError
+     */
+    public static fileSelection({
         sharedOnly = false,
         generatedFrom,
         generatedUntil,
@@ -32,10 +112,8 @@ export class StudioFilesService {
         shortcut,
         usageStatus,
         q,
-        order,
-        isDesc = false,
-        page = 1,
-        pageSize = 10,
+        search,
+        tag,
         projectId,
         fileType,
         chapterId,
@@ -74,10 +152,133 @@ export class StudioFilesService {
          * 关键字，过滤 name
          */
         q?: (string | null),
+        /**
+         * 显示名称或单个标签包含文本，忽略大小写
+         */
+        search?: (string | null),
+        /**
+         * 精确匹配单个标签
+         */
+        tag?: (string | null),
+        /**
+         * 按 file_usages 限定项目；提供后仅返回该项目下有关联记录的文件
+         */
+        projectId?: (string | null),
+        /**
+         * 按文件类型筛选
+         */
+        fileType?: (FileType | null),
+        /**
+         * 按章节身份筛选
+         */
+        chapterId?: (string | null),
+        /**
+         * 按画布身份筛选当前卡片与画布成果
+         */
+        canvasId?: (string | null),
+        /**
+         * 章节标题（精确匹配，与 project_id 联用）
+         */
+        chapterTitle?: (string | null),
+    }): CancelablePromise<ApiResponse_list_str__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/selection',
+            query: {
+                'shared_only': sharedOnly,
+                'generated_from': generatedFrom,
+                'generated_until': generatedUntil,
+                'min_size_bytes': minSizeBytes,
+                'max_size_bytes': maxSizeBytes,
+                'shortcut': shortcut,
+                'usage_status': usageStatus,
+                'q': q,
+                'search': search,
+                'tag': tag,
+                'project_id': projectId,
+                'file_type': fileType,
+                'chapter_id': chapterId,
+                'canvas_id': canvasId,
+                'chapter_title': chapterTitle,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 文件列表（分页）
+     * @returns ApiResponse_PaginatedData_FileRead__ Successful Response
+     * @throws ApiError
+     */
+    public static listFilesApiApiV1StudioFilesGet({
+        order,
+        isDesc = false,
+        page = 1,
+        pageSize = 10,
+        sharedOnly = false,
+        generatedFrom,
+        generatedUntil,
+        minSizeBytes,
+        maxSizeBytes,
+        shortcut,
+        usageStatus,
+        q,
+        search,
+        tag,
+        projectId,
+        fileType,
+        chapterId,
+        canvasId,
+        chapterTitle,
+    }: {
+        /**
+         * name、created_at、updated_at、generated_at 或 size_bytes，生成时间和大小未知值置尾
+         */
         order?: (string | null),
         isDesc?: boolean,
         page?: number,
         pageSize?: number,
+        /**
+         * 仅列出无项目专属归属的原件
+         */
+        sharedOnly?: boolean,
+        /**
+         * 生成输出登记时间下限，含端点，须带时区
+         */
+        generatedFrom?: (string | null),
+        /**
+         * 生成输出登记时间上限，含端点，须带时区
+         */
+        generatedUntil?: (string | null),
+        /**
+         * 最小字节数，含端点
+         */
+        minSizeBytes?: (number | null),
+        /**
+         * 最大字节数，含端点
+         */
+        maxSizeBytes?: (number | null),
+        /**
+         * 未选用历史成果或来源卡已删除
+         */
+        shortcut?: ('unselected' | 'deleted_card' | null),
+        /**
+         * 未使用包含已核清的仅历史项
+         */
+        usageStatus?: ('unused' | 'history' | 'in_use' | null),
+        /**
+         * 关键字，过滤 name
+         */
+        q?: (string | null),
+        /**
+         * 显示名称或单个标签包含文本，忽略大小写
+         */
+        search?: (string | null),
+        /**
+         * 精确匹配单个标签
+         */
+        tag?: (string | null),
         /**
          * 按 file_usages 限定项目；提供后仅返回该项目下有关联记录的文件
          */
@@ -103,6 +304,10 @@ export class StudioFilesService {
             method: 'GET',
             url: '/api/v1/studio/files',
             query: {
+                'order': order,
+                'is_desc': isDesc,
+                'page': page,
+                'page_size': pageSize,
                 'shared_only': sharedOnly,
                 'generated_from': generatedFrom,
                 'generated_until': generatedUntil,
@@ -111,15 +316,38 @@ export class StudioFilesService {
                 'shortcut': shortcut,
                 'usage_status': usageStatus,
                 'q': q,
-                'order': order,
-                'is_desc': isDesc,
-                'page': page,
-                'page_size': pageSize,
+                'search': search,
+                'tag': tag,
                 'project_id': projectId,
                 'file_type': fileType,
                 'chapter_id': chapterId,
                 'canvas_id': canvasId,
                 'chapter_title': chapterTitle,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Deletion Failures
+     * 仅列出当前仍有权查看且因存储故障待重试的文件。
+     * @returns ApiResponse_PaginatedData_FileRead__ Successful Response
+     * @throws ApiError
+     */
+    public static fileDeletionFailures({
+        page = 1,
+        pageSize = 10,
+    }: {
+        page?: number,
+        pageSize?: number,
+    }): CancelablePromise<ApiResponse_PaginatedData_FileRead__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/deletion/failures',
+            query: {
+                'page': page,
+                'page_size': pageSize,
             },
             errors: {
                 422: `Validation Error`,
@@ -296,6 +524,7 @@ export class StudioFilesService {
     }
     /**
      * 申请删除文件
+     * 须登记本人清单并提交批号才能查回受理结果。旧版无版本的幂等空操作返回 meta.accepted=false。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */
@@ -304,6 +533,9 @@ export class StudioFilesService {
         projectId,
         confirmedProjectIds,
         confirmedRevision,
+        batchId,
+        batchRevision,
+        confirmedHistory,
     }: {
         fileId: string,
         /**
@@ -318,6 +550,18 @@ export class StudioFilesService {
          * 按项目归属删除时须提交详情返回的非空 deletion_revision
          */
         confirmedRevision?: (string | null),
+        /**
+         * 固定本人清单的申请号，须同时提交原件核对版本
+         */
+        batchId?: (string | null),
+        /**
+         * 本人在批量清单确认的该原件版本，另须提交对应归属及历史确认
+         */
+        batchRevision?: (string | null),
+        /**
+         * 额外核对后明确纳入此版本的历史影响，默认排除
+         */
+        confirmedHistory?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -329,6 +573,9 @@ export class StudioFilesService {
                 'project_id': projectId,
                 'confirmed_project_ids': confirmedProjectIds,
                 'confirmed_revision': confirmedRevision,
+                'batch_id': batchId,
+                'batch_revision': batchRevision,
+                'confirmed_history': confirmedHistory,
             },
             errors: {
                 409: `文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法`,

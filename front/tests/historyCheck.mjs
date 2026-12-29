@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails, toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function verifyHistoryCheck({ corridor, page, versions, b, read, save, runtime, download, controls, api, precheck, check }) {
+export async function verifyHistoryCheck({ publish, corridor, page, versions, b, read, save, runtime, download, controls, api, precheck, check }) {
   const [, second, , fourth] = versions
   const before = (await read(b())).document
   const current = await runtime()
@@ -138,6 +138,59 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
   assert.deepEqual((await runtime()).runs, current.runs)
   assert.equal((await runtime()).current_outputs[second.card_id][0].file_id, fourth.file_id)
   assert.equal((await precheck()).input.video_media.frames.first.file_id, check.input.video_media.frames.first.file_id)
+  if (process.argv.includes('--delete-output') || process.argv.includes('--delete-note')) {
+    const { verifyOutputDeletion, verifyNewReport } = await import('./outputDeletion.mjs')
+    if (process.argv.includes('--delete-note')) {
+      await verifyNewReport({ page, api, read, b, save, copy, reports, third: versions[2] })
+    }
+    return verifyOutputDeletion({ page, b, read, runtime, download, controls, api, versions, tasks })
+  }
+  if (process.argv.includes('--file-impacts')) {
+    if (process.argv.includes('--estimates')) {
+      // 再留两件普通历史，供同单对照与备注制样。
+      await publish('orange')
+      await publish('purple')
+    }
+    const { verifyFileImpacts } = await import('./fileImpacts.mjs')
+    const release = process.argv.includes('--delete-report')
+    const frame = check.input.video_media.frames.first.file_id
+    const bytes = release && await download(frame)
+    await verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate: versions[0].file_id })
+    if (process.argv.includes('--replay-batch')) {
+      // 文件管理验明生成调用为零后，回到原画布主动生成新版本，再重放原批次。
+      const path = api + '/api/v1/studio/files/'
+      const originalId = (await read(path + 'deletion/batches')).older_batch_id
+      const query = path + 'deletion/batches?batch_id=' + originalId
+      const receipt = await read(query)
+      await publish('orange')
+      const fresh = versions.at(-1).file_id
+      const bytesAfter = await download(fresh)
+      const callsAfter = await read(controls)
+      assert.ok(!Object.hasOwn(receipt.results, fresh))
+      assert.equal((await page.request.post(path + 'deletion/batches/' + receipt.batch_id, {
+        data: { revisions: { [fresh]: '0'.repeat(64) } },
+      })).status(), 409)
+      assert.deepEqual(await read(query), receipt)
+      assert.deepEqual(await download(fresh), bytesAfter)
+      assert.deepEqual((await read(controls)).video_posts, callsAfter.video_posts)
+      console.log('新生成原件未加入原申请', fresh)
+    }
+    if (release) {
+      const document = (await read(b())).document
+      assert.deepEqual(selection(document), second)
+      assert.deepEqual(await download(second.file_id), original)
+      for (const version of [versions[0], versions[2]]) {
+        const node = current.runs.find(run => run.id === version.run_id).nodes[0]
+        node.output_deletions = { [version.file_id]: 'deleted' }
+        node.outputs[0].available = false
+      }
+      assert.deepEqual((await runtime()).runs, current.runs)
+      assert.equal(document.cards.find(card => card.file_id === frame).frame_origin.source_file_id, versions[2].file_id)
+      assert.equal((await precheck()).input.video_media.frames.first.file_id, frame)
+      assert.deepEqual(await download(frame), bytes)
+    }
+    return
+  }
   if (corridor) return report
   if (!process.argv.includes('--replace-check')) return
 

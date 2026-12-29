@@ -32,7 +32,8 @@ export function FileTaskLocations({ detail }: { detail: FileDetailRead }) {
     {!!active.length && <><strong>{uiText('活动任务')}</strong><ul>{active.map(render)}</ul></>}
     {!!retained.length && <><strong>{uiText('候选保护')}</strong><ul>{retained.map(render)}</ul></>}
     {!!history.length && <><strong>{uiText('任务历史')}</strong><ul>{history.map(render)}</ul></>}
-    {task && <TaskResultDialog open={open} taskId={task.id} onClose={() => {
+    {task && <TaskResultDialog open={open} taskId={task.id}
+      historyFileId={history.some(row => row.task_id === task.id) ? detail.id : undefined} onClose={() => {
       setTask(undefined)
       requestAnimationFrame(() => task.trigger.focus({ preventScroll: true }))
     }} />}

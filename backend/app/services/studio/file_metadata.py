@@ -20,6 +20,7 @@ from app.models.studio import Chapter, Character, FileItem, FileUsage, Project
 from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
+from app.services.studio.file_history_impacts import has_history_impact
 from app.services.studio.file_access import file_condition, visible_file
 from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
@@ -39,16 +40,18 @@ def _file_record(item: FileItem) -> FileRecord:
         thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
         content_hash=item.content_hash, duration_ms=item.duration_ms, width=item.width, height=item.height,
         delete_requested_at=item.delete_requested_at, deleted_at=item.deleted_at,
+        delete_storage_failed=item.delete_storage_failed,
     )
 
 
 class SqlAlchemyFileMetadataRepository:
     """投影文件记录，保留现有业务事务及文件行锁。"""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, *, confirmed_history=None):
         if not isinstance(db.sync_session, TenantSession):
             raise ValueError("文件元数据需要租户会话")
         self._db = db
+        self._confirmed_history = confirmed_history
 
     async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, str | None]:
         """未登记时返回实际任务目标，用于选择归档前校验。"""
@@ -79,8 +82,10 @@ class SqlAlchemyFileMetadataRepository:
                 page_size=query.page_size, file_type=query.file_type, position_ids=query.position_ids,
             )
         else:
+            pending = FileItem.delete_requested_at
             stmt = select(FileItem).where(
-                FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
+                pending.is_not(None) if query.delete_storage_failed else pending.is_(None),
+                FileItem.delete_storage_failed.is_(query.delete_storage_failed), FileItem.deleted_at.is_(None),
                 FileItem.is_project_cover.is_(False), await file_condition(self._db),
             )
             if query.position_ids is not None:
@@ -239,6 +244,8 @@ class SqlAlchemyFileMetadataRepository:
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
         """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""
+        if await has_history_impact(self._db, file_id, self._confirmed_history):
+            raise FileConflict("请重新核对文件归属和使用")
         for relation in (TaskInput, TaskOutput):
             candidate = select(relation.task_id).join(Task, Task.id == relation.task_id).where(
                 relation.file_id == file_id, Task.target_type.in_(APPEARANCE_IMAGE_TARGETS),
@@ -260,17 +267,57 @@ class SqlAlchemyFileMetadataRepository:
         await remove_upload_retention(self._db, usage_ids)
 
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
-        """只返回清理所需的信息，避免在存储 I/O 期间持有行对象。"""
-        rows = await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
+        """扫描只确定待领取的键，持锁后再核实所有有效持有人。"""
+        rows = (await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
             FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None), FileItem.id > after_id,
-        ).order_by(FileItem.id).limit(limit))
-        return [PendingFileDeletion(file_id, key, thumbnail) for file_id, key, thumbnail in rows]
+        ).order_by(FileItem.id).limit(limit))).all()
+        return [
+            PendingFileDeletion(
+                file_id,
+                tuple(key for key in dict.fromkeys((original, thumb)) if key),
+            )
+            for file_id, original, thumb in rows
+        ]
+
+    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[tuple[str, ...], dict[str, int | None]] | None:
+        """已受理文件的对象键固定，最后完成的一件负责释放共享对象。"""
+        rows = (await self._db.execute(select(
+            FileItem.id, FileItem.storage_key, FileItem.thumbnail_key,
+            FileItem.delete_requested_at,
+        ).where(
+            FileItem.deleted_at.is_(None),
+            or_(FileItem.storage_key.in_(item.keys), FileItem.thumbnail_key.in_(item.keys)),
+        ))).all()
+        protected = set()
+        keys = None
+        for file_id, original, thumb, requested in rows:
+            if file_id != item.id:
+                protected.update((original, thumb))
+            elif requested:
+                keys = (original, thumb)
+        if keys is None or {key for key in keys if key} != set(item.keys):
+            return None
+        sizes = await self._db.scalar(select(FileItem.deletion_sizes).where(FileItem.id == item.id))
+        return tuple(key for key in item.keys if key not in protected), sizes or {}
+
+    async def record_deletion_sizes(self, file_id: str, sizes: dict[str, int | None]) -> None:
+        """在发出 DELETE 前持久化长度，重启时只按键覆盖，不累加。"""
+        await self._db.execute(update(FileItem).where(
+            FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
+        ).values(deletion_sizes=sizes))
+
+    async def mark_delete_storage_failed(self, file_id: str) -> None:
+        """迟到的失败不能覆盖已完成的申请。"""
+        await self._db.execute(update(FileItem).where(
+            FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
+            FileItem.delete_storage_failed.is_(False),
+        ).values(delete_storage_failed=True))
 
     async def mark_deleted(self, file_id: str, at: datetime) -> None:
         """只更新待清理状态，重复记账不覆盖已经保存的时间。"""
         await self._db.execute(update(FileItem).where(
             FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
-        ).values(deleted_at=at))
+        ).values(deleted_at=at, delete_storage_failed=False))
 
     async def has_registered_key(self, key: str) -> bool:
         """包括历史记录登记的原件和缩略图。"""

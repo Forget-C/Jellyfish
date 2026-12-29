@@ -8,7 +8,7 @@ import { WorkbenchDetails } from '../../../components/workbench/WorkbenchDetails
 import { CheckReportDetails } from './CheckReportDetails'
 
 /** A deleted check card's reports are reachable from the canvas that owns them. */
-export function CheckArchive({ projectId, canvasId, revision, targetReportId }: { projectId: string; canvasId: string; revision: number; targetReportId?: string }) {
+export function CheckArchive({ projectId, canvasId, revision, notes, targetReportId }: { projectId: string; canvasId: string; revision: number; notes?: Record<string, string>; targetReportId?: string }) {
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [reports, setReports] = useState<CanvasCheckReportRead[]>([])
@@ -79,7 +79,7 @@ export function CheckArchive({ projectId, canvasId, revision, targetReportId }: 
               && <Button size="small" variant="quiet" loading={cancelling === report.id} disabled={!!cancelling}
                 onClick={() => void cancel(report)}>{uiText("取消本轮检查")}</Button>}
             <p>{uiText("如需重验，请在连接全部原目标的验收卡中打开检查记录。")}</p>
-            <CheckReportDetails report={report} active={open} />
+            <CheckReportDetails report={report} notes={notes} active={open} />
           </div>
         </details>)}
       </section>

@@ -42,7 +42,7 @@ async def test_retire_reviewed_scope(loopback):
             subprocess.run([sys.executable, '-m', 'app.scripts.migrate_database'], env=env, check=True)
             sql('SET GLOBAL read_only=ON')
             report = json.loads(inspect_inventory(url).stdout)
-            assert report['revision'] == 'aa1101000001'
+            assert report['revision'] == 'b12059000001'
             assert set(report['tasks']) == {'done', 'discard', 'receipt', 'unknown', 'event', 'mixed'}
             assert report['tasks']['receipt']['keep'] == ['submission']
             assert report['tasks']['event']['keep'] == ['event:1']

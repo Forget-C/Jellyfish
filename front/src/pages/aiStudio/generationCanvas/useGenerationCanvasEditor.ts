@@ -7,7 +7,7 @@ import { createGraphRules } from './graphRules'
 import { createCanvasOperations } from './canvasOperations'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { chatClient } from '../../../services/chatSession'
-import { ApiError, StudioChaptersService, StudioDirectingService as Directing, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
+import { ApiError, StudioFilesService, StudioChaptersService, StudioDirectingService as Directing, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasCatalog, CanvasDiagnostic, CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantVersionConfirmationChoice, CanvasDraftSave, CanvasRead, CanvasSave, StoryboardApplication, StoryboardCandidate } from '../../../services/generated'
 import { clearDraftAssistant, draftAssistantSnapshot } from './draftAssistant'
 import { loadCurrentUser } from '../../../store/useCurrentUser'
@@ -191,6 +191,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     const value = markStoryboardEdits(s.document, proposed)
     if (!arrangement && same(value, s.document)) return
     history.current = { scope: key, past: [...history.current.past.slice(-49), { document: s.document, arrangement }], future: [] }
+    setUndoFeedback(undefined)
     s.document = value
     arrangement?.redo(); setDocument(s.document); persist()
   }
@@ -226,7 +227,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     refreshHistory(value => value + 1)
   }
   // 文档和布局按操作顺序撤销；场次整批切换在收到服务端回执后入栈。
-  const travel = (direction: HistorySide) => {
+  const travel = (direction: HistorySide, checked?: CanvasDocument) => {
     const s = state.current, h = history.current
     if (!ownership.canEdit() || !s.document || s.recovery || s.initialBefore || s.scope !== key || h.scope !== key || !cleaner.current) return
     const next = h[direction][h[direction].length - 1]
@@ -245,6 +246,52 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
       void restoreScene()
       return 'document' as const
     }
+    // 只核对这一步重新带回的媒体。核对完成前不移动历史指针，也不写入草稿。
+    if ('document' in next && !checked) {
+      const before = s.document
+      const mediaId = (card: NonNullable<CanvasDocument['cards']>[number]) =>
+        'file_id' in card ? card.file_id : 'image_binding' in card ? card.image_binding?.file_id : null
+      const active = new Set(before.cards?.map(mediaId))
+      const ids = new Set<string>()
+      for (const card of next.document.cards ?? []) {
+        const id = mediaId(card)
+        if (id && !active.has(id)) ids.add(id)
+      }
+      if (ids.size) {
+        const unchanged = () => s === state.current && h === history.current && s.document === before &&
+          h[direction][h[direction].length - 1] === next && ownership.canEdit() && !s.initialBefore && !s.recovery
+        const restore = async () => {
+          const missing = new Set<string>()
+          try {
+            await Promise.all([...ids].map(async fileId => {
+              const { data } = await StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
+              if (!data) throw new Error()
+              if (data.deletion_status) missing.add(fileId)
+            }))
+          } catch {
+            if (unchanged()) setUndoFeedback({ scope: key, message: uiText("无法核对原件，未恢复编辑，请重试") })
+            return
+          }
+          if (!unchanged()) return
+          // 参考卡固定采用具体原件，即使已解除来源连线，也不能随空卡一起恢复。
+          const required = next.document.cards?.flatMap(card =>
+            'image_binding' in card && card.image_binding && missing.has(card.image_binding.file_id)
+              ? [card.name || card.id] : [])
+          if (required?.length) {
+            setUndoFeedback({ scope: key, message: uiText("参考卡「{{names}}」需要的图片原件正在删除或已删除，无法恢复整组编辑", { names: required.join('、') }) })
+            return
+          }
+          const cards = next.document.cards?.map(card => 'file_id' in card && card.file_id && missing.has(card.file_id)
+            ? { id: card.id, type: card.type, type_version: card.type_version, file_id: null, uploading: false }
+            : card)
+          travel(direction, { ...next.document, cards })
+          if (missing.size) setUndoFeedback({ scope: key, message: uiText("原件已进入删除流程，已恢复空卡，请重新选择素材") })
+        }
+        void restore()
+        return 'document' as const
+      }
+    }
+    setUndoFeedback(undefined)
     h[direction].pop()
     if ('apply' in next) {
       h[direction === 'past' ? 'future' : 'past'].push({ apply: next.reverse, reverse: next.apply })
@@ -260,7 +307,7 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         ids.filter(id => !assistantKeys.includes(id)) }
     })
     next.arrangement?.[direction === 'past' ? 'undo' : 'redo']()
-    s.document = cleaner.current!(next.document); setDocument(s.document); persist(); return 'document' as const
+    s.document = cleaner.current!(checked ?? next.document); setDocument(s.document); persist(); return 'document' as const
   }
   const approvalParams = (id: string, command: PendingSave): Parameters<typeof chatClient.canvasDecide>[0] => ({
         projectId, canvasId: id, sourceId: command.assistantProposalId!,
@@ -373,7 +420,10 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         if (failedDocument && issue && typeof issue.target?.card_id === 'string' && typeof issue.code === 'string' && typeof issue.message === 'string' && Array.isArray(issue.blocks)) {
           setFailedDiagnostic({ scope: key, document: failedDocument, issue })
         }
-        setError(describe(reason)); persist(); return false
+        const invalidCover = settings && issue?.code === 'INVALID_MEDIA_FILE' && issue.target?.path?.[0] === 'cover_file_id'
+        setError(invalidCover ? uiText("画布封面不可用，请重新选择封面或恢复默认") : describe(reason))
+        persist()
+        return false
       } finally { if (s === state.current) { setSaving(false); inFlight.current = undefined } }
     }
     inFlight.current = Promise.resolve().then(run); return inFlight.current

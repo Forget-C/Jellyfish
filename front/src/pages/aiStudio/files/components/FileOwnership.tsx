@@ -1,3 +1,4 @@
+import { FileHistoryImpacts } from './FileHistoryImpacts'
 import { FilePlanLocations } from './FilePlanLocations'
 import { FileDeletionProgress } from './FileDeletionProgress'
 import { FileDeletion } from './FileDeletion'
@@ -72,9 +73,13 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   if (!detail) return <Alert type="warning" message={uiText("无法读取文件详情")}
     action={<Button onClick={retry}>{uiText("重试")}</Button>} />
   if (detail.deleted) return <FileDeletionProgress key={fileId} fileId={fileId} />
+  const deletion = (onCancel?: () => void) =>
+    onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
+    <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} entryProjectId={projectId}
+      projectId={projectId ?? detail.deletion_project_id ?? undefined} onAccepted={onRemoved} onCancel={onCancel} />
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
-    ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
+    ? uiText(detail.usage_status === 'history' ? '仅历史使用' : '未使用 · 0 处')
     : typeof detail.usage_count === 'number'
       ? uiText('使用中 · {{count}} 处', { count: detail.usage_count })
       : count > 0
@@ -93,7 +98,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <p>{typeof detail.size_bytes !== 'number' ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
     <p>{uiText(detail.read_basis ? readBasis[detail.read_basis] : '读取依据未核清')}</p>
     <p>{summary}</p>
-    <p>{detail.deletion_project_id
+    {(detail.history_eligibility === 'retain' || ((projectId || canvasFilesHref) && detail.can_request_deletion && !detail.deletion_project_id)) && <p>{detail.deletion_project_id
       ? uiText('可在所属项目核对删除')
       : detail.can_request_deletion
         ? projectId || canvasFilesHref
@@ -101,14 +106,14 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
             {uiText('可在全局文件管理核对删除')}
           </a>
           : uiText('可在全局文件管理核对删除')
-        : uiText('暂不可删除文件')}</p>
+        : uiText('暂不可删除文件')}</p>}
+    <FileHistoryImpacts detail={detail} onRecheck={retry} deletion={deletion} />
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FilePlanLocations detail={detail} />
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
-    {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
-      <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} projectId={projectId} onAccepted={onRemoved} />}
+    {detail.history_eligibility !== 'extra_confirmation' && deletion()}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

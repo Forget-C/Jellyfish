@@ -330,7 +330,7 @@ try {
   await choose('媒体类型', '图片')
   await choose('使用状态', '未在用')
   await usagePanel.getByText('共 22 项文件', { exact: true }).waitFor()
-  await row('旧版图片 0').getByText('未在用', { exact: true }).waitFor()
+  await row('旧版图片 0').getByText('本画布未在用', { exact: true }).waitFor()
   assert.equal(await row('旧版图片 1').count(), 0)
   await choose('来源卡片', '镜头一')
   await choose('使用状态', '在用')

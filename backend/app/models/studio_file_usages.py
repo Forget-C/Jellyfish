@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import JSON, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.db import Base
@@ -77,3 +77,19 @@ class FileProjectReceipt(Base):
     project_id: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(String(64))
     changed: Mapped[bool]
+
+
+class FileDeletionBatch(Base):
+    """原清单不可追加。仅在逐件核权的事务内记录该件是否受理。"""
+
+    __tablename__ = "file_deletion_batches"
+    __table_args__ = (UniqueConstraint("tenant_id", "batch_id", name="uq_file_deletion_batch"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(64))
+    batch_id: Mapped[str] = mapped_column(String(36))
+    initiator_user_id: Mapped[str] = mapped_column(String(64))
+    project_id: Mapped[str | None] = mapped_column(String(64))
+    revisions: Mapped[dict[str, str]] = mapped_column(JSON)
+    results: Mapped[dict[str, bool]] = mapped_column(JSON)
+    estimates: Mapped[dict[str, int | None] | None] = mapped_column(JSON)

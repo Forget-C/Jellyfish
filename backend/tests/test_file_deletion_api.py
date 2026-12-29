@@ -25,10 +25,23 @@ class DeletionS3:
         self.objects = {"test/files/original.png": b"original", "test/files/thumbnail.png": b"thumbnail"}
         self.deletes = []
         self.failing_key = None
+        self.offline = False
 
     def get_object(self, *, Bucket, Key):
         assert Bucket == "test-bucket"
         return {"Body": BytesIO(self.objects[Key])}
+
+    def head_object(self, *, Bucket, Key):
+        assert Bucket == "test-bucket"
+        if self.offline or Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": len(self.objects[Key])}
+
+    def list_objects_v2(self, *, Bucket, Prefix, MaxKeys):
+        assert Bucket == "test-bucket"
+        if self.offline:
+            raise ClientError({"Error": {"Code": "NoSuchBucket"}}, "ListObjectsV2")
+        return {"Contents": [{"Key": key} for key in self.objects if key.startswith(Prefix)][:MaxKeys]}
 
     def delete_object(self, *, Bucket, Key):
         assert Bucket == "test-bucket"
@@ -83,7 +96,7 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
             assert (await client.get(f"{path}/thumbnail")).content == b"thumbnail"
             missing = await client.delete("/api/v1/studio/files/missing")
             assert missing.status_code == 200
-            assert missing.json() == {"code": 200, "message": "success", "data": None, "meta": None}
+            assert missing.json() == {"code": 200, "message": "success", "data": None, "meta": {"accepted": False}}
             assert (await client.delete(path)).status_code == 409
             release = await client.delete(f"{path}/upload-retention", params={"project_id": "retained-project"})
             assert release.status_code == 200
@@ -97,6 +110,20 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
             assert backend.deletes == []
 
             cleaner = FileCleaner(sessions)
+            backend.offline = True
+            for _ in range(2):
+                await cleaner.run_once()
+                detail = (await client.get(path)).json()["data"]
+                assert detail["deletion_status"] == "pending"
+                assert detail["delete_storage_failed"]
+                assert "test-bucket" not in str(detail)
+                failures = directory + "/deletion/failures"
+                result = (await client.get(failures)).json()["data"]
+                assert [(item["id"], item["name"]) for item in result["items"]] == [("file", "原件")]
+                assert (await client.get(failures, params={"page": 0})).status_code == 422
+                assert (await client.get(directory)).json()["data"]["items"] == []
+                assert backend.deletes == []
+            backend.offline = False
             if failure == "journal":
                 event.listen(Session, "before_commit", fail_commit)
                 try:
@@ -107,16 +134,20 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
                 backend.failing_key = f"test/files/{failure}.png"
                 await cleaner.run_once()
                 backend.failing_key = None
-            assert backend.deletes == ([original] if failure == "original" else [original, thumbnail])
+            assert backend.deletes == [original, thumbnail]
+            retry = [] if failure == "journal" else [f"test/files/{failure}.png"]
+            assert list(backend.objects) == retry
+            assert (await client.get(path)).json()["data"]["deletion_status"] == "pending"
 
             await cleaner.run_once()
-            assert backend.deletes[-2:] == [original, thumbnail]
-            assert len(backend.deletes) == (3 if failure == "original" else 4)
+            assert backend.deletes == [original, thumbnail, *retry]
             assert not backend.objects
             completed = backend.deletes.copy()
             await cleaner.run_once()
             assert backend.deletes == completed
             history = (await client.get(path)).json()["data"]
+            assert not history["delete_storage_failed"]
+            assert (await client.get(failures)).json()["data"]["items"] == []
             assert history["id"] == "file" and history["deleted"] and history["usages"] == []
     finally:
         await engine.dispose()

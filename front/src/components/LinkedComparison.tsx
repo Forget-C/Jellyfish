@@ -1,3 +1,4 @@
+import { localChoice } from './localChoice'
 import { type Ref, useState } from 'react'
 import { Button, Input, Space } from 'antd'
 import { ListComparison } from './ListComparison'
@@ -64,7 +65,7 @@ export function LinkedComparison({ submitRef, navigate, groups, labels, batch, b
   const sections = (reverse ? [...groups].reverse() : groups).map(group => {
     const scope = name(group)
     const choice = trial ? (eligible.includes(group) ? 'after' : undefined)
-      : group.blocked ? undefined : choices.get(group.id) ?? (group.separate ? undefined : group.initial)
+      : localChoice(group, choices.get(group.id))
     const decision = choice && group.allowed.includes(choice) ? {
       id: group.id, choice,
       values: group.items.map(item => ({ id: item.id, value: choice === 'clear' ? '' : choice === 'custom'

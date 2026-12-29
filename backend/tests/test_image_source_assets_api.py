@@ -665,11 +665,13 @@ async def test_global_deletion_requires_all_confirmed_projects(client):
     assert (await client.delete(path, params={"confirmed_project_ids": ids, "confirmed_revision": revision})).status_code == 409
     current = (await client.get(path)).json()["data"]
     assert set(current["projects"]) == {"first", "second", "third"}
-    for _ in range(2):
-        accepted = await client.delete(path, params={"confirmed_project_ids": ["third", *ids],
-                                                    "confirmed_revision": current["deletion_revision"]})
-        assert accepted.is_success, accepted.text
-    assert (await client.get(path)).json()["data"]["deletion_status"] == "pending"
+    confirmed = {"confirmed_project_ids": ["third", *ids], "confirmed_revision": current["deletion_revision"]}
+    accepted = await client.delete(path, params=confirmed)
+    assert accepted.is_success, accepted.text
+    pending = (await client.get(path)).json()["data"]
+    assert pending["deletion_status"] == "pending" and not pending["projects"]
+    assert (await client.delete(path, params=confirmed)).status_code == 409
+    assert (await client.get(path)).json()["data"] == pending
 
 
 @pytest.mark.asyncio

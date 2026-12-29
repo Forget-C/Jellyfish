@@ -1,5 +1,6 @@
 import { useUiText, uiText as translate } from '../../../uiText'
 import { Alert, Space } from 'antd'
+import { useHistoricalFile } from './useHistoricalFile'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchDialogActions } from '../../../components/workbench/WorkbenchModal'
@@ -114,11 +115,23 @@ function RuntimeMedia({ reference, label }: { reference: MediaReference; label: 
   </details>
 }
 
+/** 仅在展开历史输入后核对原件。读取失败不能据此宣告已删除。 */
+function HistoricalMedia({ reference, label }: { reference: MediaReference; label: string }) {
+  const uiText = useUiText()
+  const fileId = reference.file_id
+  const status = useHistoricalFile(fileId)
+  if (status === 'available') return <RuntimeMedia reference={reference} label={label} />
+  const message = status === 'deleted' ? '原件已删除，请重新选择参考、预检并确认生成。'
+    : status === 'pending' ? '原件正在删除' : status === 'unknown' ? '原件状态未核清' : '加载中'
+  return <p role="status">{label} · {uiText(message)}</p>
+}
+
 /** 同一份已编译的素材用途用于预检和历史阅读。 */
-export function RunInputReferences({ input, labels, regionLabel }: {
-  input: CanvasPrecheck['input']; labels?: Map<string, string>; regionLabel?: string
+export function RunInputReferences({ input, labels, regionLabel, historical }: {
+  input: CanvasPrecheck['input']; labels?: Map<string, string>; regionLabel?: string; historical?: boolean
 }) {
   const uiText = useUiText()
+  const Media = historical ? HistoricalMedia : RuntimeMedia
   const sourceLabels = labels || new Map<string, string>()
   const video = videoReferences(input, sourceLabels)
   const images = input.video_media ? [] : (input.media || []).filter(output => output.modality === 'image' && output.file_id)
@@ -126,10 +139,10 @@ export function RunInputReferences({ input, labels, regionLabel }: {
       <h3>{uiText("本次参考")}</h3>
       {video.map(group => <div key={group.key}>
         <h4>{group.label}</h4>
-        {group.rows.map(({ reference, position, label, automatic }) => <RuntimeMedia key={position} reference={reference}
+        {group.rows.map(({ reference, position, label, automatic }) => <Media key={position + reference.file_id} reference={reference}
           label={[group.rows.length > 1 ? position + ' · ' + (label || uiText("参考素材")) : label || uiText("素材 {{position}}", { position }), automatic && uiText("按角色名匹配")].filter(Boolean).join(' · ')} />)}
       </div>)}
-      {images.map((output, index) => <RuntimeMedia key={sourceKey(output.source)} reference={{ file_id: output.file_id!, media_kind: 'image' }}
+      {images.map((output, index) => <Media key={sourceKey(output.source) + output.file_id} reference={{ file_id: output.file_id!, media_kind: 'image' }}
         label={`${index + 1} · ${sourceLabels.get(sourceKey(output.source)) || output.token || uiText("参考图片")}`} />)}
     </section> : null
 }

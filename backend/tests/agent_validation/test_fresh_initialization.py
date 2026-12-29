@@ -30,6 +30,7 @@ def check_models(db):
         ("is_project_cover", "'0'", "false"),
         ("source_text", "(_utf8mb4'')", "('')"),
     }
+    file_defaults = {("delete_storage_failed", "'0'", "false")}
     ctx = MigrationContext.configure(db, opts={"compare_server_default": True})
     changes = compare_metadata(ctx, Base.metadata)
     print("MySQL schema differences:", len(changes))
@@ -39,7 +40,7 @@ def check_models(db):
         assert operation == "modify_default", change
         values = column, str(actual.arg), str(expected.arg.compile(dialect=db.dialect))
         print("default", table, values, flush=True)
-        assert values in equivalent, (table, values)
+        assert values in equivalent or (table == "files" and values in file_defaults), (table, values)
 
 
 def initialize(env, start=None):

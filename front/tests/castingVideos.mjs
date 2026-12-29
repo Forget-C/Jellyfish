@@ -1,3 +1,4 @@
+import { verifySelectedOriginal } from './selectedOriginal.mjs'
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { readFileSync } from 'node:fs'
@@ -206,6 +207,7 @@ export async function castingVideos({ looks, page, read, send, studio, controls,
     place(expected).selection = choice
     assert.deepEqual(restored.document.cards, expected.cards)
     assert.deepEqual(await usages(), protectedUses)
+    await verifySelectedOriginal({ page, read, studio }, cv.document.id, selected.file)
     assert.deepEqual(await download(selected.file), readFileSync(movie))
     assert.deepEqual(await read(endpoint('/run-receipt'), imageRun.command), imageRun.receipt)
     assert.deepEqual(await runtime(), runs)

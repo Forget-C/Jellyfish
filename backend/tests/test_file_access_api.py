@@ -163,6 +163,12 @@ async def test_legacy_thumbnail_and_unknown_size_follow_original_access(api):
         for condition in ({"min_size_bytes": 0}, {"max_size_bytes": 0}, large_unused):
             result = await client.get("files", params=scope | condition)
             assert result.json()["data"]["pagination"]["total"] == 0
+    zero = (await upload(client, project_id=project, content=b"")).json()["data"]["id"]
+    known = (await upload(client, project_id=project)).json()["data"]["id"]
+    for scope in ({}, {"project_id": project}):
+        for descending, expected in ((False, [zero, known, key]), (True, [known, zero, key])):
+            ordered = await client.get("files", params=scope | {"order": "size_bytes", "is_desc": descending})
+            assert [item["id"] for item in ordered.json()["data"]["items"]] == expected
     members.user = "reader"
     members.read = {project}
     assert (await client.get(path + "/thumbnail")).content == b"preview"
@@ -301,14 +307,25 @@ async def test_release_only_the_authorized_project_and_protect_other_references(
     assert (await client.patch(path, json={"usage": link})).status_code == 410
 
 
-async def test_worker_removes_only_authorized_bytes(api):
+async def test_worker_removes_only_authorized_bytes(api, monkeypatch):
     client, members = api
     key = (await upload(client)).json()["data"]["id"]
     tenant = TenantAccess(members.current(), members.engine).storage
     name = f"files/{key}.png"
     assert await tenant.download_file(key=name) == b"sample"
     assert (await client.delete("files/" + key)).status_code == 200
+    failures = "files/deletion/failures"
+    with monkeypatch.context() as fault:
+        fault.setattr(settings, "s3_bucket_name", "missing-" + uuid4().hex)
+        await FileCleaner(async_sessionmaker(members.engine)).run_once()
+        result = (await client.get(failures)).json()["data"]
+        assert [item["id"] for item in result["items"]] == [key]
+    assert await tenant.download_file(key=name) == b"sample"
+    members.user = "other"
+    assert (await client.get(failures)).json()["data"]["pagination"]["total"] == 0
+    members.user = "owner"
     members.tenant = uuid4().hex
+    assert (await client.get(failures)).json()["data"]["pagination"]["total"] == 0
     other = "files/" + (await upload(client)).json()["data"]["id"]
     await FileCleaner(async_sessionmaker(members.engine)).run_once()
     assert (await client.get(other + "/download")).content == b"sample"

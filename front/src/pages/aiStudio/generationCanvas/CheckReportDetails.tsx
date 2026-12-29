@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { CanvasCheckBasis, CanvasCheckContent, CanvasCheckMaterial, CanvasCheckItem, CanvasCheckReportRead, ModelRead } from '../../../services/generated'
 import { CheckRepairs } from './CheckRepairs'
 import type { RepairContext } from './CheckRepairs'
-import { HistoricalCheckProduct } from './HistoricalCheckProduct'
+import { HistoricalCheckProduct, ReportMedia } from './HistoricalCheckProduct'
 import { CanvasTextPreview } from '../../../components/workbench/CanvasTextPreview'
 import './checkCard.css'
 
@@ -52,10 +52,11 @@ export function BasisDetails({ basis, label }: { basis: CanvasCheckBasis; label:
   </details>
 }
 
-export function CheckReportDetails({ report, applicability, repairContext, itemId, models, showContext = !itemId, sourceAction, active }: {
+export function CheckReportDetails({ report, notes, applicability, repairContext, itemId, models, showContext = !itemId, sourceAction, active }: {
   itemId?: string
   models?: ModelRead[]
   report: CanvasCheckReportRead
+  notes?: Record<string, string>
   applicability?: (item: CanvasCheckItem | undefined) => string
   repairContext?: RepairContext
   showContext?: boolean
@@ -63,6 +64,8 @@ export function CheckReportDetails({ report, applicability, repairContext, itemI
   active?: boolean
 }) {
   const uiText = useUiText()
+  const materials = [report.product, report.content, ...(report.joint_products ?? []), ...(report.materials ?? [])]
+  const annotated = [...new Set(materials.map(item => item?.file_id).filter((id): id is string => !!id && !!notes?.[id]))]
   const selected = itemId && report.items.find(item => item.id === itemId)
   const standards = report.items.filter(item => item.standard)
   const uncovered = standards.filter(item => !report.results.some(result => result.item_id === item.id && result.outcome !== 'indeterminate'))
@@ -70,6 +73,10 @@ export function CheckReportDetails({ report, applicability, repairContext, itemI
     {showContext && <p>{report.scope === 'item' ? uiText("单项检查") : uiText("整卡检查")} {uiText("· 本轮已有")} {report.results.length} {uiText("项结论")}
       {report.enabled_item_ids !== null && report.enabled_item_ids !== undefined && uiText(" · 执行时启用 {{length}} 项", { length: report.enabled_item_ids.length })}
       {report.check_model_id && uiText(" · 检查模型 {{value1}}", { value1: models?.find(model => model.id === report.check_model_id)?.name || report.check_model_id })}</p>}
+    {showContext && !!report.executions?.length && <small>{uiText('费用未知')}</small>}
+    {showContext && annotated.map(id => <p key={id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      {uiText('素材备注')} · {id} <span>{notes?.[id]}</span>
+    </p>)}
     {showContext && standards.length > 0 && <p>{uiText("必须")} {standards.filter(item => item.standard?.importance !== 'advisory').length}
       {' · '}{uiText("建议")} {standards.filter(item => item.standard?.importance === 'advisory').length}
       {' · '}{uiText("尚无明确判断")} {uncovered.length}</p>}
@@ -157,9 +164,9 @@ export function FixedContent({ content, active }: { content: CanvasCheckContent;
   if (!content.file_id) return <CanvasTextPreview text={content.text || ''} label={uiText("文本内容卡")} />
   return <div>
     <p>{content.file_id}</p>
-    {active && (content.modality === 'video'
+    {active && <ReportMedia key={content.file_id} fileId={content.file_id}>{content.modality === 'video'
       ? <PlaybackContent key={content.file_id} fileId={content.file_id} type="video" />
-      : <MediaPreview key={content.file_id} fileId={content.file_id} type="image" />)}
+      : <MediaPreview key={content.file_id} fileId={content.file_id} type="image" />}</ReportMedia>}
   </div>
 }
 
