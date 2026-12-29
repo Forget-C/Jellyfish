@@ -2907,7 +2907,8 @@ try {
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
     const stale = process.env.CANVAS_ASSISTANT_STALE_ONLY
     const cases = matrix || stale ? [] : [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
-    if (expireAnswer || retryAnswer) cases.pop()
+    const recoverWrite = parameterMode === 'partial-recover'
+    if (expireAnswer || retryAnswer || recoverWrite) cases.pop()
     const answers = partialPreview ? [] : stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
     const layouts = matrix && await import('./canvasAssistantMatrix.mjs')
     for (const item of matrix ? layouts.layoutCases() : answers) {
@@ -3055,6 +3056,18 @@ try {
       assert.ok(await submit.isDisabled())
       await question.evaluate(el => el.scrollIntoView({ block: 'center' }))
       await question.screenshot({ path: join(output, storyboard ? 'question-narrow-dark.png' : 'question-desktop-light.png') })
+      let repeatedAnswer = false
+      if (recoverWrite) {
+        // 同一问题并发答复，页面仍只收到一份受理回执。
+        await page.route('**' + session + '/turns/' + turnId + '/answer', async route => {
+          const [first, duplicate] = await Promise.all([route.fetch(), route.fetch()])
+          assert.equal(first.status(), 202)
+          assert.equal(duplicate.status(), 202)
+          assert.deepEqual(await first.json(), await duplicate.json())
+          repeatedAnswer = true
+          await route.fulfill({ response: first })
+        }, { times: 1 })
+      }
       if (!parameterChoices.includes(choice)) {
         const custom = question.getByRole('textbox', { name: '自定义回答' })
         await custom.fill(choice)
@@ -3132,11 +3145,24 @@ try {
         await write.click()
         await proposal.getByText('第 2 / 2 张', { exact: true }).waitFor()
       }
-      const decision = page.waitForResponse(response => response.request().method() === 'POST' &&
-        new URL(response.url()).pathname.includes('/proposals/'))
-      await write.click()
-      const approvalResponse = await decision
-      assert.ok(approvalResponse.ok(), await approvalResponse.text())
+      if (recoverWrite) {
+        const lost = page.waitForEvent('requestfailed', request => request.url().includes('/proposals/'))
+        await page.route('**/proposals/**', async route => {
+          const response = await route.fetch()
+          assert.ok(response.ok(), await response.text())
+          await route.abort('connectionclosed')
+        }, { times: 1 })
+        await write.click()
+        await lost
+        await page.reload()
+        await open()
+      } else {
+        const decision = page.waitForResponse(response => response.request().method() === 'POST' &&
+          new URL(response.url()).pathname.includes('/proposals/'))
+        await write.click()
+        const approvalResponse = await decision
+        assert.ok(approvalResponse.ok(), await approvalResponse.text())
+      }
       const savedCanvas = (await (await fetch(canvasUrl)).json()).data
       assert.equal(savedCanvas.document.cards.find(card => card.id === 'parameter-notes').text, '确认右侧构图')
       assert.equal(savedCanvas.document.cards.find(card => card.id === 'parameter-shot').config.seconds,
@@ -3152,6 +3178,14 @@ try {
       assert.equal(await result.count(), 1)
       const reopened = (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === turnId)
       assert.ok(reopened)
+      if (recoverWrite) {
+        assert.ok(repeatedAnswer)
+        assert.equal(parameterRequests, sent + 3)
+        assert.equal(turn.question_answers.length, 1)
+        assert.equal(savedCanvas.revision, revision + written)
+        assert.equal((await (await fetch(canvasUrl)).json()).data.revision, savedCanvas.revision)
+        assert.deepEqual(reopened.operation, turn.operation)
+      }
       assert.deepEqual(reopened.question_answers, turn.question_answers)
       assert.deepEqual(reopened.proposal.groups.map(group => group.state), Array(written).fill('applied'))
       assert.deepEqual((await (await fetch(canvasUrl)).json()).data.document, savedCanvas.document)
