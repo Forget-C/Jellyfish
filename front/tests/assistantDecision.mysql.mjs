@@ -10,7 +10,8 @@ const received = []
 const separation = process.argv.includes('--active-turn')
 const batch = process.argv.includes('--batch')
 const amendment = process.argv.includes('--amendment')
-const port = amendment ? 48223 : batch ? 48222 : separation ? 48257 : 48220
+const race = process.argv.includes('--race')
+const port = race ? 48268 : amendment ? 48223 : batch ? 48222 : separation ? 48257 : 48220
 const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
 const provider = await startAssistant(async (messages, turn) => {
   received.push(messages)
@@ -162,6 +163,52 @@ try {
   assert.equal(history[1].text, '可以')
   assert.deepEqual(history[1].confirmation_outcomes[0].card_ids, ['light'])
   console.log(canvas.id, proposal.request_id, receipt.request_id)
+
+  if (race) {
+    for (const actions of [['approve', 'approve'], ['approve', 'reject'], ['reject', 'approve']]) {
+      const scene = await create('竞争', true)
+      await speak('调整光照与天气，新建连线')
+      const source = await completed(scene.id, 0)
+      const session = studio + '/chat/sessions/canvas/' + scene.id
+      const endpoint = session + '/proposals/' + source.request_id
+      const snapshot = async () => (await read(session + '/snapshot')).history.turns[0]
+      const initial = await read(scene.url)
+      const [lightGroup, weather] = (await snapshot()).proposal.groups
+      const calls = received.length
+      const bodies = actions.map(action => ({
+        action, expected_revision: initial.revision, group_ids: [lightGroup.id], decision_id: crypto.randomUUID(),
+      }))
+      // 两端同时提交并丢弃回执，再由另一端按原号重送查回。
+      const submit = (tab, data) => tab.request.post(endpoint, { data })
+      await Promise.all([page, reader].map(async (tab, i) => (await submit(tab, bodies[i])).dispose()))
+      const decided = await snapshot()
+      assert.equal(decided.approval_audit.length, 1)
+      const [decision] = decided.approval_audit
+      const attempts = await Promise.all([reader, page].map((tab, i) => submit(tab, bodies[i])))
+      const statuses = attempts.map(item => item.status())
+      console.log(scene.id, actions, statuses, (await snapshot()).approval_audit)
+      assert.deepEqual([...statuses].sort(), [200, 409])
+      const winner = bodies[statuses.indexOf(200)]
+      assert.equal(decision.action, winner.action)
+      assert.deepEqual(decision.group_ids, [lightGroup.id])
+      assert.equal(decision.outcome, winner.action === 'approve' ? 'applied' : 'rejected')
+      if (winner.action === 'approve') assert.equal(decision.executor, 'canvas-edit-worker')
+      const replay = data => submit(reader, data)
+      assert.equal((await replay({ ...winner, group_ids: [weather.id] })).status(), 409)
+      assert.equal((await replay({ ...winner, action: winner.action === 'approve' ? 'reject' : 'approve' })).status(), 409)
+      const updated = await read(scene.url)
+      assert.equal(updated.document.cards[0].text, winner.action === 'approve' ? '柔和' : '明亮')
+      assert.equal(updated.revision, initial.revision + Number(winner.action === 'approve'))
+      assert.equal((await snapshot()).proposal.groups[1].state, 'pending')
+      assert.equal((await replay({ action: 'approve', group_ids: [weather.id], decision_id: crypto.randomUUID(),
+        expected_revision: updated.revision })).status(), 200)
+      assert.equal((await read(scene.url)).document.cards[1].text, '晴天')
+      const final = (await send(session + '/snapshot')).history.turns[0]
+      assert.deepEqual(final.approval_audit.filter(item => item.group_ids.includes(lightGroup.id)), [decision])
+      assert.deepEqual(final.proposal.groups.map(item => item.state), [decision.outcome, 'applied', 'pending'])
+      assert.equal(received.length, calls)
+    }
+  }
 
   if (separation) {
     const active = await create('活动轮次')

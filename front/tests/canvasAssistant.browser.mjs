@@ -1070,7 +1070,8 @@ try {
     startWorker()
     return request
   }
-  const page = await browser.newPage({ viewport: { width: 1440, height: 960 } })
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } })
+  const page = await context.newPage()
   page.on('pageerror', error => console.error('Canvas browser page error:', error))
   page.setDefaultTimeout(8000)
   await page.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
@@ -3150,6 +3151,14 @@ try {
   } else if (process.env.CANVAS_ASSISTANT_PARAMETER_ONLY) {
     const stale = process.env.CANVAS_ASSISTANT_STALE_ONLY
     const cases = matrix || stale ? [] : [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
+    const takeOverCanvas = async path => {
+      const editor = await page.context().newPage()
+      await editor.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+      await editor.goto(path)
+      await editor.getByRole('button', { name: '取得编辑权' }).click()
+      await page.getByRole('button', { name: '取得编辑权' }).waitFor()
+      return editor
+    }
     const recoverWrite = parameterMode === 'partial-recover'
     if (expireAnswer || retryAnswer || lastCorrection || recoverWrite) cases.pop()
     const answers = partialPreview ? [] : stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
@@ -3213,6 +3222,12 @@ try {
       await independentPreview.waitFor()
       const waiting = await readCanvasChat(canvas.id)
       const sent = parameterRequests
+      if (lastCorrection) {
+        const editor = await takeOverCanvas(path)
+        await page.getByRole('button', { name: '取得编辑权' }).press('Enter')
+        await editor.getByRole('button', { name: '取得编辑权' }).waitFor()
+        await editor.close()
+      }
       assert.equal(waiting.pending_request.request_id, 'parameter-choice')
       assert.equal(waiting.pending_progress.streaming, false)
       assert.deepEqual(waiting.pending_question.options, parameterChoices)
@@ -3448,15 +3463,20 @@ try {
           await observer.close()
         }
         if (parameterMode === 'partial-retry') {
+          const editor = await takeOverCanvas(path)
           const scope = previewReports[0].scope
           linkedCorrection = true
-          const retry = await fetch(api + session + '/turns', {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ request_id: 'linked-choice', text: parameterRequest, stream_reply: true,
-              retry: { mode: 'linked', source_request_id: turnId },
-              context: { draft, revision, scope: 'selection', card_ids: ['parameter-shot', 'parameter-notes'] } }),
-          })
-          assert.equal(retry.status, 202, await retry.clone().text())
+          const retry = await editor.evaluate(async ({ session, parameterRequest, turnId, draft, revision }) => {
+            const response = await fetch(session + '/turns', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ request_id: 'linked-choice', text: parameterRequest, stream_reply: true,
+                retry: { mode: 'linked', source_request_id: turnId },
+                context: { draft, revision, scope: 'selection', card_ids: ['parameter-shot', 'parameter-notes'] } }),
+            })
+            return { status: response.status, text: await response.text() }
+          }, { session, parameterRequest, turnId, draft, revision })
+          assert.equal(retry.status, 202, retry.text)
+          await editor.close()
           let successor
           for (let i = 0; i < 80 && !successor; i++) {
             successor = (await readCanvasChat(canvas.id)).turns.find(item => item.request_id === 'linked-choice')
