@@ -7,7 +7,8 @@ const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
-const eligibility = process.argv.includes('--eligibility')
+const single = process.argv.includes('--single-camera')
+const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
 const openGoal = eligibility || process.argv.includes('--open-goal')
 const partial = process.argv.includes('--partial')
@@ -43,7 +44,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = single ? 39118 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -169,13 +170,23 @@ async function run() {
     assert.deepEqual(await reread(a), initial)
     assert.deepEqual(await tasks(), previous)
     assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
-    await click('收起方案助手')
+    if (!single) await click('收起方案助手')
     await scene.selectOption('s1')
+    if (single) {
+      const action = page.getByRole('region', { name: '助手单场摄影' })
+      await action.getByText(/第 2 场.*最多两次文本请求，费用未知.*停在候选核对/).waitFor({ timeout: 3000 })
+    }
     const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
-    await click('授权生成本场摄影')
+    await click(single ? '授权助手补本场摄影' : '授权生成本场摄影')
     const response = await receipt
     assert.ok(response.ok(), await response.text())
     const task = (await response.json()).data.task_id
+    if (single) {
+      await page.getByText('已受理本场摄影 · ' + task).waitFor()
+      await click('收起方案助手')
+      const replay = await send(a + '/direction-tasks', response.request().postDataJSON())
+      assert.equal(replay.task_id, task)
+    }
     await page.getByText('摄影候选待核对', { exact: true }).waitFor()
     await click('打开方案助手')
     await page.getByText(advice).waitFor()
