@@ -22,6 +22,7 @@ Playwright Chromium 和支持 libvpx 的 FFmpeg。下列命令使用空闲回环
 其他公开 API 联验可复用 browser_app。X-Synth-Tenant 默认 default，另有 other。
 X-Synth-User 默认 admin，普通成员为 reader 或 operator。授权文件按租户、成员、
 项目 ID 嵌套映射到 read、operate 或 none。缺省无权，用同目录原子替换切换授权。
+可选的顶层 tenant_admins 按租户列出临时管理员，供撤权前后使用同一主体。
 """
 
 import json
@@ -52,9 +53,11 @@ class BrowserIdentity:
     async def resolve(self, *, tenant_id, user_id):
         if tenant_id not in ("default", "other") or user_id not in ("admin", "reader", "operator"):
             raise InvalidMembership
+        grants = json.loads(Path(os.environ["SYNTH_GRANTS"]).read_text(encoding="utf-8"))
+        admins = grants.get("tenant_admins", {}).get(tenant_id, [])
         return Principal(
             user=UserIdentity(user_id=user_id, display_name=user_id.title()),
-            membership=TenantMembership(tenant_id=tenant_id, is_tenant_admin=user_id == "admin"),
+            membership=TenantMembership(tenant_id=tenant_id, is_tenant_admin=user_id == "admin" or user_id in admins),
         )
 
 
