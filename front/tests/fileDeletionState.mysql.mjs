@@ -1,5 +1,6 @@
 // 隔离环境和受控主体见 backend/tests/support/file_media_access.py。
 import { openCanvasSettings } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { createImageProvider } from './fileGeneration.helpers.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -24,7 +25,9 @@ async function upload(name) {
   return data(await admin.post(files + '/upload', { multipart: { file } }))
 }
 const browser = await chromium.launch()
+let provider
 try {
+  if (process.env.S12A_PYTHON) provider = await createImageProvider(admin)
   const image = await upload('ordinary')
   const path = files + '/' + image.id
   const unused = async () => (await data(await admin.get(files, {
@@ -40,7 +43,7 @@ try {
   await edit.goto(web + '/projects/' + a + '?tab=settings')
   const description = edit.getByLabel('项目简介')
   await description.fill(run)
-  async function select(label) {
+  const select = async label => {
     await edit.getByRole('button', { name: label }).click()
     await edit.getByText('从文件管理选择', { exact: true }).click()
     await edit.getByTitle(image.name, { exact: true }).click()
@@ -55,7 +58,7 @@ try {
   await drawing.getByTitle(image.name, { exact: true }).click()
   await settings.getByRole('img', { name: '画布封面预览' }).evaluate(img => img.decode())
   const page = await context.newPage()
-  async function checkDraft() {
+  const checkDraft = async () => {
     await page.goto(web + '/files')
     await page.getByRole('button', { name: '预览' + image.name }).click()
     await page.getByRole('button', { name: '删除文件', exact: true }).click()
@@ -71,6 +74,20 @@ try {
   await select('设置封面')
   await checkDraft()
   console.log('canvas and project draft protected', canvas.id)
+  const backup = run + '-backup'
+  const project = studio + '/projects/' + backup
+  await data(await admin.post(studio + '/projects', { data: { id: backup, name: backup, style: '真人都市' } }))
+  const copy = (await data(await admin.patch(project, { data: { cover_file_id: image.id } }))).cover_file_id
+  assert.ok(copy && copy !== image.id)
+  const readCopy = async () => {
+    assert.equal((await data(await admin.get(project))).cover_file_id, copy)
+    assert.deepEqual(await (await admin.get(files + '/' + copy + '/download')).body(), buffer)
+  }
+  await readCopy()
+  const storage = process.env.S12A_PYTHON && await import('./fileRace.helpers.mjs')
+  const before = storage && storage.objects()
+  const original = 'files/' + image.id + '.png'
+  if (before) assert.ok(before.includes(original))
   const remote = await browser.newPage({ locale: 'zh-CN' })
   remote.setDefaultTimeout(10000)
   await remote.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
@@ -82,6 +99,26 @@ try {
   await remote.getByText(/删除申请已受理/).waitFor()
   assert.equal((await data(await admin.get(path))).deletion_status, 'pending')
   assert.equal((await admin.get(path + '/download')).status(), 410)
+  const reopened = await context.newPage()
+  await reopened.goto(web + '/files?file=' + image.id)
+  await reopened.getByText('正在删除', { exact: true }).waitFor()
+  assert.equal(await reopened.getByRole('button', { name: '预览' + image.name }).count(), 0)
+  assert.doesNotMatch(await reopened.locator('body').innerText(), /已释放|文件已删除/)
+  const pending = await data(await admin.get(path))
+  await data(await admin.delete(path))
+  assert.deepEqual(await data(await admin.get(path)), pending)
+  assert.equal((await admin.get(path + '/download', { headers: { Range: 'bytes=7-80' } })).status(), 410)
+  assert.equal((await admin.get(path + '/thumbnail')).status(), 410)
+  const target = canvases + '/' + canvas.id
+  const proposal = { ...canvas.document, cards: [{ id: 'one', type: 'content.image', file_id: image.id }] }
+  const bind = await admin.put(target, { data: {
+    expected_revision: canvas.revision, request_id: randomUUID(), document: proposal,
+  } })
+  assert.equal(bind.status(), 422, await bind.text())
+  assert.equal((await bind.json()).data.code, 'INVALID_MEDIA_FILE')
+  assert.deepEqual((await data(await admin.get(target))).document, canvas.document)
+  await readCopy()
+  if (storage) assert.deepEqual(storage.objects(), before)
   assert.deepEqual(await unused(), [])
   const other = { 'X-Synth-Tenant': 'other' }
   assert.equal((await admin.get(path, { headers: other })).status(), 404)
@@ -91,7 +128,7 @@ try {
     data: { id: a, name: a, project_id: a, references: [{ file_id: image.id, role: 'design' }] },
   })
   assert.ok([404, 409, 410].includes(scene.status()), await scene.text())
-  const reload = page.waitForResponse(response => response.url().includes(files + '?order='))
+  const reload = page.waitForResponse(response => response.url().includes(files + '?') && new URL(response.url()).searchParams.has('order'))
   await page.reload()
   await data(await reload)
   assert.equal(await page.getByRole('button', { name: '预览' + image.name }).count(), 0)
@@ -114,15 +151,22 @@ try {
   await edit.reload()
   await edit.getByRole('img', { name: '项目封面预览' }).evaluate(img => img.decode())
   assert.equal(await description.inputValue(), run)
-  await remote.getByRole('button', { name: '核对删除进度' }).click()
+  const checkProgress = async status => {
+    const progress = remote.waitForResponse(response => response.url() === baseURL + path &&
+      response.request().method() === 'GET')
+    await remote.getByRole('button', { name: '核对删除进度' }).click()
+    assert.equal((await progress).status(), status)
+  }
+  await checkProgress(200)
   await remote.getByText('正在删除', { exact: true }).waitFor()
   await remote.context().setExtraHTTPHeaders({ 'X-Synth-User': 'reader' })
-  await remote.getByRole('button', { name: '核对删除进度' }).click()
+  await checkProgress(404)
   await remote.getByText('无法读取文件详情', { exact: true }).waitFor()
   assert.equal(await remote.getByText('文件已删除', { exact: true }).count(), 0)
   await remote.context().setExtraHTTPHeaders({})
   console.log('pending, verify storage before starting Worker')
   if (process.env.S12A_WAIT_WORKER === '1') {
+    const retained = storage && storage.objects().filter(key => key !== original)
     for (let i = 0; i < 180; i++) {
       if ((await data(await admin.get(path))).deletion_status === 'deleted') break
       await new Promise(resolve => setTimeout(resolve, 1000))
@@ -133,10 +177,17 @@ try {
     assert.deepEqual(await (await admin.get(files + '/' + same.id + '/download')).body(), buffer)
     assert.deepEqual(await (await admin.get(files + '/' + neighbor.id + '/download', { headers: other })).body(), buffer)
     assert.deepEqual(await unused(), [same.id])
+    await reopened.reload()
+    await reopened.getByText('文件已删除', { exact: true }).waitFor()
+    await readCopy()
+    if (storage) assert.deepEqual(storage.objects(), retained)
+    console.log('copy', copy)
     console.log('unused before, pending, deleted', image.id, [], same.id)
     console.log('deleted, controls readable')
   }
+  if (provider) assert.equal(provider.calls.length, 0)
 } finally {
+  provider?.close()
   await browser.close()
   await admin.dispose()
 }
