@@ -20,7 +20,7 @@ function positionKey(row: VideoPosition | StillPosition) {
 }
 
 // 只采用已保存的位置输入。局部图片不能扩展到动作区间以外，也不能在撤回后回退为整镜图。
-function videoSourceReady(row: VideoPosition, shot: PlanShot, choices: DeliveryImageChoice[] = []) {
+export function videoSourceReady(row: VideoPosition, shot: PlanShot, choices: DeliveryImageChoice[] = []) {
   if (row.mode === 'text_to_video') return !row.references?.length && !row.image_inputs?.length
   const inputs = row.image_inputs ?? []
   if (!inputs.length || row.references?.length !== inputs.length || row.references.some(kind => kind !== 'image')) return false
@@ -75,38 +75,7 @@ export function UndeliveredProgress({ plan, delivery, locate, confirm, projectId
   }
   const body = (row: VideoPosition | StillPosition) => t(hasSavedPrompt(plan, row) ? '已有正文' : '缺正文，请编写')
   if (!delivery && !plan.shots?.length) return null
-  const selected = new Set(plan.structured_script.scenes.filter(scene => delivery?.includes(scene.id))
-    .flatMap(scene => scene.items.map(item => item.id)))
-  const byItem = new Map(plan.structured_script.scenes.flatMap(scene => scene.items.map(item => [item.id, scene] as const)))
-  const labels = new Map(plan.structured_script.scenes.flatMap((scene, i) =>
-    scene.items.map(item => [item.id, t('第 {{count}} 场', { count: i + 1 })] as const)))
-  const pending = delivery && pendingScriptTargets(plan.structured_script)
-  const waits = delivery ? [
-    ...(plan.direction?.carry ?? []).filter(row => row.need === 'board'),
-    ...(plan.direction?.continuity ?? []).filter(row => row.need === 'board').map(row => row.edge),
-  ].filter(row => {
-    const scene = plan.structured_script.scenes.find(s => s.items.some(item => item.id === row.source))
-    return !scene || !boardReady(plan, scene.id)
-  }) : []
-  const shots = (plan.shots ?? []).flatMap((shot, index) => {
-    if (delivery && !shot.item_ids.some(id => selected.has(id))) return []
-    const truncated = delivery && shot.item_ids.some(id => !selected.has(id))
-    const missing = waits.filter(row => shot.item_ids.includes(row.target))
-    // 遗漏条目的相邻镜只是补镜锚点，不应被当作冲突镜头。
-    const blocked = delivery && plan.shot_issues?.some(issue =>
-      issue.reason !== '缺少承担镜头' && (issue.shot_ids.includes(shot.id) || !issue.target))
-    const review = shot.item_ids.some(id => pending?.has(id))
-    const eligible = !truncated && !blocked && !missing.length && !review
-    const stills = plan.still_positions?.filter(row => row.shot_id === shot.id) ?? []
-    const main = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
-    const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
-    const replaced = new Set(alternatives.filter(alt => alt.selected).flatMap(alt => alt.source_ids))
-    const takes = [
-      { stills, videos: main, selected: false, keys: [...stills, ...main].map(positionKey) },
-      ...alternatives.map(alt => ({ stills: [], videos: alt.positions, selected: alt.selected, keys: alt.positions.map(positionKey) })),
-    ]
-    return [{ shot, index, truncated, missing, review, eligible, takes, replaced }]
-  })
+  const { shots, labels, byItem } = deliveryShots(plan, delivery, t)
   const included = shots.filter(({ eligible, shot }) => eligible && !excluded.has(shot.id))
   const positions = new Set(included.flatMap(({ takes }) => takes.flatMap(take => take.keys.filter(key => !excluded.has(key)))))
   const first = plan.first_delivery
@@ -308,4 +277,41 @@ function DeliveryInputs({ plan, labels, positions }: {
       </p>
     })}
   </div>
+}
+
+/** 交付确认和只读影响预览使用同一套场次、分镜和位置规则。 */
+export function deliveryShots(plan: PlanRead, delivery: string[] | undefined, t: ReturnType<typeof useUiText>) {
+  const selected = new Set(plan.structured_script.scenes.filter(scene => delivery?.includes(scene.id))
+    .flatMap(scene => scene.items.map(item => item.id)))
+  const byItem = new Map(plan.structured_script.scenes.flatMap(scene => scene.items.map(item => [item.id, scene] as const)))
+  const labels = new Map(plan.structured_script.scenes.flatMap((scene, i) =>
+    scene.items.map(item => [item.id, t('第 {{count}} 场', { count: i + 1 })] as const)))
+  const pending = delivery && pendingScriptTargets(plan.structured_script)
+  const waits = delivery ? [
+    ...(plan.direction?.carry ?? []).filter(row => row.need === 'board'),
+    ...(plan.direction?.continuity ?? []).filter(row => row.need === 'board').map(row => row.edge),
+  ].filter(row => {
+    const scene = plan.structured_script.scenes.find(s => s.items.some(item => item.id === row.source))
+    return !scene || !boardReady(plan, scene.id)
+  }) : []
+  const shots = (plan.shots ?? []).flatMap((shot, index) => {
+    if (delivery && !shot.item_ids.some(id => selected.has(id))) return []
+    const truncated = delivery && shot.item_ids.some(id => !selected.has(id))
+    const missing = waits.filter(row => shot.item_ids.includes(row.target))
+    // 遗漏条目的相邻镜只是补镜锚点，不应被当作冲突镜头。
+    const blocked = delivery && plan.shot_issues?.some(issue =>
+      issue.reason !== '缺少承担镜头' && (issue.shot_ids.includes(shot.id) || !issue.target))
+    const review = shot.item_ids.some(id => pending?.has(id))
+    const eligible = !truncated && !blocked && !missing.length && !review
+    const stills = plan.still_positions?.filter(row => row.shot_id === shot.id) ?? []
+    const main = plan.video_positions?.filter(row => row.shot_id === shot.id) ?? []
+    const alternatives = plan.alternatives?.filter(row => row.positions[0]?.shot_id === shot.id) ?? []
+    const replaced = new Set(alternatives.filter(alt => alt.selected).flatMap(alt => alt.source_ids))
+    const takes = [
+      { stills, videos: main, selected: false, keys: [...stills, ...main].map(positionKey) },
+      ...alternatives.map(alt => ({ stills: [], videos: alt.positions, selected: alt.selected, keys: alt.positions.map(positionKey) })),
+    ]
+    return [{ shot, index, truncated, missing, review, blocked, eligible, takes, replaced }]
+  })
+  return { shots, labels, byItem }
 }
