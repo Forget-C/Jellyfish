@@ -221,7 +221,7 @@ export function RunHistory({ onLocate, request, runs, canvas, catalog, currentOu
             {actualCards.has(page.cardId)
               ? <Button size="small" onClick={() => location.locate(page.cardId!)}>{uiText('定位原卡')}</Button>
               : <p role="status">{uiText('源卡已删除，可返回运行列表')}</p>}
-            {record.nodes.map((node, index) => <RunHistoryNode onWait={close} key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
+            {record.nodes.map((node, index) => <RunHistoryNode notes={canvas.material_notes} onWait={close} key={node.id} node={node} disabled={disabled} saving={saving} cancelling={cancelling.has(node.id)}
               feedback={index === 0 ? feedback : undefined}
               currentResult={!!node.result_set_id && !!currentOutputs?.[node.card_id]?.some(output => output.result_set_id === node.result_set_id)}
               onSave={(value, position) => void save(value, position)} onCopy={value => void copy(value)}

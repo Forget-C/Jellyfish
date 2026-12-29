@@ -454,6 +454,7 @@ export class StudioFilesService {
         projectId,
         confirmedProjectIds,
         confirmedRevision,
+        confirmedHistory,
     }: {
         fileId: string,
         /**
@@ -468,6 +469,10 @@ export class StudioFilesService {
          * 按项目归属删除时须提交详情返回的非空 deletion_revision
          */
         confirmedRevision?: (string | null),
+        /**
+         * 额外核对后明确纳入此版本的历史影响，默认排除
+         */
+        confirmedHistory?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -479,6 +484,7 @@ export class StudioFilesService {
                 'project_id': projectId,
                 'confirmed_project_ids': confirmedProjectIds,
                 'confirmed_revision': confirmedRevision,
+                'confirmed_history': confirmedHistory,
             },
             errors: {
                 409: `文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法`,

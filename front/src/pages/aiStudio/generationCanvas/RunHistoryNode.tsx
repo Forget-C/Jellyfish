@@ -15,7 +15,8 @@ import { activeNode, canvasNodeLabel } from './useGenerationCanvasRuntime'
 
 const contentTypes = { text: '文本', image: '图片', video: '视频' } as const
 
-export function RunHistoryNode({ node, currentResult, disabled, saving, cancelling, feedback, onSave, onCancel, onWait, onCopy }: {
+export function RunHistoryNode({ notes, node, currentResult, disabled, saving, cancelling, feedback, onSave, onCancel, onWait, onCopy }: {
+  notes?: Record<string, string> | null
   node: CanvasNodeRead; currentResult: boolean; disabled: boolean; saving: string; cancelling: boolean; feedback?: ReactNode
   onSave: (node: CanvasNodeRead, position: number) => void; onCancel: () => void; onWait: () => void; onCopy: (text: string) => void
 }) {
@@ -65,7 +66,11 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
     </div>
     {node.outputs.map((item, index) => {
       const state = item.file_id && node.output_deletions?.[item.file_id]
-      return state && <p key={index}>{uiText('结果 {{index}}', { index: index + 1 })} · {uiText(state === 'deleted' ? '原件已删除' : '原件正在删除')}</p>
+      const note = item.file_id && notes?.[item.file_id]
+      return state && <div key={index}>
+        <p>{uiText('结果 {{index}}', { index: index + 1 })} · {uiText(state === 'deleted' ? '原件已删除' : '原件正在删除')}</p>
+        {note && <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{note}</p>}
+      </div>
     })}
     {hasResult && <div className="generation-history-result">
       {image && <div className="generation-drawer-media generation-history-media"><MediaPreview key={image} fileId={image} type="image" /></div>}
