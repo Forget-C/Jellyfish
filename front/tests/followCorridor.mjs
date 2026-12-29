@@ -97,6 +97,8 @@ async function optimizeAndExport(context) {
   const baseline = await tasks()
   const state = await runtime()
   assert.equal(state.runs.length, 8)
+  assert.equal(baseline.items.length, 12)
+  assert.ok(baseline.items.every(task => task.status === 'succeeded'))
   const originals = new Map()
   for (const run of state.runs) {
     const item = selection(run)
@@ -130,15 +132,23 @@ async function optimizeAndExport(context) {
   await page.reload()
   assert.deepEqual(await read(b()), saved)
   assert.deepEqual(await reports(), [report])
-  assert.deepEqual(await read(b('/checks/check/reports')), [history])
+  // 验收卡同时返回同目标报告和本卡历史。
+  assert.deepEqual(await read(b('/checks/check/reports')), [report, history])
   assert.deepEqual((await runtime()).runs, state.runs)
   assert.equal((await runtime()).current_outputs[rear][0].file_id, joined.file_id)
   assert.deepEqual(await download(fixed), image)
   assert.equal(receipts.length, 8)
   for (const { command, receipt } of receipts) assert.deepEqual(await read(b('/run-receipt'), command), receipt)
+  // 历史版本仍属于本画布。当前使用另按正式输出和选片核对。
+  const catalog = await read(b('/files'))
   for (const [id, bytes] of originals) {
     assert.deepEqual(await download(id), bytes)
-    assert.ok((await read(studio + '/files/' + id)).canvas_locations.some(row => row.canvas_id === receipt.canvas_id))
+    const source = state.runs.find(run => selection(run).file_id === id).nodes[0].card_id
+    assert.ok(catalog.items.find(item => item.file_id === id)?.sources.some(row => row.card_id === source))
+    const usage = (await read(studio + '/files/' + id)).canvas_locations
+    assert.equal(usage.some(row => row.canvas_id === receipt.canvas_id && row.kind === 'current_output'),
+      [versions[4].file_id, joined.file_id].includes(id) || ![front, rear].includes(source))
+    if (picks.some(pick => pick.file_id === id)) assert.ok(usage.some(row => row.card_id === shot.id))
   }
   assert.deepEqual(await tasks(), baseline)
   const final = await read(controls)
