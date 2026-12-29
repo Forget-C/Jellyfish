@@ -6,11 +6,12 @@ import json
 from app.schemas.canvas_edit_intents import (
     CanvasRemovalTarget, DeleteCardEdit, DisconnectCardsEdit, ReleaseBindingEdit,
 )
-from app.schemas.generation_canvas import CanvasDocument, ModelCard, PromptInstruction, PromptReference
+from app.schemas.generation_canvas import CanvasDocument, ModelCard, PromptInstruction, PromptReference, ShotDesignCard
 from app.services.generation_canvas.graph_edit import remove_card, remove_edges
 
 
-def removal_impact(document: CanvasDocument, card_id: str, target: CanvasRemovalTarget) -> tuple[str, str] | None:
+def removal_impact(document: CanvasDocument, card_id: str, target: CanvasRemovalTarget,
+                   *, visible_ids: set[str] | frozenset[str] = frozenset()) -> tuple[str, str] | None:
     """Return the preview label and a digest of affected saved content."""
     card = next((item for item in document.cards if item.id == card_id), None)
     if card is None:
@@ -33,10 +34,17 @@ def removal_impact(document: CanvasDocument, card_id: str, target: CanvasRemoval
             return None
         linked_edges = [edge.model_dump(mode='json') for edge in document.edges
                         if edge.target_card == card_id and edge.source_card == binding.source.card_id]
-        impact = [card.model_dump(mode='json'), linked_edges]
+        shared = [(other.id, item.id) for other in document.cards
+                  for item in getattr(other, 'input_bindings', [])
+                  if item.source == binding.source and (other.id, item.id) != (card_id, binding.id)]
+        impact = [card.model_dump(mode='json'), linked_edges, shared]
         label = f'{binding.input_port} · {binding.source.card_id} · {binding.id}'
+        if shared:
+            label += ' · 其他采用保留：' + '、'.join(
+                f'{owner}/{key}' if owner in visible_ids else '范围外采用'
+                for owner, key in shared)
     else:
-        if (document.fixed_source and document.fixed_source.card_id == card_id
+        if (document.fixed_source and (document.fixed_source.card_id == card_id or card_id in document.fixed_source.shot_basis)
                 or any(source.card_id == card_id for source in document.archived_sources)):
             return None
         if any(binding.source.card_id == card_id for other in document.cards if other.id != card_id
@@ -45,8 +53,16 @@ def removal_impact(document: CanvasDocument, card_id: str, target: CanvasRemoval
         edges = [edge.model_dump(mode='json') for edge in document.edges
                  if card_id in (edge.source_card, edge.target_card)]
         groups = [group.model_dump(mode='json') for group in document.groups if card_id in group.card_ids]
-        impact = [card.model_dump(mode='json'), edges, groups]
+        productions = [(shot.id, item.model_dump(mode='json')) for shot in document.cards
+                       if isinstance(shot, ShotDesignCard) for item in shot.productions if item.model_card_id == card_id]
+        impact = [card.model_dump(mode='json'), edges, groups, productions]
         label = f'{len(edges)} 条相邻连接 · {len(groups)} 个编组'
+        for owner, item in productions:
+            if owner in visible_ids:
+                label += f" · 解除制作归属 {owner}/{item.get('position_id') or item['role']}"
+            else:
+                label += ' · 解除范围外制作归属'
+    label = f'{card_id} · {label}。仅编辑画布，不取消任务，不移除项目归属，不删除原件。撤销无法恢复已永久删除的原件。'
     return label, sha256(json.dumps(impact, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 

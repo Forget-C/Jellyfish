@@ -1036,7 +1036,7 @@ async def test_canvas_approval_mode_is_persisted_per_canvas(canvas_client):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('action', ['edit', 'prompt', 'replacement', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
+@pytest.mark.parametrize('action', ['edit', 'prompt', 'replacement', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'release-selection', 'delete-with-extra'])
 async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_client, monkeypatch, action):
     canvas = (await canvas_client.post('/canvases', json={'name': '自动审批'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -1059,6 +1059,13 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         draft['cards'] = [card]
     if conflict or write_conflict or preview_only or prompt:
         action = 'edit'
+    selected_only = action == 'release-selection'
+    if selected_only:
+        action = 'release'
+    if action == 'delete' and not extra_change:
+        draft['cards'].append({'id': 'shot', 'type': 'direction.shot',
+                               'production_positions': [{'position_id': 'take-1', 'purpose': 'segment'}],
+                               'productions': [{'model_card_id': 'target', 'position_id': 'take-1', 'role': 'segment'}]})
     if action == 'release':
         # 独立素材绑定可单独解除，不涉及删除提示词正文片段。
         card['type'] = 'model.image'
@@ -1069,12 +1076,15 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         card['input_bindings'] = [{'id': 'selected-image', 'input_port': 'image', 'source': {
             'canvas_id': canvas['id'], 'card_id': 'reference', 'port_id': 'image', 'position': 0,
         }}]
+        draft['cards'].append({**card, 'id': 'other-take'})
+        draft['edges'].append({**draft['edges'][0], 'id': 'other-link', 'target_card': 'other-take'})
+        draft['input_order']['other-take'] = {'image': ['other-link']}
     saved = await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': 0, 'document': draft})
     assert saved.status_code == 200, saved.text
     revision = saved.json()['data']['revision']
     assert (await canvas_client.patch(assistant + '/approval', json={'approval_mode': 'automatic'})).status_code == 200
     initial = {'revision': revision, 'draft': draft, 'scope': 'selection', 'card_ids': ['target']}
-    if extra_change:
+    if action in ('release', 'delete') and not selected_only:
         initial = {**initial, 'scope': 'canvas', 'card_ids': []}
     name = 'preview_canvas_changes'
     target = {'edit': {'kind': 'video_prompt_segment', 'segment_id': 'first'} if prompt else {'kind': 'card_text'},
@@ -1147,6 +1157,26 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         assert denied.status_code == 409, denied.text
         assert not reviews
         assert (await canvas_client.get(url)).json()['data']['revision'] == revision
+        if action in ('release', 'delete'):
+            impact = explicit.detail['proposal']['groups'][0]['edits'][0]['before']
+            assert '不移除项目归属' in impact and '不取消任务' in impact and '无法恢复已永久删除的原件' in impact
+            if selected_only:
+                assert '范围外采用' in impact and 'other-take' not in impact
+            elif action == 'release':
+                assert 'other-take' in impact
+            else:
+                assert 'shot/take-1' in impact
+            approved = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/explicit'),
+                                                json={**decision, 'approval_mode': 'manual'})
+            assert approved.status_code == 200, approved.text
+            document = (await canvas_client.get(url)).json()['data']['document']
+            cards = {item['id']: item for item in document['cards']}
+            if action == 'release':
+                assert not cards['target']['input_bindings']
+                assert cards['other-take']['input_bindings'][0]['source']['card_id'] == 'reference'
+                assert len(document['edges']) == 2
+            else:
+                assert 'target' not in cards and not cards['shot'].get('productions')
         return
     if extra_change:
         assert len(explicit.detail['proposal']['groups'][0]['edits']) == 2, explicit.receipt.text
