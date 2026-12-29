@@ -21,20 +21,19 @@ async def test_edit(canvas_client, setup, opinion):
     canvas = (await canvas_client.post('/canvases', json={'name': '镜头'})).json()['data']
     url = f"/canvases/{canvas['id']}"
     assistant = url + '/assistant'
-    card = {'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
-        {'kind': 'text', 'id': 'first', 'text': '快速推近'}]}}
+    card = {'id': 'target', 'type': 'content.text', 'text': '快速推近'}
     draft = dict(canvas['document'], cards=[card])
     saved = await canvas_client.put(url, json={'request_id': 'initial', 'expected_revision': 0, 'document': draft})
     revision = saved.json()['data']['revision']
     assert (await canvas_client.patch(assistant + '/approval', json={'approval_mode': 'automatic'})).is_success
     context = dict(revision=revision, draft=draft, scope='selection', card_ids=['target'])
-    change = dict(card_id='target', target=dict(kind='video_prompt_segment', segment_id='first'), text='缓慢推近')
+    change = dict(card_id='target', target=dict(kind='card_text'), text='缓慢推近')
     replies.extend([call(1, 'read_canvas'), call(2, 'preview_canvas_changes', groups=[
         dict(title='字段', changes=[dict(kind='edit_field', change=change)])]), ('准备了修改建议', 'stop'),
         (json.dumps(dict(decision=opinion, reason='核对幅度')), 'stop')])
     source = 'a' * 32
     turn = await observe_canvas_turn(canvas_client, assistant, json={
-        'request_id': source, 'context': context, 'text': '把这张卡的推近放慢'})
+        'request_id': source, 'context': context, 'text': '把这张卡的正文改为缓慢推近'})
     assert turn.detail['automatic_approval'] and turn.detail['proposal']['state'] == 'pending'
     assert (await canvas_client.get(url)).json()['data']['revision'] == revision
     response = await canvas_client.post(canvas_chat_action_url(assistant, '/proposals/' + source), json={
@@ -45,7 +44,7 @@ async def test_edit(canvas_client, setup, opinion):
     assert suggestion['messages'][-1]['tool_call_id'] == 'call_2'
     assert not review.get('tools') and '缓慢推近' in review['messages'][-1]['content']
     actual = (await canvas_client.get(url)).json()['data']
-    assert actual['document']['cards'][0]['prompt']['segments'][0]['text'] == (
+    assert actual['document']['cards'][0]['text'] == (
         '缓慢推近' if opinion == 'approve' else '快速推近')
     sdk.force_flush()
     spans = sink.get_finished_spans()

@@ -33,7 +33,7 @@ def test_new_video_duration_contract_preserves_integer_semantics():
             video(invalid)
 
 
-def mock_structure_reply(monkeypatch, change):
+def mock_structure_reply(monkeypatch, change, reviews=None):
     """Respond to the assistant against the public supplier tool interface."""
     original_send = httpx.AsyncClient.send
 
@@ -41,9 +41,17 @@ def mock_structure_reply(monkeypatch, change):
         if request.url.host != 'example.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
+        if reviews is not None and not body.get('tools'):
+            reviews.append(json.loads(body['messages'][-1]['content']))
+            return httpx.Response(200, request=request, json={
+                'id': 'independent-review', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+                'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant',
+                    'content': '{"decision":"approve","reason":"原话与预演一致"}'}}],
+            })
         tools = [m['tool_call_id'] for m in body['messages'] if m['role'] == 'tool']
         call = ('read_canvas', {}) if not tools else (
-            ('preview_canvas_structure', {'change': change}) if 'structure' not in tools else None
+            (('preview_canvas_changes', {'groups': change}) if isinstance(change, list)
+             else ('preview_canvas_structure', {'change': change})) if 'structure' not in tools else None
         )
         outcome = next((m['content'] for m in body['messages'] if m.get('tool_call_id') == 'structure'), '')
         if '当前画布不允许' in outcome and outcome.startswith('{'):
@@ -1717,3 +1725,66 @@ async def test_saved_video_cards_follow_timing_plan(canvas_client, monkeypatch, 
         assert accepted.is_success, accepted.text
         revised = (await canvas_client.get(url)).json()['data']['document']['cards'][0]
         assert revised['model_id'] == 'five-only' and revised['config']['seconds'] == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+@pytest.mark.parametrize('connect', [False, True])
+async def test_automatic_ordinary_structure(canvas_client, monkeypatch, connect):
+    canvas = (await canvas_client.post('/canvases', json={'name': '普通编辑'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    document = {**canvas['document'], 'cards': [
+        {'id': 'notes', 'type': 'content.text', 'text': '参考正文'}, {'id': 'target', 'type': 'model.text'},
+    ]}
+    saved = await canvas_client.put(url, json={
+        'request_id': 'setup', 'expected_revision': canvas['revision'], 'document': document,
+    })
+    assert saved.status_code == 200
+    canvas = (await canvas_client.get(url)).json()['data']
+    reviews = []
+    change = ({'kind': 'connect_cards', 'source_card': 'notes', 'source_port': 'text',
+               'target_card': 'target', 'target_port': 'text'} if connect else {'kind': 'add_text_card', 'text': '雨夜'})
+    text = '把 notes 连到 target' if connect else '新建一张文本卡，正文为雨夜'
+    mock_structure_reply(monkeypatch, change, reviews)
+    assert (await canvas_client.patch(url + '/assistant/approval', json={'approval_mode': 'automatic'})).is_success
+    exchange = await send_structure(canvas_client, url, canvas, text)
+    assert exchange['automatic_approval'], exchange
+    assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
+    result = await canvas_client.post(canvas_chat_action_url(url, '/proposals/structure'), json={
+        'action': 'approve', 'approval_mode': 'automatic', 'expected_revision': canvas['revision'],
+        'group_ids': [exchange['proposal']['groups'][0]['id']],
+    })
+    assert result.status_code == 200, result.text
+    assert result.json()['data']['automatic_review']['status'] == 'approved'
+    review, = reviews
+    assert review['user_request'] == text and review['evidence']['diff']['differences']
+    current = (await canvas_client.get(url)).json()['data']['document']
+    if connect:
+        edge, = current['edges']
+        assert (edge['source_card'], edge['target_card']) == ('notes', 'target')
+    else:
+        assert current['cards'][-1]['text'] == '雨夜'
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('assistant_edit_model')
+async def test_one_card_request_cannot_sign_two_independent_additions(canvas_client, monkeypatch):
+    canvas = (await canvas_client.post('/canvases', json={'name': '明确数量'})).json()['data']
+    url = f"/canvases/{canvas['id']}"
+    reviews = []
+    mock_structure_reply(monkeypatch, [
+        {'title': key, 'changes': [{'kind': 'add_card', 'reference': key,
+                                    'card': {'kind': 'add_text_card', 'text': '雨夜'}}]}
+        for key in ('first', 'second')
+    ], reviews)
+    assert (await canvas_client.patch(url + '/assistant/approval', json={'approval_mode': 'automatic'})).is_success
+    exchange = await send_structure(canvas_client, url, canvas, '新建一张文本卡，正文为雨夜')
+    assert len(exchange['proposal']['groups']) == 2
+    assert not exchange['automatic_approval']
+    denied = await canvas_client.post(canvas_chat_action_url(url, '/proposals/structure'), json={
+        'action': 'approve', 'approval_mode': 'automatic', 'expected_revision': canvas['revision'],
+        'group_ids': ['1', '2'],
+    })
+    assert denied.status_code == 409
+    assert not reviews
+    assert (await canvas_client.get(url)).json()['data']['revision'] == canvas['revision']
