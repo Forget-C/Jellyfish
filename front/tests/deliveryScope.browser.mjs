@@ -16,7 +16,8 @@ const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
 const scriptCopy = process.argv.includes('--script-copy')
 const latePrompt = process.argv.includes('--late-prompt')
-const originalScope = process.argv.includes('--original-scope')
+const originalSheet = process.argv.includes('--original-sheet')
+const originalScope = originalSheet || process.argv.includes('--original-scope')
 const shootMixed = originalScope || latePrompt || scriptCopy || process.argv.includes('--shoot-mixed')
 const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy, latePrompt)
 const promptChoice = process.argv.includes('--prompt-choice')
@@ -62,6 +63,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(promptChoice ? { prefix: 's10b15-', port: 21502, apiPort: 21503 } : {}),
   ...(shootMixed ? { prefix: 's10b05-', port: 20502, apiPort: 20503 } : {}),
   ...(originalScope && { prefix: 's10b50-', port: 25002, apiPort: 25003 }),
+  ...(originalSheet && { prefix: 's10b52-', port: 25202, apiPort: 25203 }),
   ...(latePrompt && { prefix: 's10b16-', port: 21602, apiPort: 21603 }),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
@@ -828,7 +830,7 @@ journey: try {
           assistant.verify()
         } else if (originalScope) {
           const { checkOriginalScope } = await import('./originalScope.mjs')
-          await checkOriginalScope(context, { send, receipt, canvasPath, made: await shootDelivered(context) })
+          await checkOriginalScope(context, { originalSheet, send, receipt, canvasPath, made: await shootDelivered(context) })
         } else await shootDelivered(context)
       } else {
         const { prepareDelivered } = await import('./prepareDelivered.mjs')

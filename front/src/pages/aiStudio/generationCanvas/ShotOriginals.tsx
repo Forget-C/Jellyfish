@@ -46,13 +46,13 @@ function measuredSeconds(url: string): Promise<number | undefined> {
 }
 
 function downloadSheet(rows: Reviewed[], t: ReturnType<typeof useUiText>) {
-  const header = ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态']
-  const records = rows.map(({ number, shot, item, formal, filename, seconds, note }) => {
+  const header = ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态', '场次']
+  const records = rows.map(({ number, scenes, shot, item, formal, filename, seconds, note }) => {
     const sound = shot.sound?.document
       ? shot.sound.document.segments?.map(part => part.kind === 'text' ? part.text : '').join('')
       : shot.sound?.text
     return [number, t(formal ? '正式' : '备选'), positionText(t, item), filename, item.use_seconds,
-      filename ? seconds : undefined, sound, item.handoff, note, filename ? t('可用') : t('缺项')]
+      filename ? seconds : undefined, sound, item.handoff, note, filename ? t('可用') : t('缺项'), scenes.map(scene => scene.title).join(' · ')]
   })
   const cell = (value: unknown) => {
     const text = String(value ?? '')
@@ -142,7 +142,7 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
       <p>{t('扩展名按下载时的原件格式确定。')}</p>
       {review.map(row => <article key={row.key}>
         <div>{row.label}</div>
-        {sheet && <Input aria-label={t('后期备注')} placeholder={t('后期备注')} value={row.note ?? ''}
+        {sheet && <Input.TextArea autoSize={{ minRows: 1, maxRows: 4 }} aria-label={t('后期备注')} placeholder={t('后期备注')} value={row.note ?? ''}
           onChange={event => {
             const note = event.target.value
             setReview(list => list?.map(entry => entry.key === row.key ? { ...entry, note } : entry))
