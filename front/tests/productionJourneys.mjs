@@ -4,23 +4,27 @@ function server(ticket, offset = 0) {
   return { prefix: 's10b' + String(ticket).padStart(2, '0') + '-', port, apiPort: port + 1 }
 }
 
+const cancellationServer = { prefix: 's12b28-', port: 41228, apiPort: 51228 }
 const batchTickets = {
   '': 6, '--dynamic': 17, '--selection': 22, '--subset': 23, '--usage': 24, '--queue': 26,
   '--lost-runs': 28, '--worker-restart': 29, '--external-unknown': 30, '--cancellation': 32,
   '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
+  '--cancel-file': cancellationServer, '--confirm-cancel-file': cancellationServer, '--stop-file': cancellationServer,
   '--recover-file': { prefix: 's12b26-', port: 41226, apiPort: 51226 },
 }
 
 export function batchJourney(args) {
   const mode = args[0] ?? ''
   if (args.length > 1 || !Object.hasOwn(batchTickets, mode)) throw new Error('请选择单个批量制作场景')
-  const targetExit = mode === '--target-exit'
+  const targetExit = mode === '--target-exit' || mode === '--stop-file'
+  const cancelFile = mode === '--cancel-file' ? 'accepted' : mode === '--confirm-cancel-file' ? 'confirmed' : null
   const recoverFile = mode === '--recover-file'
-  const queueFile = recoverFile || targetExit || mode === '--queue-file'
+  const queueFile = !!cancelFile || recoverFile || targetExit || mode === '--queue-file'
   const ownership = mode === '--ownership'
   const dynamic = mode === '--dynamic'
   return {
-    server: recoverFile ? batchTickets[mode] : server(batchTickets[mode]),
+    cancelFile,
+    server: typeof batchTickets[mode] === 'number' ? server(batchTickets[mode]) : batchTickets[mode],
     recoverFile, selection: !!mode && !dynamic, dynamic,
     usage: mode === '--usage', subset: mode === '--subset', lostRuns: mode === '--lost-runs',
     restart: mode === '--worker-restart', external: mode === '--external-unknown', cancellation: mode === '--cancellation',
