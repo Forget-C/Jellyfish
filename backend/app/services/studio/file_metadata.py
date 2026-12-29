@@ -261,10 +261,30 @@ class SqlAlchemyFileMetadataRepository:
 
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
         """只返回清理所需的信息，避免在存储 I/O 期间持有行对象。"""
-        rows = await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
+        rows = (await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
             FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None), FileItem.id > after_id,
-        ).order_by(FileItem.id).limit(limit))
-        return [PendingFileDeletion(file_id, key, thumbnail) for file_id, key, thumbnail in rows]
+        ).order_by(FileItem.id).limit(limit))).all()
+        if not rows:
+            return []
+        candidates = {key for _, original, thumb in rows for key in (original, thumb) if key}
+        # 一页只核对一次。任一未申请文件都保留对象；同时申请时由最后一件负责清理。
+        # MySQL 的缩略图列可能忽略大小写，按存储键原文归集。
+        references = await self._db.execute(select(
+            FileItem.id, FileItem.storage_key, FileItem.thumbnail_key, FileItem.delete_requested_at,
+        ).where(
+            FileItem.deleted_at.is_(None),
+            or_(FileItem.storage_key.in_(candidates), FileItem.thumbnail_key.in_(candidates)),
+        ).order_by(FileItem.id))
+        owners: dict[str, str | None] = {}
+        for file_id, original, thumb, requested in references:
+            for key in (original, thumb):
+                if key and owners.get(key, file_id) is not None:
+                    owners[key] = file_id if requested else None
+        return [
+            PendingFileDeletion(file_id, tuple(key for key in dict.fromkeys((original, thumb))
+                                               if key and owners.get(key) == file_id))
+            for file_id, original, thumb in rows
+        ]
 
     async def mark_deleted(self, file_id: str, at: datetime) -> None:
         """只更新待清理状态，重复记账不覆盖已经保存的时间。"""

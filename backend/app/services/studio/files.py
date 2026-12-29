@@ -233,7 +233,7 @@ class StudioFileService:
             pending = await self._metadata.list_pending_deletions(after_id=after_id, limit=limit)
         for item in pending:
             try:
-                for key in dict.fromkeys(value for value in (item.storage_key, item.thumbnail_key) if value):
+                for key in item.keys:
                     await self._storage.delete_file(key=key)
                 async with self._transaction():
                     await self._metadata.mark_deleted(item.id, utcnow())
