@@ -68,7 +68,8 @@ const frameVersions = syncSelection || fiveVersions || process.argv.includes('--
 const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
 const replaceFrame = process.argv.includes('--replace-frame')
 const originalBytes = process.argv.includes('--original-bytes')
-const manualSeven = originalBytes || !!continuity || replaceFrame || (!corridor && frameVersions) || process.argv.includes('--manual-seven')
+const reopen = process.argv.includes('--reopen-production')
+const manualSeven = reopen || originalBytes || !!continuity || replaceFrame || (!corridor && frameVersions) || process.argv.includes('--manual-seven')
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
@@ -181,6 +182,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
   ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
+  ...(reopen && { prefix: 's10b69-', port: 26902, apiPort: 26903 }),
   ...(continuity && { prefix: 's10b38-', port: 23802, apiPort: 23803 }),
   ...(process.argv.includes('--review-media') && { prefix: 's10b49-', port: 24902, apiPort: 24903 }),
   ...(historyCheck && { prefix: 's10b55-', port: 25502, apiPort: 25503 }),

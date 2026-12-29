@@ -12,7 +12,7 @@ const assertColor = (rgb, channel) => {
 const duration = input => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=duration',
   '-of', 'csv=p=0', 'pipe:0'], { input }))
 
-export async function manualHandoff({ corridor, page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
+export async function manualHandoff({ corridor, page, device, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const button = name => page.getByRole('button', { name, exact: true })
   const download = async file => (await page.request.get(studio + '/files/' + file + '/download')).body()
@@ -109,6 +109,12 @@ export async function manualHandoff({ corridor, page, frameVersions, send, api, 
   }
   let { image, check } = await pick(7000, 1)
   if (corridor) return corridor.finish({ versions, path, ffmpeg, generate, runtime, precheck, download, image, check })
+  if (process.argv.includes('--reopen-production')) {
+    const { reopenProduction } = await import('./reopenProduction.mjs')
+    ffmpeg('-y', '-f', 'lavfi', '-i', 'color=white:s=128x128:r=10:d=5', '-c:v', 'libx264', path)
+    return reopenProduction({ page, device, read, send, b, save, controls, made, rear, wait, runtime,
+      download, original, image, after, api, precheck, position })
+  }
   if (five) {
     const { verifyVersions } = await import('./fiveVersions.mjs')
     return verifyVersions({ page, versions, path, ffmpeg, pixel, generate, b, read, save, runtime, precheck, rear, download,
