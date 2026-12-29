@@ -56,6 +56,7 @@ class FileRecord:
     deleted_at: datetime | None = None
     width: int | None = None
     height: int | None = None
+    delete_storage_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ class FileListQuery:
     file_type: FileType | None = None
     chapter_title: str | None = None
     position_ids: set[str] | None = None
+    delete_storage_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,7 @@ class FileView:
     width: int | None = None
     height: int | None = None
     deletion_status: Literal["pending", "deleted"] | None = None
+    delete_storage_failed: bool = False
 
 
 @dataclass(frozen=True)
@@ -230,6 +233,9 @@ class FileMetadataRepository(Protocol):
 
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
         """按文件 ID 分页读取已申请、未完成的删除记录。"""
+
+    async def mark_delete_storage_failed(self, file_id: str) -> None:
+        """记录未完成的存储操作，不保存供应商错误。"""
 
     async def mark_deleted(self, file_id: str, at: datetime) -> None:
         """条件更新尚待记账的记录，保留文件及历史关系。"""

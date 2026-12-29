@@ -81,6 +81,20 @@ async def list_files_api(
     )
 
 
+@router.get("/deletion/failures", operation_id="file_deletion_failures")
+async def list_deletion_failures(
+    page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PaginatedData[FileRead]]:
+    """仅列出当前仍有权查看且因存储故障待重试的文件。"""
+    items, total = await build_file_service(db).list_files(FileListQuery(
+        page=page, page_size=page_size, delete_storage_failed=True,
+    ))
+    return paginated_response(
+        [FileRead.model_validate(item) for item in items], page=page, page_size=page_size, total=total,
+    )
+
+
 @router.get("/filters/positions", operation_id="file_positions")
 async def list_file_positions(
     project_id: str | None = None, db: AsyncSession = Depends(get_tenant_db, scope="function"),
