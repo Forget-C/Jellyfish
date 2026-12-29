@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails, toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function verifyHistoryCheck({ corridor, page, versions, b, read, save, runtime, download, controls, api, precheck, check }) {
+export async function verifyHistoryCheck({ publish, corridor, page, versions, b, read, save, runtime, download, controls, api, precheck, check }) {
   const [, second, , fourth] = versions
   const before = (await read(b())).document
   const current = await runtime()
@@ -131,6 +131,11 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
     return verifyOutputDeletion({ page, b, read, runtime, download, controls, api, versions, tasks })
   }
   if (process.argv.includes('--file-impacts')) {
+    if (process.argv.includes('--estimates')) {
+      // 再留两件普通历史，供同单对照与备注制样。
+      await publish('orange')
+      await publish('purple')
+    }
     const { verifyFileImpacts } = await import('./fileImpacts.mjs')
     return verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate: versions[0].file_id })
   }

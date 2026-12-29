@@ -82,7 +82,7 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   }
   if (batch) {
     const { verifyBatchReview } = await import('./batchReview.mjs')
-    await verifyBatchReview({ files, versions, page, read, file, reports, controls, b, save })
+    await verifyBatchReview({ files, versions, page, read, file, reports, controls, b, save, download })
     return verifyNoCalls(await read(controls))
   }
   if (joint) {

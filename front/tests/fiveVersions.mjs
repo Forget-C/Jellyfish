@@ -30,7 +30,7 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   await publish('yellow')
   if (history) {
     const { verifyHistoryCheck } = await import('./historyCheck.mjs')
-    return verifyHistoryCheck({ page, versions, b, read, save, runtime, download, controls, api, precheck, check })
+    return verifyHistoryCheck({ page, publish, versions, b, read, save, runtime, download, controls, api, precheck, check })
   }
   await page.reload()
   await openCanvasCard(page, 'check')
