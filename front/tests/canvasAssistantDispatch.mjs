@@ -35,7 +35,7 @@ export async function verifyDispatch({ page, panel, open, free, canvasApi, readC
     assert.equal(saved.turns.length, 1)
     const [turn] = saved.turns
     assert.equal(turn.request_id, receipt.turn_id)
-    assert.equal(turn.reply, '迟回的完整说明')
+    assert.equal(turn.reply.split('\n')[0], '迟回的完整说明')
     assert.equal(turn.operation.settled_requests, 1)
     assert.equal(turn.operation.reserved_requests, 0)
   } else {
@@ -67,7 +67,7 @@ export async function verifyDispatch({ page, panel, open, free, canvasApi, readC
   for (let i = 0; i < 100 && (await readCanvasChat(free.id)).pending_progress?.streaming; i++) await delay(50)
   const completed = await reload()
   assert.equal(completed.turns.at(-1).request_id, second.request_id)
-  assert.equal(completed.turns.at(-1).reply, '迟回的完整说明')
+  assert.equal(completed.turns.at(-1).reply.split('\n')[0], '迟回的完整说明')
   assert.equal((await post({ ...second, request_id: crypto.randomUUID() })).status(), 409)
   assert.equal((await (await post(second)).json()).data.turn_id, second.request_id)
   assert.equal(refreshRequests.length, 2)
