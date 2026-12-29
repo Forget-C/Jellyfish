@@ -48,6 +48,7 @@ const joint = corridor ? '第三声已落，尚未转身，保持姿态，不多
 const produceStunt = corridor || effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const archiveRecovery = process.argv.includes('--archive-recovery')
+const fileResultItems = process.argv.includes('--file-result-items')
 const comparePosition = process.argv.includes('--compare-position')
 const originalRace = process.argv.includes('--original-race')
 const produceStill = originalRace || comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')
@@ -138,7 +139,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...production.server,
-  env: { ...production.env, ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...production.env, ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((fileResultItems || comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -1622,7 +1623,9 @@ async function run(layout, index) {
       }
       let attempt
       const original = output + '/media/' + stuntFile.id + '.png'
-      await rename(original, original + '.offline')
+      const privateBucket = process.env.CANVAS_BROWSER_PRIVATE_BUCKET === '1'
+      if (privateBucket) await send(controls, { delivery_png: stuntFile.id })
+      else await rename(original, original + '.offline')
       try {
         const failed = page.waitForResponse(r => r.url().includes('/first-delivery?'))
         await button.click()
@@ -1632,7 +1635,8 @@ async function run(layout, index) {
         attempt = (await failed).request()
         assert.deepEqual((await read(studio + '/files/' + stuntFile.id)).canvas_locations, [])
       } finally {
-        await rename(original + '.offline', original)
+        if (privateBucket) await send(controls, { delivery_png: stuntFile.id, restore: true })
+        else await rename(original + '.offline', original)
       }
       await click('重新核对交付范围')
       await page.getByText('交付未生效', { exact: true }).waitFor({ state: 'hidden', timeout: 5000 })
@@ -3078,7 +3082,7 @@ async function run(layout, index) {
       }
       const { produceStartImage } = await import('./produceStartImage.mjs')
       const receipts = corridor ? [] : undefined
-      await produceStartImage({ receipts, page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition, archiveRecovery, comparePosition })
+      await produceStartImage({ receipts, page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition || fileResultItems, archiveRecovery, comparePosition, fileResultItems })
       if (originalRace) {
         const { checkOriginalRace } = await import('./originalRace.mjs')
         await checkOriginalRace({ page, other, list, studio, canvasUrl, detail, read, send, controls, image, shot, api, query })
