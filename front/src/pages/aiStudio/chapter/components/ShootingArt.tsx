@@ -30,7 +30,8 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   reportRisk: (value: boolean) => void
 }) {
   const t = useUiText()
-  const waitForTask = usePlanTask()
+  const [progress, setProgress] = useState<'queued' | 'running'>()
+  const waitForTask = usePlanTask(setProgress)
   const [target, setTarget] = useState('')
   const [place, setPlace] = useState('')
   const [text, setText] = useState('')
@@ -91,8 +92,9 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   const needPlaces = artOnly && (!!target || Object.values(art).some(row => row.place_id))
   const places = useProjectPlaces(projectId, needPlaces, setNotice)
   const selected = places.find(row => row.id === place)
-  const generate = async (coordinateFrom?: string, revealCheck = false, fromAssistant = false) => {
+  const generate = async (coordinateFrom?: string, revealCheck = false) => {
     setAssistantTask('')
+    setProgress(undefined)
     setRunning(true)
     setReveal(undefined)
     if (!coordinateFrom) {
@@ -102,7 +104,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     try {
       const job = await start(target, requestId, !!current, { ...(acting ? { performance: true } : camera ? { camera: true, coordinateFrom, revealCheck } : { artPlace: place }), suggestion: advice.text })
       if (!job) throw new Error((acting ? t('启动表演任务失败') : camera ? t('启动摄影任务失败') : t('启动美术任务失败')))
-      if (fromAssistant) setAssistantTask(job.taskId)
+      if (!acting) setAssistantTask(job.taskId)
       advice.remember()
       const data = await waitForTask(job.taskId)
       if (!data) return
@@ -156,12 +158,15 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     {!acting && plan && <PlanAssistant projectId={projectId} key={plan.id} plan={plan}
       designAction={active && <section aria-label={camera ? t('助手单场摄影') : t('助手单场美术')}>
         {assistantTask && <p role="status">{camera ? t('已受理本场摄影') : t('已受理本场美术')} · {assistantTask}</p>}
+        {assistantTask && <p>{active.label} · {!current && <>{t('缺项')} · </>}
+          {running ? progress && t(progress === 'queued' ? '已排队' : '正在执行') : stale ? t('依据已变化，仅可比较') : notice}
+        </p>}
         {!current && !dirty && !candidate && !review && !reveal && <>
           <p>{active.label} · {camera
             ? t('复用本场已采用剧本、导演决定、画幅与摄影要求、风格、对象、美术、走位与共享空间文字。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')
             : t('复用本场已采用剧本、导演决定、方案风格与制作对象文字，不引用项目场所。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')}</p>
           {advice.text && <p>{t('本次生成建议')} · {advice.text}</p>}
-          <Button disabled={busy || changed} onClick={() => void generate(undefined, false, true)}>
+          <Button disabled={busy || changed} onClick={() => void generate()}>
             {camera ? t('授权助手补本场摄影') : t('授权助手补本场美术')}
           </Button>
         </>}

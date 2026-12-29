@@ -12,7 +12,8 @@ const background = process.argv.includes('--background-camera')
 const single = background || process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
-const openGoal = art || eligibility || process.argv.includes('--open-goal')
+const standard = process.argv.includes('--standard-camera')
+const openGoal = standard || art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
 const handoff = process.argv.includes('--handoff')
 const partial = handoff || workspaceReturn || process.argv.includes('--partial')
@@ -49,7 +50,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -229,8 +230,8 @@ async function run() {
     assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
     if (!single) await click('收起方案助手')
     await scene.selectOption('s1')
+    if (single || standard) await send(controls, { pause_worker: true })
     if (single) {
-      await send(controls, { pause_worker: true })
       const action = page.getByRole('region', { name: '助手单场摄影' })
       await action.getByText(/第 2 场.*最多两次文本请求，费用未知.*停在候选核对/).waitFor({ timeout: 3000 })
     }
@@ -239,6 +240,16 @@ async function run() {
     const response = await receipt
     assert.ok(response.ok(), await response.text())
     const task = (await response.json()).data.task_id
+    if (standard) {
+      await click('打开方案助手')
+      const panel = page.getByRole('region', { name: '助手单场摄影' })
+      await panel.getByText('已受理本场摄影 · ' + task).waitFor({ timeout: 5000 })
+      await panel.getByText(/第 2 场.*缺项.*已排队/).waitFor({ timeout: 5000 })
+      assert.equal((await reread(api + '/api/v1/film/tasks/' + task + '/result')).status, 'queued')
+      await send(controls, { pause_worker: false })
+      await panel.getByText(/第 2 场.*摄影候选待核对/).waitFor()
+      await click('收起方案助手')
+    }
     let followup
     if (single) {
       await page.getByText('已受理本场摄影 · ' + task).waitFor()
@@ -286,6 +297,23 @@ async function run() {
     assert.doesNotMatch(JSON.stringify(calls), /第一场关灯|第三场开门|第四场天亮/)
     assert.deepEqual(media, [])
     assert.deepEqual(await reread(a), initial)
+    if (standard) {
+      await click('收起方案助手')
+      const save = page.waitForResponse(r => r.url() === a && r.request().method() === 'PUT')
+      await click('采用摄影方向')
+      const saved = await save
+      assert.ok(saved.ok(), await saved.text())
+      assert.equal(saved.request().postDataJSON().direction_task_id, task)
+      await page.getByRole('button', { name: '编辑摄影方向' }).waitFor()
+      const adopted = await reread(a)
+      assert.equal(adopted.direction.camera.s1.text, result.result.text)
+      assert.equal(adopted.direction.camera.s0.text, '固定全景')
+      assert.deepEqual(await tasks(), [task, ...previous])
+      assert.equal((await send(controls)).direction_calls.length, 2)
+      assert.equal(received.length, 2)
+      console.log(task, result.initiator_user_id, adopted.revision)
+      return
+    }
     if (background) {
       assert.deepEqual(await reread(a + '/assistant'), [turn, followup])
       assert.equal(received.length, 3)
