@@ -144,7 +144,27 @@ async def lock_paired_plan(db, canvas):
         await db.get(ShootingPlan, (source["chapter_id"], plan_id), with_for_update=True, populate_existing=True)
 
 
-async def paired_history(db, canvas, session, *, accepting=False):
+_OPENING = re.compile(r"前\s*([一二两三四五六七八九十百几\d]+)\s*场")
+
+
+def _selected_discussion(source, exchanges, card_ids, text):
+    """只认正式交付时固定的镜头场次，不用选区附带的上下游卡片推测授权。"""
+    resume = re.search(r"(?:^|[，,。；;\s])(?:请)?(?:沿用|接着|继续|参考)"
+                       r"(?:刚才|之前|上次|前面|方案中|方案里)的?(摄影|美术|方案)?(?:建议|讨论|问答|前文)", text)
+    if not resume:
+        return []
+    department = {"摄影": "camera", "美术": "art"}.get(resume[1])
+    scenes = set()
+    for key in card_ids:
+        basis = source.get("shot_basis", {}).get(key)
+        if basis:
+            scenes.add(basis["scene"]["id"])
+            scenes.update(row["id"] for row in basis.get("cross_scenes", []))
+    return [row for row in exchanges if row.command.scene_id in scenes and not row.command.has_reference
+            and (not department or row.command.department == department) and not _OPENING.search(row.command.text)]
+
+
+async def paired_history(db, canvas, session, *, accepting=False, selection=None):
     """只有真实交付、双向指向且未重置的画布才接续本人讨论。"""
     source = canvas.document.get("fixed_source") or {}
     plan_id = source.get("shooting_plan_id")
@@ -170,7 +190,10 @@ async def paired_history(db, canvas, session, *, accepting=False):
             .where(PlanAssistantTurn.pending_until > assistant_lease_now()).limit(1).with_for_update())
         if pending is not None:
             raise HTTPException(409, "请等待上一轮回复")
-    return await history(db, chapter_id, plan_id)
+    exchanges = await history(db, chapter_id, plan_id)
+    if selection is not None:
+        return _selected_discussion(source, exchanges, *selection)
+    return exchanges
 
 
 def own_canvas_discussion(db, turns):
@@ -216,13 +239,14 @@ def discussion_messages(exchanges, canvas_turns=()):
 
 def _opening_count(text):
     """明确提出的开场范围优先。范围有歧义时先核实，不默认改发当前场。"""
-    matches = list(re.finditer(r"前\s*([一二两三四五六七八九十百几\d]+)\s*场", text))
+    matches = list(_OPENING.finditer(text))
     if not matches:
         return None
     match = matches[0]
     number = match[1].replace("两", "二")
     prefix = text[:match.start()].rstrip()
-    if (len(matches) != 1 or not re.fullmatch(r"[一二三四五六七八九1-9]", number)
+    # “前一场”也可能指选中场的上一场，不能据此发送开篇。
+    if (len(matches) != 1 or not re.fullmatch(r"[二三四五六七八九2-9]", number)
             or re.search(r"(?:不|别|无需|不用|不要)[^，,。；;：:]*$", prefix)
             or not re.search(r"(?:^|让|把|讨论|分析|看看|规划|比较|调整|关于|针对|设计|改进|优化|请问|"
                              r"(?:如何|怎样|怎么)(?:才能|能)?|[，,：:])$", prefix)):

@@ -1057,7 +1057,10 @@ class CanvasAssistant:
             turns = []
         # 停止轮次只供查阅，不能为新请求携带半截回答、工具结果或审批依据。
         turns = [turn for turn in turns if not turn.stopped]
-        plan_turns = await paired_history(self.db, await self.store.get(canvas_id), session, accepting=not resuming)
+        plan_turns = await paired_history(
+            self.db, await self.store.get(canvas_id), session, accepting=not resuming,
+            selection=(scoped.target_card_ids, command.text) if selected is not None else None,
+        )
         if explanation is not None or command.confirmation_feedback:
             plan_turns = None
 
