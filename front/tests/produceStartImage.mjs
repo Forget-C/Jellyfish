@@ -153,7 +153,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   }
   if (comparePosition) {
     const { verifyPosition } = await import('./comparePosition.mjs')
-    await verifyPosition({ page, read, send, endpoint, controls, receipt, node, api, after, studio })
+    await verifyPosition({ page, read, send, endpoint, controls, receipt, node, api, after })
   }
   if (compareEntries) {
     const { compareControl } = await import('./compareControl.mjs')
