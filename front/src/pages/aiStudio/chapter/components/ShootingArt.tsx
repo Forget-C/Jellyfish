@@ -154,13 +154,15 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       {!target && <Button disabled={busy || !first} onClick={() => first && choose(first.id)}>{acting ? t('编辑人物表演') : camera ? t('编辑摄影方向') : t('编辑美术与环境')}</Button>}
     </Space>
     {!acting && plan && <PlanAssistant projectId={projectId} key={plan.id} plan={plan}
-      cameraAction={camera && active && <section aria-label={t('助手单场摄影')}>
-        {assistantTask && <p role="status">{t('已受理本场摄影')} · {assistantTask}</p>}
+      designAction={active && <section aria-label={camera ? t('助手单场摄影') : t('助手单场美术')}>
+        {assistantTask && <p role="status">{camera ? t('已受理本场摄影') : t('已受理本场美术')} · {assistantTask}</p>}
         {!current && !dirty && !candidate && !review && !reveal && <>
-          <p>{active.label} · {t('复用本场已采用剧本、导演决定、画幅与摄影要求、风格、对象、美术、走位与共享空间文字。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')}</p>
+          <p>{active.label} · {camera
+            ? t('复用本场已采用剧本、导演决定、画幅与摄影要求、风格、对象、美术、走位与共享空间文字。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')
+            : t('复用本场已采用剧本、导演决定、方案风格与制作对象文字，不引用项目场所。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')}</p>
           {advice.text && <p>{t('本次生成建议')} · {advice.text}</p>}
           <Button disabled={busy || changed} onClick={() => void generate(undefined, false, true)}>
-            {t('授权助手补本场摄影')}
+            {camera ? t('授权助手补本场摄影') : t('授权助手补本场美术')}
           </Button>
         </>}
       </section>}
