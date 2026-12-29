@@ -30,6 +30,7 @@ import { readConflictSubmission, writeConflictSubmission, type ConflictSubmissio
 import { clearRetiredConfirmationDrafts, reviewKey, writeConfirmationDraft } from './assistantConfirmationDraft'
 import { AssistantLayout } from './AssistantLayout'
 import type { AssistantLayoutOutcome } from './assistantLayoutEditor'
+import { AssistantDraftNotice } from './AssistantDraftNotice'
 import { AssistantGeneration } from './AssistantGeneration'
 import { AssistantActionSummary } from './AssistantActionSummary'
 import { useUiText } from '../../../uiText'
@@ -84,7 +85,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   outputs?: CanvasSnapshot['current_outputs']
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
@@ -93,6 +94,7 @@ export function CanvasAssistant({ outputs, applyManual, writePrompt, askRepair, 
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
+  draftComparison?: { saved: CanvasDocument; cards: NonNullable<CanvasDocument['cards']>; failed: boolean; conflict: boolean }
   highlight?: AssistantHighlight
   onHighlight: (highlight: AssistantHighlight) => void
   onLocate: (cardId: string) => void
@@ -1386,6 +1388,7 @@ export function CanvasAssistant({ outputs, applyManual, writePrompt, askRepair, 
         {approvalBatchError && !batchPending &&
           <Alert type="warning" message={uiText('未能完成审批，请核对画布状态后重试。')} />}
         {confirmationHint && <Alert type="warning" message={confirmationHint} />}
+        {draftComparison && <AssistantDraftNotice {...draftComparison} />}
         {sendError && !replyRecovered && <Alert type="error" message={sendError === 'tools'
           ? uiText("当前模型无法调用画布工具。切换支持提出画布修改的模型后，可以重新发送。")
           : sendError === 'text' ? uiText("当前模型无法进行文字对话，请切换助手模型。")
