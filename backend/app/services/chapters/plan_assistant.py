@@ -14,12 +14,13 @@ from app.models.canvas_assistant import PlanAssistantTurn
 from app.models.studio_projects import ShootingPlan
 from app.schemas.plan_assistant import PlanExchange
 from app.services.chapters import shooting_plans
+from app.services.chapters.plan_role_reference import role_basis
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS
 from app.services.generation_canvas.assistant import CanvasAssistant, MODEL_DEADLINE_SECONDS
 from app.services.generation_canvas.assistant_access import AssistantDispatch
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.assistant_execution import accept_turn, require_new_intent
-from app.services.studio.project_access import require_chapter
+from app.services.studio.project_access import allows_project, require_chapter, require_project
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class PlanAgentAccess(AssistantDispatch):
     key: tuple[str, str, int, str]
     revision: int
     token: str
+    reference: tuple | None = None
     progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
 
     def turn_scope(self, session, request_id):
@@ -42,11 +44,15 @@ class PlanAgentAccess(AssistantDispatch):
     async def verify(self):
         await self.access.verify_member()
         async with self.access.session() as check:
-            await require_chapter(check, self.key[0], "read")
+            chapter = await require_chapter(check, self.key[0], "read")
             await require_chapter(check, self.key[0], "execute")
             current = await shooting_plans.read(check, *self.key[:2])
             if current.revision != self.revision:
                 raise HTTPException(409, "讨论依据已变化")
+            if self.reference:
+                command, original = self.reference
+                if await role_basis(check, chapter, current, shooting_plans.detail(current), command) != original:
+                    raise HTTPException(409, "引用依据已变化，请重新选择")
 
 
 async def _turns(db, chapter_id, plan_id):
@@ -57,7 +63,16 @@ async def _turns(db, chapter_id, plan_id):
 
 async def history(db, chapter_id, plan_id):
     """保留原场次、版本与专业，未核实完成的请求不当作回复。"""
-    return [PlanExchange.model_validate(row) for row in await _turns(db, chapter_id, plan_id)]
+    exchanges = [PlanExchange.model_validate(row) for row in await _turns(db, chapter_id, plan_id)]
+    if any(_uses_project(item.command) for item in exchanges):
+        chapter = await require_chapter(db, chapter_id, "read")
+        if not await allows_project(db, chapter.project_id, "read"):
+            return [item for item in exchanges if not _uses_project(item.command)]
+    return exchanges
+
+
+def _uses_project(command):
+    return command.role_reference and command.role_reference.details
 
 
 def _basis(plan, command):
@@ -68,6 +83,8 @@ def _basis(plan, command):
     camera = command.department == "camera"
     role = "摄影" if camera else "美术"
     label = f"{plan.name} · {role} · 第 {index} 场 · 修订 {plan.revision}"
+    if command.role_reference:
+        return label, {"方案": label}
     data = {"方案": label, "已采用剧本": scene.model_dump(mode="json", exclude_none=True)}
     direction = plan.direction
     if direction:
@@ -96,12 +113,22 @@ async def discuss(db, chapter, plan_id, command):
         if item.command.request_id == command.request_id:
             if item.command != command:
                 raise HTTPException(409, "同一请求不能更换内容")
+            if _uses_project(command):
+                await require_project(db, chapter.project_id, "read")
             return item
     if exchanges:
         last = turns[-1]
         if last.pending_until and last.pending_until > assistant_lease_now():
             raise HTTPException(409, "请等待上一轮回复")
-    label, basis = _basis(shooting_plans.detail(plan), command)
+    view = shooting_plans.detail(plan)
+    label, basis = _basis(view, command)
+    reference = None
+    if command.role_reference:
+        selected = await role_basis(db, chapter, plan, view, command)
+        reference = (command, selected)
+        basis["角色与造型"] = selected
+        label = (f'{basis["方案"]} · @{selected["参与者"]} · {selected["参与位置"]} / '
+                 f'{selected["动作编号"]} · {selected["阅读范围"]}')
     assistant = CanvasAssistant(db, chapter.project_id)
     model_info = await assistant.resolve_model(None)
     model, _, capability = model_info
@@ -109,7 +136,7 @@ async def discuss(db, chapter, plan_id, command):
     require_new_intent(request, None, turns)
     user = request_initiator(db)
     sequence = len(turns) + 1
-    access = PlanAgentAccess(db.access, chapter.project_id, (*key, sequence, user), plan.revision, uuid4().hex)
+    access = PlanAgentAccess(db.access, chapter.project_id, (*key, sequence, user), plan.revision, uuid4().hex, reference)
     row = PlanAssistantTurn(chapter_id=chapter.id, plan_id=plan_id, sequence=sequence,
                             request_id=str(command.request_id), pending_token=access.token,
                             label=label, model_id=model.id, initiator=user,
@@ -121,7 +148,7 @@ async def discuss(db, chapter, plan_id, command):
 
     messages = []
     for item in exchanges[-RECENT_COMPLETE_TURNS:]:
-        if item.reply:
+        if item.reply and not reference and not item.command.role_reference:
             messages.extend([HumanMessage(content=item.label + "\n" + item.command.text), AIMessage(content=item.reply)])
     messages.append(HumanMessage(content=command.text))
     try:

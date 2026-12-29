@@ -816,6 +816,7 @@ export type { PlanExchange } from './models/PlanExchange';
 export type { PlanLoss } from './models/PlanLoss';
 export type { PlanRead } from './models/PlanRead';
 export type { PlanRequirements } from './models/PlanRequirements';
+export type { PlanRoleReference } from './models/PlanRoleReference';
 export type { PlanSave } from './models/PlanSave';
 export type { PlanShot } from './models/PlanShot';
 export type { PlanSummary } from './models/PlanSummary';
