@@ -7,6 +7,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const librarySource = process.argv.includes('--library')
+const looks = process.argv.includes('--looks-journey')
+assert.ok(!looks || process.argv.includes('--assistant-casting'))
 const journey = process.argv.includes('--casting-journey')
 const windowTrial = journey || process.argv.includes('--window')
 const exitSource = process.argv.includes('--exit-source')
@@ -40,7 +42,9 @@ assert.match(
 
 const trace = process.argv.includes('--trace')
 const movie = journey && process.env.TMPDIR + '/sample.mp4'
-if (movie) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264', movie])
+if (movie) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', ...(looks
+  ? ['color=teal:s=128x128:r=10:d=3,format=rgb24', '-c:v', 'libx264rgb', '-crf', '0']
+  : ['color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264']), movie])
 const port = journey ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
@@ -68,7 +72,8 @@ const assistantCasting = process.argv.includes('--assistant-casting')
 assert.ok(!assistantCasting || journey, '助手核对须配合 --casting-journey')
 const received = []
 const provider = assistantCasting &&
-  await (await import('./appearanceAssistant.browser-helpers.mjs')).startAssistant(async messages => {
+  await (await import('./appearanceAssistant.browser-helpers.mjs')).startAssistant(async (messages, turn) => {
+    if (looks && received.length >= 2) return (await import('./reviewLooks.mjs')).reply(messages, turn)
     received.push(JSON.stringify(messages))
     return messages.some(m => m.tool_call_id === 'skill')
       ? { role: 'assistant', content: '已核对窗右。' }
@@ -88,6 +93,7 @@ const {
   apiPort: windowTrial || produce ? port + 1 : port + 100,
   env: {
     ...(provider && { CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, CANVAS_DIRECT_CHECK: '1' }),
+    ...(looks && { CANVAS_JOINT_HISTORY: '1', CANVAS_ASSISTANT_FRAME: '1' }),
     ...(movie && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie }),
     PORTRAIT_BROWSER_FIXTURE: '1',
     CHAPTER_IDENTITY_TEST: '1',
@@ -116,7 +122,8 @@ async function run() {
   const read = storyboardRequests(await device(), controls).send
   let imported, trial, actor, lib, callsBefore, tasksBefore, canvasUrl
   if (journey) {
-    console.log('保留两场七镜和旧选片，仅窗右换图。准备后图片一次、视频两次，撤销仅预检，不增任务。')
+    if (looks) console.log('只换窗右，图片一次，助手核准窗边双主体和翻窗单图各一次，选窗边，读首帧，单验及衔接各一次。仅改窗边手势，禁止重做或重验。')
+    else console.log('保留两场七镜和旧选片，仅窗右换图。准备后图片一次、视频两次，撤销仅预检，不增任务。')
     const settings = api + '/api/v1/llm/model-settings'
     const { default_text_model_id } = await send(settings)
     const mode = { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } }
@@ -829,9 +836,10 @@ async function run() {
     let verify
     if (journey) {
       const { castingVideos } = await import('./castingVideos.mjs')
-      verify = await castingVideos({ page, read, send, studio, controls, api, canvasUrl, young, buffers, stunt, movie, imageRun,
+      verify = await castingVideos({ looks, page, read, send, studio, controls, api, canvasUrl, young, buffers, stunt, movie, imageRun,
         right: affected.casting.photo, list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
     }
+    if (looks) return
     const undo = new URL(response.url().replace('/apply-design?', '/undo-delivery?'))
     undo.searchParams.set('canvas_id', after.id)
     undo.searchParams.set('canvas_revision', (await read(canvasUrl)).revision)
