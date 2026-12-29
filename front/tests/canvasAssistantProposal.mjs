@@ -3,7 +3,7 @@ import { chromium } from 'playwright'
 
 // saved 专项在重开后继续批准。保留默认旅程中历史入口的原始断言。
 export async function verifyPendingProposal({
-  page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry, namedEdit, singleCard, durationRequest,
+  page, panel, open, admission, canvas, url, canvasChatApi, readCanvasChat, requests, decision, entry, namedEdit, singleCard, durationRequest, beforeApproval,
 }) {
   const accepted = await admission
   assert.equal(accepted.status(), 202)
@@ -109,7 +109,7 @@ export async function verifyPendingProposal({
     await decision.locator('summary').filter({ hasText: '查看差异' }).click()
     const details = await decision.innerText()
     for (const value of ['已保存正文', '缓慢推近']) assert.ok(details.includes(value), details)
-    assert.deepEqual(await readCard(), card)
+    await beforeApproval()
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().includes('/proposals/' + id) && r.request().method() === 'POST'),
       decision.getByRole('button', { name: '同意', exact: true }).click(),
@@ -121,6 +121,10 @@ export async function verifyPendingProposal({
     assert.deepEqual(saved.approval_audit.map(item => [item.mode, item.outcome, item.group_ids]),
       [['manual', 'applied', ['1']]])
     assert.equal(requests.length, requestCount)
+    const { proposal, receipt } = (await response.json()).data
+    assert.deepEqual(proposal, saved.proposal)
+    console.log(canvas.id, id, receipt.revision, saved.approval_audit[0].outcome)
+    return receipt
   }
   console.log(canvas.id, id, turn.proposal.groups.map(group => group.id))
 }

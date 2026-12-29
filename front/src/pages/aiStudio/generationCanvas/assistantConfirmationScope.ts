@@ -56,6 +56,7 @@ export function confirmationScopeSummary(groups: Parameters<typeof confirmationG
   const targets = edits.map(edit => edit.target.kind)
   return [
     related.size ? uiText('本卡及 {{count}} 张关联卡', { count: related.size }) : uiText('本卡'),
+    scopes.some(scope => scope.links.size) && uiText('关联操作需整组决定，不能只采用连线一端'),
     targets.includes('delete_card') && uiText('包含删除卡片'),
     (targets.includes('disconnect_cards')
       || (targets.includes('delete_card') && scopes.some(scope => scope.links.size))) && uiText('包含断开连线'),

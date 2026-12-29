@@ -1810,6 +1810,8 @@ async def test_single_specialist_receives_only_assigned_card_and_returns_advice(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('scenario,reason', [
+    ('renamed', '无新增依据'),
+    ('stalled', '重复结论'),
     ('ordered', 'at most four'),
     ('resume', 'at most four'),
     ('target', 'original scope'),
@@ -1833,6 +1835,8 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         return {'id': key, 'role': 'storyboard-design', 'task': f'专项{key}', 'depends_on': list(requires)}
 
     batches = {
+        'stalled': [[task('a'), task('b', 'a'), task('c', 'b')]],
+        'renamed': [[task('a')], [dict(task('a'), id='renamed')]],
         'target': [[task('a')], [dict(task('a'), task='改变目标')]],
         'prerequisite': [[task('a'), task('b', 'a'), task('c', 'b')], [task('c', 'a')]],
         'ordered': [[task('a')], [task('b', 'a'), task('c', 'b'), task('d', 'c')], [task('renamed')]],
@@ -1864,7 +1868,7 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         else:
             payload = json.loads(body['messages'][-1]['content'])
             children.append((payload['任务'], payload['前置结果']))
-            answer['content'] = '建议' + payload['任务']
+            answer['content'] = '建议专项a' if scenario == 'stalled' else '建议' + payload['任务']
         return httpx.Response(200, request=request, json={
             'id': 'batches', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
             'choices': [{'index': 0, 'finish_reason': 'tool_calls' if 'tool_calls' in answer else 'stop',
@@ -1885,13 +1889,22 @@ async def test_specialist_batches_validate_before_dispatch(canvas_client, monkey
         event = await wait_for_chat_event(canvas_client, session, 'batches', 'turn.completed',
                                           after=answer.json()['data']['cursor'])
         detail = event['detail']
-    expected = {'ordered': 'abcd', 'resume': 'abcd', 'target': 'a', 'prerequisite': 'abc'}.get(scenario, '')
+    expected = {'renamed': 'a', 'ordered': 'abcd', 'resume': 'abcd', 'target': 'a', 'prerequisite': 'abc'}.get(scenario, '')
+    if scenario == 'stalled':
+        assert children == [('专项a', []), ('专项b', ['建议专项a'])]
+        assert [item['status'] for item in detail['subtasks']] == ['completed', 'failed', 'blocked']
+        assert reason in detail['subtasks'][1]['result']
+        return
     assert children == [('专项a', []), ('专项b', ['建议专项a']), ('专项c', ['建议专项b']),
                         ('专项d', ['建议专项c'])][:len(expected)]
     assert len(main) == len(batches) + 1 and reason in str(main[-1][-1])
     turns = (await read_canvas_chat_snapshot(canvas_client, url)).json()['data']['history']['turns']
     assert turns[-1]['subtasks'] == detail['subtasks']
-    assert [(item['id'], item['result']) for item in turns[-1]['subtasks']] == [
+    if scenario == 'renamed':
+        assert detail['subtasks'][-1]['status'] == 'blocked'
+        assert reason in detail['subtasks'][-1]['result']
+    assert len(detail['subtasks']) == len(expected) + int(scenario == 'renamed')
+    assert [(item['id'], item['result']) for item in turns[-1]['subtasks'][:len(expected)]] == [
         (key, '建议专项' + key) for key in expected]
     replay = await observe_canvas_turn(canvas_client, url, json=request)
     assert replay.detail == sent.detail

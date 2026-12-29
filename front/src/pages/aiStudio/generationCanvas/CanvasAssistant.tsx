@@ -1,10 +1,11 @@
+import { chapterLocation } from '../directing/chapterNavigation'
+import { DiscussionText, pairedConversation } from '../chapter/components/PairedConversation'
 import { ChapterDestination } from './ChapterDestination'
 import type { AskCheckRepair, WritePrompt } from './PromptEditingContext'
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
 import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
 import { Alert, Input, Select, Spin, type InputRef } from 'antd'
-import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
 import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
@@ -19,7 +20,7 @@ import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
-import { AssistantMarkdownTable } from './AssistantMarkdownTable'
+import { AssistantMarkdown } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantConfirmationResult } from './AssistantConfirmationResult'
 import type { ConfirmationFeedbackState, SubmitConfirmationFeedback } from './AssistantConfirmationOptions'
@@ -286,7 +287,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const runningId = pendingQuestion ? undefined : lifecycle.stoppableTurn
   const activeRequestId = lifecycle.commandPending ? lifecycle.stoppableTurn : undefined
   const [choosingDestination, setChoosingDestination] = useState(false)
-  const independentChapter = !document.fixed_source?.delivery && document.fixed_source?.chapter_id
+  const independentChapter = !document.fixed_source?.shooting_plan_id && !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
   const canSend = !!draftText && !!turns && !draftPromoting &&
     !stopping && !savingModel && !savingApproval && !uploadingReference && !referenceIsMissing &&
@@ -968,6 +969,10 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const previewBatches = new Map(turns?.flatMap(turn =>
     (turn.conflict_preview_versions ?? []).map(versionId => [versionId, turn.request_id] as const)))
   const previewFailures = turns?.flatMap(turn => turn.confirmation_issues ?? []).filter(issue => issue.source_id && issue.decision_id)
+  // 只按实际审批记录计数。不同版本会复用组号，自动复核要求人工确认也不代表已批准。
+  const approvedGroups = new Set(turns?.flatMap(turn => (turn.approval_audit ?? []).flatMap(entry =>
+    entry.action === 'approve' && entry.outcome !== 'manual_required' && entry.decision_id
+      ? entry.group_ids?.map(id => entry.source_id + ':' + id) ?? [] : [])))
   const renderedConfirmationSources = new Set(turns?.flatMap(turn => turn.confirmation_outcomes?.length
     ? [turn.confirmation_source_id, ...turn.confirmation_outcomes.map(outcome => outcome.source_id)] : []))
 
@@ -1030,6 +1035,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       onClick={open ? close : () => openDrawer()} />
     {open && <aside ref={panel} id={panelId} className="canvas-assistant-panel" tabIndex={-1} aria-label={uiText("画布助手")}
       onKeyDown={event => {
+        // 通过 Portal 打开的选材弹窗自行处理 Escape，保留助手和待发附件。
+        if (!event.currentTarget.contains(event.target as Node)) return
         if (!resetOpen && event.key === 'Escape' && !event.nativeEvent.isComposing && !(event.target instanceof HTMLElement && event.target.getAttribute('aria-expanded') === 'true')) {
           event.stopPropagation()
           close()
@@ -1061,7 +1068,10 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
         setReadingEarlier(!follow)
       }}>
         {approvalError && <p role="alert">{uiText("无法完成自动审批，请核对当前设置和修改建议")}</p>}
-        {turns?.length === 0 && !pendingServerRequest && !sending && !draft.trim() &&
+        {snapshot?.plan_turns && document.fixed_source?.shooting_plan_id && <WorkbenchButton variant="quiet"
+          href={chapterLocation(projectId, document.fixed_source.chapter_id) + '&prepare=' + document.fixed_source.shooting_plan_id}
+          target="_blank" rel="noreferrer">{uiText('继续完善拍摄方案')}</WorkbenchButton>}
+        {!snapshot?.plan_turns?.length && turns?.length === 0 && !pendingServerRequest && !sending && !draft.trim() &&
           <div className="canvas-assistant-starters">
             {starters.map(starter => <WorkbenchButton key={starter} onClick={() => fillSuggestion(uiText(starter))}>{uiText(starter)}</WorkbenchButton>)}
           </div>}
@@ -1069,7 +1079,9 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
           action={<WorkbenchButton onClick={() => { void refresh() }}>{uiText("重试")}</WorkbenchButton>} />}
         {stopError && <Alert type="error" message={uiText("暂时无法停止助手")} />}
         {!turns && !historyError && <Spin aria-label={uiText("正在读取助手对话")} />}
-        {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
+        {pairedConversation(snapshot?.plan_turns ?? [], displayedTurns).map(turn => 'command' in turn
+          ? <DiscussionText key={'plan:' + turn.command.request_id} item={turn} />
+          : <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
           <WorkbenchConversation items={[
             ...(!turn.revises_group_id && !turn.confirmation_child ? [{
               key: 'user', role: 'user' as const, placement: 'end' as const, variant: 'borderless' as const,
@@ -1087,7 +1099,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
             ...(turn.confirmation_outcomes?.length ? [{
               key: 'confirmation-result', role: 'ai' as const, variant: 'borderless' as const,
               styles: { content: { padding: '8px 12px', background: 'var(--wb-inset)', color: 'var(--wb-text)' } },
-              content: <AssistantConfirmationResult outcomes={turn.confirmation_outcomes} undone={assistantUndone} />,
+              content: <AssistantConfirmationResult outcomes={turn.confirmation_outcomes} undone={assistantUndone}
+                approvedGroups={approvedGroups} />,
             }] : []),
             ...(!turn.confirmation_submission ? [{
               key: 'assistant', role: 'ai' as const, variant: 'borderless' as const, streaming: turn === liveTurn && !!progress?.streaming && !pendingQuestion,
@@ -1107,9 +1120,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
                 </> : undefined}
                 {...toolDisclosure(turn.request_id)} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },
-              content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
-                components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown" content={turn.reply}
-                streaming={{ hasNextChunk: turn === liveTurn && !!progress?.streaming && !pendingQuestion }} />,
+              content: <AssistantMarkdown content={turn.reply}
+                streaming={turn === liveTurn && !!progress?.streaming && !pendingQuestion} />,
             }] : []),
           ]} />
             {!!turn.confirmation_issues?.length && <div role="alert"><ul>

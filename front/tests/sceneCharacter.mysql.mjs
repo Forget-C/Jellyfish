@@ -5,7 +5,23 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|19|20|21|23|25|26|27|28|29|31|32|33|41|45|46|47|48|49|50|51|53|54|57|58|59)\w*$/)
 const glasses = process.argv.includes('--glasses')
 const existing = process.argv.includes('--existing-look')
-const mixed = process.argv.includes('--mixed-actors')
+const upstream = process.argv.includes('--upstream-check')
+const borrowing = process.argv.includes('--borrow-discussion')
+const references = upstream || borrowing || process.argv.includes('--assistant-references')
+const received = []
+const provider = references && await (await import('./appearanceAssistant.browser-helpers.mjs')).startAssistant(async messages => {
+  received.push(JSON.stringify(messages))
+  if (borrowing && messages.at(-1).content === '首轮后撤权') {
+    const response = await fetch(api + '/test/runtime-controls', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ denied_production_project: 'canvas-project' }) })
+    assert.ok(response.ok)
+  }
+  return messages.some(m => m.tool_call_id === 'skill')
+    ? { role: 'assistant', content: borrowing && received.at(-1).includes('本轮只读参考') ? '受限问答摘要' : '只核对选中动作。' }
+    : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
+        function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
+})
+const mixed = references || process.argv.includes('--mixed-actors')
 const quick = process.argv.includes('--quick-create')
 const cross = process.argv.includes('--cross-look')
 const recoverLook = process.argv.includes('--recover-look')
@@ -24,7 +40,7 @@ const discard = process.argv.includes('--discard-look')
 const interaction = process.argv.includes('--interaction')
 const copy = process.argv.includes('--copy-look')
 const trace = copy || glasses || atomic || existing || race || scope || interaction || discard || invalid || exitLook || dynamic || process.argv.includes('--trace')
-const port = copy ? 31247 : glasses ? 31225 : atomic ? 31248 : existing ? 31219 : race ? 31251 : scope ? 31245 : process.argv.includes('--shared-original') ? 31250 : interaction ? Number(process.env.CAST_PORT || 31257) : discard ? 31254 : invalid ? 31228 : exitLook ? 31253 : dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const port = upstream ? 39610 : borrowing ? 39611 : references ? 39609 : copy ? 31247 : glasses ? 31225 : atomic ? 31248 : existing ? 31219 : race ? 31251 : scope ? 31245 : process.argv.includes('--shared-original') ? 31250 : interaction ? Number(process.env.CAST_PORT || 31257) : discard ? 31254 : invalid ? 31228 : exitLook ? 31253 : dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -37,8 +53,8 @@ const identities = [{
 }, { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' }]
 const { api, studio, origin, device: newDevice, browser, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 's05b-role-', port, apiPort: port + 100,
-  env: { ...((atomic || race) && { LOOK_ANGLE_FIXTURE: '1' }), ...(dynamic && { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1' }), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
-})
+  env: { ...(provider && { CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, STORY_ACCESS_TEST: '1' }), ...((atomic || race) && { LOOK_ANGLE_FIXTURE: '1' }), ...(dynamic && { CANVAS_TEST_ACTOR_HISTORY: '1', CANVAS_TEST_CONTEXT: '1' }), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }) },
+}).catch(error => { if (provider) provider.close(); throw error })
 const tasks = []
 const recorded = recordLookTrace(newDevice, output, trace)
 const device = async options => {
@@ -112,7 +128,7 @@ async function run() {
   const controls = api + '/test/runtime-controls'
   const { send, headers } = storyboardRequests(page, controls)
   const button = name => page.getByRole('button', { name, exact: true })
-  const otherChapter = discard ? (await prepareChapter(page, button, send, '夜班交接')).chapter : null
+  const otherChapter = discard || borrowing ? (await prepareChapter(page, button, send, '夜班交接')).chapter : null
   const { chapter, script, path, people, confirmed } = await prepareChapter(page, button, send, '初判短章')
   const calls = async () => (await send(api + '/test/runtime-controls')).analysis_calls.length
   const count = await calls()
@@ -134,6 +150,11 @@ async function run() {
   const target = path + '/shooting-plans/' + plan.id
   const read = storyboardRequests(await device()).send
   const baseline = await read(target)
+  if (borrowing) {
+    const { checkBorrowDiscussion } = await import('./plan-borrow-discussion.mjs')
+    return checkBorrowDiscussion({ page, button, send, read, studio, controls, path, target, baseline,
+      otherChapter, received, create: createdPlan.request().postDataJSON() })
+  }
   if (!quick) assert.deepEqual((await read(people)).items, [])
   if (glasses) {
     const { checkGlasses } = await import('./plan-glasses.mjs')
@@ -190,7 +211,7 @@ async function run() {
   }
   if (mixed) {
     const { checkMixedActors } = await import('./plan-mixed-actors.mjs')
-    return checkMixedActors({ page, send, read, studio, controls, target, detail, role, button, output, writes })
+    return checkMixedActors({ upstream: upstream && { path, script, people }, received: references && received, page, send, read, studio, controls, target, detail, role, button, output, writes })
   }
   if (discard || exitLook || retryLook || process.argv.includes('--prepare-look')) {
     const { checkPrepareLook } = await import('./plan-prepare-look.mjs')
@@ -276,6 +297,6 @@ try { await run() } catch (error) {
       // 画布事件流需要先断开，才能等待所有响应记录落盘。
       if (dynamic) await browser.close()
       await Promise.all(trace ? recorded.tasks : tasks)
-    } finally { await cleanup() }
+    } finally { if (provider) provider.close(); await cleanup() }
   }
 }

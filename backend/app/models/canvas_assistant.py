@@ -225,3 +225,40 @@ class CanvasAssistantGeneration(Base):
     review_results: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     review_token: Mapped[str | None] = mapped_column(String(32), nullable=True)
     review_lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class PlanAssistantTurn(Base):
+    """按章节和方案保存只读对话。请求先占位，断线重送不得再次推理。"""
+
+    __tablename__ = "plan_assistant_turns"
+    __table_args__ = (
+        ForeignKeyConstraint(["chapter_id", "plan_id"], ["shooting_plans.chapter_id", "shooting_plans.id"],
+                             ondelete="CASCADE"),
+        UniqueConstraint("chapter_id", "plan_id", "initiator", "request_id", name="uq_plan_assistant_request"),
+    )
+
+    chapter_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    plan_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    sequence: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(36))
+    pending_request: Mapped[dict] = mapped_column(JSON)
+    pending_token: Mapped[str] = mapped_column(String(32))
+    initiator: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(Text)
+    reply: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
+    skills: Mapped[list | None] = mapped_column(JSON)
+    pending_until: Mapped[datetime | None] = mapped_column(DateTime)
+
+    @property
+    def after_canvas_sequence(self):
+        """方案轮次受理时可见的画布位置。首交前没有画布。"""
+        return self.pending_request.get("after_canvas_sequence", 0)
+
+    @property
+    def command(self):
+        return self.pending_request["command"]
+
+    @property
+    def execution_progress(self):
+        return self.pending_request["execution_progress"]

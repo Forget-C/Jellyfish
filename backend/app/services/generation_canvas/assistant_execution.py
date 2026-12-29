@@ -193,7 +193,7 @@ def accept_turn(access, session, request, model_id, caps, deadline, previous, *,
     principal = access.access.principal
     identity = dict(initiator=principal.user.user_id, tenant_id=principal.membership.tenant_id,
                     project_id=access.project_id,
-                    scope=f"canvas:{access.canvas_id}:{session.conversation_generation}:{request['request_id']}")
+                    scope=access.turn_scope(session, request["request_id"]))
     if previous is None:
         state = {**identity, 'intent': _intent(request), 'operation_id': uuid4().hex, 'limits': {**OPERATION_LIMITS, 'seconds': deadline}}
         if retry:
@@ -332,7 +332,7 @@ async def start_evidence_tool(access, name, arguments, *, source, call_id):
     """画布查证、专业技能及示例读取共用本轮工具额度。"""
     await access.verify()
     async with access.progress_lock, access.access.session() as db, db.begin():
-        session = await db.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
+        session = await access.lock_session(db)
         pending = session.pending_request if session else None
         state = (pending or {}).get('execution_progress')
         if (not state or session.pending_token != access.token or not session.pending_until
@@ -505,7 +505,7 @@ async def reserve_reply(access, db, session, body, caps, model_id, model_basis):
 
     async def settle(response):
         async with access.progress_lock, access.access.session() as writer, writer.begin():
-            current = await writer.get(CanvasAssistantSession, access.canvas_id, with_for_update=True)
+            current = await access.lock_session(writer)
             latest = (current.pending_request or {}) if current else {}
             progress = latest.get('execution_progress') or {}
             if ref.call_id in progress.get('calls', {}):
@@ -522,6 +522,9 @@ async def reserve_reply(access, db, session, body, caps, model_id, model_basis):
                     else:
                         latest = {**latest, 'received': receipt}
                 current.pending_request = {**latest, 'execution_progress': updated}
+            elif not isinstance(current, CanvasAssistantSession):
+                # 方案每轮独立持久化，无画布归档可接管迟报。
+                return
             else:
                 turn = await writer.get(CanvasAssistantTurn, (access.canvas_id, turn_id), with_for_update=True)
                 if _settle_retired(current, ref, response):

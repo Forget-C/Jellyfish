@@ -46,16 +46,38 @@ def skill_guidance() -> str:
     )
 
 
+def skill_mentions(text: str) -> list[str]:
+    """按出现顺序保留点名的技能，包括目录中缺失的项。"""
+    return list(dict.fromkeys(re.findall(r'(?<![\w/])/(?P<skill>[a-z][a-z-]*)(?![\w-])', text)))
+
+
 def requested_skills(text: str) -> list[ProductSkill]:
     """Resolve slash mentions from the user's message against the bundled catalog."""
     catalog = skill_catalog()
-    mentions = dict.fromkeys(re.findall(r'(?<![\w/])/(?P<skill>[a-z][a-z-]*)(?![\w-])', text))
+    mentions = skill_mentions(text)
     return [catalog[mention] for mention in mentions if mention in catalog]
+
+
+def conversation_mode(text: str) -> str | None:
+    """Identify turns restricted to reading and replying within the current conversation."""
+    if re.fullmatch(r'(?:请|帮我|请帮我)?(?:把这些|把它们)?全部完成[。！!]?', text.strip()):
+        return 'scope'
+    # 引用的文案和被明确否定的短语不限制本轮，保留其他分句中的只读要求。
+    text = re.sub(r'「[^」]*」|“[^”]*”|‘[^’]*’|"[^"]*"|《[^》]*》', ' ', text)
+    text = re.sub(r'(?:不要|别|不用|无需|不是|不必)\s*(?:只|先|仅|暂不)', ' ', text)
+    if re.search(r'(?:先|只|仅)(?:列|给|看|做)?(?:我)?(?:一份|个)?计划', text):
+        return 'plan'
+    if re.search(r'(?:仅|只|先)讨论|暂不执行', text):
+        return 'discussion'
+    if re.fullmatch(r'[^，,。；;！？?\n]*(?:正文|提示词|标题|时长|模型|状态)(?:是什么|是多少|是几秒)[？?。]?', text.strip()):
+        return 'query'
+    return None
 
 
 def planning_request(text: str) -> bool:
     """Honor explicit read-only planning before making proposal tools available."""
-    return re.search(r'(?<![\w/])/plan(?![\w-])', text) is not None or '先给方案' in text
+    return (conversation_mode(text) is not None or '先给方案' in text
+            or re.search(r'(?<![\w/])/plan(?![\w-])', text) is not None)
 
 
 def text_skill_context(text: str, *, planning: bool) -> list[ProductSkill]:

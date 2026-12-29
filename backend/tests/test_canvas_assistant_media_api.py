@@ -434,6 +434,7 @@ async def test_delegated_review_scopes_clips_before_design(recorded_media_storag
     assert not review.get('tools') and not design.get('tools')
     payload = json.loads(design['messages'][-1]['content'])
     assert payload['前置结果'] == ['蓝切红反差大']
+    assert payload['前置范围'] == [{'任务编号': 'review', '卡片编号': [], '观察方式': ['video_sequence', 'video_sequence']}]
     assert '蓝色风筝' in str(payload) and '橘色雨伞' not in str(design)
     assert all(key not in str(design) for key in ids) and 'video_url' not in str(design)
     assert '增加过渡镜头' in str(synthesis)

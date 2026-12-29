@@ -28,6 +28,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
   children: (add: ReactNode, attachments: ReactNode) => ReactNode
 }) {
   const uiText = useUiText()
+  const addButton = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const [error, setError] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -104,7 +105,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
             ? { ...file, allowReview: !file.allowReview } : file))
         },
       }}>
-        <WorkbenchIconButton label={uiText("添加素材或引用")} icon={<PlusOutlined />} variant="quiet"
+        <WorkbenchIconButton ref={addButton} label={uiText("添加素材或引用")} icon={<PlusOutlined />} variant="quiet"
           tooltipOpen={menuOpen ? false : undefined} disabled={disabled} />
       </Dropdown>,
       <>
@@ -119,6 +120,7 @@ export function CanvasAssistantAttachments({ projectId, files, onChange, disable
       </>,
     )}
     <WorkbenchModal title={uiText("选择对话参考素材")} open={libraryOpen} width={520}
+      afterClose={() => addButton.current?.focus({ preventScroll: true })}
       onCancel={() => setLibraryOpen(false)} footer={null}>
       <div className="canvas-assistant-reference-toolbar">
         <Select value={fileType} aria-label={uiText("素材类型")} onChange={value => { setFileType(value); setPage(1) }}
