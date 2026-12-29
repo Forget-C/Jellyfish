@@ -142,7 +142,11 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
   const response = await page.request.delete(url + query)
   assert.equal(response.status(), 200, await response.text())
   assert.equal((await read(url)).deletion_status, 'pending')
-  if (estimate) await identity({ subject: ['default', 'library-manager'], denied_projects: [deniedProject] })
+  if (estimate) {
+    await identity({ subject: ['default', 'admin'], denied_projects: [deniedProject] })
+    assert.equal((await read(file(denied))).usage_status, 'unknown')
+    assert.equal((await read(file(plainHistory))).history_eligibility, 'eligible')
+  }
   await click('删除文件')
   await item(note).waitFor({ timeout: 12000 })
   assert.ok(await check(note).isDisabled())
