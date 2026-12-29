@@ -5,7 +5,7 @@ function server(ticket, offset = 0) {
 }
 
 const batchTickets = {
-  '': 6, '--dynamic': 17, '--selection': 22, '--subset': 23, '--usage': 24, '--queue': 26,
+  '': 6, '--dynamic': 17, '--selection': 22, '--subset': 23, '--subset-ready': 23, '--usage': 24, '--queue': 26,
   '--lost-runs': 28, '--worker-restart': 29, '--external-unknown': 30, '--cancellation': 32,
   '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
 }
@@ -18,8 +18,8 @@ export function batchJourney(args) {
   const ownership = mode === '--ownership'
   const dynamic = mode === '--dynamic'
   return {
-    server: server(batchTickets[mode]), selection: !!mode && !dynamic, dynamic,
-    usage: mode === '--usage', subset: mode === '--subset', lostRuns: mode === '--lost-runs',
+    server: server(batchTickets[mode], mode === '--subset-ready' ? 10 : 0), selection: !!mode && !dynamic, dynamic,
+    usage: mode === '--usage', subset: mode === '--subset' || mode === '--subset-ready', readyBeforeConfirm: mode === '--subset-ready', lostRuns: mode === '--lost-runs',
     restart: mode === '--worker-restart', external: mode === '--external-unknown', cancellation: mode === '--cancellation',
     queue: queueFile || mode === '--queue', queueFile, targetExit, ownership, publication: ownership || mode === '--publication',
   }
