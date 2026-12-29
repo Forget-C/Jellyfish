@@ -219,6 +219,12 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
     console.log('任务', tasks.map(t => [t.task_id, t.status]))
     assert.equal(tasks.length, 10)
     for (const out of [before, latest]) assert.ok(tasks.some(t => t.task_id === out.processing_task_id))
+    if (process.argv.includes('--sync-selection')) {
+      const { syncSelection } = await import('./syncSelection.mjs')
+      await syncSelection({ page, studio, b, read, save, made, rear, next, latest, wait, download, original, button, runtime })
+      assert.deepEqual((await read(controls)).media_calls, calls.media_calls)
+      assert.deepEqual((await read(api + '/api/v1/film/tasks')).items.map(t => t.task_id).sort(), tasks.map(t => t.task_id).sort())
+    }
     return
   }
   assert.deepEqual((await read(controls)).media_calls, after.media_calls)
