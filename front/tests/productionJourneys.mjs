@@ -80,6 +80,7 @@ const shotTickets = {
   'paired-updates': server(54),
   'five-versions history-check': server(55),
   'five-versions history-check file-impacts': { prefix: 's12b42-', port: 41242, apiPort: 51242 },
+  'five-versions history-check file-impacts eligibility': { prefix: 's12b43-', port: 41243, apiPort: 51243 },
   'five-versions history-check replace-check': server(56),
   'five-versions segment-check': server(57),
   'five-versions judgment-check': server(58),

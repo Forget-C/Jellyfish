@@ -252,6 +252,9 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     if complete and await _verified_dependencies(db, detail, usages):
         detail.usage_count = count
     detail.usage_status = usage_status(bool(count), detail.usage_count is not None, tasks or detail.material_notes or reports)
+    # history 已核实全量使用和来源，仍须有权处理每一项归属。受理时须锁内重读本详情。
+    if detail.usage_status == "history" and set(detail.removal_project_ids) == projects.keys():
+        detail.history_eligibility = "extra_confirmation" if detail.material_notes or reports else "eligible"
     detail.can_request_deletion = (
         admin and detail.usage_status == "unused"
         and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)

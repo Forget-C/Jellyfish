@@ -3194,6 +3194,8 @@
   "纳入本次历史影响核对": "Include in this history review",
   "重新核对影响": "Recheck impact",
   "仅核对当前文件，关闭详情后取消选择，不会删除原件。": "This review covers only this file. Closing the details clears the selection. The original will remain available.",
+  "可删除，仅预览，仍需本人确认。": "Eligible for deletion. Preview only. Your confirmation is still required.",
+  "原件删除后无法恢复，不能再播放、下载或选用。任务记录和原结论保留。": "Deletion is permanent. You will lose playback, downloads and reuse of the original. Task records and previous conclusions will remain.",
   "需要额外确认，默认不纳入删除。": "Extra confirmation required. Excluded from deletion by default.",
   "删除后保留备注文字，无法再复看原件。": "Note text will remain, but the original will no longer be available for review.",
   "仅历史使用": "History only",

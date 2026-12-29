@@ -109,6 +109,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
     assert.equal(detail.visible_usage_count, state === 'history' ? 0 : 1)
     assert.equal(detail.usage_count, state === 'unknown' ? null : detail.visible_usage_count)
     assert.equal(detail.usage_status, state === 'history' ? 'history' : 'in_use')
+    if (archiveFile) assert.equal(detail.history_eligibility, state === 'history' ? 'eligible' : 'retain')
     assert.equal(detail.can_request_deletion, false)
     assert.equal(detail.deletion_project_id, null)
     const remove = files + red.id + '/projects/' + project_id + '?request_id=' + crypto.randomUUID()
@@ -195,6 +196,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
       assert.deepEqual(detail.task_locations, [{ task_id: queued.task_ids[0], role: 'output', state }])
       assert.deepEqual(detail.canvas_locations, [])
       assert.equal(detail.usage_status, state === 'pending' ? 'in_use' : 'history')
+      assert.equal(detail.history_eligibility, state === 'pending' ? 'retain' : 'eligible')
       assert.equal(detail.can_request_deletion, false)
       assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
       assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
@@ -292,6 +294,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
       const detail = await read(files + file)
       console.log('正式成果', file, detail.canvas_locations)
       assert.equal(detail.usage_status, 'in_use')
+      assert.equal(detail.history_eligibility, 'retain')
       assert.deepEqual(detail.canvas_locations.map(row => [row.canvas_id, row.card_id, row.kind]),
         [[first.canvas_id, receipt.card_id, 'current_output']])
       assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
