@@ -2,8 +2,27 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import assert from 'node:assert/strict'
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
-export function journey({ page, other, send, read, endpoint, controls, api, studio, list, fixture, canvasUrl, videoOwners, stuntFile }) {
+const received = []
+export function recoveryAssistant() {
+  return startAssistant(messages => {
+    received.push(messages)
+    const index = messages.find(m => m.tool_call_id === 'index')
+    const cards = index ? JSON.parse(index.content).cards : []
+    const calls = [
+      ['skill', 'load_canvas_skill', { skill_id: 'shot-staging' }],
+      ['index', 'read_canvas', { card_type: 'model.video', view: 'summary' }],
+      ...cards.map(({ id }, i) => ['video' + i, 'read_canvas', { card_ids: [id], view: 'detail', include_history: true }]),
+      ['shots', 'read_canvas', { card_type: 'direction.shot', view: 'detail' }],
+    ]
+    const next = calls.find(([name]) => !messages.some(m => m.tool_call_id === name))
+    return next ? { role: 'assistant', tool_calls: [{ id: next[0], index: 0, type: 'function',
+      function: { name: next[1], arguments: JSON.stringify(next[2]) } }] } : { role: 'assistant', content: '请核对接管前的运行' }
+  })
+}
+
+export function journey({ page, other, send, read, endpoint, controls, api, studio, list, fixture, canvasUrl, videoOwners, stuntFile, path, detail }) {
   const receipts = []
   const sample = fixture + '/sample.mp4'
   function prepareMovie() {
@@ -50,6 +69,23 @@ export function journey({ page, other, send, read, endpoint, controls, api, stud
     await wait(state => state.held_video === 'storyboard-video-3')
     await send(controls, { restart_worker: 'takeover', pause_worker: true })
     await wait(state => state.restarts === 1)
+  }
+  async function copyLatest() {
+    const plan = await read(detail)
+    const { scenes, objects } = (await read(path)).structured_script
+    const script = { scenes, objects }
+    script.scenes[0].items[0].text += '天色转暗。'
+    const latest = await read(path, { structured_script: script }, 'PATCH')
+    const copy = await read(detail + '/copies', { target_id: crypto.randomUUID(), name: '接管后新稿',
+      revision: plan.revision, basis_version: plan.basis_version, chapter_version: latest.basis_version,
+      requirements: false, statement: false, designs: false, objects: false })
+    assert.notEqual(copy.id, plan.id)
+    assert.notEqual(copy.basis_version, plan.basis_version)
+    assert.deepEqual(copy.structured_script, latest.structured_script)
+    assert.ok(!copy.first_delivery)
+    assert.deepEqual(await read(path + '/shooting-plans/' + copy.id), copy)
+    assert.deepEqual((await read(detail)).first_delivery, plan.first_delivery)
+    console.log('副本', copy.id)
   }
   async function finish({ final, owner, frame, reports, evidence, counts, tasks, observed }) {
     console.log('接管', final.id, receipts.map(r => r.receipt.run_id))
@@ -131,6 +167,72 @@ export function journey({ page, other, send, read, endpoint, controls, api, stud
     console.log(after.video_queries, after.video_downloads)
     assert.deepEqual(after.video_queries, [1, 2, 3, 3, 3, 3].map(n => '/ent/v2/tasks/storyboard-video-' + n + '/creations'))
     assert.deepEqual(after.video_downloads, Array(4).fill('/storyboard.mp4'))
+    if (process.argv.includes('--assistant-handoff')) {
+      await closeCanvasDetails(page)
+      await read(endpoint('/assistant/model'), { model_id: 'canvas-project-text' }, 'PATCH')
+      await page.reload()
+      const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 12000 })
+      await click('打开画布助手')
+      await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('当前画布 · 查回重分段之前的三次运行，核对选片和原件，不要生成')
+      await click('发送消息')
+      await page.getByText('请核对接管前的运行').first().waitFor({ timeout: 25000 })
+      const pages = received.at(-1).filter(m => m.tool_call_id?.startsWith('video')).map(m => JSON.parse(m.content))
+      const history = pages.flatMap(p => p.cards.flatMap(c => c.recent_runs ?? []))
+      assert.equal(pages.length, 6)
+      assert.equal(received.length, 10)
+      console.log('查回', received.length, history.map(r => r.run_id))
+      await click('选择拍法、位置和版本')
+      const handoff = page.getByRole('region', { name: '原件交接' })
+      const text = await handoff.innerText({ timeout: 5000 })
+      console.log('交接', text)
+      assert.ok(text.includes(files[0]) && text.includes(files[1]) && !text.includes(files[2]))
+      await click('关闭画布助手')
+      await click('画布成果')
+      await click('原件交接')
+      await handoff.getByRole('checkbox', { name: /备选 1/ }).check({ timeout: 4500 })
+      await click('核对原件')
+      const rows = page.getByRole('region', { name: '核对原件' }).getByRole('article')
+      await rows.first().waitFor()
+      assert.equal(await rows.filter({ hasText: '缺项' }).count(), 3)
+      assert.equal(await rows.getByRole('button', { name: '下载原件' }).count(), 2)
+      for (const i of [0, 1]) {
+        const button = rows.filter({ hasText: files[i].slice(0, 8) }).getByRole('button', { name: '下载原件' })
+        const [download] = await Promise.all([
+          page.waitForEvent('download', { timeout: 12000 }), button.click({ timeout: 5000 }),
+        ])
+        assert.deepEqual(await readFile(await download.path()), receipts[i].bytes)
+      }
+      const claim = url => url.pathname.includes('/files/export/')
+      const downloads = []
+      page.on('download', file => downloads.push(file.suggestedFilename()))
+      await page.route(claim, async route => {
+        await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+        await route.continue()
+      }, { times: 1 })
+      try {
+        const [denied] = await Promise.all([
+          page.waitForResponse(res => claim(new URL(res.url())) && res.request().method() === 'GET'),
+          rows.filter({ hasText: files[1].slice(0, 8) }).getByRole('button', { name: '下载原件' }).click(),
+        ])
+        assert.equal(denied.status(), 403)
+        assert.equal((await page.request.get(denied.url())).status(), 403)
+        assert.deepEqual(downloads, [])
+      } finally {
+        await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+      }
+      await copyLatest()
+      assert.equal(history.length, 3)
+      for (const [i, { receipt }] of receipts.entries()) {
+        assert.equal(history.find(r => r.run_id === receipt.run_id).outputs[0].file_id, files[i])
+        assert.deepEqual(await read(endpoint('/runs'), receipts[i].command), receipt)
+      }
+      assert.deepEqual((await read(canvasUrl)).document, document)
+      assert.deepEqual((await read(endpoint('/runtime'))).runs, runs)
+      assert.deepEqual(await reports(), evidence)
+      assert.deepEqual((await read(api + '/api/v1/film/tasks')).items.map(t => t.task_id).sort(), finished.items.map(t => t.task_id).sort())
+      const end = await read(controls)
+      for (const key of observed) assert.deepEqual(end[key], after[key])
+    }
   }
   return { submit, interrupt, finish }
 }
