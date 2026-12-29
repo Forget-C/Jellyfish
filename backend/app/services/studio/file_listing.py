@@ -108,7 +108,8 @@ async def _directory_metadata(db, ids):
             scope[row.file_id].add(row.project_id)
         elif row.project_id:
             missing.add(row.file_id)
-    canvases, incomplete_canvases = await canvas_locations(db, scope)
+    notes = {}
+    canvases, incomplete_canvases = await canvas_locations(db, scope, notes=notes)
     tasks, generated, incomplete = await TaskQueries(db).files_locations(ids)
     used, blocked = await _assets(db, ids, projects)
     blocked.update(incomplete, missing, incomplete_canvases)
@@ -128,7 +129,7 @@ async def _directory_metadata(db, ids):
         if complete and not active:
             known = bool(key in owned or scope[key] or tasks[key])
             complete = known and await verified_registrations(db, canvases[key], fixed, usages[key])
-        states[key] = usage_status(active, complete, tasks[key])
+        states[key] = usage_status(active, complete, tasks[key] or key in notes)
     measurements = await file_measurements(db, {
         key: generated.get(key) for key in ids
     })
