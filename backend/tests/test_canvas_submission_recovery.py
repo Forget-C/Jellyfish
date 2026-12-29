@@ -22,7 +22,7 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
-@pytest.mark.parametrize('interruption', ['before-send', 'lost-response', 'cancel-in-flight', 'unsupported', 'poll', 'download', 'save', 'publish', 'failed'])
+@pytest.mark.parametrize('interruption', ['before-send', 'remaining-time', 'lost-response', 'cancel-in-flight', 'unsupported', 'poll', 'download', 'save', 'publish', 'failed'])
 async def test_canvas_restarts_without_recreating_video(runtime, image_storage, interruption, monkeypatch):
     unsupported = interruption == 'unsupported'
     runtime.app.include_router(router, prefix='/files')
@@ -72,6 +72,9 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
     async def remote(request):
         calls.append((request.method, request.url.path, dict(request.url.params)))
         if request.method == 'POST':
+            if interruption == 'remaining-time':
+                # 首次领取仅有三秒。新 Worker 默认窗口更长，但不能等到这份迟到回执。
+                await asyncio.sleep(5)
             if unsupported:
                 raise httpx.ReadError('accepted without lookup')
             assert json.loads(request.content)['options']['external_task_id'] == task_id
@@ -106,7 +109,8 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
                 await maintain_queue(runtime.sessions, restart=worker.worker_id)
                 if claim_only:
                     claim = TaskClaim(engine, 'default', task_id, worker.worker_id, False)
-                    assert await claim.recover(worker.identity_provider, worker.policy, worker.limits.execution_seconds)
+                    seconds = 3 if interruption == 'remaining-time' else worker.limits.execution_seconds
+                    assert await claim.recover(worker.identity_provider, worker.policy, seconds)
                     return
                 await worker.tick()
                 if idle:
@@ -174,7 +178,7 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
             assert (await reread())['outputs'] == [output]
             return
 
-        lost = interruption != 'before-send'
+        lost = interruption not in ('before-send', 'remaining-time')
         await restart_and_tick(claim_only=not lost)
         if interruption == 'cancel-in-flight':
             assert (await reread())['stage'] == 'tracking_stopped'
@@ -227,6 +231,10 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
         assert len(calls) == int(lost)
         assert (await reread())['stage'] == ('submission_unknown' if lost else 'queued')
         await restart_and_tick()
+        if interruption == 'remaining-time':
+            assert (await reread())['stage'] == 'submission_unknown'
+            assert calls == [('POST', '/v1/omni-video/kling-4.0', {})]
+            return
         assert (await reread())['stage'] == 'polling', calls
         await restart_and_tick()
 
