@@ -30,11 +30,18 @@ export async function prepareJointReport({ b, read, save, copy, submit, versions
 
 export async function verifyReportDeletion({ page, files, history, joint, read, reports, file, download, tasks }) {
   const env = process.env
-  assert.match(env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33247\/jellyfish_check_s12b47_\d+$/)
-  assert.equal(env.S3_ENDPOINT_URL, 'http://127.0.0.1:39347')
+  const recheck = process.argv.includes('--recheck')
+  if (recheck) {
+    assert.match(env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33248\/jellyfish_check_s12b48_\d+$/)
+    assert.equal(env.S3_ENDPOINT_URL, 'http://127.0.0.1:39348')
+  } else {
+    assert.match(env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33247\/jellyfish_check_s12b47_\d+$/)
+    assert.equal(env.S3_ENDPOINT_URL, 'http://127.0.0.1:39347')
+  }
   assert.equal(env.CANVAS_BROWSER_PRIVATE_BUCKET, '1')
   const original = await reports()
   const originalTasks = await tasks()
+  const buffer = recheck && await download(joint.third)
   const other = await download(joint.fourth)
   const modal = files.getByRole('dialog')
   const include = modal.getByRole('checkbox', { name: '纳入本次历史影响核对' })
@@ -85,4 +92,5 @@ export async function verifyReportDeletion({ page, files, history, joint, read, 
   await panel.getByText(/固定视频产物/).click()
   await video(joint.fourth).evaluate(element => element.play())
   await files.close()
+  if (recheck) return { buffer, name: mixed.name }
 }
