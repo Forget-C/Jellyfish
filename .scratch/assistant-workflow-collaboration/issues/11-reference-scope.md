@@ -23,3 +23,5 @@
 合入 `8529b1feb` 后在 `ed8147776` 加上样本编辑窗口主动释放再验。摄影区先不引用，再逐份选择试拍雨声、同章另案第二场、他章第二场和问答蓝伞。每次两条实收，未选文字、无关场次及先前问答没有混入。独立窗口重读试拍文档、两份来源方案、来源问答与目标方案，均与原样本一致。首次模型请求后撤回制作项目许可，仅收到一次请求，后续外发被拒，整轮返回 403。原号及新号重试均为 403，历史重读不显示该轮。恢复后同卡替换文字，旧修订 409，继续讨论本场未收到旧文、替代文字或受限摘要。经公开入口退出合成试拍和同章来源方案，独立历史和重开助手仅保留他章的借用回复，无新推理。未构造已有正式选片的来源，第二项保留未勾。未验图片或视频内容、独立多账号、逐份场次撤权或真实提供方质量。复用公共观测，Phoenix 待独立核对。
 
 在 38111 只加载本工作树服务和内存库生成 OpenAPI，执行 `pnpm --dir front run openapi:gen`，核对仅涉及 PlanDiscussion 及三个借用类型。`pnpm --dir front run typecheck`、`git diff --check` 通过。环境没有 uv 命令，使用后端虚拟环境解释器执行 `python -m pylint app` 和合入后的方案助手服务与 schema 局部检查，均为 10.00/10。合入后 `python -m pytest -q tests/test_plan_borrow.py tests/directing/test_plan_replay.py tests/test_canvas_assistant_skills_api.py` 通过 7 项。沿用既有 Vite 样式嵌套和动态导入告警。自建容器已停止移除，临时服务端口已释放。
+
+补充回归：在本票分支合入技能资格变更前启动的 `python -m pytest -q tests/test_plan_borrow.py tests/test_canvas_assistant_api.py tests/test_canvas_assistant_skills_api.py` 已完成，113 项通过。合入后的验证以以上浏览器和 7 项专项回归为准。
