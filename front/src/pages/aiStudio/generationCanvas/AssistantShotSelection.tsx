@@ -9,7 +9,9 @@ import { arrangedPositions, positionText } from './ShotPositions'
 import { candidates, selectPosition } from './ShotSelections'
 
 /** 只展示本轮实际读到的本画布目标。用户逐项点选前，模型回复和当前输出均不决定选片。 */
-export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, apply }: {
+export function AssistantShotSelection({ fileReview, fileList, turn, canvas, runs, outputs, openRun, apply }: {
+  fileList: React.Ref<HTMLElement>
+  fileReview: (target: HTMLElement | null) => void
   turn: CanvasAssistantExchange
   canvas: CanvasDocument
   runs?: CanvasSnapshot['runs']
@@ -42,7 +44,7 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
       {count === null && <span role="alert">{t('无法读取文件详情')}</span>}
       {typeof count === 'number' && <div role="status">
         {count ? t('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count }) : t('使用情况未核清')}
-        {' · '}<a href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
+        {' · '}<a ref={fileReview} href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
       </div>}
     </>
   }
@@ -95,10 +97,11 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
   return <>
     <WorkbenchButton variant="quiet" aria-expanded={open} onClick={() => { setUsage(undefined); setOpen(!open) }}>{t('选择拍法、位置和版本')}</WorkbenchButton>
     {open && <div><p>{t('要选用哪一版？请核对当前画布的具体成果。')}</p>{positions}
-      {!!handoff.length && <section aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
+      {!!handoff.length && <section ref={usage?.canvas === canvas && typeof usage.count !== 'number' ? fileReview : undefined} tabIndex={-1}
+        aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('画布成果')} → {t('原件交接')}</strong>
         {handoff}
-        <AssistantFileList canvas={canvas} read={read} results={results} onPrepare={() => setUsage(undefined)} />
+        <AssistantFileList fileList={fileList} canvas={canvas} read={read} results={results} onPrepare={() => setUsage(undefined)} />
       </section>}
     </div>}
   </>
