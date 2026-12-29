@@ -2393,7 +2393,8 @@ async def prepare():
             await db.flush()
             db.add(Model(id='view', name='qwen3-vl-plus', provider_id='vision', category='text'))
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
-                     params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
+                     params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'},
+                         **({'image_inputs': {'declaration': 'supported'}} if os.getenv('CANVAS_ASSISTANT_FRAME') else {})} if assistant else
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
         # 章节交付的无参考分支也会显式选择视频型号核对分镜编号，不请求真实视频。
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
@@ -2499,7 +2500,7 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
-            if (os.getenv("CANVAS_DIRECT_CHECK") or control.get("archive_pending")) and kwargs.get("content_type"):
+            if (os.getenv("CANVAS_DIRECT_CHECK") or os.getenv("CANVAS_ASSISTANT_FRAME") or control.get("archive_pending")) and kwargs.get("content_type"):
                 media_types[key] = kwargs["content_type"]
             if key.startswith('generated/') and interrupt_archive('save'):
                 raise TimeoutError('archive acknowledgement lost')
