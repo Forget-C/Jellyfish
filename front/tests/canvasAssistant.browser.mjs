@@ -61,7 +61,8 @@ const admissions = process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY === 'receipts
   ? { release: false } : undefined
 const reviewCalls = []
 const repairGenerations = []
-const stopVariants = process.env.CANVAS_ASSISTANT_STOP_VARIANTS
+const recoverHistory = process.env.CANVAS_ASSISTANT_RECOVER_HISTORY
+const stopVariants = recoverHistory || process.env.CANVAS_ASSISTANT_STOP_VARIANTS
 const variants = '请按当前配置生成三版'
 const reconnect = process.env.CANVAS_ASSISTANT_REPAIR_ONLY === 'reconnect'
 if (reconnect) {
@@ -155,7 +156,7 @@ const provider = createHttpServer(async (request, response) => {
   if (matrix) matrixRequests++
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
-  if (refreshOnly) refreshRequests.push(JSON.parse(Buffer.concat(chunks).toString()))
+  if (refreshOnly || recoverHistory) refreshRequests.push(JSON.parse(Buffer.concat(chunks).toString()))
   if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) locationRequests.push(Buffer.concat(chunks).toString())
   const pathname = new URL(request.url, 'http://localhost').pathname
   if (/\/videos\/fixture-\d+\/content$/.test(pathname)) {
@@ -229,11 +230,11 @@ const provider = createHttpServer(async (request, response) => {
   if (messages.some(message => message.role === 'system' && typeof message.content === 'string'
     && message.content.startsWith('压缩较早的对话'))) {
     assert.equal(tools, undefined)
-    assert.ok(feedbackText.includes('压缩前的约束'))
+    assert.ok(feedbackText.includes(recoverHistory ? '据第一版确定固定机位，雨势待定' : '压缩前的约束'))
     assert.ok(!feedbackText.includes('最近讨论三'))
     response.writeHead(200, { 'Content-Type': 'application/json' })
     response.end(JSON.stringify({ id: 'compacted-history', object: 'chat.completion', created: 1, model,
-      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '已确认固定机位' } }],
+      choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: recoverHistory ? '据第一版确定固定机位，雨势待定' : '已确认固定机位' } }],
     }))
     return
   }
@@ -522,7 +523,11 @@ const provider = createHttpServer(async (request, response) => {
     const editChange = change => ({ kind: 'edit_field', change })
     const preview = groups => ({ name: 'preview_canvas_changes', arguments: JSON.stringify({ groups }) })
     let answer = { role: 'assistant', content: requestEdit ? '已给出修改建议' : useSkill ? '建议保持景别，再选择机位。' : '找到原先的草稿' }
-    if (stopVariants) {
+    if (recoverHistory && draftText === '请追问雨势') {
+      answer = { role: 'assistant', tool_calls: [{ id: 'rain', type: 'function', function: {
+        name: 'ask_canvas_question', arguments: JSON.stringify({ question: '需要大雨吗？', options: ['需要', '不要'] }),
+      } }] }
+    } else if (stopVariants) {
       answer = { role: 'assistant', content: draftText === variants ? '按当前配置提交。' : '请重新授权。' }
     } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && [submitText, variants, question].includes(draftText)) {
       if (draftText === question) await new Promise(resolve => replyGates.set(question, resolve))
@@ -1039,8 +1044,8 @@ try {
   }
   async function prepareRepairCanvas() {
     const url = canvasApi + '/' + free.id
-    const request = async (path, body, method = body ? 'POST' : 'GET') => {
-      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const request = async (path, body, method = body ? 'POST' : 'GET', headers = {}) => {
+      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
       assert.ok(response.ok, await response.clone().text())
       return (await response.json()).data
     }
@@ -1595,6 +1600,7 @@ try {
     const { verifyStopVariants } = await import('./canvasAssistantStopVariants.mjs')
     await verifyStopVariants({
       page, panel, open, variants, request, repairGenerations,
+      recovery: recoverHistory && { api, session: canvasChatApi + '/' + free.id, received: refreshRequests },
       history: () => readCanvasChat(free.id),
       release: () => { replyGates.get(variants)(); replyGates.delete(variants) },
       restart: async () => {
