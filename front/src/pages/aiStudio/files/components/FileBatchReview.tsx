@@ -72,19 +72,20 @@ async function acceptItem(detail: FileDetailRead, batchId: string, projectId?: s
   }
 }
 
-export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }: {
+export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, fromAssistant = false }: {
+  fromAssistant?: boolean
   refresh: () => void
   ids: Set<string>; projectId?: string; disabled: boolean; onCancel: () => void
 }) {
   const uiText = useUiText()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(fromAssistant)
   const [items, setItems] = useState<Item[]>()
   const [submittedId, setSubmittedId] = useState<string>()
   const [receipts, setReceipts] = useState<Receipt[]>()
   const [saving, setSaving] = useState(false)
   const [choices, setChoices] = useState(new Map<string, boolean>())
   const included = new Set(items?.filter(({ id, group }) => localChoice({
-    blocked: group === '受保护', separate: group === '需额外确认', initial: true,
+    blocked: group === '受保护', separate: group === '需额外确认', initial: !fromAssistant,
   }, choices.get(id))).map(row => row.id))
   useEffect(() => {
     if (!open) return
@@ -139,8 +140,8 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
     onCancel()
   }
   return <>
-    <FileBatchHistory key={projectId} projectId={projectId} />
-    <Button danger disabled={disabled || !ids.size} onClick={() => setOpen(true)}>{uiText('删除文件')}</Button>
+    {!fromAssistant && <FileBatchHistory key={projectId} projectId={projectId} />}
+    {!fromAssistant && <Button danger disabled={disabled || !ids.size} onClick={() => setOpen(true)}>{uiText('删除文件')}</Button>}
     <Modal open={open} title={uiText('删除文件')} onCancel={cancel} width={760}
       closable={!saving}
       footer={<>

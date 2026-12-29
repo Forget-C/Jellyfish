@@ -5,7 +5,7 @@ import { FileDeletionFailures, FileDeletionProgress } from './components/FileDel
 import { FileOwnership } from './components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Alert, Button, Checkbox, Empty, Modal, Skeleton, Tag } from 'antd'
 import { FileImageOutlined, FileOutlined, ReloadOutlined, SoundOutlined, VideoCameraOutlined } from '@ant-design/icons'
 import { PageToolbar, WorkspaceLayout, WorkspaceScrollPanel } from '../../../components'
@@ -78,6 +78,8 @@ function FileCard({ file, inView, selected, onSelect, onPreview }: {
 export default function FileManager() {
   const uiText = useUiText()
   const [params, setParams] = useSearchParams()
+  // 助手只传原件定位。与手选清单隔离，重新读取权限和使用情况。
+  const review = useMemo(() => new Set(params.getAll('review').filter(id => /^[a-zA-Z0-9_-]+$/.test(id))), [params])
   const [filters, setFilters] = useState<FileFiltersValue>(() => params.get('canvas') ? {
     canvasId: params.get('canvas')!,
     chapterId: params.get('chapter') || undefined,
@@ -202,6 +204,10 @@ export default function FileManager() {
         </div>
       </PageToolbar>
       {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
+      {!DEMO_MODE && !globalTarget && !filters.canvasId && review.size > 0 && (
+        <FileBatchReview key={params.toString()} fromAssistant refresh={refresh} ids={review}
+          disabled={busy || !!error} onCancel={() => setParams({}, { replace: true })} />
+      )}
       {batchMode && (
         <div className="file-batch-actions management-surface">
           <span role="status">{uiText("已选")} {selectedIds.size} {uiText("项")}</span>
