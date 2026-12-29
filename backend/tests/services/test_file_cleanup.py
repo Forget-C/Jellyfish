@@ -68,6 +68,11 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
         seen.append((prefix, cursor))
         return pages[(prefix, cursor)]
 
+    async def info(*, key):
+        assert transactions == 0
+        return storage.StoredFileInfo(key=key, url="unused")
+
+    monkeypatch.setattr(storage, "get_file_info", info)
     monkeypatch.setattr(storage, "delete_file", delete)
     monkeypatch.setattr(storage, "list_files_page", list_page)
     try:
@@ -251,6 +256,10 @@ async def test_unverified_scope_skips_orphan_scan_but_processes_requested_delete
     async def list_page(**_kwargs):
         pytest.fail("An unverified database must not scan the shared bucket")
 
+    async def info(*, key):
+        return storage.StoredFileInfo(key=key, url="unused")
+
+    monkeypatch.setattr(storage, "get_file_info", info)
     monkeypatch.setattr(storage, "delete_file", delete)
     monkeypatch.setattr(storage, "list_files_page", list_page)
     try:

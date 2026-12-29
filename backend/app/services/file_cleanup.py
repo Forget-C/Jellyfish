@@ -1,15 +1,17 @@
 """删除文件字节并清理遗留上传，保留任务历史与文件元信息。"""
 
 import argparse
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from hashlib import sha256
+from functools import partial
 import json
 import logging
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from sqlalchemy import LargeBinary, cast, func, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 from sqlalchemy.engine import URL, make_url
 
 from app.config import settings
@@ -55,11 +57,38 @@ def _authorized_tenant(database: URL, authorization: str) -> str | None:
     return tenant_id if authorization == orphan_cleanup_scope(database, tenant_id=tenant_id) else None
 
 
+@asynccontextmanager
+async def _lock_objects(connection: AsyncConnection, tenant_id: str, keys: tuple[str, ...]):
+    """MySQL 连接锁跨短事务保持，进程退出后自动释放。SQLite 仅用于单进程测试。"""
+    if connection.dialect.name == "sqlite":
+        yield True
+        return
+    names = [sha256(json.dumps(("file-cleanup", tenant_id, key)).encode()).hexdigest() for key in keys]
+    acquired = []
+    try:
+        async with connection.begin():
+            for name in names:
+                if await connection.scalar(select(func.get_lock(name, 0))) != 1:
+                    break
+                acquired.append(name)
+        yield len(acquired) == len(names)
+    finally:
+        # 仅释放本轮取得的锁。释放失败时丢弃连接，防止锁随连接回池。
+        try:
+            async with connection.begin():
+                for name in acquired:
+                    if await connection.scalar(select(func.release_lock(name))) != 1:
+                        raise RuntimeError("file cleanup lock lost")
+        except BaseException:
+            await connection.invalidate()
+            raise
+
+
 class FileCleaner:
     """每轮只处理一批删除和一页孤儿对象；游标仅用于公平扫描，不承担恢复执行。"""
 
     def __init__(self, sessions, *, batch_size: int = 100, worker_id: str | None = None):
-        """注入会话工厂，存储调用前关闭读事务。"""
+        """注入会话工厂，租户发现和逐件领取使用独立事务。"""
         self.sessions = sessions
         self.worker_id = worker_id
         self.batch_size = batch_size
@@ -78,9 +107,12 @@ class FileCleaner:
             ).distinct()
             tenants = list(await db.scalars(pending))
         for tenant_id in tenants:
-            async with AsyncSession(engine, sync_session_class=TenantSession, tenant_id=tenant_id) as db:
+            async with engine.connect() as connection, AsyncSession(
+                connection, sync_session_class=TenantSession, tenant_id=tenant_id,
+            ) as db:
                 cursor = await build_file_service(db).cleanup_once(
                     after_id=self.delete_cursors.get(tenant_id, ""), limit=self.batch_size,
+                    lock_objects=partial(_lock_objects, connection, tenant_id),
                 )
                 if cursor:
                     self.delete_cursors[tenant_id] = cursor
