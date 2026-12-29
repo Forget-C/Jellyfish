@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from datetime import UTC
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.tenant_access import TenantAsyncSession
@@ -13,6 +14,7 @@ from app.models.task import TaskInput, TaskOutput
 from app.models.studio import Chapter, FileItem, FileUsage, Project
 
 from app.schemas.studio.files import FileAssetLocation, FileDetailRead, FileFixedLocation, FileUsageRead
+from app.services.directing.store import CONTRACTS
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.file_access import file_read_basis
 from app.services.studio.file_metadata import SqlAlchemyFileMetadataRepository
@@ -90,22 +92,34 @@ def _mentions_file(value, file_id: str) -> bool:
 
 async def _revision_uses_file(db, row, file_id):
     """剪辑使用选中的 Take，提示词沿用指定计划单元，二者未必在正文重复存文件 ID。"""
+    try:
+        revision = CONTRACTS[row.revision_kind].model_validate(row.body)
+    except (KeyError, ValidationError):
+        return False
     if _mentions_file(row.body, file_id):
         return True
-    if await db.scalar(select(CutTakeReference.take_id).join(
+    takes = select(CutTakeReference.take_id).join(
         Take, Take.id == CutTakeReference.take_id,
     ).where(CutTakeReference.revision_id == row.record_id, Take.sequence_id == row.sequence_id,
-            Take.file_id == file_id).limit(1)):
+            Take.file_id == file_id)
+    if row.revision_kind == "cut":
+        # 旧索引不能代替剪辑中实际选择的 Take。
+        takes = takes.where(Take.id.in_([item.take_id for item in revision.items if item.kind == "media"]))
+    if await db.scalar(takes.limit(1)):
         return True
-    if row.revision_kind != "prompt" or not isinstance(row.body, dict):
+    if row.revision_kind != "prompt":
         return False
     plan = await db.scalar(select(DirectingRevision.payload).where(
-        DirectingRevision.id == row.body.get("plan_revision_id"),
+        DirectingRevision.id == revision.plan_revision_id,
         DirectingRevision.sequence_id == row.sequence_id, DirectingRevision.kind == "plan",
     ))
-    return isinstance(plan, dict) and any(
-        isinstance(unit, dict) and unit.get("id") == row.body.get("unit_id")
-        and _mentions_file(unit.get("references"), file_id) for unit in plan.get("units") or []
+    try:
+        units = CONTRACTS["plan"].model_validate(plan).units
+    except ValidationError:
+        return False
+    return any(
+        binding.file_id == file_id
+        for unit in units if unit.id == revision.unit_id for binding in unit.references
     )
 
 
