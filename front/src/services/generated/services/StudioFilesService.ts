@@ -5,6 +5,7 @@
 import type { ApiResponse_bool_ } from '../models/ApiResponse_bool_';
 import type { ApiResponse_dict_ } from '../models/ApiResponse_dict_';
 import type { ApiResponse_dict_str__str__ } from '../models/ApiResponse_dict_str__str__';
+import type { ApiResponse_FileBatchReceipt_ } from '../models/ApiResponse_FileBatchReceipt_';
 import type { ApiResponse_FileDetailRead_ } from '../models/ApiResponse_FileDetailRead_';
 import type { ApiResponse_FilePositions_ } from '../models/ApiResponse_FilePositions_';
 import type { ApiResponse_FileProjectResult_ } from '../models/ApiResponse_FileProjectResult_';
@@ -13,12 +14,64 @@ import type { ApiResponse_list_str__ } from '../models/ApiResponse_list_str__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_FileRead__ } from '../models/ApiResponse_PaginatedData_FileRead__';
 import type { Body_upload_file_api_api_v1_studio_files_upload_post } from '../models/Body_upload_file_api_api_v1_studio_files_upload_post';
+import type { FileBatchManifest } from '../models/FileBatchManifest';
 import type { FileType } from '../models/FileType';
 import type { FileUpdate } from '../models/FileUpdate';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioFilesService {
+    /**
+     * Register File Batch
+     * 固定本人清单，不受理删除。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static registerFileBatch({
+        batchId,
+        requestBody,
+    }: {
+        batchId: string,
+        requestBody: FileBatchManifest,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/files/deletion/batches/{batch_id}',
+            path: {
+                'batch_id': batchId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Read File Batch
+     * 从新到旧查回本人在此入口发起的申请。
+     * @returns ApiResponse_FileBatchReceipt_ Successful Response
+     * @throws ApiError
+     */
+    public static readFileBatch({
+        projectId,
+        offset,
+    }: {
+        projectId?: (string | null),
+        offset?: number,
+    }): CancelablePromise<ApiResponse_FileBatchReceipt_> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/deletion/batches',
+            query: {
+                'project_id': projectId,
+                'offset': offset,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
     /**
      * File Selection
      * 固定当前筛选命中的可见文件身份，不授予删除或下载资格。
@@ -454,6 +507,7 @@ export class StudioFilesService {
         projectId,
         confirmedProjectIds,
         confirmedRevision,
+        batchId,
         batchRevision,
         confirmedHistory,
     }: {
@@ -470,6 +524,10 @@ export class StudioFilesService {
          * 按项目归属删除时须提交详情返回的非空 deletion_revision
          */
         confirmedRevision?: (string | null),
+        /**
+         * 固定本人清单的申请号，须同时提交原件核对版本
+         */
+        batchId?: (string | null),
         /**
          * 本人在批量清单确认的该原件版本，另须提交对应归属及历史确认
          */
@@ -489,6 +547,7 @@ export class StudioFilesService {
                 'project_id': projectId,
                 'confirmed_project_ids': confirmedProjectIds,
                 'confirmed_revision': confirmedRevision,
+                'batch_id': batchId,
                 'batch_revision': batchRevision,
                 'confirmed_history': confirmedHistory,
             },

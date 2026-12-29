@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -227,3 +227,16 @@ class FileProjectResult(BaseModel):
 
     changed: bool
     present: bool
+
+
+class FileBatchManifest(BaseModel):
+    """仅绑定核对版本，不能替代逐件确认。"""
+
+    project_id: str | None = Field(None, min_length=1, max_length=64)
+    revisions: dict[Annotated[str, Field(min_length=1, max_length=64)],
+                    Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=1)
+
+
+class FileBatchReceipt(BaseModel):
+    batch_id: str
+    results: dict[str, Literal["accepted", "rejected", "unknown"]]

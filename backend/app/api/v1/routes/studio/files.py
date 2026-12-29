@@ -8,7 +8,7 @@ from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import AwareDatetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +20,8 @@ from app.api.tenant import get_tenant_db
 from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
-from app.schemas.studio.files import FilePositions, FileProjectResult
+from app.schemas.studio.files import FileBatchManifest, FileBatchReceipt, FilePositions, FileProjectResult
+from app.services.studio.file_batches import batch_receipt, register_batch, submit_batch_item
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_receipts import file_project_result
@@ -68,6 +69,28 @@ async def _file_filters(
         project_id=project_id, file_type=file_type,
         position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id, shortcut),
     ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes, shortcut, shared_only, search, tag)
+
+
+@router.post("/deletion/batches/{batch_id}", operation_id="register_file_batch")
+async def register_file_batch(
+    batch_id: UUID, body: FileBatchManifest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """固定本人清单，不受理删除。"""
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可删除文件")
+    await register_batch(db, str(batch_id), body)
+    return empty_response()
+
+
+@router.get("/deletion/batches", operation_id="read_file_batch")
+async def read_file_batch(
+    project_id: str | None = Query(None, min_length=1), offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[FileBatchReceipt]:
+    """从新到旧查回本人在此入口发起的申请。"""
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可读取删除申请")
+    return success_response(await batch_receipt(db, project_id, offset))
 
 
 @router.get("/selection", operation_id="file_selection")
@@ -285,6 +308,7 @@ async def delete_file_api(
     project_id: str | None = Query(None, min_length=1, description="确认删除的唯一归属项目，省略时沿用全局核对"),
     confirmed_project_ids: list[str] | None = Query(None, description="全局核对多个归属时逐项提交已确认的全部项目编号"),
     confirmed_revision: str | None = Query(None, description="按项目归属删除时须提交详情返回的非空 deletion_revision"),
+    batch_id: UUID | None = Query(None, description="固定本人清单的申请号，须同时提交原件核对版本"),
     batch_revision: str | None = Query(None, min_length=1, description="本人在批量清单确认的该原件版本，另须提交对应归属及历史确认"),
     confirmed_history: Literal["include"] | None = Query(None, description="额外核对后明确纳入此版本的历史影响，默认排除"),
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
@@ -292,6 +316,15 @@ async def delete_file_api(
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可删除文件")
     try:
+        if batch_id is not None:
+            accepted = await submit_batch_item(
+                db, str(batch_id), file_id, project_id, batch_revision, confirmed_project_ids=confirmed_project_ids,
+                confirmed_revision=confirmed_revision, include_history=confirmed_history == "include",
+            )
+            if not accepted:
+                # 单件写入已由保存点回滚，正常结束外层事务才能保留拒绝回执。
+                return JSONResponse(empty_response(code=409, message="请重新核对文件归属和使用").model_dump(), status_code=409)
+            return empty_response()
         await request_file_deletion(
             db, file_id, project_id, confirmed_project_ids, confirmed_revision,
             include_history=confirmed_history == "include", batch_revision=batch_revision,
