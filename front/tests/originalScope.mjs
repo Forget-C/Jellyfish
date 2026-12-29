@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+
+export async function checkOriginalScope({ page, studio, read, list, fixture, controls, api, taskIds, tasks, canvas, query },
+  { send, receipt, canvasPath, made }) {
+  const { document, revision } = await read(canvasPath)
+  const [, mixed, complete] = receipt.added.map(row => document.cards.find(c => c.id === row.card_id))
+  const upload = async color => {
+    const buffer = Buffer.from(await page.evaluate(color => {
+      const canvas = document.createElement('canvas')
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 300, 150)
+      return canvas.toDataURL().split(',')[1]
+    }, color), 'base64')
+    const res = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', usage_kind: 'generation_upload', file: { name: 'still.png', mimeType: 'image/png', buffer },
+    } })
+    assert.ok(res.ok(), await res.text())
+    const file_id = (await res.json()).data.id
+    document.cards.push({ id: color, type: 'content.image', file_id })
+    return { buffer, source: { card_id: color, file_id } }
+  }
+  const one = await upload('red')
+  const two = await upload('green')
+  const choose = (pos, { source }) => Object.assign(pos, { external_sources: [...(pos.external_sources ?? []), source],
+    selection: { ...source, modality: 'image' } })
+  const position = purpose => mixed.production_positions.find(p => p.purpose === purpose)
+  choose(position('image'), one)
+  choose(complete.production_positions[0], two)
+  complete.alternatives = [{ alternative_id: 'also', replaces: 'whole',
+    production_positions: [choose({ position_id: 'other', purpose: 'image' }, one)] }]
+  mixed.production_positions.find(p => p.position_id === 'front').selection = {
+    file_id: made.file, card_id: made.data.card_id, run_id: made.data.run_id, modality: 'video', position: 0,
+  }
+  await send(canvasPath, { document, expected_revision: revision, request_id: crypto.randomUUID() }, 'PUT')
+  const saved = await read(canvasPath)
+  const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 6000 })
+  await page.goto(list)
+  await page.locator('a.chapter-canvas-open[href$="/canvases/' + canvas.id + '"]').click()
+  const grants = []
+  page.on('request', req => {
+    if (new URL(req.url()).pathname.endsWith('/files/export')) grants.push(req.postDataJSON())
+  })
+  await click('画布成果')
+  await click('原件交接')
+  const panel = page.getByRole('region', { name: '原件交接' })
+  const box = name => panel.getByRole('checkbox', { name, exact: typeof name === 'string' })
+  await box('全部正式原件').uncheck()
+  await box('第 8 场').check({ timeout: 4000 })
+  assert.equal(await box('镜头 4').isChecked(), true)
+  assert.equal(await box('第 9 场').isChecked(), false)
+  await box('镜头 5').check()
+  await box(/纯声音 3/).uncheck()
+  await box(/独立图片 2/).uncheck()
+  await box(/视频片段 5/).uncheck()
+  await box(/视频片段 5/).check()
+  const alt = panel.getByRole('checkbox', { name: /备选 1/ })
+  assert.equal(await alt.isChecked(), false)
+  await alt.check()
+  await click('核对原件')
+  const review = page.getByRole('region', { name: '核对原件' })
+  console.log(await review.innerText())
+  const rows = await review.getByRole('article').allInnerTexts()
+  assert.deepEqual(rows.map(row => row.split('\n')[0]), [
+    '第 8 场 · 002 · 镜头 4 · 正式 · 独立图片 1',
+    '第 8 场 · 002 · 镜头 4 · 正式 · 视频片段 4',
+    '第 8 场 · 002 · 镜头 4 · 正式 · 视频片段 5',
+    '第 9 场 · 003 · 镜头 5 · 正式 · 起始图 1',
+    '第 9 场 · 003 · 镜头 5 · 备选 · 备选 1 · 独立图片 1',
+  ])
+  assert.match(rows[2], /缺项/)
+  assert.equal(await review.getByText('重名', { exact: true }).count(), 3)
+  assert.equal(await review.getByText('重复使用', { exact: true }).count(), 2)
+  assert.deepEqual(grants, [])
+  const names = new Set()
+  const expected = [one, { source: { file_id: made.file }, buffer: await readFile(fixture.path) }, two, one]
+  const downloads = review.getByRole('button', { name: '下载原件' })
+  assert.equal(await downloads.count(), expected.length)
+  for (const [i, { buffer, source }] of expected.entries()) {
+    const pending = page.waitForEvent('download', { timeout: 8000 })
+    await downloads.nth(i).click()
+    const file = await pending
+    names.add(file.suggestedFilename())
+    assert.deepEqual(await readFile(await file.path()), buffer)
+    assert.equal(grants.length, i + 1)
+    assert.deepEqual(grants[i], { file_ids: [source.file_id] })
+  }
+  assert.equal(names.size, 4)
+  await click('返回选择')
+  await click('原件交接')
+  assert.deepEqual(await read(canvasPath), saved)
+  assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, made.runs)
+  assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), [...taskIds(tasks), ...made.data.task_ids].sort())
+  const after = await read(controls)
+  for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']) {
+    assert.deepEqual(after[key], made.after[key])
+  }
+  console.log('原件核对', saved.revision, names, grants)
+}

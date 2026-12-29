@@ -41,12 +41,13 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
   const five = process.argv.includes('--five-versions')
   const versions = [made]
   if (frameVersions) {
-    const version = async color => {
-      ffmpeg('-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8',
+    const version = async (color, format = '') => {
+      ffmpeg('-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8' + format,
         '-vf', 'drawbox=c=blue:t=fill:enable=gte(t\\,7.5)', '-c:v', 'libx264', path)
       return generate(made.card_id)
     }
-    const second = await version('black')
+    // 受控验收端对解码后的青色 (0,128,128) 返回不符合，其他版本沿用原样本。
+    const second = process.argv.includes('--history-check') ? await version('0x007e80', ',format=yuvj420p') : await version('black')
     versions.push({ ...made, run_id: second.id, file_id: second.nodes[0].outputs[0].file_id })
     const third = await version('lime')
     node = third.nodes[0]

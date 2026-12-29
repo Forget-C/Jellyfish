@@ -1,3 +1,4 @@
+import { shotScenes } from './shotPresentation'
 import type { LocateFromDrawer } from './useDrawerLocation'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
@@ -180,16 +181,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       onChange={event => change(targets, event.target.checked)}>{caption}</Checkbox>
   }
 
-  const scenes = new Map(shots.map(shot => {
-    const shotId = shot.shot_id || canvas.storyboard?.shots.find(item => item.card_id === shot.id)?.shot_id
-    const basis = canvas.fixed_source?.shot_basis?.[shot.id]
-    // 拍摄方案交付的镜头沿用固定场次，跨场镜头在每个相关场次均可勾选。
-    const related = basis
-      ? (basis.cross_scenes?.length ? basis.cross_scenes : [{ id: basis.scene.id, scene_number: basis.scene_number }])
-        .map(scene => ({ scene_id: scene.id, title: t('第 {{count}} 场', { count: scene.scene_number }) }))
-      : canvas.storyboard?.scenes?.filter(item => shotId && item.shot_ids.includes(shotId)) ?? []
-    return [shot.id, related] as const
-  }))
+  const scenes = new Map(shots.map(shot => [shot.id, shotScenes(canvas, shot, t)] as const))
   const shownScenes = new Set<string>()
   const row = (card: Model) => {
     const state = states.get(card.id)
