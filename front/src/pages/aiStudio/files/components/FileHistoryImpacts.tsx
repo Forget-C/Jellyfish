@@ -42,13 +42,17 @@ export function FileHistoryImpacts({ detail, onRecheck }: { detail: FileDetailRe
   const notes = Object.entries(detail.material_notes ?? {})
   const reports = detail.report_impacts ?? []
   // 本次详情内按原件核对，不授予删除权限。失去可见性或影响变化时旧选择不能复活。
-  const scope = JSON.stringify([detail.id, detail.usage_status, detail.projects, notes, reports])
+  const scope = JSON.stringify([detail.id, detail.usage_status, detail.history_eligibility, detail.projects, notes, reports])
   const [review, setReview] = useState({ scope, included: false, changed: false })
   if (review.scope !== scope) {
     setReview({ scope, included: false, changed: review.included })
   }
-  if (!notes.length && !reports.length) return null
+  const eligible = detail.history_eligibility === 'eligible'
+  const extra = detail.history_eligibility === 'extra_confirmation'
+  if (!eligible && !extra && !notes.length && !reports.length) return null
   return <section style={{ overflowWrap: 'anywhere' }}>
+    {eligible && <strong>{uiText('可删除，仅预览，仍需本人确认。')}</strong>}
+    {(eligible || extra) && <p>{uiText('原件删除后无法恢复，不能再播放、下载或选用。任务记录和原结论保留。')}</p>}
     {!!notes.length && <>
       <strong>{uiText('素材备注')}</strong>
       {notes.map(([canvas, note]) => <div key={canvas}>
@@ -62,15 +66,15 @@ export function FileHistoryImpacts({ detail, onRecheck }: { detail: FileDetailRe
       {reports.map(impact => <ReportReview key={detail.id + ':' + impact.report_id} impact={impact} />)}
       <p>{uiText('删除后保留报告、文字证据和原结论，无法再复看这份材料。')}</p>
     </>}
-    {detail.usage_status === 'history' && <>
+    {extra && <>
       <p>{uiText('需要额外确认，默认不纳入删除。')}</p>
       {review.changed && <p role="status">{uiText('文件影响已变化，请重新核对。')}</p>}
       <Checkbox checked={review.included} onChange={event => {
         setReview({ scope, included: event.target.checked, changed: false })
         if (event.target.checked) onRecheck()
       }}>{uiText('纳入本次历史影响核对')}</Checkbox>
-      <Button size="small" onClick={onRecheck}>{uiText('重新核对影响')}</Button>
       {review.included && <p role="status">{uiText('仅核对当前文件，关闭详情后取消选择，不会删除原件。')}</p>}
     </>}
+    {(eligible || extra) && <Button size="small" onClick={onRecheck}>{uiText('重新核对影响')}</Button>}
   </section>
 }

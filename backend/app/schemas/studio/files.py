@@ -182,6 +182,9 @@ class FileDetailRead(FileRead):
         None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
     )
     canvas_locations: list[FileCanvasLocation] | None = None
+    history_eligibility: Literal["retain", "extra_confirmation", "eligible"] = Field(
+        "retain", description="历史原件资格预览，不授予删除权限。普通无历史文件仍按原入口核对",
+    )
     report_impacts: list[FileReportImpact] = Field(default_factory=list)
     material_notes: dict[str, str] = Field(default_factory=dict, description="按可见画布 ID 列出本原件的人工素材备注")
     task_locations: list[FileTaskLocation] = Field(default_factory=list)

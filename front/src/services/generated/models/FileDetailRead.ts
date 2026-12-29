@@ -60,6 +60,10 @@ export type FileDetailRead = {
      */
     deletion_status?: ('pending' | 'deleted' | null);
     canvas_locations?: (Array<FileCanvasLocation> | null);
+    /**
+     * 历史原件资格预览，不授予删除权限。普通无历史文件仍按原入口核对
+     */
+    history_eligibility?: 'retain' | 'extra_confirmation' | 'eligible';
     report_impacts?: Array<FileReportImpact>;
     /**
      * 按可见画布 ID 列出本原件的人工素材备注

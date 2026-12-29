@@ -94,7 +94,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <p>{typeof detail.size_bytes !== 'number' ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
     <p>{uiText(detail.read_basis ? readBasis[detail.read_basis] : '读取依据未核清')}</p>
     <p>{summary}</p>
-    <p>{detail.deletion_project_id
+    {detail.history_eligibility === 'retain' && <p>{detail.deletion_project_id
       ? uiText('可在所属项目核对删除')
       : detail.can_request_deletion
         ? projectId || canvasFilesHref
@@ -102,7 +102,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
             {uiText('可在全局文件管理核对删除')}
           </a>
           : uiText('可在全局文件管理核对删除')
-        : uiText('暂不可删除文件')}</p>
+        : uiText('暂不可删除文件')}</p>}
     <FileHistoryImpacts detail={detail} onRecheck={retry} />
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
