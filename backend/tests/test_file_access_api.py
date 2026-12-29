@@ -163,6 +163,12 @@ async def test_legacy_thumbnail_and_unknown_size_follow_original_access(api):
         for condition in ({"min_size_bytes": 0}, {"max_size_bytes": 0}, large_unused):
             result = await client.get("files", params=scope | condition)
             assert result.json()["data"]["pagination"]["total"] == 0
+    zero = (await upload(client, project_id=project, content=b"")).json()["data"]["id"]
+    known = (await upload(client, project_id=project)).json()["data"]["id"]
+    for scope in ({}, {"project_id": project}):
+        for descending, expected in ((False, [zero, known, key]), (True, [known, zero, key])):
+            ordered = await client.get("files", params=scope | {"order": "size_bytes", "is_desc": descending})
+            assert [item["id"] for item in ordered.json()["data"]["items"]] == expected
     members.user = "reader"
     members.read = {project}
     assert (await client.get(path + "/thumbnail")).content == b"preview"
