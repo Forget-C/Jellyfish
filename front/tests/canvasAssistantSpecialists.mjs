@@ -75,8 +75,11 @@ export async function verify(page, canvas, api, browserBase) {
   async function uploadClip(color, position) {
     const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=128x128:r=10:d=2',
       '-c:v', 'libx264', '-bf', '0', '-threads', '1', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
+    // 回复可见后可能仍在结束轮次，等素材入口恢复再选择文件。
+    const input = panel.getByLabel('上传对话参考素材').and(page.locator(':enabled'))
+    await input.waitFor({ state: 'attached' })
     const upload = page.waitForResponse(r => r.url().endsWith('/files/upload'))
-    await panel.getByLabel('上传对话参考素材').setInputFiles({ name: color + '.mp4', mimeType: 'video/mp4', buffer })
+    await input.setInputFiles({ name: color + '.mp4', mimeType: 'video/mp4', buffer })
     clips.push((await (await upload).json()).data.id)
     await panel.getByRole('button', { name: '移除 ' + color, exact: true }).waitFor()
     await panel.getByRole('button', { name: '添加素材或引用' }).click()
