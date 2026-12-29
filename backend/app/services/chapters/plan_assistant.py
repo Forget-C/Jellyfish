@@ -269,7 +269,7 @@ def _opening_count(text):
     # “前一场”也可能指选中场的上一场，不能据此发送开篇。
     if (len(matches) != 1 or not re.fullmatch(r"[二三四五六七八九2-9]", number)
             or re.search(r"(?:不|别|无需|不用|不要)[^，,。；;：:]*$", prefix)
-            or not re.search(r"(?:^|让|把|讨论|分析|看看|规划|比较|调整|关于|针对|设计|改进|优化|请问|"
+            or not re.search(r"(?:^(?:授权补齐)?|让|把|讨论|分析|看看|规划|比较|调整|关于|针对|设计|改进|优化|请问|"
                              r"(?:如何|怎样|怎么)(?:才能|能)?|[，,：:])$", prefix)):
         raise HTTPException(409, "请核对要讨论的开场范围")
     return int(number) if number.isdigit() else "一二三四五六七八九".index(number) + 1

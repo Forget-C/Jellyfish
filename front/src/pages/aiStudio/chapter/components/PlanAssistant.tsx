@@ -238,7 +238,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
         </section>}
       </>}
       {!position && !source && <BorrowMaterial key={topic + history.length} chapterId={plan.chapter_id} busy={busy} choose={setBorrow} />}
-      <span>{t('只讨论已保存内容，不修改设计、不交付或生成媒体。')}</span>
+      <span>{t('只讨论已保存内容，不修改设计。多步要求仅作讨论，不会连续受理。分镜须经审查，加入画布需另行确认，不会自动生成视频。')}</span>
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
         placeholder={!position && !source && borrow === undefined ? t('输入“核对本场多专业设计”可一起查阅本场各专业决定') : undefined}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />

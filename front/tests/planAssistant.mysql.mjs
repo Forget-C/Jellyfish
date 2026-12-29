@@ -16,7 +16,8 @@ const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
 const compareProgress = process.argv.includes('--compare-progress')
 const standard = compareProgress || process.argv.includes('--standard-camera')
-const openGoal = standard || art || eligibility || process.argv.includes('--open-goal')
+const sequence = process.argv.includes('--sequence')
+const openGoal = sequence || standard || art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
 const delta = process.argv.includes('--camera-delta')
 const handoff = delta || process.argv.includes('--handoff')
@@ -60,7 +61,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -258,7 +259,9 @@ async function run() {
     const initial = await reread(a)
     const tasks = async () => (await reread(api + '/api/v1/film/tasks?project_id=canvas-project')).items.map(t => t.task_id)
     const previous = await tasks()
-    await page.getByLabel('给方案助手发消息').fill(eligibility ? '怎样让前三场更紧张' : '我想让前三场更紧张，怎么拍？')
+    await page.getByLabel('给方案助手发消息').fill(sequence
+      ? '授权补齐前三场摄影和美术，生成分镜，审查通过后加入画布，到此为止。'
+      : eligibility ? '怎样让前三场更紧张' : '我想让前三场更紧张，怎么拍？')
     await click('发送消息')
     await page.getByText(advice).waitFor()
     assert.equal(received.length, 2)
@@ -277,6 +280,12 @@ async function run() {
     assert.deepEqual(await reread(a), initial)
     assert.deepEqual(await tasks(), previous)
     assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
+    if (sequence) {
+      assert.deepEqual((await send(controls)).media_calls, [])
+      await page.getByText('多步要求仅作讨论，不会连续受理。分镜须经审查，加入画布需另行确认，不会自动生成视频。').waitFor({ timeout: 3000 })
+      console.log(turn.command.request_id, turn.label)
+      return
+    }
     if (!single) await click('收起方案助手')
     await scene.selectOption('s1')
     if (single || standard) await send(controls, { pause_worker: true })
