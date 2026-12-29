@@ -2003,6 +2003,19 @@ try {
         assert.deepEqual(withdrawn.generation.versions, [])
       }
       if (action === '停止后续执行') assert.equal(result.generation.state, 'stopped')
+      if (action === '取消生成') {
+        const second = panel.getByRole('status', { name: '生成回执' }).last()
+        await second.getByText(/本地已停止.*远端取消未确认.*可能产生费用/).waitFor({ timeout: 5000 })
+        assert.doesNotMatch(await second.innerText(), /版本 2 · 已取消/)
+        // 取消的第二版没有供验收使用的产物，不能借用第一版或第三版。
+        const cancelled = reloaded.find(run => run.id === pending.run_id).nodes[0]
+        const preview = await fetch(canvasApi + '/' + free.id + checks + '/products/' + pending.run_id + '/' + cancelled.id + '/0')
+        assert.equal(preview.status, 422)
+        assert.match(await preview.text(), /OUTPUT_NOT_AVAILABLE/)
+        assert.deepEqual((await request(checks + '/products')).map(row => row.run_id), [result.generation.versions[2].run_id])
+        assert.equal(reviewCalls.length, 2)
+        console.log('取消第二版，验收受阻', cancelled.task_id)
+      }
       console.log(action, result.request_id, expected)
     }
   } else if (process.env.CANVAS_ASSISTANT_RESET_ONLY) {

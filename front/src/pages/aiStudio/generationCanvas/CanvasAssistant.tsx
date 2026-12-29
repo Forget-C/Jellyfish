@@ -1240,7 +1240,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
             <summary>{uiText('其他画布的只读引用')}</summary>
             <ul>{turn.canvas_references.map(ref => <li key={ref.canvas_id}>{ref.canvas_id} · {ref.groups?.map(group => group.name).join('、') || ref.card_ids.join('、')}</li>)}</ul>
           </details>}
-          {turn.generation && <AssistantGeneration generation={turn.generation}
+          {turn.generation && <AssistantGeneration generation={turn.generation} runs={selectionRuns}
             openRun={inspectRun} cancelRun={cancelRun} approvalDisabled={approvalDisabled}
             reapprove={async requestBody => {
               const { data } = await chatClient.canvasGeneration({

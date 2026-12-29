@@ -1,12 +1,14 @@
 import { useRef, useState } from 'react'
-import type { CanvasAssistantGenerationApproval, CanvasAssistantGenerationInput, CanvasAssistantGenerationRead } from '../../../services/generated'
+import type { CanvasSnapshot, CanvasAssistantGenerationApproval, CanvasAssistantGenerationInput, CanvasAssistantGenerationRead } from '../../../services/generated'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import { WorkbenchChatDecision } from '../../../components/workbench/WorkbenchChatDecision'
 import { useUiText } from '../../../uiText'
+import { CancellationStatus } from './CancellationStatus'
 import { CanvasAssistantEvidence } from './CanvasAssistantAttachments'
 
 /** Present the authorization and its existing canvas run receipts. */
-export function AssistantGeneration({ generation, openRun, cancelRun, reapprove, approvalDisabled }: {
+export function AssistantGeneration({ generation, runs, openRun, cancelRun, reapprove, approvalDisabled }: {
+  runs?: CanvasSnapshot['runs']
   generation: CanvasAssistantGenerationRead
   openRun: (runId: string) => void
   cancelRun: (runId: string) => Promise<void>
@@ -63,7 +65,7 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
     running: uiText("生成进行中"),
     failed: uiText("生成未完成"),
     unknown: uiText('已受理，生成结果待核实'),
-    cancelled: uiText("已取消"),
+    cancelled: uiText("本地已停止"),
   }
   return <div className="canvas-assistant-generation" role="status" aria-label={uiText("生成回执")}>
     <div>{uiText("已授权生成版本数")} {generation.requested_count} · {states[generation.state]}</div>
@@ -73,14 +75,18 @@ export function AssistantGeneration({ generation, openRun, cancelRun, reapprove,
       })}
       {!!generation.versions?.length && uiText('已受理的生成可能计费，停止后续执行不会取消这些任务。')}
     </small>}
-    {(generation.versions ?? []).map(version => <div key={version.request_id}>
-      {uiText("版本")} {version.version} · {versionStates[version.state] ?? version.state}
-      <WorkbenchButton variant="quiet" onClick={() => openRun(version.run_id)}>{uiText("查看运行")}</WorkbenchButton>
-      {['queued', 'running'].includes(version.state) && <WorkbenchButton variant="quiet"
-        disabled={Boolean(cancelling)} loading={cancelling === version.run_id}
-        onClick={() => { void cancel(version.run_id) }}>{uiText("取消生成")}</WorkbenchButton>}
-      {version.error && <small>{version.error}</small>}
-    </div>)}
+    {(generation.versions ?? []).map(version => {
+      const node = runs?.find(run => run.id === version.run_id)?.nodes[0]
+      const cancellingNode = node && (node.stage === 'cancelling' || node.status === 'cancelled')
+      return <div key={version.request_id}>
+        {uiText("版本")} {version.version} · {cancellingNode ? <CancellationStatus node={node} /> : versionStates[version.state] ?? version.state}
+        <WorkbenchButton variant="quiet" onClick={() => openRun(version.run_id)}>{uiText("查看运行")}</WorkbenchButton>
+        {!cancellingNode && ['queued', 'running'].includes(version.state) && <WorkbenchButton variant="quiet"
+          disabled={Boolean(cancelling)} loading={cancelling === version.run_id}
+          onClick={() => { void cancel(version.run_id) }}>{uiText("取消生成")}</WorkbenchButton>}
+        {version.error && <small>{version.error}</small>}
+      </div>
+    })}
     {!!generation.omitted_references?.length && <ul aria-label={uiText('本次省略的参考素材')}>
       {generation.omitted_references.map((item, index) => <li key={index}>{item}</li>)}
     </ul>}
