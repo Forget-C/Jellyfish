@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails, toggleRunHistory, openRunHistoryRecord } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function verifyHistoryCheck({ page, versions, b, read, save, runtime, download, controls, api, precheck, check }) {
+export async function verifyHistoryCheck({ corridor, page, versions, b, read, save, runtime, download, controls, api, precheck, check }) {
   const [, second, , fourth] = versions
   const before = (await read(b())).document
   const current = await runtime()
@@ -18,10 +18,12 @@ export async function verifyHistoryCheck({ page, versions, b, read, save, runtim
     return shot.production_positions.find(p => p.position_id === front.position_id).selection
   }
   assert.equal(current.current_outputs[second.card_id][0].file_id, fourth.file_id)
-  assert.equal(current.runs.length, 4)
+  assert.equal(current.runs.length, corridor ? 7 : 4)
   assert.deepEqual(calls.check_calls, [])
-  for (const key of ['video_posts', 'video_queries', 'video_downloads', 'media_calls']) assert.equal(calls[key].length, 5)
-  for (const call of calls.media_calls.slice(2)) assert.deepEqual(call, calls.media_calls[1])
+  for (const key of ['video_posts', 'video_queries', 'video_downloads', 'media_calls']) assert.equal(calls[key].length, corridor ? (key === 'media_calls' ? 8 : 7) : 5)
+  if (corridor) {
+    for (const i of [4, 5, 7]) assert.deepEqual(calls.media_calls[i], calls.media_calls[2])
+  } else for (const call of calls.media_calls.slice(2)) assert.deepEqual(call, calls.media_calls[1])
   await page.reload()
   await button('画布成果').click()
   await drawer.getByRole('button', { name: '镜头选片' }).click()
@@ -93,7 +95,7 @@ export async function verifyHistoryCheck({ page, versions, b, read, save, runtim
   const [report] = await reports()
   console.log('验收', report.id, report.content, report.executions, report.basis.target_card_id)
   assert.equal(report.id, data.id)
-  assert.deepEqual(report.items.filter(i => i.enabled).map(i => i.requirement), ['确认画面光线'])
+  assert.deepEqual(report.items.filter(i => i.enabled).map(i => i.requirement), corridor ? ['第三次落手前保持背身'] : ['确认画面光线'])
   assert.equal(report.content.file_id, second.file_id)
   assert.equal(report.basis.target_card_id, copy.id)
   assert.deepEqual(report.results.map(row => row.outcome), ['nonconforming'])
@@ -121,6 +123,7 @@ export async function verifyHistoryCheck({ page, versions, b, read, save, runtim
   assert.deepEqual((await runtime()).runs, current.runs)
   assert.equal((await runtime()).current_outputs[second.card_id][0].file_id, fourth.file_id)
   assert.equal((await precheck()).input.video_media.frames.first.file_id, check.input.video_media.frames.first.file_id)
+  if (corridor) return report
   if (!process.argv.includes('--replace-check')) return
 
   const third = versions[2]
