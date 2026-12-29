@@ -590,6 +590,9 @@ class TaskService:
     async def claim(self, task_id: str, *, worker_id: str, timeout_seconds: int = 1800,
                     reserved: bool = False) -> bool:
         """原子领取一次；重复领取、过期和取消任务不获得执行权。"""
+        # 已领取但确定未发出的画布媒体仍沿用首次执行窗口，不能靠重启延期。
+        resumed_media = ((Task.target_type == 'canvas_node') & Task.kind.in_(MEDIA_KINDS)
+                         & Task.started_at.is_not(None))
         now = utcnow()
         result = await self.db.execute(
             update(Task).where(
@@ -600,7 +603,8 @@ class TaskService:
                 or_(Task.deadline_at.is_(None), Task.deadline_at > now),
             ).values(status=TaskStatus.running, worker_instance_id=worker_id,
                      stage=case((Task.stage == RECOVERING_SIMPLIFICATION, Task.stage), else_="submitting"),
-                     started_at=now, deadline_at=case(
+                     started_at=case((resumed_media, Task.started_at), else_=now), deadline_at=case(
+                         (resumed_media, Task.deadline_at),
                          (Task.stage == RECOVERING_SIMPLIFICATION, Task.deadline_at),
                          else_=now + timedelta(seconds=timeout_seconds)), progress=0)
         )
@@ -1707,7 +1711,7 @@ class TaskService:
             await self.finish(task_id, cancelled=True)
         else:
             row.status, row.stage = TaskStatus.queued, 'queued'
-            row.worker_instance_id = row.started_at = None
+            row.worker_instance_id = None
             await self.db.flush()
             await self._sync_target(row)
         return True

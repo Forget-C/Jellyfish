@@ -9,13 +9,15 @@ import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 const usage = process.argv.includes('--usage')
 const subset = process.argv.includes('--subset')
 const lostRuns = process.argv.includes('--lost-runs')
-const selection = lostRuns || usage || subset || process.argv.includes('--selection')
+const restart = process.argv.includes('--worker-restart')
+const selection = restart || lostRuns || usage || subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
+  ...(restart && { prefix: 's10b29-', port: 22902, apiPort: 22903 }),
   ...(lostRuns && { prefix: 's10b28-', port: 22802, apiPort: 22803 }),
   ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
   ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
@@ -198,6 +200,11 @@ async function run() {
     return receipt
   }
   const first = await deliver(1, true)
+  if (restart) {
+    const { workerRestart } = await import('./workerRestart.mjs')
+    return workerRestart({ page, first, b: endpoint(first.canvas_id), list, read, send, calls, controls,
+      studio, api, movie, blue, a, original, history })
+  }
   if (lostRuns) {
     const { recoverRuns } = await import('./recoverRuns.mjs')
     return recoverRuns({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls,

@@ -1670,7 +1670,7 @@ async def set_control(body: dict = Body(...)):
     if portrait_fixture and body.get('hold_first_poll'):
         control['late_worker_done'] = False
         control['hold_poll_start'] = len(control['media_calls'])
-    if portrait_fixture and 'hold_execution' in body:
+    if (portrait_fixture or storyboard_video_fixture) and 'hold_execution' in body:
         if control.get('hold_execution') != body['hold_execution']:
             control['execution_checks'] = 0
         control['hold_execution'] = body['hold_execution']
@@ -2108,6 +2108,10 @@ async def lifespan(_app):
                     return httpx.Response(200, json={'task_id': remote})
                 control.setdefault('video_queries', []).append(request.url.path)
                 remote = request.url.path.split('/')[-2]
+                if control.get('hold_first_poll') and control.get('held_video') != remote:
+                    control.update(held_video=remote, late_worker_done=False)
+                    while control['hold_first_poll']:
+                        await asyncio.sleep(.02)
                 if remote.startswith('held-video-'):
                     prompt = control['media_calls'][int(remote.split('-')[-1]) - 1]['body']['prompt']
                     if prompt in control.get('media_hold_prompts', []):
