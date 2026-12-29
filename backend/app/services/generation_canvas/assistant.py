@@ -717,9 +717,10 @@ class CanvasAssistant:
                 await self._finish_question(session, pending, command, answer, on_accepted, stale=reason)
                 return
         if question.get('id') == answer.question_id and 'card_choices' in pending:
-            canvas = await self.store.get(canvas_id)
+            canvas = await self.store.get(canvas_id, lock=True)
             draft = command.context
             if live_canvas and live_canvas.revision >= draft.revision:
+                resolve_assistant_context(canvas, live_canvas)
                 draft = draft.model_copy(update={'draft': live_canvas.draft, 'revision': live_canvas.revision,
                                                  'layout_positions': live_canvas.layout_positions})
             if canvas.revision > draft.revision:
@@ -728,6 +729,22 @@ class CanvasAssistant:
             visible_ids = {card['id'] for card in draft.draft['cards']}
             selection = [card_id for card_id in draft.card_ids if card_id in visible_ids]
             chosen = pending['card_choices'].get(answer.answer)
+            if chosen:
+                # 先核对已保存版本，再核对浏览器草稿。换页后的新选区不能替旧卡作答。
+                original = command.context
+                reason = None
+                if canvas.revision > original.revision:
+                    reason = changed_question_basis(original.draft, canvas.document, [chosen])
+                # 仅在本地草稿直接移除且没有新增候选时，可沿用原范围追问剩余卡片。
+                added = visible_ids - {card['id'] for card in original.draft['cards']}
+                if not reason and (chosen in visible_ids or added):
+                    reason = changed_question_basis(original.draft, draft.draft, [chosen])
+                if reason:
+                    if chosen not in visible_ids:
+                        reason = '所选卡片已移除'
+                    await self._finish_question(session, pending, command, answer, on_accepted,
+                                                stale=f'{reason}，请在当前画布重新选择卡片')
+                    return
             scoped = resolve_assistant_context(canvas, draft.model_copy(update={'card_ids': selection}), command.text,
                                                tuple(item['text'] for item in pending.get('instructions', [])), chosen=chosen)
             if chosen:
