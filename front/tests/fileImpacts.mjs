@@ -31,6 +31,10 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
     assert.deepEqual(await read(file(alternate)), plain)
   }
   const selectedIds = [report.id, await submit(id)].sort()
+  if (process.argv.includes('--batch-changes')) {
+    const { verifyNewReport } = await import('./outputDeletion.mjs')
+    await verifyNewReport({ page, api, read, b, save, copy, reports, third: versions[2], batch: true })
+  }
   const replaced = await read(b())
   replaced.document.cards.find(card => card.id === copy.id).file_id = alternate
   await save(b, replaced)
@@ -55,6 +59,10 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   if (batch) doc.material_notes[versions[2].file_id] = '第三版保留光线'
   if (joint) doc.material_notes[joint.third] = joint.note
   await save(b, draft)
+  if (process.argv.includes('--batch-changes')) {
+    const { verifyBatchChanges } = await import('./batchChanges.mjs')
+    return verifyBatchChanges({ files, page, b, read, file, save, versions, controls, reports, download })
+  }
   const before = await read(controls)
   const selected = await read(file(id))
   console.log('选片与报告', id, selected.canvas_locations, selectedIds)

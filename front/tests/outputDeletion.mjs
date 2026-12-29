@@ -219,7 +219,7 @@ print(json.dumps(dict(keys=sorted({key, thumb} - {None, ""}), requested=requeste
 }
 
 // 用另一份仅备注旧版制样。先记录旧确认，再真实送验、解除内容卡占用，单独核对新增报告。
-export async function verifyNewReport({ page, api, read, b, save, copy, reports, third }) {
+export async function verifyNewReport({ page, api, read, b, save, copy, reports, third, batch = false }) {
   const id = third.file_id
   const url = api + '/api/v1/studio/files/' + id
   const draft = await read(b())
@@ -248,7 +248,9 @@ export async function verifyNewReport({ page, api, read, b, save, copy, reports,
   assert.deepEqual(after.material_notes, before.material_notes)
   assert.deepEqual(after.report_impacts.map(r => r.report_id), [receipt.id])
   const stale = url + '?project_id=canvas-project&confirmed_history=include&confirmed_revision=' + before.deletion_revision
-  assert.equal((await page.request.delete(stale)).status(), 409)
+  if (batch) assert.ok(before.batch_revision)
+  const request = batch ? stale + '&batch_revision=' + before.batch_revision : stale
+  assert.equal((await page.request.delete(request)).status(), 409)
   assert.deepEqual(await read(url), after)
   console.log('新增报告阻断旧同意', id, receipt.id)
 }
