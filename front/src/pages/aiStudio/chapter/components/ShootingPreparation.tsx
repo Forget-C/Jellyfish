@@ -17,7 +17,7 @@ import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { FirstPlanDelivery } from './FirstPlanDelivery'
 import { chapterCanvasLocation } from '../../directing/chapterNavigation'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { DesignLocation, type DesignFocus } from './designFocus'
+import { DesignLocation, useDesignFocus, type DesignFocus } from './designFocus'
 import { ShootingHandoff } from './ShootingHandoff'
 import { ShootingCues } from './ShootingCues'
 import { ShootingScriptChanges, ScriptSync } from './ShootingScriptChanges'
@@ -131,6 +131,10 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     : !returning || script?.scenes.some(scene => shootingOrder.includes(scene.id) && (scene.id === returning.target ||
     scene.items.some(item => item.id === returning.target) || scene.participants?.some(person => person.id === returning.target)))
   const [focus, setFocus] = useState<DesignFocus | undefined>(valid ? returning : undefined)
+  // 助手预选只供本次定位。采用后按新修订重建结构区时不能再次选回旧锚点。
+  useEffect(() => {
+    if (focus?.part === 'add-shot' || focus?.part === 'draft') setFocus(undefined)
+  }, [focus])
   const last = useRef<DesignFocus>()
   const [draftTask, setDraftTask] = useState<string>()
   // 仅在从同一版方案的定位操作返回时恢复范围，不复用任何提交凭据。
@@ -257,6 +261,8 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     </>}
     {!valid && <p role="status">{t('原设计位置已变化，请在当前方案中重新选择。')}</p>}
     <DesignLocation.Provider value={{ location: focus, last,
+      prepareStoryboard: work.length || delivery.length || busy || reviewing || risk || changed ||
+        !ownership.writable || editingDirection || directionInput ? undefined : (part, target) => setFocus({ part, target }),
       prepareDelivery: delivery.length || deliveryDisabled ? undefined : sceneId => {
         setDelivery([sceneId])
         requestAnimationFrame(() => {
@@ -603,6 +609,13 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
   const [preview, setPreview] = useState(false)
   const [reading, setReading] = useState<string[]>([])
   const [generate, setGenerate] = useState<string[]>([])
+  const draftArea = useDesignFocus('draft', scene => {
+    if (!order.includes(scene) || work.length || delivery.length) return
+    setReading([])
+    setWork([scene])
+    setGenerate([scene])
+    setPreview(true)
+  }, disabled, '')
   const target = generate[0]
   const direction = plan?.direction
   const space = direction?.spaces?.find(row => row.targets.includes(target))
@@ -656,7 +669,7 @@ function ShootingScope({ adopt, locate, start, submitted, disabled, positions, w
   return <section aria-label={t('方案范围')} style={{ marginBottom: 16 }}>
     <strong>{t('方案范围')} · {order.length} / {scenes.length}</strong>
     <p>{t('计划拍摄顺序')} · <bdi>{order.map(id => numbers.get(id)).join(' → ') || t('未选择场次')}</bdi></p>
-    <section aria-label={t('本次范围')}>
+    <section ref={draftArea} tabIndex={-1} aria-label={t('本次范围')}>
       <strong>{t('本次工作')} · {list(work)}</strong>
       <p>{t('拟交付')} · {list(delivery)}</p>
       <small>{t('仅本次有效，退出清空。选择不会启动任务或交付。')}</small>

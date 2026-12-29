@@ -1,5 +1,6 @@
 import { Button, Space } from 'antd'
-import { useState } from 'react'
+import { useDesignFocus } from './designFocus'
+import { useRef, useState } from 'react'
 import type { PlanRead, StructureRequest, TaskResultRead, VideoPosition } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -27,6 +28,21 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
   const [request, setRequest] = useState(() => crypto.randomUUID())
   const [error, setError] = useState('')
   const shots = plan.shots ?? []
+  const details = useRef<HTMLDetailsElement>(null)
+  useDesignFocus('add-shot', id => {
+    if (!shots.some(shot => shot.id === id && shot.item_ids.length === 1)) return
+    setAction('add')
+    setFirst(id)
+    setLast(id)
+    setCuts([])
+    setError('')
+    setRequest(crypto.randomUUID())
+    if (details.current) {
+      details.current.open = true
+      details.current.focus()
+      details.current.scrollIntoView({ block: 'center' })
+    }
+  }, disabled || busy, '')
   const left = shots.findIndex(row => row.id === first)
   const right = handoff ? left : shots.findIndex(row => row.id === last)
   const selected = left >= 0 && right >= left ? shots.slice(left, right + 1) : []
@@ -49,7 +65,7 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
       setBusy(false)
     }
   }
-  return <details>
+  return <details ref={details} tabIndex={-1}>
     <summary>{t('请求结构建议')}</summary>
     <p>{t('发送本场剧本、相关设计、要求与所选连续镜头，最多请求两次。仅提出一条建议，采用时不再调用模型。')}</p>
     <fieldset disabled={disabled || busy} onChange={() => { setRequest(crypto.randomUUID()); setError('') }}>
