@@ -735,3 +735,32 @@ async def test_candidate_reference_waiting_for_archive_or_retry(client_db, statu
     assert {item["task_id"]: item["state"] for item in detail["task_locations"]} == {
         "trial": "history", "retry": "queued",
     }
+
+
+@pytest.mark.asyncio
+async def test_project_deletion_rejects_recreated_membership(client):
+    """项目编号相同也不能用旧确认删除重新加入项目的个人文件。"""
+    from uuid import uuid4
+
+    files = "/api/v1/studio/files"
+    project = {"project_id": "single"}
+    created = await client.post("/api/v1/studio/projects", json={"id": "single", "name": "单项目", "style": "真人都市"})
+    assert created.is_success
+    image = {"file": ("shared.png", PNG, "image/png")}
+    uploaded = await client.post(f"{files}/upload", files=image)
+    path = f"{files}/{uploaded.json()['data']['id']}"
+    membership = f"{path}/projects/single"
+    assert (await client.put(membership, params={"request_id": str(uuid4())})).is_success
+    opened = (await client.get(path)).json()["data"]
+    assert opened["deletion_project_id"] == "single"
+    assert (await client.delete(membership, params={"request_id": str(uuid4())})).is_success
+    assert (await client.put(membership, params={"request_id": str(uuid4())})).is_success
+    assert (await client.delete(path, params=project)).status_code == 409
+    old = {**project, "confirmed_revision": opened["deletion_revision"]}
+    assert (await client.delete(path, params=old)).status_code == 409
+    current = (await client.get(path)).json()["data"]
+    assert current["deletion_revision"] != opened["deletion_revision"]
+    assert (await client.delete(path, params={**project, "confirmed_revision": current["deletion_revision"]})).is_success
+
+    direct = await client.post(f"{files}/upload", files=image, data=project)
+    assert (await client.delete(f"{files}/{direct.json()['data']['id']}", params=project)).is_success

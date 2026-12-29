@@ -315,7 +315,7 @@ export class StudioFilesService {
          */
         confirmedProjectIds?: (Array<string> | null),
         /**
-         * 多项目删除时必传详情返回的 deletion_revision
+         * 按项目归属删除时须提交详情返回的非空 deletion_revision
          */
         confirmedRevision?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {

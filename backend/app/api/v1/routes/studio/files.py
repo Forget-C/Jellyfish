@@ -250,7 +250,7 @@ async def delete_file_api(
     file_id: str,
     project_id: str | None = Query(None, min_length=1, description="确认删除的唯一归属项目，省略时沿用全局核对"),
     confirmed_project_ids: list[str] | None = Query(None, description="全局核对多个归属时逐项提交已确认的全部项目编号"),
-    confirmed_revision: str | None = Query(None, description="多项目删除时必传详情返回的 deletion_revision"),
+    confirmed_revision: str | None = Query(None, description="按项目归属删除时须提交详情返回的非空 deletion_revision"),
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     if not db.access.principal.membership.is_tenant_admin:

@@ -102,7 +102,19 @@ try {
   assert.equal(await deleteA.count(), 0)
   const shared = await upload('-shared')
   const sharedPath = files + '/' + shared.id
-  for (const id of [a, b]) await data(await admin.put(sharedPath + '/projects/' + id + '?request_id=' + randomUUID()))
+  const singleMembership = sharedPath + '/projects/' + a + '?request_id='
+  await data(await admin.put(singleMembership + randomUUID()))
+  await pageA.reload()
+  await pageA.getByRole('button', { name: '预览' + shared.name }).click()
+  await deleteA.click()
+  await data(await reread.delete(singleMembership + randomUUID()))
+  await data(await reread.put(singleMembership + randomUUID()))
+  await modalA.getByRole('button', { name: '确认删除' }).click()
+  await modalA.getByText(/请重新核对文件归属和使用/).waitFor()
+  assert.equal((await reread.delete(sharedPath + '?project_id=' + a)).status(), 409)
+  assert.deepEqual((await data(await reread.get(sharedPath))).projects, { [a]: a })
+  assert.deepEqual(await (await reread.get(sharedPath + '/download')).body(), buffer)
+  await data(await admin.put(sharedPath + '/projects/' + b + '?request_id=' + randomUUID()))
   await pageA.reload()
   await pageA.getByRole('button', { name: '预览' + shared.name }).click()
   const [global] = await Promise.all([
