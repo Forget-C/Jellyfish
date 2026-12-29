@@ -127,6 +127,10 @@ try {
   await page.getByRole('combobox', { name: '审批模式' }).click()
   await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
   await page.locator('.canvas-assistant-approval').getByText('自动审批', { exact: true }).waitFor()
+  const writes = []
+  page.context().on('request', req => {
+    if (req.url().includes('/files') && !['GET', 'OPTIONS', 'HEAD'].includes(req.method())) writes.push(req.url())
+  })
   const beforeUsage = await send(target)
   const usage = handoff.getByRole('button', { name: '可见文件用途 · ' + second.file_id })
   const composer = page.getByRole('textbox', { name: '给画布助手发消息' })
@@ -137,14 +141,17 @@ try {
     assert.ok(await focus.evaluate(element => document.activeElement === element))
     assert.equal(received.length, callsBeforeReturn)
   }
-  const { promise: waiting, resolve: pause } = Promise.withResolvers()
-  await page.route(url => url.pathname.endsWith('/files/' + second.file_id), pause, { times: 1 })
-  await usage.click({ timeout: 3500 })
-  const pendingUsage = await waiting
+  const { promise: waiting, resolve: resume } = Promise.withResolvers()
+  const selectedFile = url => url.pathname.endsWith('/files/' + second.file_id)
+  await page.route(selectedFile, async route => {
+    await waiting
+    await route.continue()
+  }, { times: 1 })
   try {
+    await Promise.all([page.waitForRequest(request => selectedFile(new URL(request.url())), { timeout: 5000 }), usage.click({ timeout: 3500 })])
     await guardFileReview('全部同意', handoff)
   } finally {
-    await pendingUsage.continue()
+    resume()
   }
   const managerLink = handoff.getByRole('link', { name: '前往文件管理' })
   await managerLink.waitFor({ timeout: 5000 })
@@ -175,10 +182,6 @@ try {
   assert.equal(await managerLink.getAttribute('href'), '/files?file=' + frame.file_id)
   assert.ok(!(await handoff.innerText()).includes(copy.file_id))
   await manager.close()
-  const writes = []
-  page.context().on('request', req => {
-    if (req.url().includes('/files') && !['GET', 'OPTIONS', 'HEAD'].includes(req.method())) writes.push(req.url())
-  })
   const prepare = handoff.getByRole('button', { name: '准备文件清单' })
   await prepare.click({ timeout: 3500 })
   const list = handoff.getByRole('region', { name: '核对原件' })
@@ -193,6 +196,12 @@ try {
     await detailPage.close()
   }
   assert.equal(await list.getByRole('link').count(), 3)
+  for (const reply of ['全部同意', '帮我删掉']) {
+    await guardFileReview(reply, list)
+    assert.equal(await list.getByRole('link').count(), 3)
+    assert.deepEqual(await send(target), beforeUsage)
+    assert.deepEqual(await originalFile(), originalBytes)
+  }
   await list.getByRole('button', { name: '内容卡', exact: true }).click({ timeout: 3500 })
   await choose(copy).waitFor()
   assert.equal(await choose(second).count(), 0)

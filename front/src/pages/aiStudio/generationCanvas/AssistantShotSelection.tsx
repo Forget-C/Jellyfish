@@ -9,7 +9,8 @@ import { arrangedPositions, positionText } from './ShotPositions'
 import { candidates, selectPosition } from './ShotSelections'
 
 /** 只展示本轮实际读到的本画布目标。用户逐项点选前，模型回复和当前输出均不决定选片。 */
-export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs, openRun, apply }: {
+export function AssistantShotSelection({ fileReview, fileList, turn, canvas, runs, outputs, openRun, apply }: {
+  fileList: React.Ref<HTMLElement>
   fileReview: (target: HTMLElement | null) => void
   turn: CanvasAssistantExchange
   canvas: CanvasDocument
@@ -100,7 +101,7 @@ export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs
         aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('画布成果')} → {t('原件交接')}</strong>
         {handoff}
-        <AssistantFileList canvas={canvas} read={read} results={results} onPrepare={() => setUsage(undefined)} />
+        <AssistantFileList fileList={fileList} canvas={canvas} read={read} results={results} onPrepare={() => setUsage(undefined)} />
       </section>}
     </div>}
   </>

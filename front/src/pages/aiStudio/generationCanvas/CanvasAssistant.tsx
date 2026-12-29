@@ -182,6 +182,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const [uploadingReference, setUploadingReference] = useState(false)
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const fileReview = useRef<HTMLElement | null>(null)
+  const fileList = useRef<HTMLElement>(null)
   const composer = useRef<HTMLFormElement>(null)
   const [approvalBatch, setApprovalBatch] = useState<ReadyCanvasConfirmation>()
   const [recoveryBatch, setRecoveryBatch] = useState(() => localDraft ? undefined : readConflictSubmission(canvasId, projectId))
@@ -730,7 +731,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
     const intent = amendment ? 'displayed' : resume ? undefined : confirmationKind(text)
     if (sendingNow.current || lifecycle.busy || pendingQuestion) return
     // 核对原件时，口头同意不进入画布审批队列，也不向模型提交删除指令。
-    const review = fileReview.current
+    const review = fileReview.current ?? fileList.current
     if (!resume && review && (intent === 'displayed' || intent === 'all' || intent === 'single'
       || intent === 'selected' || /^(?:请)?(?:帮我)?(?:永久)?删(?:除|掉)?(?:这个|这些|该)?(?:文件|原件)?[。！!]?$/.test(text))) {
       updateDraft('')
@@ -1288,7 +1289,8 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
           {!!turn.conflict_preview_versions?.length && previewApproval(turn)}
           {displayedTurns && turn === displayedTurns[displayedTurns.length - 1] && turn !== liveTurn && !turn.stopped && !turn.error_code &&
             !turn.preview && !turn.proposal && !pendingQuestion && !!turn.read_cards?.length &&
-            <AssistantShotSelection fileReview={target => { fileReview.current = target }} turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
+            <AssistantShotSelection fileReview={target => { fileReview.current = target }} fileList={fileList}
+              turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
               openRun={inspectRun}
               apply={approvalDisabled || sending || lifecycle.busy || resetting || !selectShot ? undefined : update => {
                 if (isCurrentConversation()) selectShot(update)

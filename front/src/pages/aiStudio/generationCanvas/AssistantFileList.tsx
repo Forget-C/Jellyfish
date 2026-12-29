@@ -8,7 +8,8 @@ type Source = '全部来源' | '内容卡' | '镜头结果'
 type List = { source: Source; canvas: CanvasDocument; ids?: string[]; selected: string[]; reviewed?: boolean }
 
 /** 文件业务只提供单件定位。清单仅在本次展开期间有效，核对时仅重查明确所选。 */
-export function AssistantFileList({ canvas, results, read, onPrepare }: {
+export function AssistantFileList({ fileList, canvas, results, read, onPrepare }: {
+  fileList: React.Ref<HTMLElement>
   canvas: CanvasDocument; results: Set<string>; read: Set<string>; onPrepare: () => void
 }) {
   const t = useUiText()
@@ -34,7 +35,7 @@ export function AssistantFileList({ canvas, results, read, onPrepare }: {
     setState(current => current === pending ? { ...pending, ids, reviewed: !!selection } : current)
   }
   if (!list) return <Button size="small" onClick={() => load('全部来源')}>{t('准备文件清单')}</Button>
-  return <section aria-label={t('核对原件')}>
+  return <section ref={fileList} tabIndex={-1} aria-label={t('核对原件')}>
     <strong>{t('核对原件')}</strong>
     <div>{(Object.keys(sources) as Source[]).map(source =>
       <Button key={source} size="small" variant="quiet" aria-pressed={list.source === source}
