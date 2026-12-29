@@ -2500,7 +2500,7 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
-            if (os.getenv("CANVAS_DIRECT_CHECK") or control.get("archive_pending")) and kwargs.get("content_type"):
+            if (os.getenv("CANVAS_DIRECT_CHECK") or os.getenv("CANVAS_ASSISTANT_FRAME") or control.get("archive_pending")) and kwargs.get("content_type"):
                 media_types[key] = kwargs["content_type"]
             if key.startswith('generated/') and interrupt_archive('save'):
                 raise TimeoutError('archive acknowledgement lost')

@@ -25,7 +25,7 @@ export function ContinuitySuggestion({ canvas, revision, shotId, fileId, remaini
     setCandidate(undefined)
     const request_id = crypto.randomUUID()
     const bound = bindChatSession('canvas', canvas.id, snapshot.conversation_generation ?? 0)
-    const text = '/plan 仅观察本次附件，简述实际造型、持物、姿态和动作，标明观察时点。静帧不能判断动作。未观察到的保持未知。只给连续性手记候选，不读取章节、不改写或生成。'
+    const text = '/plan /footage-review 用 read_canvas 只读取选中的镜头，实际情况仅观察本次附件，简述实际造型、持物、姿态和动作，标明观察时点。静帧不能判断动作。未观察到的保持未知。只给连续性手记候选，不读取章节、不改写或生成。'
     try {
       const result = await lifecycle.submit(canvas.id, {
         turnId: request_id,
