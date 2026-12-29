@@ -48,7 +48,7 @@ const joint = corridor ? '第三声已落，尚未转身，保持姿态，不多
 const produceStunt = corridor || effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const archiveRecovery = process.argv.includes('--archive-recovery')
-const fileResultItems = process.argv.includes('--file-result-items')
+const fileResultItems = process.argv.includes('--file-result-items') || process.argv.includes('--file-candidates')
 const comparePosition = process.argv.includes('--compare-position')
 const originalRace = process.argv.includes('--original-race')
 const produceStill = originalRace || comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')

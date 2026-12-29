@@ -62,6 +62,10 @@ export async function verifyResultItems({ page, read, send, endpoint, controls, 
     assert.deepEqual(check.input.media.map(media => media.file_id), [used])
   }
   await checkInput()
+  if (process.argv.includes('--file-candidates')) {
+    const { verifyCandidates } = await import('./fileCandidates.mjs')
+    await verifyCandidates({ page, read, send, endpoint, receipt, used, saved, verify, output, material, adopted, file, locate })
+  }
   const preview = await send(endpoint('/precheck'), { card_id: source })
   assert.ok(preview.can_run)
   assert.deepEqual((await read(controls)).media_calls, after.media_calls)
@@ -99,13 +103,17 @@ export async function verifyResultItems({ page, read, send, endpoint, controls, 
   }
   await locate(used, /已采用输入/, consumer.id)
   await locate(saved, /卡片持有/, copy.id)
-  // 只移除第一张的两个位置，同次生成的第二张仍由另存卡保护。
+  // 逐处移除第一张的输入和内容卡，同次生成的第二张仍由另存卡保护。
   const latest = await read(endpoint(''))
   const remaining = latest.document
-  remaining.cards = remaining.cards.filter(card => !['material', consumer.id].includes(card.id))
+  remaining.cards = remaining.cards.filter(card => card.id !== consumer.id)
   remaining.edges = remaining.edges.filter(edge => edge.id !== 'reference')
   delete remaining.input_order[consumer.id]
   await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: latest.revision, document: remaining }, 'PUT')
+  await verify(used, material)
+  const last = await read(endpoint(''))
+  last.document.cards = last.document.cards.filter(card => card.id !== 'material')
+  await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: last.revision, document: last.document }, 'PUT')
   await verify(used)
   await verify(saved, held)
   const observed = await read(controls)
