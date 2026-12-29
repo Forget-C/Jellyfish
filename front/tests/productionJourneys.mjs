@@ -89,6 +89,7 @@ const shotTickets = {
   'five-versions history-check file-impacts batch-review batch-changes': { prefix: 's12b56-', port: 41256, apiPort: 51256 },
   'five-versions history-check file-impacts batch-review accept-batch': { prefix: 's12b55-', port: 41255, apiPort: 51255 },
   'five-versions history-check file-impacts batch-review layout-matrix': { prefix: 's12b67-', port: 41267, apiPort: 51267 },
+  'five-versions history-check file-impacts batch-review replay-batch': { prefix: 's12b57-', port: 41257, apiPort: 51257 },
   'five-versions history-check file-impacts batch-review estimates': { prefix: 's12b54-', port: 41254, apiPort: 51254 },
   'five-versions history-check delete-output': { prefix: 's12b44-', port: 41244, apiPort: 51244 },
   'five-versions history-check delete-note': { prefix: 's12b46-', port: 41246, apiPort: 51246 },

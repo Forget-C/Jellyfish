@@ -5,8 +5,13 @@ export async function verifyBatchReview({ files, versions, page, read, file, rep
   const [report, used, note, plainHistory, extraNote] = versions.map(v => v.file_id)
   const current = versions.at(-1).file_id
   const estimate = process.argv.includes('--estimates')
-  const submit = process.argv.includes('--accept-batch')
-  if (submit) {
+  const replay = process.argv.includes('--replay-batch')
+  const submit = replay || process.argv.includes('--accept-batch')
+  if (replay) {
+    assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33257\/jellyfish_check_s12b57_\d+$/)
+    assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39357')
+    assert.match(process.env.S3_BUCKET_NAME, /^jf57-\d+$/)
+  } else if (submit) {
     assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33255\/jellyfish_check_s12b55_\d+$/)
     assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39355')
   } else assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, estimate
@@ -145,6 +150,11 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
     await become({ subject: ['default', 'admin'] })
     assert.deepEqual(await read(file(omitted)), original)
     assert.deepEqual(await read(file(report)), history)
+    if (replay) {
+      const { replayBatch } = await import('./batchReplay.mjs')
+      return replayBatch({ files, page, report, note, uncertain, omitted, used, read, file, click, dialog,
+        become, download, upload, evidence, reports })
+    }
     const submitted = files.waitForResponse(res => res.request().method() === 'DELETE' &&
       new URL(res.url()).pathname.endsWith('/' + report))
     const sent = []

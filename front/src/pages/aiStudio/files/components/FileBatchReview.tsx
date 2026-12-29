@@ -2,6 +2,7 @@ import { localChoice } from '../../../../components/localChoice'
 import { useEffect, useState } from 'react'
 import { Button, Checkbox, Modal, Spin } from 'antd'
 import { hasFileDraft } from '../fileDraft'
+import { FileBatchHistory } from './FileBatchHistory'
 import { FileDeletionProgress } from './FileDeletionProgress'
 import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -51,14 +52,14 @@ function classify(detail: FileDetailRead, projectId?: string): Item['group'] {
 
 type Receipt = { id: string; result: '已受理' | '未受理' | '待核实'; draft?: boolean }
 
-async function acceptItem(detail: FileDetailRead, projectId?: string): Promise<Receipt> {
+async function acceptItem(detail: FileDetailRead, batchId: string, projectId?: string): Promise<Receipt> {
   const id = detail.id
   if (!detail.batch_revision) return { id, result: '未受理' }
   try {
     if (await hasFileDraft(id)) return { id, result: '未受理', draft: true }
     const projects = Object.keys(detail.projects ?? {})
     await StudioFilesService.deleteFileApiApiV1StudioFilesFileIdDelete({
-      fileId: id, batchRevision: detail.batch_revision,
+      fileId: id, batchId, batchRevision: detail.batch_revision,
       projectId: projectId ?? detail.deletion_project_id ?? undefined,
       confirmedProjectIds: projects.length > 1 ? projects : undefined,
       confirmedRevision: detail.deletion_revision ?? undefined,
@@ -78,6 +79,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
   const uiText = useUiText()
   const [open, setOpen] = useState(false)
   const [items, setItems] = useState<Item[]>()
+  const [submittedId, setSubmittedId] = useState<string>()
   const [receipts, setReceipts] = useState<Receipt[]>()
   const [saving, setSaving] = useState(false)
   const [choices, setChoices] = useState(new Map<string, boolean>())
@@ -109,8 +111,19 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
     if (!items || saving || receipts || disabled || !included.size) return
     setSaving(true)
     const results: Receipt[] = []
+    const batchId = crypto.randomUUID()
+    setSubmittedId(batchId)
+    const revisions = Object.fromEntries(items.flatMap(({ id, detail }) =>
+      included.has(id) && detail?.batch_revision ? [[id, detail.batch_revision]] : []))
+    try {
+      await StudioFilesService.registerFileBatch({ batchId, requestBody: { project_id: projectId, revisions } })
+    } catch {
+      setReceipts(Array.from(included, id => ({ id, result: '未受理' })))
+      setSaving(false)
+      return
+    }
     for (const { id, detail } of items) {
-      if (detail && included.has(id)) results.push(await acceptItem(detail, projectId))
+      if (detail && included.has(id)) results.push(await acceptItem(detail, batchId, projectId))
     }
     setReceipts(results)
     setSaving(false)
@@ -118,6 +131,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
   const cancel = () => {
     if (saving) return
     if (receipts) refresh()
+    setSubmittedId(undefined)
     setReceipts(undefined)
     setOpen(false)
     setItems(undefined)
@@ -125,6 +139,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
     onCancel()
   }
   return <>
+    <FileBatchHistory key={projectId} projectId={projectId} />
     <Button danger disabled={disabled || !ids.size} onClick={() => setOpen(true)}>{uiText('删除文件')}</Button>
     <Modal open={open} title={uiText('删除文件')} onCancel={cancel} width={760}
       closable={!saving}
@@ -134,6 +149,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh }:
           onClick={submit}>{uiText('确认永久删除')}</Button>}
       </>}>
       {receipts ? <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+        <p>#{submittedId}</p>
         <p>{uiText('受理后由后台清理，未受理项请重新核对。')}</p>
         {receipts.map(({ id, result, draft }) => <article key={id}>
           <div>{uiText(result)} · #{id}</div>
