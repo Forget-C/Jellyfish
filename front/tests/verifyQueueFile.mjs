@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-export async function verifyQueueFile({ cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
+export async function verifyQueueFile({ archiveFile, cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
   console.log('保留雨夜，天亮占槽，开门仅用红图，关门取消勾选。撤去两图后只保护红图，不补发。')
   if (targetExit) console.log('开门停止后才收编号，天亮重做待核实时收编号再取消，关门撤镜并确认取消后移除生成卡。旧结果不发布、不改选片。')
   await calls()
@@ -143,6 +143,43 @@ export async function verifyQueueFile({ cancelFile, recovery, targetExit, page, 
     console.log(cancelFile, (await status()).remote_cancellation, (await node()).error_message)
     assert.equal((await status()).remote_cancellation, cancelFile === 'accepted' ? 'unconfirmed' : 'confirmed')
     if (cancelFile === 'accepted') assert.match((await node()).error_message, /远端生成已完成/)
+  } else if (archiveFile) {
+    await send(controls, { media_hold: false })
+    await wait(async () => (await read(controls)).video_queries.some(q => q.includes('held-video-3')))
+    await wait(async () => (await runs()).find(r => r.id === receipts[0].run_id).lifecycle === 'finished')
+    await send(controls, { media_hold_prompts: [], hold_download: true, pause_publication: true })
+    await wait(async () => (await read(controls)).video_downloads.length === 3)
+    const result = () => read(api + '/api/v1/film/tasks/' + queued.task_ids[0] + '/result')
+    const downloading = await result()
+    console.log('下载', downloading.stage)
+    assert.equal(downloading.stage, 'saving')
+    assert.deepEqual(downloading.outputs, [])
+    await inspect('pending')
+    assert.deepEqual((await result()).outputs, [])
+    await send(controls, { hold_download: false })
+    await wait(async () => (await read(controls)).archive_faults.includes('publish'))
+    const saving = await result()
+    assert.equal(saving.stage, 'saving')
+    assert.equal(saving.outputs.length, 1)
+    const file = saving.outputs[0].file_id
+    const verify = async state => {
+      const detail = await read(files + file)
+      console.log(state, file, detail.task_locations, detail.canvas_locations)
+      assert.deepEqual(detail.task_locations, [{ task_id: queued.task_ids[0], role: 'output', state }])
+      assert.deepEqual(detail.canvas_locations, [])
+      assert.equal(detail.usage_status, state === 'pending' ? 'in_use' : 'history')
+      assert.equal(detail.can_request_deletion, false)
+      assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
+      assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
+    }
+    await inspect('pending')
+    await verify('pending')
+    await send(controls, { pause_worker: false })
+    await wait(async () => (await runs()).every(r => r.lifecycle === 'finished'))
+    assert.equal((await result()).outputs[0].file_id, file)
+    // 开门受理后首帧已撤，结果只进历史。天亮的生成条件未变，成为当前输出。
+    assert.equal((await result()).outputs[0].delivery_reason, 'canvas_history')
+    await verify('history')
   } else if (recovery) {
     const { verifyRecovery } = await import('./verifyRecovery.mjs')
     await verifyRecovery({ ...recovery, b, studio, reader, read, send, controls, wait, inspect, page, runs,
@@ -193,6 +230,15 @@ export async function verifyQueueFile({ cancelFile, recovery, targetExit, page, 
     const task = await read(api + '/api/v1/film/tasks/' + node.task_id + '/result')
     const file = node.outputs[0].file_id
     assert.deepEqual(task.outputs.map(o => o.file_id), [file])
+    if (archiveFile && !i) {
+      assert.equal(node.current_output_updated, true)
+      const detail = await read(files + file)
+      console.log('正式成果', file, detail.canvas_locations)
+      assert.equal(detail.usage_status, 'in_use')
+      assert.deepEqual(detail.canvas_locations.map(row => [row.canvas_id, row.card_id, row.kind]),
+        [[first.canvas_id, receipt.card_id, 'current_output']])
+      assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
+    }
     assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
     if (targetExit) {
       const detail = await read(files + file)
