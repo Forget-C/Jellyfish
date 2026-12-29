@@ -3240,6 +3240,7 @@ try {
     const cases = matrix || stale ? [] : [[free, parameterChoices[0]], [scene, '先暂缓时长，仅保留构图说明']]
     const takeOverCanvas = async path => {
       const editor = await page.context().newPage()
+      if (handoff) await editor.setViewportSize(recoveryView)
       await editor.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
       await editor.goto(path)
       await editor.getByRole('button', { name: '取得编辑权' }).click()
@@ -3247,6 +3248,9 @@ try {
       return editor
     }
     const recoverWrite = parameterMode === 'partial-recover'
+    const handoff = recoverWrite && process.argv.includes('--handoff')
+    const compact = handoff && process.argv.includes('--narrow')
+    const recoveryView = compact ? { width: 390, height: 844 } : { width: 1440, height: 900 }
     if (expireAnswer || retryAnswer || lastCorrection || recoverWrite) cases.pop()
     const answers = partialPreview ? [] : stale ? ['时长', '模型', '引用', '其他卡'] : ['保留并结束', '无法确认', '拒答', '否', '放弃可选项']
     const layouts = matrix && await import('./canvasAssistantMatrix.mjs')
@@ -3299,6 +3303,7 @@ try {
         if (historyMatrix) await layouts.checkHistory(page, path, () => matrixRequests)
         continue
       }
+      if (handoff) await page.setViewportSize(recoveryView)
       await page.goto(path)
       await open()
       const question = panel.getByRole('form', { name: '创作问题' })
@@ -3309,11 +3314,14 @@ try {
       await independentPreview.waitFor()
       const waiting = await readCanvasChat(canvas.id)
       const sent = parameterRequests
-      if (lastCorrection) {
+      if (lastCorrection || handoff) {
         const editor = await takeOverCanvas(path)
+        if (compact) await panel.getByRole('button', { name: '关闭画布助手' }).click()
         await page.getByRole('button', { name: '取得编辑权' }).click()
         await editor.getByRole('button', { name: '取得编辑权' }).waitFor()
         await editor.close()
+        if (compact) await open()
+        if (handoff) console.log('handoff', canvas.id, recoveryView)
       }
       assert.equal(waiting.pending_request.request_id, 'parameter-choice')
       assert.equal(waiting.pending_progress.streaming, false)
@@ -3435,7 +3443,7 @@ try {
       const storyboard = Boolean(canvas.project_id)
       await page.getByRole('button', { name: '画布配色', exact: true }).click()
       await page.getByRole('menuitemradio', { name: storyboard ? '经典深色' : '雾蓝纯色', exact: true }).click()
-      await page.setViewportSize({ width: storyboard ? 375 : 1440, height: 880 })
+      await page.setViewportSize(handoff ? recoveryView : { width: storyboard ? 375 : 1440, height: 880 })
       const choices = question.locator('.wb-chat-choice')
       const [first, second] = await choices.evaluateAll(rows => rows.map(row => {
         const { x, y, width, height } = row.getBoundingClientRect()
