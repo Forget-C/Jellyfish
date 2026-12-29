@@ -18,7 +18,7 @@ const provider = await startAssistant(messages => {
     function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { role: 'assistant', content: '请核对补镜版本' }
 })
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'assistant-selection-', port: 37546, apiPort: 38546,
+  prefix: 'assistant-selection-', port: 37559, apiPort: 38559,
   env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 }).catch(error => { provider.close(); throw error })
@@ -104,6 +104,25 @@ try {
   await handoff.getByText(frame.file_id, { exact: false }).waitFor({ timeout: 3500 })
   assert.ok((await handoff.innerText()).includes(third.file_id))
   assert.ok((await handoff.innerText()).includes(second.file_id))
+  await page.getByRole('button', { name: '查看运行 · ' + third.run_id }).click({ timeout: 3000 })
+  await page.locator('[data-history-node="' + node.id + '"]').waitFor()
+  const callsBeforeReturn = received.length
+  const view = () => page.locator('.generation-world').evaluate(world => [
+    world.style.transform, ...Array.from(world.querySelectorAll('[data-card-id][data-selected="true"]'), card => card.dataset.cardId),
+  ])
+  const initialView = await view()
+  await click('定位原卡')
+  await page.locator('[data-card-id="night"]:focus').waitFor({ timeout: 4000 })
+  await click('返回运行记录')
+  await page.locator('[data-history-node="' + node.id + '"]').waitFor({ timeout: 4000 })
+  assert.deepEqual(await view(), initialView)
+  await page.getByRole('complementary', { name: '运行历史' }).getByRole('button', { name: '关闭详情' }).click({ timeout: 4000 })
+  await page.getByRole('button', { name: '查看运行 · ' + third.run_id }).waitFor({ timeout: 4000 })
+  await handoff.waitFor({ timeout: 4000 })
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), '查看运行 · ' + third.run_id)
+  console.log('原回复往返', id, third.run_id, node.task_id, initialView)
+  assert.equal(received.length, callsBeforeReturn)
+  await verify(false)
   const target = studio + '/files/' + second.file_id
   const beforeUsage = await send(target)
   const usage = handoff.getByRole('button', { name: '可见文件用途 · ' + second.file_id })
@@ -112,7 +131,6 @@ try {
   const [manager] = await Promise.all([page.waitForEvent('popup'), managerLink.click({ timeout: 4000 })])
   await manager.getByText('#' + second.file_id, { exact: true }).waitFor()
   assert.equal(new URL(manager.url()).searchParams.get('file'), second.file_id)
-  await manager.close()
   const image = await send(studio + '/files/' + frame.file_id)
   const other = await send(studio + '/files/' + copy.file_id)
   assert.equal(image.name, other.name)
@@ -130,10 +148,8 @@ try {
   assert.equal(await handoff.locator('a, img, video').count(), 0)
   assert.ok(!(await handoff.innerText()).includes('可见位置'))
   await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+  await manager.close()
   assert.deepEqual((await send(target)).canvas_locations, beforeUsage.canvas_locations)
-  await verify(false)
-  await page.getByRole('button', { name: '查看运行 · ' + third.run_id }).click({ timeout: 3000 })
-  await page.locator('[data-history-node="' + node.id + '"]').waitFor()
   await verify(false)
   await page.reload()
   await click('画布成果')

@@ -77,7 +77,7 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
             {choice.card_id} · {runId ? <>{t(current ? '当前输出' : '历史版本')} · {t('结果')} {(choice.position ?? 0) + 1}
               {time && <div>{new Date(time).toLocaleString()}</div>}
               <WorkbenchButton size="small" variant="quiet" aria-label={t('查看运行') + ' · ' + runId}
-                onClick={() => openRun(runId)}>{t('查看运行')} · {runId.slice(0, 8)}</WorkbenchButton>
+                onClick={() => { setUsage(undefined); openRun(runId) }}>{t('查看运行')} · {runId.slice(0, 8)}</WorkbenchButton>
             </> : t('外部成果')}
             <WorkbenchButton size="small" aria-label={action + ' · ' + choice.file_id} title={choice.file_id} disabled={!apply || selected}
               onClick={() => apply?.(doc => doc === canvas ? selectPosition(doc, shot, item, choice) : doc)}>
