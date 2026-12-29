@@ -239,6 +239,12 @@ function OwnedCanvasWorkspace({
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
 
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
+  const selectionBlocked = !ownership.editable ? uiText('只读')
+    : editor.conflict || editor.recovery ? uiText('请先处理画布恢复或修订冲突')
+    : editor.initialApplying ? uiText('正在应用画布设置')
+    : promptEditors.size ? uiText('请先保存或取消提示词编辑')
+    : saving ? uiText('保存中')
+    : dirty || editor.unconfirmed ? uiText('请先保存并确认画布更改') : undefined
   const localVersion = editor.recovery?.document ?? document
   const serverVersion = (editor.conflict ? editor.conflictServer : current)?.document
   const pendingRecovery = editor.recovery?.pending
@@ -333,6 +339,7 @@ function OwnedCanvasWorkspace({
           checking={!!runtime.checking || runtime.submitting}
           outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} projectId={projectId}
           chapterId={current?.scene?.chapter_id ?? chapterId} savedRevision={current?.revision} publication={publication}
+          selectionBlocked={selectionBlocked} refreshSelections={() => editor.reload()}
           onRun={runId => setAssistantHistoryTarget({ canvasId: document.id, runId })}
           onInspect={cardId => setInspectTarget({ cardId, serial: Date.now() })}
           onLocate={(cardId, reveal, remember) => setCardLocation({ scope, cardId, serial: Date.now(), reveal, remember })} />}

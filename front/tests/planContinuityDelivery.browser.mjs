@@ -3,7 +3,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 const structure = process.argv.includes('--structure')
-const takeover = process.argv.includes('--takeover')
+const closeSaving = process.argv.includes('--close-saving')
+const takeover = closeSaving || process.argv.includes('--takeover')
 const batch = takeover || structure || process.argv.includes('--batch')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
@@ -11,6 +12,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(batch && { prefix: 's09b35-', port: 37135, apiPort: 38135 }),
   ...(takeover && { prefix: 's09b56-', port: 37156, apiPort: 38156 }),
   ...(structure && { prefix: 's09b45-', port: 37445, apiPort: 38445 }),
+  ...(closeSaving && { prefix: 's10b62-', port: 26202, apiPort: 26203 }),
   env: { PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 })
@@ -187,6 +189,14 @@ try {
     await readonly.getByLabel('筛选专业').selectOption('continuity')
     assert.match(await readonly.innerText(), /林渡.*等我.*眼镜/s)
     assert.equal(await readonly.locator('input,textarea,button:has-text("更新画布")').count(), 0)
+    const openCanvas = async () => {
+      const pending = viewer.waitForEvent('popup')
+      await viewer.evaluate(() => { window.open('about:blank') })
+      const tab = await pending
+      await tab.goto(canvasUrl)
+      await tab.getByRole('button', { name: '画布配色', exact: true }).waitFor({ timeout: 10000 })
+      return tab
+    }
     if (takeover) {
       await click('查看设计差异')
       await conflict.selectOption('custom')
@@ -200,14 +210,6 @@ try {
         return response
       }
       // 同浏览器的画布仍由原标签编辑，取得方案编辑权不等于接管画布。
-      const openCanvas = async () => {
-        const pending = viewer.waitForEvent('popup')
-        await viewer.evaluate(() => { window.open('about:blank') })
-        const tab = await pending
-        await tab.goto(canvasUrl)
-        await tab.getByRole('button', { name: '画布配色', exact: true }).waitFor({ timeout: 10000 })
-        return tab
-      }
       const holder = await openCanvas()
       await claim(viewer)
       assert.equal(await readonly.getByRole('button', { name: '更新画布' }).count(), 0)
@@ -287,6 +289,11 @@ try {
     assert.equal(applied.document.cards.find(card => card.id === c).narrative_role.text, '留白')
     assert.deepEqual((await read(detail)).first_delivery, receipt)
     assert.equal(await linked.count(), 0)
+    if (closeSaving) {
+      const { closeDuringSave } = await import('./closeDuringSave.mjs')
+      await closeDuringSave({ openCanvas, device, canvasUrl, canvasPath, applied, read })
+      assert.deepEqual(await read(detail), { ...plan, applied_designs: { [c]: { intent: '留白' } } })
+    }
     if (!structure && !takeover) {
       assert.equal(applied.delivery_undo_revision, applied.revision)
       const modified = structuredClone(applied.document)

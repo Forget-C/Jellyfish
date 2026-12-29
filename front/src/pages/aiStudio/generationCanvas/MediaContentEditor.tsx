@@ -132,7 +132,10 @@ export function MediaContentEditor({ card, projectId, onChange, disabled, initia
         <div className="generation-image-empty"><PictureOutlined aria-hidden /><strong>{uiText("添加一张图片")}</strong>{imageActions(true)}{imageReadonly}</div>
       </div>
     </section>) : <>
-      {card.origin && <p>{uiText("来自运行")} {card.origin.run_id} · {card.origin.incomplete ? uiText("未完成成果副本") : uiText("完整成果副本")}</p>}
+      {card.origin && <>
+        <p>{uiText("卡片原始来源")} · {uiText("来自运行")} {card.origin.run_id} · {card.origin.incomplete ? uiText("未完成成果副本") : uiText("完整成果副本")}</p>
+        {card.file_id && <p>{uiText("当前内容")} · {card.file_id}</p>}
+      </>}
       {card.file_id ? <PlaybackContent key={card.file_id} fileId={card.file_id} type={type === 'audio' ? 'audio' : 'video'} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={uiText("尚未选择文件")} />}
       {actions}
     </>}

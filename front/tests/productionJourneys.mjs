@@ -1,0 +1,114 @@
+// S10b 单票按票号隔离服务。同票的第二条路径使用独立偏移量。
+function server(ticket, offset = 0) {
+  const port = 20002 + ticket * 100 + offset
+  return { prefix: 's10b' + String(ticket).padStart(2, '0') + '-', port, apiPort: port + 1 }
+}
+
+const batchTickets = {
+  '': 6, '--dynamic': 17, '--selection': 22, '--subset': 23, '--usage': 24, '--queue': 26,
+  '--lost-runs': 28, '--worker-restart': 29, '--external-unknown': 30, '--cancellation': 32,
+  '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
+}
+
+export function batchJourney(args) {
+  const mode = args[0] ?? ''
+  if (args.length > 1 || !Object.hasOwn(batchTickets, mode)) throw new Error('请选择单个批量制作场景')
+  const targetExit = mode === '--target-exit'
+  const queueFile = targetExit || mode === '--queue-file'
+  const ownership = mode === '--ownership'
+  const dynamic = mode === '--dynamic'
+  return {
+    server: server(batchTickets[mode]), selection: !!mode && !dynamic, dynamic,
+    usage: mode === '--usage', subset: mode === '--subset', lostRuns: mode === '--lost-runs',
+    restart: mode === '--worker-restart', external: mode === '--external-unknown', cancellation: mode === '--cancellation',
+    queue: queueFile || mode === '--queue', queueFile, targetExit, ownership, publication: ownership || mode === '--publication',
+  }
+}
+
+// 仅登记制作旅程。旧版分镜与交付入口仍由 planShot 按原参数启动。
+const shotTickets = {
+  'paired-video': server(1),
+  'produce-still': server(2),
+  'lost-delivery': server(8),
+  'produce-stunt': server(9),
+  'produce-subjects': server(10),
+  'produce-subjects distinct': server(10, 10),
+  'rename-references': server(18),
+  'effective-settings': server(19),
+  'video-omissions': server(20),
+  'check-bridge': server(20, 3),
+  'paired-video compare-entries': server(21),
+  'produce-still compare-entries': server(21, 3),
+  'save-first=single': server(25),
+  'save-first=control': server(25, 3),
+  'paired-video race-card': server(27),
+  'paired-video archive-recovery': server(31),
+  'produce-still archive-recovery': server(31, 3),
+  'manual-seven': server(33),
+  'pending-frame': server(34),
+  'frame-versions': server(35),
+  'replace-frame': server(36),
+  'actual-continuity': server(38),
+  'redeliver-trial': server(39),
+  'produce-still compare-position': server(44),
+  'five-versions': server(45),
+  'sync-selection': server(46),
+  'official-range': server(47),
+  'official-whole': server(47, 10),
+  'paired-playback': server(48),
+  'paired-video review-media': server(49),
+  'original-bytes': server(51),
+  'paired-updates': server(54),
+  'five-versions history-check': server(55),
+  'five-versions history-check replace-check': server(56),
+  'five-versions segment-check': server(57),
+  'five-versions judgment-check': server(58),
+  'five-versions judgment-check optimize-check': server(59),
+  'five-versions judgment-check redo-check': server(60),
+  'protect-segments': server(61),
+  'retry-conflict': server(63),
+  'paired-video access-check': server(64),
+  'paired-video after-access': server(65),
+  'original-race': server(66),
+  'reopen-production': server(69),
+  'corridor-first desktop-production': server(70),
+  'desktop-production': server(70),
+  'narrow-production': server(71),
+  'corridor-first': server(72),
+  'resume-resegment': server(75),
+}
+
+const names = Object.keys(shotTickets).map(entry => entry.split(' '))
+export function shotJourney(args) {
+  const flags = args.map(arg => arg.replace(/^--/, ''))
+  if (flags.includes('narrow-delivery') && flags.some(flag => flag.startsWith('delivery-layout=')) &&
+      flags.every(flag => ['narrow-delivery', 'touch', 'second-lane'].includes(flag) || flag.startsWith('delivery-layout='))) return server(71)
+  const match = names.find(set => set.length === flags.length && set.every(flag => flags.includes(flag)))
+  if (match) return shotTickets[match.join(' ')]
+  if (flags.some(flag => names.some(set => set.includes(flag)) || flag.startsWith('save-first=') || flag === 'narrow-delivery'))
+    throw new Error('制作场景或前置条件不匹配 ' + args.join(' '))
+  return {}
+}
+
+// 验收与连续性使用不同受控提供方。先核定唯一旅程再启动，避免错误参数留下监听端口。
+export async function prepareShotJourney(args) {
+  const server = shotJourney(args)
+  const compactProduction = args.includes('--narrow-production')
+  const corridor = compactProduction || args.includes('--desktop-production') || args.includes('--corridor-first')
+  const fiveVersions = corridor || args.includes('--five-versions')
+  const frameVersions = fiveVersions || args.includes('--sync-selection') || args.includes('--frame-versions')
+  const manualSeven = (!corridor && frameVersions) ||
+    ['--manual-seven', '--reopen-production', '--original-bytes', '--actual-continuity', '--replace-frame'].some(arg => args.includes(arg))
+  const optimize = (corridor || args.includes('--optimize-check')) &&
+    await (await import('./optimizeCheck.mjs')).fixture(server.port + 2)
+  const continuity = args.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
+  const provider = optimize || continuity
+  const env = {
+    ...(provider && { CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url }),
+    ...(continuity && { CANVAS_ASSISTANT_FRAME: '1' }),
+    ...((optimize || args.includes('--judgment-check')) && { CANVAS_JUDGMENT_CHECK: '1' }),
+    ...(args.includes('--redo-check') && { CANVAS_REDO_CHECK: '1' }),
+  }
+  return { server, compactProduction, corridor, fiveVersions, frameVersions, manualSeven, continuity, env,
+    close() { if (provider) provider.close() } }
+}

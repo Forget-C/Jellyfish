@@ -59,6 +59,8 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
     <div className="generation-history-line">
       <strong role="status">{status}{active && typeof node.progress === 'number' && ` · ${node.progress}%`}</strong>
       {currentResult && <small className="generation-history-badge">{uiText("当前正式输出")}</small>}
+      {!currentResult && node.status === 'succeeded' && !node.current_output_updated && (image || playerType === 'video') &&
+        <small className="generation-history-badge">{uiText("输入或发布条件有变，本次结果仅入历史")}</small>}
       {!active && node.status !== 'succeeded' && hasResult && <small className="generation-history-badge">{uiText("部分成果")}</small>}
     </div>
     {hasResult && <div className="generation-history-result">

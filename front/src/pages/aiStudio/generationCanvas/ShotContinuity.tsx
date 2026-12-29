@@ -1,3 +1,4 @@
+import { ContinuitySuggestion } from './ContinuitySuggestion'
 import { useState } from 'react'
 import { Flex, Input, Select } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
@@ -8,7 +9,8 @@ import { CardDesign } from './CanvasDesign'
 const decisions: ShotContinuityNote['decision'][] = ['暂缓', '接受差异', '本镜例外', '核对共同要求', '另行重做']
 
 /** 手记只属于当前镜头的这一份原件。仅从实际采用且仍指向原件的绑定提示直接使用。 */
-export function ShotContinuity({ canvas, shot, fileId, outputs, onChange }: {
+export function ShotContinuity({ revision, canvas, shot, fileId, outputs, onChange }: {
+  revision?: number
   canvas: CanvasDocument; shot: ShotDesignCard; fileId: string
   outputs?: CanvasSnapshot['current_outputs']; onChange?: (doc: CanvasDocument) => void
 }) {
@@ -37,6 +39,10 @@ export function ShotContinuity({ canvas, shot, fileId, outputs, onChange }: {
       <Input.TextArea aria-label={t('实际观察') + ' · ' + fileId.slice(0, 8)} readOnly={!onChange}
         placeholder={t('造型、姿态、持物、位置或时间点')} maxLength={2000} value={current.observation}
         onChange={e => setDraft({ ...current, observation: e.target.value })} />
+      {onChange && revision !== undefined && revision >= 0 &&
+        <ContinuitySuggestion canvas={canvas} revision={revision} shotId={shot.id} fileId={fileId}
+          remaining={2000 - current.observation.length - Number(!!current.observation)}
+          append={line => setDraft({ ...current, observation: [current.observation, line].filter(Boolean).join('\n') })} />}
       <span>{t('后续决定')}</span>
       <Select aria-label={t('后续决定')} disabled={!onChange} value={current.decision}
         options={decisions.map(value => ({ value, label: t(value) }))}

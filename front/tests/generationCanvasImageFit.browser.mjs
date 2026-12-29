@@ -85,6 +85,17 @@ try {
   await switched.getByRole('button', { name: '预览上一张图片', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('[data-card-id="model-landscape"]')?.offsetWidth === 360)
 
+  // 编辑期间手动切换到已知竖图，只切换内容，关闭后才按比例改变几何。
+  await openCanvasCard(page, 'model-landscape')
+  await switched.getByRole('button', { name: '预览下一张图片', exact: true }).press('Enter')
+  await switched.locator('img[data-preview-file-id="' + modelOutputs['model-portrait'][0].file_id + '"]').evaluate(img => img.decode())
+  assert.ok(await editor.isVisible())
+  assert.deepEqual(await switched.evaluate(card => [card.offsetWidth, card.offsetHeight]), [360, 305])
+  await close()
+  await page.waitForFunction(() => document.querySelector('[data-card-id="model-landscape"]')?.offsetWidth === 241)
+  await switched.getByRole('button', { name: '预览上一张图片', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('[data-card-id="model-landscape"]')?.offsetWidth === 360)
+
   for(const [width,height]of[[1440,960],[390,844]]){
     await close();await page.setViewportSize({width,height});await page.getByRole('button',{name:'适应全部',exact:true}).click()
     for(const card of cards){

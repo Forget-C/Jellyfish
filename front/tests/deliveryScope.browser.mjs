@@ -14,13 +14,25 @@ const inflight = settled || process.argv.includes('--inflight')
 const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const mixedFirst = process.argv.includes('--mixed-first')
+const resumeProduction = process.argv.includes('--resume-production')
+const scriptCopy = resumeProduction || process.argv.includes('--script-copy')
+const latePrompt = process.argv.includes('--late-prompt')
+const originalSheet = process.argv.includes('--original-sheet')
+const originalClaim = process.argv.includes('--original-claim')
+const originalScope = originalClaim || originalSheet || process.argv.includes('--original-scope')
+const shootMixed = originalScope || latePrompt || scriptCopy || process.argv.includes('--shoot-mixed')
+const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy, latePrompt, resumeProduction)
+const promptChoice = process.argv.includes('--prompt-choice')
+const assistant = latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
+const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
+const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
 const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
 const shared = dynamic || process.argv.includes('--shared')
 const updateDesign = process.argv.includes('--update-design')
-const resolveDesign = process.argv.includes('--resolve-design')
+const keepCamera = process.argv.includes('--keep-camera')
+const resolveDesign = keepCamera || process.argv.includes('--resolve-design')
 const compare = resolveDesign || updateDesign || process.argv.includes('--compare')
 const separate = process.argv.includes('--separate')
 const placement = process.argv.includes('--placement')
@@ -49,7 +61,13 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(taskFocus ? { prefix: 's09b66-', port: 39766, apiPort: 39866 } : {}),
-  ...(mixedFirst ? { prefix: 's09b28-', port: 39728, apiPort: 39828 } : {}),
+  ...(mixedFirst ? { prefix: 's09b28-', port: prepareMixed ? 20301 : 39728, apiPort: prepareMixed ? 20302 : 39828 } : {}),
+  ...(promptChoice ? { prefix: 's10b15-', port: 21502, apiPort: 21503 } : {}),
+  ...(shootMixed ? { prefix: 's10b05-', port: 20502, apiPort: 20503 } : {}),
+  ...(originalScope && { prefix: 's10b50-', port: 25002, apiPort: 25003 }),
+  ...(originalClaim && { prefix: 's10b53-', port: 25302, apiPort: 25303 }),
+  ...(originalSheet && { prefix: 's10b52-', port: 25202, apiPort: 25203 }),
+  ...(latePrompt && { prefix: 's10b16-', port: 21602, apiPort: 21603 }),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
@@ -62,10 +80,17 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(placement ? { prefix: 's09b31-', port: 39731, apiPort: 39831 } : {}),
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
+  ...(keepCamera && { prefix: 's10b41-', port: 24102, apiPort: 24103 }),
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
-  env: { ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
+  ...(resumeProduction && { prefix: 's10b73-', port: 27302, apiPort: 27303 }),
+  env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst || keepCamera ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+    ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
+    ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
+      text: '夜幕降临。终场。', edited: { ANALYSIS: { identities: [], empty: [{ unit: 1, excerpt: '夜幕降临。终场。', reason: '没有具体人物' }] } },
+    }) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
-})
+}).catch(error => { if (assistant) assistant.close(); throw error })
 journey: try {
   if (copyPlan || increment || naming || pendingWork || restore || shared) console.log(output)
   const page = await device()
@@ -184,8 +209,14 @@ journey: try {
   }
   if (mixedFirst) {
     const save = async patch => { batch = await send(target, { ...base, revision: batch.revision, ...patch }, 'PUT') }
+    if (prepareMixed) {
+      const settings = api + '/api/v1/llm/model-settings'
+      await send(settings, { default_text_model_id: (await send(settings)).default_text_model_id,
+        default_video_model_id: 'story-video-model' }, 'PUT')
+    }
     const complete = crypto.randomUUID()
     await save({ add_shot: { id: complete, item_ids: ['a9'], intent: '全景', technique: '平视', picture: '场景9', duration: 4 } })
+    if (prepareMixed) await save({ add_shot: { id: crypto.randomUUID(), item_ids: ['a10'], intent: '未选', technique: '平视', picture: '未选仓库', duration: 4 } })
     const still = { shot_id: complete, approach_id: complete, purpose: 'start_frame', position_id: 'opening' }
     await save({ plan_still: { shot_id: complete, approach_id: complete,
       position: { purpose: still.purpose, position_id: still.position_id, intent: '雨中' } } })
@@ -245,9 +276,9 @@ journey: try {
     } })
     await until(correction, 'succeeded')
     waiting = await start('s6', { wait_for_scene: 'later' })
-    await send(controls, { report_mode: 'hold-scope' })
+    if (!shootMixed) await send(controls, { report_mode: 'hold-scope' })
     running = await start('s7')
-    await until(running, 'running')
+    await until(running, shootMixed ? 'succeeded' : 'running')
     if (taskFocus) following = await start('s10')
   }
   await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
@@ -265,6 +296,21 @@ journey: try {
           beats: [{ kind: 'dialogue', item_id: 'line', first: 1, last: 4, start: 0, seconds: 2 }],
         } : { item_ids: [item] }), intent: '单镜' + item, technique: '平视', picture: '场景', duration: 4,
       } }, 'PUT')
+    }
+    if (keepCamera) {
+      const settings = api + '/api/v1/llm/model-settings'
+      const model = 'story-video-model'
+      await send(settings, { default_text_model_id: (await send(settings)).default_text_model_id, default_video_model_id: model }, 'PUT')
+      await send(api + '/api/v1/llm/models/' + model, { capability_profile: { video_modes: {
+        text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
+      } } }, 'PATCH')
+      const shot_id = single.shots[1].id
+      const owner = { shot_id, approach_id: shot_id }
+      const position = { purpose: 'start_frame', position_id: 'opening' }
+      single = await send(singlePath, { ...base, name, revision: single.revision,
+        plan_still: { ...owner, position: { ...position, intent: '院门' } } }, 'PUT')
+      single = await send(singlePath, { ...base, name, revision: single.revision,
+        write_prompt: { ...owner, ...position, text: '原定院门' } }, 'PUT')
     }
     await send(singlePath + '/editor', { edit_token: base.edit_token, action: 'release' })
     return single
@@ -681,6 +727,7 @@ journey: try {
       assert.equal(await delivery.getByRole('button', { name: '交付并打开新画布' }).count(), 0)
       assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
       await yard.check()
+      if (prepareMixed) await page.getByLabel('本次工作第 10 场', { exact: true }).check()
       await page.getByLabel('本次工作第 9 场', { exact: true }).check()
       await page.getByLabel('拟交付第 9 场', { exact: true }).check()
       await page.getByLabel('拟交付第 8 场', { exact: true }).check()
@@ -706,7 +753,7 @@ journey: try {
     assert.equal(wait.stage, 'waiting_plan_storyboard')
     assert.equal(draft.result.shots[0].picture, '晨光下空厂')
     const active = await result(running)
-    assert.equal(active.status, 'running')
+    assert.equal(active.status, shootMixed ? 'succeeded' : 'running')
     if (mixedFirst) {
       verifyTraffic(await read(controls))
       assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
@@ -717,7 +764,7 @@ journey: try {
     assert.ok(response.ok(), await response.text())
     const receipt = (await response.json()).data
     assert.deepEqual(receipt.added.map(row => row.scene_id), mixedFirst ? ['yard', 's8', 's9'] : ['yard'])
-    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', ...(mixedFirst ? [] : ['本批未选'])])
+    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', ...(mixedFirst && !prepareMixed ? [] : ['本批未选'])])
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
     const canvas = await read(canvasPath)
@@ -766,10 +813,48 @@ journey: try {
     assert.match(JSON.stringify(canvas.document), /场景1/)
     assert.doesNotMatch(JSON.stringify(canvas.document), /晨光下空厂|汽笛渐弱|场景5|场景3/)
     const held = await result(running)
-    assert.equal(held.status, 'running')
+    assert.equal(held.status, active.status)
     assert.deepEqual(held.metadata, active.metadata)
     assert.equal(held.usage.plan.requests, active.usage.plan.requests)
     verifyTraffic(await read(controls))
+    if (prepareMixed) {
+      assert.deepEqual(receipt.omitted.map(row => row.shot_id), [1, 2, 5].map(i => batch.shots[i].id))
+      assert.doesNotMatch(JSON.stringify(canvas.document), /未选仓库/)
+      assert.equal(cards.filter(card => card.type.startsWith('model.')).length, 4)
+      if (shootMixed) {
+        const { shootDelivered } = await import('./shootMixed.mjs')
+        const context = { page, list: url + '&canvases=' + id, canvas, read, studio, query, fixture,
+          controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting }
+        if (scriptCopy) {
+          const { shootCopy } = await import('./shootCopy.mjs')
+          await shootCopy({ ...context, resumeProduction }, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
+        } else if (latePrompt) {
+          const prompt = await assistant.exercise(context)
+          await shootDelivered({ ...context, canvas: await read(canvasPath), prompt, gatePrompt: '院门近景' })
+          assistant.verify()
+        } else if (originalScope) {
+          const { checkOriginalScope } = await import('./originalScope.mjs')
+          await checkOriginalScope(context, { originalSheet, originalClaim, output, send, receipt, canvasPath, made: await shootDelivered(context) })
+        } else await shootDelivered(context)
+      } else {
+        const { prepareDelivered } = await import('./prepareDelivered.mjs')
+        await prepareDelivered(page, url + '&canvases=' + id, canvas, () => read(canvasPath))
+        if (assistant) await assistant.exercise(page, () => read(canvasPath))
+        verifyTraffic(await read(controls))
+        assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
+        assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      }
+      assert.deepEqual(await read(trialUrl), scriptCopy ? { ...original, source_changed: true } : original)
+      if (!resumeProduction) assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+      for (const previous of [draft, pendingChoice, wait, held]) {
+        const current = await result(previous.task_id)
+        for (const key of ['stage', 'status', 'metadata', 'result']) assert.deepEqual(current[key], previous[key])
+      }
+      const counts = Object.fromEntries(['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'media_calls', 'video_posts',
+        'video_queries', 'video_downloads'].map(key => [key, before[key]?.length ?? '未知']))
+      console.log(receipt, taskIds(tasks), counts)
+      break journey
+    }
     const panel = page.getByRole('region', { name: '设计进度' })
     const openTask = async task => {
       await page.goto(url + '&canvases=' + id)
@@ -1823,7 +1908,7 @@ journey: try {
     assert.deepEqual(one.added.map(row => row.scene_id), ['s5'])
     await page.waitForURL('**/canvases/' + one.canvas_id)
     assert.deepEqual(await read(singlePath), { ...single, first_delivery: one })
-    assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, 3)
+    assert.equal((await read(studio + '/generation-canvases/' + one.canvas_id + query)).document.cards.length, keepCamera ? 4 : 3)
     console.log('单镜首交', single.id, one.canvas_id, one.card_id)
     if (increment) {
       const canvasPath = studio + '/generation-canvases/' + one.canvas_id + query
@@ -1951,7 +2036,7 @@ journey: try {
       assert.equal(second.added[0].shot_id, single.shots[0].id)
       const full = await read(canvasPath)
       assert.deepEqual(full.document.cards.slice(0, oldCanvas.document.cards.length), oldCanvas.document.cards)
-      assert.equal(full.document.cards.length, 8)
+      assert.equal(full.document.cards.length, keepCamera ? 9 : 8)
       assert.equal(await add.count(), 0)
       assert.deepEqual(await send(singlePath + '/add-shots' + query, replay), second)
       assert.deepEqual(await read(canvasPath), full)
@@ -2120,7 +2205,7 @@ journey: try {
       }
       const third = await submit()
       const final = await read(canvasPath)
-      assert.equal(final.document.cards.length, 9)
+      assert.equal(final.document.cards.length, keepCamera ? 10 : 9)
       assert.deepEqual(final.document.cards.slice(0, full.document.cards.length), full.document.cards)
       assert.deepEqual((await read(singlePath)), { ...designed, additions: [second, third] })
       for (const item of [one, second, third]) {
@@ -2182,6 +2267,14 @@ journey: try {
           card.design_requirements.cinematography = value
           card.visible_result.text = '车门关上'
           Object.assign(card.sound, { authorship: 'unknown', purpose: 'constraint', source_locator: '现场录音' })
+          if (keepCamera) {
+            const [link] = document.cards.find(c => c.id === one.card_id).productions
+            const image = document.cards.find(c => c.id === link.model_card_id)
+            assert.equal(image.prompt.segments[0].text, '原定院门')
+            image.prompt.segments[0].text = '手改院门'
+            document.cards.push({ id: 'extra', type: 'model.image', prompt: { segments: [{ id: 'p', kind: 'text', text: '额外尝试' }] } },
+              { id: 'manual', type: 'direction.shot', name: '手工补拍', visible_result: { text: '回望' } })
+          }
           if (exception) card.design_exceptions = { cinematography: exception }
           await send(canvasPath, { request_id: crypto.randomUUID(), expected_revision: snapshot.revision, document }, 'PUT')
           return read(canvasPath)
@@ -2225,9 +2318,15 @@ journey: try {
             assert.equal(after.revision, receipt.canvas_revision)
             assert.equal(after.document.cards.find(c => c.id === third.card_id).design_requirements.cinematography, expected)
             await panel.getByRole('status').last().waitFor({ timeout: 5000 })
+            if (keepCamera) {
+              const feedback = await panel.getByRole('status').last().innerText()
+              assert.match(feedback, /摄影与拍法 · 已保留画布/)
+              assert.doesNotMatch(feedback, /已更新/)
+            }
             await click('收起设计差异')
             return after
           }
+          const usageBeforeKeep = keepCamera && await read(file)
           const revised = await changeDirection('跟拍')
           await click('查看设计差异')
           await camera.getByLabel('冲突取舍').selectOption('adopt', { timeout: 5000 })
@@ -2243,6 +2342,31 @@ journey: try {
           await camera.locator('summary').click()
           await camera.getByText('上次实际应用 · 固定机位 平视').waitFor()
           assert.equal((await read(singlePath)).applied_designs, undefined)
+          if (keepCamera) {
+            const [link] = handheld.document.cards.find(c => c.id === one.card_id).productions
+            const row = panel.getByRole('article').filter({ hasText: link.model_card_id })
+            await row.getByRole('button', { name: '保留当前全文' }).click({ timeout: 5000 })
+            const pending = page.waitForResponse(r => r.url().includes('/replace-prompts?') && r.request().method() === 'POST')
+            await click('确认选中正文')
+            const response = await pending
+            assert.ok(response.ok(), await response.text())
+            const prompt = (await response.json()).data
+            assert.deepEqual(prompt.applied, [])
+            assert.deepEqual(prompt.kept, [link.model_card_id])
+            await row.getByText('已保留画布', { exact: true }).waitFor({ timeout: 5000 })
+            await click('收起设计差异')
+            const { keepCameraAndFill } = await import('./keepCamera.mjs')
+            const retained = await read(singlePath)
+            assert.deepEqual(await read(file), usageBeforeKeep)
+            await verifyIdle()
+            await keepCameraAndFill({ page, list: url + '&canvases=' + id, one, third, kept: handheld, read, canvasPath,
+              replay: () => send(singlePath + '/add-shots' + query, replay), verifyIdle })
+            assert.deepEqual((await read(studio + '/generation-canvases/' + one.canvas_id + '/runtime' + query)).runs, [])
+            assert.deepEqual(await read(singlePath), retained)
+            assert.deepEqual(await read(file), usageBeforeKeep)
+            console.log('保留摄影', tasks.items.length, before.analysis_calls.length, before.media_calls.length, prompt, usageBeforeKeep.canvas_locations)
+            break journey
+          }
           await click('收起设计差异')
           const exception = await adjust(handheld, '手持', '局部手持')
           await review(exception, ['双方不同', '局部手持'])
@@ -2567,4 +2691,8 @@ journey: try {
   assert.deepEqual(await read(file), usages)
   await verifyIdle()
   console.log('分批准备', batch.id, batch.revision, file_id, before.analysis_calls.length, before.media_calls.length)
-} finally { await cleanup() }
+} finally {
+  if (assistant) assistant.close()
+  await cleanup()
+  if (fixture) await fixture.cleanup()
+}

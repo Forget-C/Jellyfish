@@ -1,3 +1,4 @@
+import { shotScenes } from './shotPresentation'
 import type { LocateFromDrawer } from './useDrawerLocation'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Checkbox, Empty, Flex } from 'antd'
@@ -90,8 +91,11 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     for (const link of shot.productions ?? []) {
       const position = positions.find(item => item.position_id === link.position_id)
       const previous = position && positions.find(p => p.alternative === position.alternative && p.index === position.index - 1)
-      if (position?.purpose === 'segment' && previous?.purpose === 'segment' && previous.handoff?.trim() &&
-        previous.handoff.trim() === position.start?.trim()) joins.add(link.model_card_id)
+      const bridge = position && canvas.fixed_source?.shot_basis?.[shot.id]?.incoming_bridges?.[position.position_id]
+      if (position?.purpose === 'segment' && previous?.purpose === 'segment' &&
+        (bridge?.kind === 'manual' || (previous.handoff?.trim() && previous.handoff.trim() === position.start?.trim()))) {
+        joins.add(link.model_card_id)
+      }
       if (position?.selection) selectedPositions.add(link.model_card_id)
       const reason = !position ? '制作目标待核实'
         : position.external_sources?.length ? '外部成果仍保留，另行尝试'
@@ -177,10 +181,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       onChange={event => change(targets, event.target.checked)}>{caption}</Checkbox>
   }
 
-  const scenes = new Map(shots.map(shot => {
-    const shotId = shot.shot_id || canvas.storyboard?.shots.find(item => item.card_id === shot.id)?.shot_id
-    return [shot.id, shotId ? canvas.storyboard?.scenes?.find(item => item.shot_ids.includes(shotId)) : undefined]
-  }))
+  const scenes = new Map(shots.map(shot => [shot.id, shotScenes(canvas, shot, t)] as const))
   const shownScenes = new Set<string>()
   const row = (card: Model) => {
     const state = states.get(card.id)
@@ -241,6 +242,10 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
   }
 
   const unresolved = selection?.some(item => item.status === 'unknown')
+  const missingCard = (shotId: string) => <Flex wrap align="center" gap="small">
+    <small>{t('尚未建卡')}</small>
+    <Button size="small" onClick={() => onLocate(shotId)}>{t('定位镜头')}</Button>
+  </Flex>
   const statusLabels = { skipped: '未提交', accepted: '已受理', busy: '占用中', stale: '输入过期', blocked: '受阻', unknown: '待核实' }
   if (review && checkCards && review.length === checked.length &&
       review.every(({ card_id }, index) => card_id === checked[index] && byId.has(card_id))) {
@@ -357,22 +362,25 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     </Flex>
     {filter !== '全部' && !visibleIds.length && <Empty description={t('没有符合筛选条件的生成卡')} />}
     {shots.map(shot => {
-      const scene = scenes.get(shot.id)
+      const related = scenes.get(shot.id) ?? []
       const open = expanded.includes(shot.id)
       const productions = shot.productions ?? []
       const ids = productions.map(item => item.model_card_id)
       if (filter !== '全部' && !ids.some(visible)) return null
       const title = canvas.display_titles?.['card:' + shot.id] || shot.name || t('镜头卡')
       const positions = arrangedPositions(shot)
-      const firstInScene = scene && !shownScenes.has(scene.scene_id)
-      if (scene) shownScenes.add(scene.scene_id)
       return <section key={shot.id}>
-        <Flex gap="small" wrap>
-          {scene && <small>{scene.title}</small>}
-          {firstInScene && checkbox(t('选择{{name}}', { name: scene.title }),
-            shots.filter(item => scenes.get(item.id) === scene).flatMap(item => item.productions?.map(link => link.model_card_id) ?? []),
-            t('选择本场'))}
-        </Flex>
+        {related.map(scene => {
+          const firstInScene = !shownScenes.has(scene.scene_id)
+          shownScenes.add(scene.scene_id)
+          return <Flex key={scene.scene_id} gap="small" wrap>
+            <small>{scene.title}</small>
+            {firstInScene && checkbox(t('选择{{name}}', { name: scene.title }),
+              shots.filter(item => scenes.get(item.id)?.some(row => row.scene_id === scene.scene_id))
+                .flatMap(item => item.productions?.map(link => link.model_card_id) ?? []),
+              t('选择本场'))}
+          </Flex>
+        })}
         {checkbox(t('选择{{name}}', { name: title }), ids, t('选择本镜'))}
         <Button variant="quiet" aria-expanded={open} onClick={() => toggle(shot.id)}>
           {title}
@@ -394,14 +402,14 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
                 const card = byId.get(item.model_card_id)
                 return card && row(card)
               })}
-              {!linked.length && !position.external_sources?.length && <small>{t('尚未建卡')}</small>}
+              {!linked.length && !position.external_sources?.length && missingCard(shot.id)}
             </div>
           })}
           {productions.filter(item => !item.position_id && visible(item.model_card_id)).map(item => {
             const card = byId.get(item.model_card_id)
             return card && <div key={card.id}><strong>{t(productionLabels[item.role])}</strong>{row(card)}</div>
           })}
-          {!positions.length && !productions.length && <small>{t('尚未建卡')}</small>}
+          {!positions.length && !productions.length && missingCard(shot.id)}
         </Flex>}
       </section>
     })}

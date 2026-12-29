@@ -462,7 +462,10 @@ function GenerationCanvasGraphContent({ refreshForLink, contentHistory, history,
   const lastCardSizes = useRef<Record<string, GraphSize>>({})
   const sizeOfCard = (card: GenerationCard) => {
     const file = previewFile(card)
-    if (file && !ratios[file] && lastCardSizes.current[card.id]) return lastCardSizes.current[card.id]
+    // 预览比例晚到时保持详情锚点稳定，避免把底部操作推出视口。关闭后按最新比例显示。
+    const editingMedia = card.id === detailId && (card.type === 'model.image' || card.type === 'model.video')
+    const previous = lastCardSizes.current[card.id]
+    if (previous && (editingMedia || (file && !ratios[file]))) return previous
     return mediaCardSize(card.type, file ? ratios[file] : modelPlaceholderRatio(card, runtime?.nodes[card.id]))
       ?? designSizes.sizes[card.id] ?? generationCardSize(card.type)
   }

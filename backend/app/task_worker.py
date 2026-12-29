@@ -372,10 +372,15 @@ class TaskWorker:
         tracing = ExitStack() if self.tracing else None
         usage_token = active_editor_usage.set(None)
         try:
-            async with asyncio.timeout(self.limits.execution_seconds):
+            async with asyncio.timeout(self.limits.execution_seconds) as timeout:
                 task = await self._load(task_id)
                 if task is None:
                     return
+                if task.target_type == "canvas_node" and task.kind in MEDIA_KINDS and task.deadline_at:
+                    remaining = (task.deadline_at - utcnow()).total_seconds()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    timeout.reschedule(min(timeout.when(), asyncio.get_running_loop().time() + remaining))
                 if tracing:
                     from app.observability import task_execution
                     tracing.enter_context(task_execution(self.tracing, task))

@@ -80,7 +80,8 @@ function OfficialArrangement({ shot, apply }: { shot: ShotDesignCard; apply?: (s
   </Flex>
 }
 
-export function ShotSelections({ catalog, canvas, shots, runs, outputs, onChange, onLocate }: {
+export function ShotSelections({ revision, catalog, canvas, shots, runs, outputs, onChange, onLocate }: {
+  revision?: number
   catalog?: CanvasCatalog
   outputs?: CanvasSnapshot['current_outputs']
   onLocate: (id: string) => void
@@ -128,7 +129,7 @@ export function ShotSelections({ catalog, canvas, shots, runs, outputs, onChange
             <div style={{ display: 'flex', gap: 6 }} key={active.key} onPlayCapture={event => {
               event.currentTarget.querySelectorAll('video').forEach(video => { if (video !== event.target) video.pause() })
             }}>
-              {[active.pick, active.other].map(choice => choice && <ShotComparison key={choice.file_id}
+              {[active.pick, active.other].map(choice => choice && <ShotComparison revision={revision} key={choice.file_id}
                 shot={shot} outputs={outputs} pick={choice} label={label(choice)} canvas={canvas} runs={runs} onChange={onChange}
                 latest={!!outputs?.[choice.card_id]?.some(output => output.file_id === choice.file_id)} />)}
             </div>

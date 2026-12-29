@@ -53,8 +53,11 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
         node.error_message = f'远端生成已完成，原成果{step}中断，将继续收取，不会重新生成。'
     elif node.stage == 'submission_unknown':
         node.error_message = f'原请求 {task.id} 受理待核实，可能已收费。继续等待不会重发。'
+    elif node.status == 'cancelled' and task.remote_status == 'succeeded':
+        # 远端完成与本地取消可同时成立。仅报告最后一次查询事实，不赋予发布权。
+        node.error_message = f'原请求 {task.id} 远端生成已完成，本地已停止，未更新当前输出，可能已收费。'
     elif (node.status == 'cancelled' and not task.provider_task_id
-          and previous_stage in ('submission_unknown', 'submission_in_flight')):
+          and (previous_stage in ('submission_unknown', 'submission_in_flight') or task.remote_status == 'submission_unknown')):
         node.stage = 'tracking_stopped'
         node.error_message = f'原请求 {task.id} 已停止本地跟踪，远端取消未确认，可能已收费。'
     if delta:
@@ -87,7 +90,10 @@ async def sync_task_fact(db: AsyncSession, task, *, delta: str | None = None):
             try:
                 basis = await current_state.current_basis(canvas, node.card_id,
                     await current_state.current_outputs(canvas, context=context), context=context)
-                can_publish = basis.compiled.can_run and basis.basis_hash == node.basis_hash
+                from app.services.generation_canvas.runtime import accepted_production, document_production
+                # 归属不参与模型输入摘要。仅受理位置仍一致时，允许迟到结果成为正式输出。
+                can_publish = (basis.compiled.can_run and basis.basis_hash == node.basis_hash
+                               and accepted_production(node) == document_production(canvas.document, node.card_id))
             except HTTPException:
                 can_publish = False
             if can_publish and task.kind == 'video_generation':

@@ -106,7 +106,7 @@ function ArrangementPreview({ value: { shot, timing, appearances, invalid }, pla
   </>
 }
 
-/** 筛选只定位整组，不能改变同条剧本或同一转交物的关联范围。 */
+/** 筛选只定位整组，不能改变同一选角、剧本条目或转交物的关联范围。 */
 function linkedChanges(groups: ReturnType<typeof comparisons>) {
   type Item = Extract<typeof groups[number], { rows: unknown }>
   let batches: Item[][] = []
@@ -145,6 +145,7 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       const old = basis.shot
       const appearances = basis.appearances ?? []
       let invalid = false
+      const castLinks: string[] = []
       const proposedUses = appearances.map(row => {
         const use = plan.production_objects?.find(obj => obj.id === row.object_id)?.uses.find(position =>
           (position.item_id ?? null) === row.item_id && (position.participant_id ?? null) === row.participant_id)
@@ -154,6 +155,14 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         const player = shot.staging?.players?.find(p => p.participant_id === row.participant_id)
         if (invalidCast(plan, use)) invalid = true
         const casting = deliveryCasting(plan, use, !!player?.reference)
+        const before = row.casting
+        if (before && casting && before.scope !== 'action' && casting.scope !== 'action' &&
+          before.character_id === casting.character_id &&
+          before.actor_id !== casting.actor_id) {
+          if (before.scope === 'scene' || casting.scope === 'scene') {
+            castLinks.push(JSON.stringify(['scene', use.scene_id, row.participant_id, casting.character_id]))
+          } else castLinks.push('plan:' + casting.character_id)
+        }
         const inherit = !player?.reference && !casting?.omitted && !use.review_reason && (!use.look_id || use.look_id === design?.look_id)
         return { ...row, casting,
           reference_file_id: casting?.photo?.file_id ?? (inherit ? design?.reference_file_id ?? null : null),
@@ -188,7 +197,7 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         !field.source_locator && (!field.purpose || field.purpose === 'design'))
       const props = [old.staging, shot.staging].flatMap(stage => stage?.transfer ? ['prop:' + stage.transfer.prop] : [])
       return { ...location, scene: basis.scene_number, before: { appearances, shot: old, timing: basis.timing },
-        after: { invalid, appearances: proposedUses, shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props],
+        after: { invalid, appearances: proposedUses, shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props, ...castLinks],
         rows: [
         row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
@@ -235,13 +244,27 @@ function designBasis(snapshot: Snapshot, t: Translate) {
   return values
 }
 
-export function PlanDesignComparison({ owner, locate, plan, projectId, editToken, deliver, disabled: blocked, recordAddition, pausedInputs }: {
+type Previous = Record<string, { before: string; after: string }>
+type ComparisonProps = {
+  recheck: () => Promise<void>
   owner: string | null
   pausedInputs?: MutableRefObject<string[]>
   locate: (focus: DesignFocus) => void
   deliver: Deliver
   recordAddition: (receipt: NonNullable<PlanRead['first_delivery']>) => void
   plan: PlanRead; projectId: string; editToken: string; disabled: boolean
+}
+
+// 接管后仅保留只读对照。新凭据必须重读双方现值并重新取舍。
+export function PlanDesignComparison(props: ComparisonProps) {
+  const [previous, setPrevious] = useState<Previous>({})
+  return <Comparison key={props.editToken} {...props} previous={previous} setPrevious={setPrevious} />
+}
+
+function Comparison({ owner, locate, plan, projectId, editToken, deliver, disabled: blocked, recordAddition,
+  pausedInputs, recheck, previous, setPrevious }: ComparisonProps & {
+  previous: Previous
+  setPrevious: (value: Previous) => void
 }) {
   const t = useUiText()
   const [result, setResult] = useState<Snapshot | 'loading' | 'failed'>()
@@ -322,12 +345,12 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
   }, [pausedInputs, choices, replacements])
   const selectedPrompts = Object.values(replacements)
   const [promptConflict, setPromptConflict] = useState<{ before: string; after: string }>()
-  const [previous, setPrevious] = useState<Record<string, { before: string; after: string }>>({})
   const retryBasis = useRef<Snapshot | undefined>(undefined)
   const load = async (stale?: Snapshot) => {
     retryBasis.current = stale
-    if (!stale) setResult('loading')
+    if (!stale || result === 'failed') setResult('loading')
     try {
+      if (stale) await recheck()
       const [latest, canvas] = await Promise.all([
         StudioChaptersService.getShootingPlan({ planId: plan.id, chapterId: plan.chapter_id }),
         StudioGenerationCanvasesService.canvasGet({ canvasId: plan.first_delivery!.canvas_id, projectId }),
@@ -368,7 +391,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
           else if (item) drafts[id] = { before: item.current ?? '', after: choice.text ?? item.text }
         }
       }
-      setPrevious(drafts)
+      if (stale) setPrevious(drafts)
       setPromptConflict(undefined)
       setReplacements(valid)
       setChoices(retained)
@@ -523,18 +546,21 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
           canvas_revision: data.canvas.revision, selected: fields, choices },
       }))
       if (!receipt || receipt.canvas_id !== data.canvas.id) throw new Error()
+      const kept: string[] = []
       const labels = groups.flatMap(group => 'rows' in group ? group.rows.flatMap(row => {
         const key = row.update ?? row.conflict
         if (!key) return []
         const label = group.name + ' · ' + row.label
         if (receipt.applied[group.id]?.includes(key)) return [label]
-        return receipt.kept?.[group.id]?.includes(key) ? [label + ' · ' + t('已保留画布')] : []
+        if (receipt.kept?.[group.id]?.includes(key)) kept.push(label + ' · ' + t('已保留画布'))
+        return []
       }) : [])
       for (const batch of batches) {
         if (batch.every(item => receipt.applied[item.id]?.includes('continuity')))
           labels.push(t('配套声画') + ' · ' + batch.map(item => item.name).join('、'))
       }
-      setFeedback(labels.length ? t('已更新') + ' · ' + labels.join('、') : t('没有差异'))
+      const updated = labels.length ? t('已更新') + ' · ' + labels.join('、') : ''
+      setFeedback([updated, ...kept].filter(Boolean).join(' / ') || t('没有差异'))
       await load()
     } catch (error) {
       await refreshConflict(error)
@@ -547,7 +573,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
     {pendingIdValue !== null && !saving && <Alert type="warning" message={t('请先核实原增量结果')}
       action={<Button disabled={!pendingIdValue} onClick={verify}>{t('核实原增量结果')}</Button>} />}
     {verified && <p role="status">{verified}</p>}
-    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
+    {data ? <Button disabled={saving} onClick={() => { setResult(undefined); setPrevious({}); setFeedback(''); setPart(''); setShot(''); setScene('') }}>{t('收起设计差异')}</Button>
       : <Button disabled={result === 'loading'} onClick={() => load(result === 'failed' ? retryBasis.current : undefined)}>{t(result === 'loading' ? '正在读取设计' : '查看设计差异')}</Button>}
     {result === 'failed' && <Alert type="error" message={t('读取失败，请重新查看设计差异')} />}
     {data && <section aria-label={t('设计差异')} style={{ overflowWrap: 'anywhere' }}>
@@ -654,7 +680,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
       </article>)}
       {visible.map(batch => <article key={batch[0].id}>
         <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>
-        <p>{t('同一剧本条目或交接物的对白、说话人和动作状态必须一起采用，以免断句或重复交接。')}</p>
+        <p>{t('同一选角的人选变更、同一剧本条目或交接物的声画安排必须一起采用。')}</p>
         {batch.map(item => <details key={item.id} open>
           <summary>{t('第 {{count}} 场', { count: item.scene })} · {item.name}</summary>
           <strong>{chosen(item.id) ? t('当前画布') : t('当前画布 · 暂时保留')}</strong><ArrangementPreview plan={data.plan} value={item.before} />

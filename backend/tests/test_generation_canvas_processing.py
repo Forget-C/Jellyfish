@@ -209,7 +209,16 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
     clock = [utcnow()]
     monkeypatch.setattr('app.task_worker.utcnow', lambda: clock[0])
     monkeypatch.setattr('app.services.task_service.utcnow', lambda: clock[0])
-    assert not (await precheck('b'))['can_run']
+    async def assert_pending(message):
+        preview = await precheck('b')
+        assert not preview['can_run'] and preview['preview_token'] is None
+        compiled = preview['input']
+        assert compiled['text'] == 'b'
+        assert not compiled['media'] and not compiled['mapping'] and not compiled['used']
+        assert any(d['code'] == 'OUTPUT_MISSING' and d['message'] == message
+                   and d['target'].get('source_card_id') == 'tail' for d in preview['diagnostics'])
+
+    await assert_pending('等待源视频')
     async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
         worker = TaskWorker(runtime.sessions, client=client)
         async def tick():
@@ -225,7 +234,7 @@ async def test_published_video_updates_frame_without_changing_accepted_next_shot
             if manual:
                 old_view = await picked()
                 assert old_view['processing_status'] == 'awaiting_selection'
-                assert not (await precheck('b'))['can_run']
+                await assert_pending('等待选帧')
                 confirmed = await confirm(old_view, 'pick-red')
                 assert confirmed.status_code == 200, confirmed.text
                 assert confirmed.json()['data']['frame_selection']['at_ms'] == 0
