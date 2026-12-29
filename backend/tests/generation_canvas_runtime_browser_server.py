@@ -267,6 +267,9 @@ class ControlledModel:
                         reply.update(control['writing_faults'].pop(0))
                     return AIMessage(content=json.dumps(reply))
                 if scope['storyboard'].get('structure'):
+                    if scope['storyboard']['structure']['action'] == 'add':
+                        key = scope['storyboard']['shots'][0]['id']
+                        return AIMessage(content=json.dumps(dict(shot_id=key, picture='补空厂远景', seconds=1, reason='衔接留白')))
                     if scope['storyboard']['structure']['action'] == 'handoff':
                         key = scope['storyboard']['shots'][0]['id']
                         if scope['storyboard']['structure'].get('cut_ids'):
