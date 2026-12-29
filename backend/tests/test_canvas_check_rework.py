@@ -173,9 +173,15 @@ async def test_report_remains_independent_of_assistant_decisions(runtime, monkey
         assert finding['outcome'] == ('risk' if quality else 'nonconforming')
         issue = {'report_id': report['id'], 'item_id': finding['item_id']}
         current = await get(url)
-        turn = await observe_canvas_turn(client, url, json={'request_id': 'repair', 'text': '修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。',
-            'context': {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection',
-                        'card_ids': [target_id], 'check_issue': issue}})
+        text = '修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。'
+        context = {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection',
+                   'card_ids': [target_id], 'check_issue': issue}
+        if pair:
+            ambiguous = await observe_canvas_turn(client, url, json={'request_id': 'ambiguous', 'text': text,
+                'context': {**context, 'card_ids': [target_id, 'other']}})
+            assert 'CHECK_ISSUE_UNAVAILABLE' in ambiguous.receipt.text, ambiguous.event
+            assert not seen
+        turn = await observe_canvas_turn(client, url, json={'request_id': 'repair', 'text': text, 'context': context})
         assert turn.detail.get('proposal'), turn.detail
         assert '中途换手' in seen[-1] and '换到左手' in seen[-1]
         assert '保持右手持伞' in str(turn.detail['proposal'])
@@ -186,8 +192,10 @@ async def test_report_remains_independent_of_assistant_decisions(runtime, monkey
         if action == 'conflict':
             doc['cards'][0]['prompt']['segments'][0]['text'] = '手动调整'
             await save_canvas(client, url, doc, current['revision'])
-        decision = await client.post(canvas_chat_action_url(url, '/proposals/repair'), json={
-            'action': 'reject' if action == 'reject' else 'approve', 'expected_revision': current['revision']})
+        proposal = canvas_chat_action_url(url, '/proposals/repair')
+        consent = {'action': 'reject' if action == 'reject' else 'approve',
+                   'decision_id': 'original-decision', 'expected_revision': current['revision']}
+        decision = await client.post(proposal, json=consent)
         assert decision.is_success or action in ('conflict', 'stop') and decision.status_code == 409, decision.text
         await tick()
         decision_state = {'reject': 'rejected', 'conflict': 'conflict', 'stop': 'superseded'}.get(action, 'applied')
@@ -197,7 +205,22 @@ async def test_report_remains_independent_of_assistant_decisions(runtime, monkey
         assert updated['results'] == report['results']
         endpoint = checks + '/reports/' + report['id'] + '/repairs/legacy/review'
         assert (await client.post(endpoint, json={})).status_code == 404
+        saved = await get(url)
+        if decision_state in ('rejected', 'superseded'):
+            assert saved['document'] == current['document']
+        elif decision_state == 'conflict':
+            assert saved['document']['cards'][0]['prompt']['segments'][0]['text'] == '手动调整'
         if decision_state == 'applied':
+            if pair:
+                assert saved['document']['cards'][-1] == current['document']['cards'][-1]
+            replay = await client.post(proposal, json=consent)
+            assert replay.is_success, replay.text
+            assert (await get(url))['revision'] == saved['revision']
+            changed = await client.post(proposal, json={**consent, 'action': 'reject'})
+            assert changed.status_code == 409, changed.text
+            assert (await get(url))['document'] == saved['document']
+            await tick()
+            assert len(generated) == len(calls) == 1
             await produce('second')
             await tick()
             assert len(generated) == 2 and '保持右手持伞' in generated[-1]
