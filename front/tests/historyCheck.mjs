@@ -123,6 +123,10 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
   assert.deepEqual((await runtime()).runs, current.runs)
   assert.equal((await runtime()).current_outputs[second.card_id][0].file_id, fourth.file_id)
   assert.equal((await precheck()).input.video_media.frames.first.file_id, check.input.video_media.frames.first.file_id)
+  if (process.argv.includes('--file-impacts')) {
+    const { verifyFileImpacts } = await import('./fileImpacts.mjs')
+    return verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, alternate: versions[0].file_id })
+  }
   if (corridor) return report
   if (!process.argv.includes('--replace-check')) return
 

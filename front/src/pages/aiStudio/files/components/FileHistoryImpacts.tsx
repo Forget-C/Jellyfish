@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button } from 'antd'
+import { Button, Checkbox } from 'antd'
 import { StudioGenerationCanvasesService as Canvases } from '../../../../services/generated'
 import type { CanvasCheckReportRead, FileDetailRead, FileReportImpact } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
@@ -37,10 +37,16 @@ function ReportReview({ impact }: { impact: FileReportImpact }) {
   </div>
 }
 
-export function FileHistoryImpacts({ detail }: { detail: FileDetailRead }) {
+export function FileHistoryImpacts({ detail, onRecheck }: { detail: FileDetailRead; onRecheck: () => void }) {
   const uiText = useUiText()
   const notes = Object.entries(detail.material_notes ?? {})
   const reports = detail.report_impacts ?? []
+  // 本次详情内按原件核对，不授予删除权限。失去可见性或影响变化时旧选择不能复活。
+  const scope = JSON.stringify([detail.id, detail.usage_status, detail.projects, notes, reports])
+  const [review, setReview] = useState({ scope, included: false, changed: false })
+  if (review.scope !== scope) {
+    setReview({ scope, included: false, changed: review.included })
+  }
   if (!notes.length && !reports.length) return null
   return <section style={{ overflowWrap: 'anywhere' }}>
     {!!notes.length && <>
@@ -56,6 +62,15 @@ export function FileHistoryImpacts({ detail }: { detail: FileDetailRead }) {
       {reports.map(impact => <ReportReview key={detail.id + ':' + impact.report_id} impact={impact} />)}
       <p>{uiText('删除后保留报告、文字证据和原结论，无法再复看这份材料。')}</p>
     </>}
-    {detail.usage_status === 'history' && <p>{uiText('需要额外确认，默认不纳入删除。')}</p>}
+    {detail.usage_status === 'history' && <>
+      <p>{uiText('需要额外确认，默认不纳入删除。')}</p>
+      {review.changed && <p role="status">{uiText('文件影响已变化，请重新核对。')}</p>}
+      <Checkbox checked={review.included} onChange={event => {
+        setReview({ scope, included: event.target.checked, changed: false })
+        if (event.target.checked) onRecheck()
+      }}>{uiText('纳入本次历史影响核对')}</Checkbox>
+      <Button size="small" onClick={onRecheck}>{uiText('重新核对影响')}</Button>
+      {review.included && <p role="status">{uiText('仅核对当前文件，关闭详情后取消选择，不会删除原件。')}</p>}
+    </>}
   </section>
 }
