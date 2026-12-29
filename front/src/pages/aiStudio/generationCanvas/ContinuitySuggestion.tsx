@@ -5,6 +5,7 @@ import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import type { CanvasAssistantAttachment, CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { CanvasAssistantEvidence } from './CanvasAssistantAttachments'
+import { suggestionBlocked } from './shotPresentation'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 
 /** 只在用户请求时将当前原件附到选区对话。回复仅供核对，不直接写入手记。 */
@@ -18,9 +19,9 @@ export function ContinuitySuggestion({ canvas, revision, shotId, fileId, remaini
   const { snapshot } = lifecycle
   const [candidate, setCandidate] = useState<{ reply: string; attachment: CanvasAssistantAttachment }>()
   const [failed, setFailed] = useState(false)
-  const blocked = !snapshot || lifecycle.busy || lifecycle.commandPending || !!snapshot.pending_question
+  const blocked = suggestionBlocked(lifecycle, t)
   const request = async () => {
-    if (blocked) return
+    if (!snapshot || blocked) return
     setFailed(false)
     setCandidate(undefined)
     const request_id = crypto.randomUUID()
@@ -44,7 +45,8 @@ export function ContinuitySuggestion({ canvas, revision, shotId, fileId, remaini
   const line = t('助手建议') + ' · ' + candidate?.reply
   return <>
     <small>{t('请求时将本份素材交给画布助手观察。建议加入草稿并确认后才用于后续。')}</small>
-    <Button size="small" disabled={blocked} onClick={request}>{t('请求连续性建议')}</Button>
+    <Button size="small" disabled={!!blocked} onClick={request}>{t('请求连续性建议')}</Button>
+    {blocked && <small role="status">{blocked}</small>}
     {(failed || lifecycle.error) && <small role="alert">{t('未获得可用观察，请检查画布助手的素材回执。')}</small>}
     {candidate && <>
       <strong>{t('助手建议')}</strong>

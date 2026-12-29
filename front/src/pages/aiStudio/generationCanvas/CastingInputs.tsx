@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
-import { StudioCharacterLooksService, type CharacterLookRead, type DeliveredCasting } from '../../../services/generated'
+import { Select } from 'antd'
+import { ApiError, StudioCharacterLooksService, type CharacterLookRead, type DeliveredCasting } from '../../../services/generated'
 import { angleLabels } from '../assets/components/ResourceReferencePage'
 import { WorkbenchButton } from '../../../components/workbench/WorkbenchButton'
 import type { CanvasDocument, CanvasResolvedOutput, ImageModelCard } from '../../../services/generated'
@@ -72,31 +73,40 @@ function LookDefaults({ casting, replace, disabled }: {
 }) {
   const t = useUiText()
   const [looks, setLooks] = useState<CharacterLookRead[]>()
-  const [chosen, choose] = useState('')
+  const [chosen, choose] = useState<string>()
+  const [failure, setFailure] = useState<string>()
   const [pending, setPending] = useState(false)
   const check = async () => {
     setPending(true)
-    choose('')
+    choose(undefined)
+    setFailure(undefined)
+    setLooks(undefined)
     try {
       const { data } = await StudioCharacterLooksService.listCharacterLooks({ characterId: casting.character_id })
-      setLooks(data?.filter(l => l.character_id === casting.character_id && l.images.length) ?? [])
-    } catch { setLooks([]) } finally { setPending(false) }
+      if (!data) throw new Error()
+      setLooks(data.filter(l => l.character_id === casting.character_id && l.images.length))
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : undefined
+      setFailure(status === 403 || status === 401 ? t('无权读取定妆照')
+        : status === 404 ? t('定妆照已失效，请重新核对') : t('暂时无法读取定妆照，请重试'))
+    } finally { setPending(false) }
   }
   const look = looks?.length === 1 ? looks[0] : looks?.find(l => l.id === chosen)
-  const matches = look?.images.filter(image => (image.actual_actor?.id ?? null) === casting.actor_id)
-  const defaults = matches?.filter(image => image.is_primary || (image.is_view_default && image.view_angle !== 'UNKNOWN'))
+  const matches = look?.images.filter(image => (image.actual_actor?.id ?? null) === casting.actor_id) ?? []
+  const defaults = matches.filter(image => image.is_primary || (image.is_view_default && image.view_angle !== 'UNKNOWN'))
   return <>
     <WorkbenchButton size="small" disabled={disabled || pending} onClick={() => void check()}>{t('核对默认参考')}</WorkbenchButton>
+    {pending && <small>{t('正在核对定妆照')}</small>}
+    {failure && <small role="alert">{failure}</small>}
     {!pending && looks && <>
-      {looks.length > 1 && <label>{t('选择定妆套别')}
-        <select disabled={disabled} value={chosen} onChange={event => choose(event.target.value)} style={{ maxWidth: '100%' }}>
-          <option value="">{t('选择定妆套别')}</option>
-          {looks.map(l => <option key={l.id} value={l.id}>{l.name} · {l.id}</option>)}
-        </select>
-      </label>}
-      {(!looks.length || (look && !defaults?.length)) && <small>{t('没有可核实的默认参考')}</small>}
-      {look && defaults?.map(image => <div key={image.id}>
+      {looks.length > 1 && <Select aria-label={t('选择定妆套别')} placeholder={t('选择定妆套别')}
+        disabled={disabled} value={chosen} onChange={choose} style={{ width: '100%' }} virtual={false}
+        options={looks.map(l => ({ value: l.id, label: l.name + ' · ' + l.id }))} />}
+      {(!looks.length || (look && !matches.length)) && <small>{t('没有可核实的默认参考')}</small>}
+      {!defaults.length && matches.length > 1 && <small>{t('多张形象符合，请明确指定图片')}</small>}
+      {look && (defaults.length || matches.length !== 1 ? defaults : matches).map(image => <div key={image.id}>
         {look.name} · {t(angleLabels[image.view_angle])} · {image.file_id}
+        {!defaults.length && replace(image.file_id, t('采用唯一形象'))}
         {image.is_primary && replace(image.file_id, t('采用主图'))}
         {image.is_view_default && image.view_angle !== 'UNKNOWN' && replace(image.file_id, t('采用视角默认图'))}
       </div>)}

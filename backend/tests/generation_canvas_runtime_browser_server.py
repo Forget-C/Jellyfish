@@ -2179,7 +2179,8 @@ async def lifespan(_app):
                     raise httpx.ReadError('poll interrupted', request=request)
                 remote = request.url.path.split('/')[-2]
                 if control.get('hold_first_poll') and control.get('held_video') != remote:
-                    control.update(held_video=remote, late_worker_done=False)
+                    # 轮询可能先于浏览器读到旧提交完成。只在实际接管任务时重置完成信号。
+                    control.update(held_video=remote)
                     while control['hold_first_poll']:
                         await asyncio.sleep(.02)
                 if remote.startswith('held-video-'):

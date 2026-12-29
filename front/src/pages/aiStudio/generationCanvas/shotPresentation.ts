@@ -19,3 +19,13 @@ export function shotScenes(canvas: CanvasDocument, shot: ShotDesignCard, t: Retu
       .map(scene => ({ scene_id: scene.id, title: t('第 {{count}} 场', { count: scene.scene_number }) }))
     : canvas.storyboard?.scenes?.filter(item => shotId && item.shot_ids.includes(shotId)) ?? []
 }
+
+/** 待答会阻止新一轮请求，优先提示用户去哪里解除。 */
+export function suggestionBlocked({ snapshot, commandPending, busy }: {
+  snapshot?: { pending_question?: unknown }; commandPending: boolean; busy: boolean
+}, t: ReturnType<typeof useUiText>) {
+  if (!snapshot) return t('正在加载画布助手')
+  if (snapshot.pending_question) return t('请先回画布助手作答')
+  if (commandPending) return t('正在提交助手请求')
+  if (busy) return t('画布助手正在处理')
+}

@@ -40,8 +40,10 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
   }
   model.model_id = 'story-image-model'
   model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text })
+  const unique = !imported && await prepare('青衣', ['tan', 'teal'], 'UNKNOWN', young.character_id, true)
+  const ambiguous = !imported && await prepare('青衣', ['indigo', 'olive', 'aqua'], 'UNKNOWN', young.character_id, true)
   const order = []
-  for (const member of imported ? [imported.copy, ...choices] : choices) {
+  for (const member of imported ? [imported.copy, ...choices] : [...choices, unique]) {
     const image = { id: crypto.randomUUID(), type: 'content.image', file_id: member.file_id }
     document.cards.push(image)
     const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
@@ -53,6 +55,12 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
   document.input_order[model.id] = { image: order }
   await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: cv.revision, document }, 'PUT')
   let previous = [], media = callsBefore.media_calls, tasks = tasksBefore
+  async function chooseLook(input, id) {
+    await input.press('ArrowDown')
+    const option = page.getByRole('option').filter({ hasText: id })
+    await option.waitFor({ timeout: 4000 })
+    await option.click()
+  }
   async function take(name, member) {
     await page.goto(list)
     await page.getByRole('link', { name: '打开画布', exact: true }).click()
@@ -66,12 +74,33 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
     } else if (name) {
       await detail.getByText('按出镜位置选图', { exact: true }).press('Enter')
       const group = detail.getByRole('group', { name: imported && name === '采用本镜指定' ? /青年林渡.*门左.*young$/ : /青年林渡.*门左.*递表/ })
-      if (name === '采用主图' || name === '采用视角默认图') await group.getByRole('button', { name: '核对默认参考', disabled: false }).press('Enter')
-      if (name === '采用视角默认图') {
+      if (['采用主图', '采用视角默认图', '采用唯一形象'].includes(name)) {
+        const check = group.getByRole('button', { name: '核对默认参考', disabled: false })
+        if (name === '采用主图') {
+          const path = url => url.pathname.endsWith('/' + young.character_id + '/looks')
+          await page.route(path, route => route.abort(), { times: 1 })
+          await check.press('Enter')
+          await group.getByText('暂时无法读取定妆照，请重试').waitFor({ timeout: 4000 })
+          await page.route(path, async route => {
+            await send(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
+            const denied = await route.fetch()
+            await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+            assert.equal(denied.status(), 403)
+            await route.fulfill({ response: denied })
+          }, { times: 1 })
+          await check.press('Enter')
+          await group.getByText('无权读取定妆照').waitFor({ timeout: 4000 })
+        }
+        await check.press('Enter')
         const look = group.getByRole('combobox', { name: '选择定妆套别' })
         await look.waitFor()
         assert.equal(await group.getByRole('button', { name }).count(), 0)
-        await look.selectOption(young.look_id)
+        if (name === '采用唯一形象') {
+          await chooseLook(look, ambiguous.look_id)
+          await group.getByText('多张形象符合，请明确指定图片').waitFor({ timeout: 4000 })
+          assert.equal(await group.getByRole('button', { name }).count(), 0)
+        }
+        await chooseLook(look, member.look_id)
       }
       const select = group.getByRole('button', { name, exact: true, disabled: false })
       await select.waitFor()
@@ -226,14 +255,15 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
   await take('采用主图', choices[0])
   await prepare('青衣', ['cyan', 'pink'], 'FRONT', young.character_id)
   await take('采用视角默认图', choices[2])
-  assert.equal(media.length, callsBefore.media_calls.length + 7)
+  await take('采用唯一形象', unique)
+  assert.equal(media.length, callsBefore.media_calls.length + 8)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   const mobile = await openCastingCard(page, model.id)
   await mobile.getByText('按出镜位置选图', { exact: true }).press('Enter')
   const defaults = mobile.getByRole('group', { name: /青年林渡.*门左.*递表/ }).getByRole('button', { name: '核对默认参考', disabled: false })
   await defaults.press('Enter')
-  await mobile.getByRole('combobox', { name: '选择定妆套别' }).selectOption(young.look_id)
+  await chooseLook(mobile.getByRole('combobox', { name: '选择定妆套别' }), young.look_id)
   const primary = mobile.getByRole('button', { name: '采用主图', exact: true })
   await primary.scrollIntoViewIfNeeded()
   await page.screenshot({ path: tmpdir() + '/reference-mobile.png' })

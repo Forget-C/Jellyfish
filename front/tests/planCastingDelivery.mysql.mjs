@@ -382,7 +382,7 @@ async function run() {
   }
   let choices, namesakePhoto
   const buffers = new Map()
-  const prepare = async (name, colors, view_angle, id = crypto.randomUUID()) => {
+  const prepare = async (name, colors, view_angle, id = crypto.randomUUID(), uncastPrimary = false) => {
     const roles = studio + '/entities/character'
     if (name !== '青衣') await send(roles, { id, name, project_id })
     const url = roles + '/' + id + '/looks'
@@ -411,12 +411,12 @@ async function run() {
       images.push({
         upload_id: (await response.json()).data,
         view_angle,
-        actual_actor_id: linked && color === 'purple' ? replacement : name === '青衣' ? actor?.id : undefined,
+        actual_actor_id: uncastPrimary && !images.length ? undefined : linked && color === 'purple' ? replacement : name === '青衣' ? actor?.id : undefined,
       })
     }
     const look = await send(url + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
     if ((linked || withdraw) && name === '青衣' && !choices) choices = look.images
-    const member = linked && name === '青衣' ? look.images.find(i => !i.is_primary && i.actual_actor?.id === actor.id) : look.images[1]
+    const member = uncastPrimary || (linked && name === '青衣') ? look.images.find(i => !i.is_primary && i.actual_actor?.id === actor.id) : look.images[1]
     if (linked && name === '白衣') namesakePhoto = look.images.find(i => i.id !== member.id)
     return { ...member, character_id: id }
   }

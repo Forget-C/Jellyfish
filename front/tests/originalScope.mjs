@@ -138,14 +138,15 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
       await downloads.nth(3).waitFor()
     }
     // Restore access before the global project recheck so the row remains visible.
-    await page.route(claim, async route => {
+    const deny = async route => {
       await send(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
       const denied = await route.fetch()
       assert.equal(denied.status(), 403)
       assert.equal((await page.request.get(route.request().url())).status(), 403)
       await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
       await route.fulfill({ response: denied })
-    }, { times: 1 })
+    }
+    await page.route(claim, deny, { times: 1 })
     await downloads.nth(1).click()
     const video = review.getByRole('article').nth(1)
     await video.getByRole('alert').waitFor({ timeout: 5000 })
@@ -158,6 +159,23 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
     assert.match(csv, /视频片段 4[^\r\n]*无权下载/)
     assert.deepEqual(grants, [one.source.file_id, one.source.file_id, two.source.file_id, two.source.file_id, made.file]
       .map(id => ({ file_ids: [id] })))
+    for (const partial of [false, true]) {
+      await click('返回选择')
+      await click('核对原件')
+      await downloads.nth(3).waitFor()
+      if (partial) {
+        const [file] = await Promise.all([page.waitForEvent('download'), downloads.first().click()])
+        assert.deepEqual(await readFile(await file.path()), one.buffer)
+      }
+      await page.route(claim, deny, { times: 1 })
+      await downloads.nth(partial ? 3 : 0).click()
+      await review.getByRole('alert').first().waitFor()
+      const [sheet] = await Promise.all([page.waitForEvent('download'), click('下载制作说明 CSV')])
+      const rows = (await readFile(await sheet.path(), 'utf8')).split('\r\n')
+      assert.match(rows[1], partial ? /已领取/ : /无权下载/)
+      assert.match(rows[5], /无权下载/)
+      assert.match(rows[2], /未领取/)
+    }
     await click('返回选择')
     await click('核对原件')
     await downloads.nth(3).waitFor()
@@ -185,11 +203,11 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
     const [red, video, green, again] = names
     const expectedRows = [
       ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态', '场次'],
-      ['002', '正式', '独立图片 1', red, '', '', sound, '', note, '可用', '第 8 场'],
-      ['002', '正式', '视频片段 4', video, '2', '5', sound, '保持姿势', '', '可用', '第 8 场'],
+      ['002', '正式', '独立图片 1', red, '', '', sound, '', note, '已领取', '第 8 场'],
+      ['002', '正式', '视频片段 4', video, '2', '5', sound, '保持姿势', '', '已领取', '第 8 场'],
       ['002', '正式', '视频片段 5', '', '2', '', sound, '', '', '缺项', '第 8 场'],
-      ['003', '正式', '起始图 1', green, '', '', '', '', '', '可用', '第 9 场'],
-      ['003', '备选', '备选 1 · 独立图片 1', again, '', '', '', '', "'=另作转场", '可用', '第 9 场'],
+      ['003', '正式', '起始图 1', green, '', '', '', '', '', '已领取', '第 9 场'],
+      ['003', '备选', '备选 1 · 独立图片 1', again, '', '', '', '', "'=另作转场", '已领取', '第 9 场'],
     ]
     assert.equal(csv, '\uFEFF' + expectedRows.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'))
   }

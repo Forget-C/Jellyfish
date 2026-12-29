@@ -50,7 +50,7 @@ def test_explicit_omission_then_return_to_scene_image():
     assert (restored.reference_file_id, restored.reference_note) == ("image", "正面")
 
 
-@pytest.mark.parametrize("link", ["item", "plan", "scene", "prop"])
+@pytest.mark.parametrize("link", ["item", "plan", "scene", "add_scene", "remove_scene", "prop"])
 def test_related_cast_changes_must_be_applied_together(link):
     """只选一镜不能漏掉同一方案选角的另一处变化，无关失效镜头不阻挡。"""
     use = Row(scene_id="s", item_id="i", participant_id="p", action_cast=None, scene_cast=None,
@@ -70,7 +70,7 @@ def test_related_cast_changes_must_be_applied_together(link):
         plan.production_objects[0].uses.append(Row(**{**vars(use), "item_id": other_item}))
         shots["b"].item_ids = [other_item]
         fixed.shot_basis["b"].appearances = [row.model_copy(update={"item_id": other_item})]
-        if link == "scene":
+        if link in {"scene", "remove_scene"}:
             for position in plan.production_objects[0].uses:
                 position.scene_cast = Row(status="valid", character_id="hero", character_name="青年",
                                           actor_id="a", actor_name="原演员")
@@ -81,6 +81,14 @@ def test_related_cast_changes_must_be_applied_together(link):
         if link == "prop":
             for key in ("a", "b"):
                 shots[key] = Row(**{**vars(shots[key]), "staging": Row(players=[], transfer=Row(prop="怀表"))})
+        elif link == "add_scene":
+            for position in plan.production_objects[0].uses:
+                position.scene_cast = Row(status="valid", character_id="hero", character_name="青年",
+                                          actor_id="b", actor_name="换角")
+        elif link == "remove_scene":
+            for position in plan.production_objects[0].uses:
+                position.scene_cast = None
+            plan.plan_cast["hero"] = Row(id="b", name="换角", unavailable=False)
         elif link == "scene":
             for position in plan.production_objects[0].uses:
                 position.scene_cast.actor_id = "b"

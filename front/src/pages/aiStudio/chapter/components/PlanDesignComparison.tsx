@@ -156,10 +156,12 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         if (invalidCast(plan, use)) invalid = true
         const casting = deliveryCasting(plan, use, !!player?.reference)
         const before = row.casting
-        if (before && casting && before.scope === casting.scope && before.character_id === casting.character_id &&
+        if (before && casting && before.scope !== 'action' && casting.scope !== 'action' &&
+          before.character_id === casting.character_id &&
           before.actor_id !== casting.actor_id) {
-          if (casting.scope === 'plan') castLinks.push('plan:' + casting.character_id)
-          if (casting.scope === 'scene') castLinks.push(JSON.stringify(['scene', use.scene_id, row.participant_id, casting.character_id]))
+          if (before.scope === 'scene' || casting.scope === 'scene') {
+            castLinks.push(JSON.stringify(['scene', use.scene_id, row.participant_id, casting.character_id]))
+          } else castLinks.push('plan:' + casting.character_id)
         }
         const inherit = !player?.reference && !casting?.omitted && !use.review_reason && (!use.look_id || use.look_id === design?.look_id)
         return { ...row, casting,

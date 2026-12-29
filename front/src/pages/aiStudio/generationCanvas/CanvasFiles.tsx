@@ -35,14 +35,15 @@ function formalSelections(canvas: ProductionContext['canvas']) {
 }
 
 /** 运行事件只报告发布。查看成果期间另读正式选择，不自动替换当前操作的文档。 */
-function ShotUpdates({ projectId, canvas, revision, runs, refresh }: {
+function ShotUpdates({ projectId, canvas, revision, runs, refresh, blocked, warning }: {
   projectId: string; canvas: ProductionContext['canvas']; revision?: number
-  runs: ProductionContext['runs']; refresh?: () => void
+  runs: ProductionContext['runs']; refresh: () => Promise<void>; blocked?: string; warning?: string
 }) {
   const t = useUiText()
   const [seen] = useState(() => new Set(runs.flatMap(run => run.nodes.map(node => node.result_set_id))))
   const published = runs.some(run => run.nodes.some(node => node.result_set_id && !seen.has(node.result_set_id)
     && node.outputs.some(output => output.file_id)))
+  const [confirming, setConfirming] = useState(false)
   const [changed, setChanged] = useState(false)
   const local = formalSelections(canvas)
   const canvasId = canvas.id
@@ -63,18 +64,24 @@ function ShotUpdates({ projectId, canvas, revision, runs, refresh }: {
   }, [projectId, canvasId, revision, local])
   return published || changed ? <div role="status">
     {published && <span>{t('有新成果')}</span>}
-    {changed && <> <span>{t('正式选片已更新')}</span> <Button size="small" disabled={!refresh}
-      onClick={refresh}>{t('返回最新正式选片')}</Button></>}
+    {changed && <> <span>{t('正式选片已更新')}</span> {blocked && <small>{blocked}</small>}
+      {warning && confirming && !blocked ? <>
+        <span>{warning}</span>
+        <Button size="small" onClick={() => setConfirming(false)}>{t('取消切换')}</Button>
+        <Button size="small" onClick={refresh}>{t('清空并切换')}</Button>
+      </> : <Button size="small" disabled={!!blocked}
+        onClick={() => warning ? setConfirming(true) : refresh()}>{t('返回最新正式选片')}</Button>}</>}
   </div> : null
 }
 
-export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapterId, savedRevision, publication, refreshSelections, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapterId, savedRevision, publication, refreshSelections, selectionBlocked, onLocate, onInspect, onRun, ...context }: ProductionContext & {
   selectedCards: string[]
   onChange?: (doc: ProductionContext['canvas'] | ((current: ProductionContext['canvas']) => ProductionContext['canvas'])) => void
   projectId: string
   chapterId?: string
   savedRevision: number | undefined
-  refreshSelections?: () => Promise<boolean>
+  selectionBlocked?: string
+  refreshSelections: () => Promise<boolean>
   publication: string
   onRun: (id: string) => void
   onInspect: (id: string) => void
@@ -101,7 +108,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
   const open = view === 'files'
   const control = view === 'control'
   const [overlay, setOverlay] = useState<'design' | 'originals'>()
-  const [returned, setReturned] = useState(0)
+  const [selectionReloadCount, setSelectionReloadCount] = useState(0)
   const design = overlay === 'design'
   const [picking, setPicking] = useState(false)
   const [grouped, setGrouped] = useCanvasPreference(canvas, 'grouped', false, value => typeof value === 'boolean')
@@ -283,15 +290,17 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
             <Button size="small" aria-pressed={overlay === 'originals'} onClick={() => setOverlay(overlay === 'originals' ? undefined : 'originals')}>{uiText('原件交接')}</Button>
           </div>}
           {canvas.fixed_source?.shooting_plan_id && (overlay || picking) && <ShotUpdates
-            key={(overlay ?? 'picking') + returned} canvas={canvas} projectId={projectId} revision={savedRevision} runs={context.runs}
-            refresh={refreshSelections && (async () => {
-              if (await refreshSelections()) setReturned(value => value + 1)
-            })} />}
-          {overlay === 'originals' && shots.length ? <ShotOriginals key={returned} canvas={canvas} projectId={projectId} />
-            : design && shots.length ? <ShotPreview returned={returned}
+            key={(overlay ?? 'picking') + selectionReloadCount} canvas={canvas} projectId={projectId} revision={savedRevision} runs={context.runs}
+            blocked={selectionBlocked}
+            warning={design ? undefined : overlay === 'originals' ? uiText('切换将清空本次后期备注') : uiText('切换将清空本次未确认手记')}
+            refresh={async () => {
+              if (await refreshSelections()) setSelectionReloadCount(value => value + 1)
+            }} />}
+          {overlay === 'originals' && shots.length ? <ShotOriginals key={selectionReloadCount} canvas={canvas} projectId={projectId} />
+            : design && shots.length ? <ShotPreview selectionReloadCount={selectionReloadCount}
             thumbnails={new Map(currentResult?.items.map(file => [file.file_id, resolveAssetUrl(file.thumbnail)]))}
             runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
-            : picking && shots.length ? <ShotSelections key={returned} revision={savedRevision} catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
+            : picking && shots.length ? <ShotSelections key={selectionReloadCount} revision={savedRevision} catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
               { value: '', label: uiText('全部类型') },

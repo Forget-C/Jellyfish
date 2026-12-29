@@ -28,9 +28,10 @@ export async function verifyTargetExit({ b, read, send, controls, save, ids, fir
       await send(controls, { restart_worker: 'takeover_submit' })
       await wait(async () => (await node()).stage === 'submission_unknown')
       await send(controls, { media_hold: false })
+      // 即使接手续查已到达，旧提交的完成信号也应保留至下次接管。
+      await wait(async () => (await read(controls)).held_video === remote)
       await wait(async () => (await read(controls)).late_worker_done)
-    }
-    await wait(async () => (await read(controls)).held_video === remote)
+    } else await wait(async () => (await read(controls)).held_video === remote)
     const remove = doc => { doc.cards = doc.cards.filter(c => c.id !== card_id) }
     if (i) {
       const { document, revision } = await save(b, doc => {
