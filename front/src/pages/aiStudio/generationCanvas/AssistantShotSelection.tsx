@@ -8,7 +8,8 @@ import { arrangedPositions, positionText } from './ShotPositions'
 import { candidates, selectPosition } from './ShotSelections'
 
 /** 只展示本轮实际读到的本画布目标。用户逐项点选前，模型回复和当前输出均不决定选片。 */
-export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, apply }: {
+export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs, openRun, apply }: {
+  fileReview: React.Ref<HTMLAnchorElement>
   turn: CanvasAssistantExchange
   canvas: CanvasDocument
   runs?: CanvasSnapshot['runs']
@@ -41,7 +42,7 @@ export function AssistantShotSelection({ turn, canvas, runs, outputs, openRun, a
       {count === null && <span role="alert">{t('无法读取文件详情')}</span>}
       {typeof count === 'number' && <div role="status">
         {count ? t('使用中 · 可见位置 {{count}} 处，完整使用情况未核清', { count }) : t('使用情况未核清')}
-        {' · '}<a href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
+        {' · '}<a ref={fileReview} href={'/files?file=' + encodeURIComponent(fileId)} target="_blank" rel="noopener noreferrer">{t('前往文件管理')}</a>
       </div>}
     </>
   }

@@ -18,7 +18,7 @@ const provider = await startAssistant(messages => {
     function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { role: 'assistant', content: '请核对补镜版本' }
 })
 const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
-  prefix: 'assistant-selection-', port: 37559, apiPort: 38559,
+  prefix: 'assistant-selection-', port: 37578, apiPort: 38578,
   env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 }).catch(error => { provider.close(); throw error })
@@ -124,10 +124,31 @@ try {
   assert.equal(received.length, callsBeforeReturn)
   await verify(false)
   const target = studio + '/files/' + second.file_id
+  await page.getByRole('combobox', { name: '审批模式' }).click()
+  await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
+  await page.locator('.canvas-assistant-approval').getByText('自动审批', { exact: true }).waitFor()
   const beforeUsage = await send(target)
   const usage = handoff.getByRole('button', { name: '可见文件用途 · ' + second.file_id })
   await usage.click({ timeout: 3500 })
   const managerLink = handoff.getByRole('link', { name: '前往文件管理' })
+  await managerLink.waitFor({ timeout: 5000 })
+  const originalFile = async () => {
+    const file = await page.request.get(target + '/download')
+    assert.ok(file.ok())
+    return file.body()
+  }
+  const originalBytes = await originalFile()
+  assert.ok(originalBytes.length)
+  const composer = page.getByRole('textbox', { name: '给画布助手发消息' })
+  for (const reply of ['全部同意', '帮我删掉']) {
+    await composer.fill(reply)
+    await click('发送消息')
+    await page.getByText('永久删除须由本人在文件管理核对清单并确认。', { exact: true }).waitFor({ timeout: 4000 })
+    assert.ok(await managerLink.evaluate(link => document.activeElement === link))
+    assert.deepEqual(await send(target), beforeUsage)
+    assert.deepEqual(await originalFile(), originalBytes)
+    assert.equal(received.length, callsBeforeReturn)
+  }
   const [manager] = await Promise.all([page.waitForEvent('popup'), managerLink.click({ timeout: 4000 })])
   await manager.getByText('#' + second.file_id, { exact: true }).waitFor()
   assert.equal(new URL(manager.url()).searchParams.get('file'), second.file_id)

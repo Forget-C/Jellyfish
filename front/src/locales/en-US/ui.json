@@ -3852,6 +3852,7 @@
   "前后景均保持可辨认的空间细节。": "Keep spatial detail recognizable in both foreground and background.",
   "前往对象与参考": "Open objects and references",
   "前往当前画布处理": "Resolve on current canvas",
+  "永久删除须由本人在文件管理核对清单并确认。": "To permanently delete files, review and confirm the list yourself in File Manager.",
   "前往文件管理": "Open file manager",
   "前往核对场次范围": "Review scene range",
   "前往模型页": "Go to models",
