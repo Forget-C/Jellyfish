@@ -1,11 +1,14 @@
 """由业务提供输入约定与执行入口。"""
 
-from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Generic, TypeVar
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
+from typing import Generic, Literal, TypeVar, get_args
 
 from pydantic import BaseModel, ValidationError
 
+Action = Literal["submit", "query", "poll", "cancel", "download", "resume", "answer"]
+ActionHandler = Callable[[str], object]
 InputT = TypeVar("InputT", bound=BaseModel)
 
 
@@ -17,6 +20,38 @@ class OperationDefinition(Generic[InputT]):
     operation_version: int
     input_model: type[InputT]
     execute: Callable[[InputT], object]
+    call_mode: Literal["sync", "async"] = "sync"
+    return_mode: Literal["once", "incremental"] = "once"
+    provider_mode: Literal["direct", "remote"] = "direct"
+    resources: frozenset[str] = frozenset()
+
+    actions: Mapping[Action, ActionHandler] = field(default_factory=dict)
+    required_actions: frozenset[Action] = frozenset()
+
+    def __post_init__(self) -> None:
+        """装配前固定能力快照，必需动作缺失时拒绝整项定义。"""
+        object.__setattr__(self, "resources", frozenset(self.resources))
+        object.__setattr__(self, "required_actions", frozenset(self.required_actions))
+        object.__setattr__(self, "actions", MappingProxyType(dict(self.actions)))
+        reference = f"{self.operation_key}@{self.operation_version}"
+        if self.call_mode not in ("sync", "async"):
+            raise ValueError(f"invalid_call_mode: {reference}")
+        if self.return_mode not in ("once", "incremental"):
+            raise ValueError(f"invalid_return_mode: {reference}")
+        if self.provider_mode not in ("direct", "remote"):
+            raise ValueError(f"invalid_provider_mode: {reference}")
+        actions = self.required_actions.union(self.actions)
+        if not actions.issubset(get_args(Action)):
+            raise ValueError(f"invalid_actions: {reference}")
+        for action in sorted(actions):
+            if not callable(self.actions.get(action)):
+                raise ValueError(f"missing_action: {reference} {action}")
+
+    def require_action(self, action: Action) -> ActionHandler:
+        """按名称取业务动作。调用者须另核实权限，并传入相应请求或结果引用。"""
+        if action not in self.actions:
+            raise ValueError(f"unsupported_action: {action}")
+        return self.actions[action]
 
     def invoke(self, payload: dict[str, object]) -> object:
         """只向执行器传递符合本版约定的输入。"""
