@@ -55,6 +55,7 @@ const shotTickets = {
   'replace-frame': server(36),
   'actual-continuity': server(38),
   'redeliver-trial': server(39),
+  'produce-still file-candidates': { prefix: 's12b21-', port: 41221, apiPort: 51221 },
   'produce-still file-result-items': { prefix: 's12b20-', port: 41220, apiPort: 51220 },
   'produce-still compare-position': server(44),
   'five-versions': server(45),
