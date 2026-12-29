@@ -1653,8 +1653,20 @@ async def read_control():
     return control
 
 
+def interrupt_archive(step):
+    # 同一原任务依次遇到四种单次中断，每次故障由真实 Worker 接续。
+    pending = control.get('archive_pending', [])
+    if step in pending:
+        pending.remove(step)
+        control['archive_faults'].append(step)
+        return True
+    return False
+
+
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if body.get('archive_interruptions'):
+        control.update(archive_pending=['poll', 'download', 'save', 'publish'], archive_faults=[])
     if 'delivery_fault' in body:
         control['delivery_fault'] = body['delivery_fault']
     if portrait_fixture and os.getenv('CANVAS_BROWSER_MEDIA_STORAGE') and body.get('cleanup_files'):
@@ -2076,8 +2088,11 @@ async def lifespan(_app):
                     if os.getenv('CANVAS_IMAGE_PAIR') and payload.get('n') == 2:
                         second = BytesIO()
                         Image.new('RGB', (64, 96), 'olive').save(second, 'PNG')
-                        response_body['data'].append({'b64_json': b64encode(second.getvalue()).decode()})
-                        call['second_digest'] = sha256(second.getvalue()).hexdigest()
+                        data = second.getvalue()
+                        if control.get('truncate_second_image'):
+                            data = data[:40]
+                        response_body['data'].append({'b64_json': b64encode(data).decode()})
+                        call['second_digest'] = sha256(data).hexdigest()
                 if os.getenv('PORTRAIT_TEST_BILLING') == '1':
                     usage = {'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40}
                     response_body['usage'] = usage
@@ -2099,7 +2114,7 @@ async def lifespan(_app):
                     if control.pop('media_submit_reply', None) == 'lost':
                         raise httpx.ReadError('controlled submission response loss', request=request)
                     remote = 'storyboard-video'
-                    if control.get('media_cancel_reply'):
+                    if control.get('media_cancel_reply') or control.get('archive_pending'):
                         remote += '-' + str(len(control['media_calls']))
                     if json.loads(request.content).get('prompt') in control.get('media_hold_prompts', []):
                         remote = 'held-video-' + str(len(control['media_calls']))
@@ -2107,6 +2122,8 @@ async def lifespan(_app):
                         await asyncio.sleep(.02)
                     return httpx.Response(200, json={'task_id': remote})
                 control.setdefault('video_queries', []).append(request.url.path)
+                if interrupt_archive('poll'):
+                    raise httpx.ReadError('poll interrupted', request=request)
                 remote = request.url.path.split('/')[-2]
                 if remote.startswith('held-video-'):
                     prompt = control['media_calls'][int(remote.split('-')[-1]) - 1]['body']['prompt']
@@ -2118,6 +2135,8 @@ async def lifespan(_app):
                 return httpx.Response(200, json={'status': 'succeeded', 'creations': [{'url': 'https://media.test/storyboard.mp4'}]})
             if storyboard_video_fixture and request.url.host == 'media.test':
                 control.setdefault('video_downloads', []).append(request.url.path)
+                if interrupt_archive('download'):
+                    raise httpx.ReadError('download interrupted', request=request)
                 return httpx.Response(200, content=Path(storyboard_video_fixture).read_bytes(),
                                       headers={'Content-Type': 'video/mp4'})
             assert request.method == 'POST' and request.url.host == 'fixture.test'
@@ -2180,6 +2199,15 @@ async def lifespan(_app):
     from sqlalchemy import event
     from sqlalchemy.orm import Session
     from app.models.task import Task
+
+    if database_url and storyboard_video_fixture:
+        from sqlalchemy.exc import OperationalError
+        from app.models.generation_canvas import CanvasResultSet
+
+        @event.listens_for(CanvasResultSet, 'after_insert')
+        def interrupt_publication(*_):
+            if interrupt_archive('publish'):
+                raise OperationalError(None, None, OSError('publication interrupted'))
 
     if database_url and os.getenv('CANVAS_BROWSER_DELIVERY_FAILURE') == '1':
         from sqlalchemy.exc import OperationalError
@@ -2446,8 +2474,10 @@ if __name__ == '__main__':
             path = object_path(key)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data if isinstance(data, bytes) else data.read())
-            if os.getenv("CANVAS_DIRECT_CHECK") and kwargs.get("content_type"):
+            if (os.getenv("CANVAS_DIRECT_CHECK") or control.get("archive_pending")) and kwargs.get("content_type"):
                 media_types[key] = kwargs["content_type"]
+            if key.startswith('generated/') and interrupt_archive('save'):
+                raise TimeoutError('archive acknowledgement lost')
             if key.startswith('generated/') and control.pop('media_upload_loss', False):
                 raise TimeoutError("controlled loss of storage acknowledgement")
 
