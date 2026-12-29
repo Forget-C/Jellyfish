@@ -176,7 +176,7 @@ async def test_oss_delivery_rejects_bucket_endpoint_and_path_addressing(signed_b
         await prepare(key="files/clip.mp4")
 
 
-@pytest.mark.parametrize("scenario", ["hit", "conflict", "enabled", "suspended", "denied", "empty"])
+@pytest.mark.parametrize("scenario", ["hit", "revoked", "conflict", "enabled", "suspended", "denied", "empty"])
 @pytest.mark.asyncio
 async def test_oss_provider_media_delivery(signed_bucket, monkeypatch, scenario):
     """The public delivery operation checks versioning only on writes and reuses a matching winner."""
@@ -208,7 +208,7 @@ async def test_oss_provider_media_delivery(signed_bucket, monkeypatch, scenario)
         )
 
     missing = service_error(404, "NoSuchKey")
-    native.head_object.side_effect = [exists] if scenario == "hit" else [missing, exists]
+    native.head_object.side_effect = [exists] if scenario in {"hit", "revoked"} else [missing, exists]
     status = {"enabled": "Enabled", "suspended": "Suspended"}.get(scenario)
     native.get_bucket_versioning.return_value = SimpleNamespace(
         status_code=200, version_status=status, headers={"Content-Length": "0" if scenario == "empty" else "50"},
@@ -220,7 +220,28 @@ async def test_oss_provider_media_delivery(signed_bucket, monkeypatch, scenario)
     )
     native.presign.return_value = SimpleNamespace(url=f"https://delivery.oss-cn-beijing.aliyuncs.com/{key}")
     monkeypatch.setattr(oss, "Client", lambda _: native)
-    if scenario in {"hit", "conflict"}:
+    if scenario == "revoked":
+        # 已有交付副本也必须在签发前重新核对资格。
+        allowed = True
+
+        def revoke_during_read(*args, **kwargs):
+            nonlocal allowed
+            allowed = False
+            return SimpleNamespace(body=BytesIO(b"abc"))
+
+        async def authorize():
+            if not allowed:
+                raise PermissionError("reference revoked")
+
+        native.get_object.side_effect = revoke_during_read
+        with pytest.raises(PermissionError, match="reference revoked"):
+            await storage.prepare_provider_media_url(
+                key="files/clip.mp4", membership=TenantMembership(tenant_id="default", is_tenant_admin=False),
+                authorize=authorize,
+            )
+        native.presign.assert_not_called()
+        native.put_object.assert_not_called()
+    elif scenario in {"hit", "conflict"}:
         assert (await prepare(key="files/clip.mp4")).endswith(key)
         assert native.presign.call_args.kwargs["expires"].total_seconds() == 3600
         assert native.get_bucket_versioning.call_count == native.put_object.call_count == (scenario == "conflict")
