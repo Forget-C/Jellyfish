@@ -3,11 +3,12 @@ import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 export async function verifyVersions({ page, versions, path, ffmpeg, pixel, generate, b, read, save, runtime, precheck, rear,
   download, controls, after, image, check, position, api }) {
+  const segments = process.argv.includes('--segment-check')
   const [first, second, third] = versions
   const draft = await read(b())
   const { cards, input_order, edges } = draft.document
   cards.push({ id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
-    acceptance_requirements: [{ id: 'light', content: '确认黄色画面', scope: '首帧', stage: 'post' }] })
+    acceptance_requirements: [{ id: 'light', ...(segments ? { content: '确认画面光线' } : { content: '确认黄色画面', scope: '首帧' }), stage: 'post' }] })
   edges.push({ id: 'check-video', source_card: first.card_id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
   input_order.check = { check_basis: ['check-video'] }
   await save(b, draft)
@@ -31,6 +32,11 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   const received = (await read(controls)).check_calls
   console.log('验收实收', received.map(call => call.pixels))
   assert.equal(received.length, 1)
+  if (segments) {
+    assert.deepEqual(received[0].audio, [false])
+    assert.equal(received[0].duration_ms, 8000)
+    assert.deepEqual(report.results[0].observed_media[0].video_range, { start_ms: 0, end_ms: 8000, sampling_fps: 2 })
+  }
   assert.ok(received[0].pixels.length)
   for (const [r, g, b] of received[0].pixels) assert.ok(r > 230 && g > 230 && b < 20)
   assert.equal(report.product.file_id, versions[3].file_id)
@@ -94,4 +100,8 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   const tasks = (await read(api + '/api/v1/film/tasks')).items
   console.log('任务', tasks.map(t => [t.task_id, t.status]))
   assert.equal((await runtime()).runs.length, 6)
+  if (segments) {
+    const { verifySegmentCheck } = await import('./segmentCheck.mjs')
+    await verifySegmentCheck({ page, b, read, save, runtime, controls, calls, front: first.card_id, rear, report, reports })
+  }
 }

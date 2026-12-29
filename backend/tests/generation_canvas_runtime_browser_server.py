@@ -60,9 +60,8 @@ storyboard_planning_fixture = os.environ.get('CANVAS_BROWSER_STORYBOARD_PLANNING
 worker_tick = asyncio.Lock()
 
 
-def group_check_reply(payload, blocks):
+def inspect_check_media(blocks):
     """读取实收画面以核对出站顺序，不用预期卡名代替实收。"""
-    import httpx
     import subprocess
     from base64 import b64decode
     from io import BytesIO
@@ -82,6 +81,13 @@ def group_check_reply(payload, blocks):
             for x, side in ((24, '左'), (104, '右')):
                 if all(min(frame.getpixel((x + offset, 41))) > 180 for offset in (4, 24)):
                     glasses.append(side + '侧人物前有眼镜')
+    return pixels, audio, glasses
+
+
+def group_check_reply(payload, blocks):
+    import httpx
+
+    pixels, audio, glasses = inspect_check_media(blocks)
     control['check_calls'].append({**payload, 'pixels': pixels, 'audio': audio})
     if 'left' in payload:
         reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
@@ -1951,9 +1957,13 @@ async def lifespan(_app):
                     payload = json.loads(parts[0]['text'])
                     if 'left' in payload or 'materials' in payload:
                         return group_check_reply(payload, parts[1:])
-                    payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
-                                         for part in parts[1:]]
                     evidence = {'visible_evidence': '背景颜色可见'}
+                    if len(parts) == 2 and parts[1]['type'] == 'video_url':
+                        payload['pixels'], payload['audio'], _ = inspect_check_media(parts[1:])
+                        evidence.update(evidence_start_ms=0, evidence_end_ms=1000)
+                    else:
+                        payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
+                                             for part in parts[1:]]
                 control['check_calls'].append(payload)
                 outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
                 results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
