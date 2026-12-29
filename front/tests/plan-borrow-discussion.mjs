@@ -4,8 +4,10 @@ export async function checkBorrowDiscussion({ page, button, send, read, studio, 
   otherChapter, received, create }) {
   const makePlan = async chapterPath => {
     const endpoint = chapterPath + '/shooting-plans/' + crypto.randomUUID()
-    await send(endpoint, { ...create, edit_token: crypto.randomUUID(), name: '同名备选',
+    const edit_token = crypto.randomUUID()
+    await send(endpoint, { ...create, edit_token, name: '同名备选',
       basis_version: (await read(chapterPath)).basis_version }, 'PUT')
+    await send(endpoint + '/editor', { edit_token, action: 'release' })
     return { endpoint, plan: await read(endpoint) }
   }
   const same = await makePlan(path)
