@@ -46,11 +46,14 @@ async function until(predicate) {
 const host = '127.0.0.1'
 const held = []
 const released = []
+const checked = new Set()
 let phase = 'before'
 let deniedKey
 let denied = 0
 const proxy = createServer((req, res) => {
   const key = req.url.split('?')[0].slice('/synth-files/'.length)
+  const query = new URL(req.url, baseURL).searchParams
+  if (query.get('list-type') === '2') checked.add(query.get('prefix'))
   const deleting = req.method === 'DELETE'
   if (deleting && key === deniedKey) {
     denied++
@@ -116,7 +119,8 @@ with db.cursor() as c:
         assert c.execute("UPDATE files SET thumbnail_key=%s WHERE id=%s AND tenant_id='default' AND thumbnail_key IS NULL", (key, file_id)) == 1
 db.commit()
 `, ...ids, independent, shared], { input: preview })
-  const status = async id => (await data(await client.get(files + id))).deletion_status
+  const detail = async id => data(await client.get(files + id))
+  const status = async id => (await detail(id)).deletion_status
   for (const id of ids) {
     assert.deepEqual(await (await client.get(files + id + '/thumbnail')).body(), preview)
     await page.goto(web + '/files?file=' + id)
@@ -156,6 +160,8 @@ db.commit()
   for (const item of held) item.send()
   // 共享预览最后一次删除被拒时，不能将整个申请提前登记完成。
   await until(() => denied > 0)
+  await until(async () => (await detail(ids[2])).delete_storage_failed)
+  assert.ok(checked.has(original(ids[0])))
   await until(async () => await status(ids[0]) === 'deleted' && await status(ids[1]) === 'deleted')
   assert.equal(await status(ids[2]), 'pending')
   assert.deepEqual(objects(), [...retained, [shared, preview.length]].sort())
@@ -168,12 +174,14 @@ db.commit()
     await until(async () => await status(id) === 'deleted')
     await data(await client.delete(files + id))
     assert.equal(await status(id), 'deleted')
+    assert.equal((await detail(id)).delete_storage_failed, false)
     await page.goto(web + '/files?file=' + id)
     await page.getByText('文件已删除', { exact: true }).waitFor()
   }
   for (const [api, id] of [[client, sibling], [client, same], [other, foreign]]) {
     assert.deepEqual(await (await api.get(files + id + '/download')).body(), image)
   }
+  assert.ok(checked.has(original(ids[2])))
   assert.deepEqual(objects(), retained.sort())
   assert.deepEqual(released.sort(), targets.map(([key]) => [key, 204]).sort())
   assert.equal(provider.calls.length, 0)
