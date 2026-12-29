@@ -78,6 +78,7 @@ const shotTickets = {
   'corridor-first': server(72),
   'corridor-first assistant-corridor': server(72, 80),
   'resume-resegment': server(75),
+  'resume-resegment assistant-handoff': server(75, 81),
 }
 
 const names = Object.keys(shotTickets).map(entry => entry.split(' '))
@@ -104,7 +105,9 @@ export async function prepareShotJourney(args) {
   const optimize = (corridor || args.includes('--optimize-check')) &&
     await (await import('./optimizeCheck.mjs')).fixture(server.port + 2)
   const continuity = args.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
-  const provider = optimize || continuity
+  const recovery = args.includes('--resume-resegment') && args.includes('--assistant-handoff') &&
+    await (await import('./resumeSegments.mjs')).recoveryAssistant()
+  const provider = optimize || continuity || recovery
   const env = {
     ...(provider && { CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url }),
     ...(continuity && { CANVAS_ASSISTANT_FRAME: '1' }),

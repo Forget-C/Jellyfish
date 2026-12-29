@@ -15,12 +15,12 @@ const manual = '手改保留雨夜和门框'
 const revised = manual + '，第三次落手后再转身'
 let targetId, segmentId
 
-export async function fixture(port = 25904) {
+export async function fixture(port = 25904, planReply) {
   const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const { messages, stream, model } = JSON.parse(Buffer.concat(chunks))
-    const planning = process.argv.includes('--assistant-corridor') && !targetId
+    const planning = planReply || process.argv.includes('--assistant-corridor') && !targetId
     const received = planning ? discussionCalls : calls
     received.push(messages)
     console.log(planning ? '方案讨论实收' : '助手实收', received.length, messages.at(-1).role, messages.at(-1).role === 'tool' ? messages.at(-1).tool_call_id : model)
@@ -30,7 +30,7 @@ export async function fixture(port = 25904) {
       : { groups: [{ title: '调整转身时机', changes: [{ kind: 'edit_field', change }] }] }
     const message = planning
       ? messages.some(m => m.tool_call_id === 'skill')
-        ? { role: 'assistant', content: '保留全程跟拍，走廊第三声后再转身。' }
+        ? { role: 'assistant', content: planReply || '保留全程跟拍，走廊第三声后再转身。' }
         : { role: 'assistant', tool_calls: [{ index: 0, id: 'skill', type: 'function',
             function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
       : stage < 3 ? { role: 'assistant', tool_calls: [{ index: 0, id: stage === 1 ? 'context' : 'proposal', type: 'function',
@@ -44,7 +44,7 @@ export async function fixture(port = 25904) {
   server.listen(port, '127.0.0.1')
   await once(server, 'listening')
   server.unref()
-  return { url: `http://127.0.0.1:${port}/v1`, close: () => server.close() }
+  return { discussionCalls, url: `http://127.0.0.1:${port}/v1`, close: () => server.close() }
 }
 
 export async function verifyOptimization({ page, b, read, reports, report, target, checkId = 'check' }) {

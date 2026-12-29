@@ -195,13 +195,34 @@ try {
     await detailPage.getByText('#' + file.file_id, { exact: true }).waitFor()
     await detailPage.close()
   }
-  assert.equal(await list.getByRole('link').count(), 3)
+  assert.equal(await list.locator('a[href^="/files?file="]').count(), 3)
+  const reviewLink = list.getByRole('link', { name: '前往文件管理核对清单' })
+  const href = '/files?review=' + second.file_id + '&review=' + frame.file_id + '&review=' + copy.file_id
+  assert.equal(await reviewLink.getAttribute('href', { timeout: 4000 }), href)
   for (const reply of ['全部同意', '帮我删掉']) {
     await guardFileReview(reply, list)
-    assert.equal(await list.getByRole('link').count(), 3)
+    assert.equal(await reviewLink.getAttribute('href'), href)
+    assert.equal(await list.locator('a[href^="/files?file="]').count(), 3)
     assert.deepEqual(await send(target), beforeUsage)
     assert.deepEqual(await originalFile(), originalBytes)
   }
+  const [reviewPage] = await Promise.all([page.waitForEvent('popup'), reviewLink.click()])
+  const unavailable = reviewPage.getByText('无法打开清单，请返回助手逐件核对。', { exact: true })
+  const reviewRows = reviewPage.getByRole('dialog').locator('[data-review-id]')
+  await unavailable.or(reviewRows.first()).waitFor({ timeout: 6000 })
+  if (await unavailable.isVisible()) {
+    assert.equal(await reviewPage.getByRole('article').count(), 0)
+  } else {
+    assert.deepEqual(await reviewRows.evaluateAll(items => items.map(item => item.dataset.reviewId)),
+      [second.file_id, frame.file_id, copy.file_id])
+    assert.equal(await reviewPage.getByRole('dialog').getByRole('checkbox', { checked: true }).count(), 0)
+  }
+  for (const invalid of ['?review=', '?review=%2F']) {
+    await reviewPage.goto(new URL('/files' + invalid, origin).href)
+    await unavailable.waitFor({ timeout: 6000 })
+    assert.equal(await reviewPage.getByRole('article').count(), 0)
+  }
+  await reviewPage.close()
   await list.getByRole('button', { name: '内容卡', exact: true }).click({ timeout: 3500 })
   await choose(copy).waitFor()
   assert.equal(await choose(second).count(), 0)

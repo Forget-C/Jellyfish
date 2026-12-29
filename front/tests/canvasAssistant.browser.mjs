@@ -17,6 +17,7 @@ const output = await browserOutput('jellyfish-canvas-assistant-')
 const apiPort = Number(process.env.CANVAS_ASSISTANT_TEST_API_PORT || 8462)
 const webPort = Number(process.env.CANVAS_ASSISTANT_TEST_WEB_PORT || 4462)
 const api = 'http://127.0.0.1:' + apiPort
+const freeTrial = process.env.CANVAS_ASSISTANT_CARD_REVIEW_ONLY === 'trial'
 const canvasApi = api + '/api/v1/studio/generation-canvases'
 const canvasChatApi = api + '/api/v1/studio/chat/sessions/canvas'
 const readCanvasChat = async (id, query = '') => (
@@ -190,7 +191,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) assert.doesNotMatch(JSON.stringify(messages), /无关背景配色/)
-  if (proposalOnly || groupsOnly || raceConflicts || process.env.CANVAS_ASSISTANT_PREPARE_ONLY || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
+  if (freeTrial || proposalOnly || groupsOnly || raceConflicts || process.env.CANVAS_ASSISTANT_PREPARE_ONLY || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
     if (stopCompletion) await new Promise(resolve => replyGates.set('writer', resolve))
@@ -305,6 +306,10 @@ const provider = createHttpServer(async (request, response) => {
     const { message, ...choice } = content.choices[0]
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ ...content, choices: [{ ...choice, delta: message }] }) + '\n\ndata: [DONE]\n\n')
+  }
+  if (freeTrial && evidence && model === 'browser-assistant-model') {
+    replyJson({ id: 'trial', model, choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: '已查看蓝色图片' } }] })
+    return
   }
   if (process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     const { locationReply } = await import('./canvasAssistantLocation.mjs')
@@ -730,6 +735,10 @@ const provider = createHttpServer(async (request, response) => {
         }],
       }
     } else if (draftText?.includes('逐卡审批验收')) {
+      if (freeTrial && draftText.includes('再拟六张')) {
+        slowReplyArrived()
+        await slowReplyAllowed
+      }
       const reference = draftText.includes('由另一会话') ? 'concurrent-review-shot-' : 'review-shot-'
       const groups = Array.from({ length: 6 }, (_, index) => ({
         title: '镜头 ' + (index + 1),
@@ -1012,7 +1021,7 @@ const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'p
 captureBackend(backend, output)
 let server, browser, worker
 function startWorker() {
-  const mysqlCheck = (reconnect || stopVariants || process.env.CANVAS_ASSISTANT_CHECK_ONLY) && process.env.CANVAS_ASSISTANT_MYSQL_URL
+  const mysqlCheck = (freeTrial || reconnect || stopVariants || process.env.CANVAS_ASSISTANT_CHECK_ONLY) && process.env.CANVAS_ASSISTANT_MYSQL_URL
   const entry = mysqlCheck
     ? ['tests.canvas_text_check_worker'] : ['tests.worker_process', '--sqlite-root', output]
   worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', ...entry], {
@@ -1027,7 +1036,7 @@ function startWorker() {
 const cleanup = browserCleanup(() => ({ browser, server, backend }))
 try {
   let ready = false
-  for (let attempt = 0; attempt < (reconnect || stopVariants || stopCompletion ? 720 : 80); attempt++) {
+  for (let attempt = 0; attempt < (freeTrial || reconnect || stopVariants || stopCompletion ? 720 : 80); attempt++) {
     if (backend.exitCode !== null) throw new Error('isolated backend exited')
     try { if ((await fetch(canvasApi)).ok) { ready = true; break } } catch { /* Startup. */ }
     await delay(250)
@@ -1045,7 +1054,7 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (process.env.CANVAS_ASSISTANT_CONTINUATION_ONLY || reconnect || stopVariants || proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
+  if (freeTrial || process.env.CANVAS_ASSISTANT_CONTINUATION_ONLY || reconnect || stopVariants || proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
     process.env.CANVAS_ASSISTANT_PARAMETER_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
@@ -2918,6 +2927,45 @@ try {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)
       const canvasUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id) : canvasApi + '/' + canvas.id
+      let checkFiles
+      if (freeTrial) {
+        startWorker()
+        await open()
+        const fileUrl = api + '/api/v1/studio/files/'
+        const upload = async (name, base64) => {
+          const bytes = Buffer.from(base64, 'base64')
+          const data = new FormData()
+          data.append('file', new Blob([bytes], { type: 'image/png' }), name + '.png')
+          const result = await fetch(fileUrl + 'upload', { method: 'POST', body: data })
+          assert.ok(result.ok)
+          const { id } = (await result.json()).data
+          await panel.getByRole('button', { name: '添加素材或引用' }).click()
+          await page.getByRole('menuitem', { name: '选择参考素材' }).click()
+          await page.getByRole('dialog', { name: '选择对话参考素材' }).getByRole('button', { name, exact: true }).click()
+          const remove = panel.getByRole('button', { name: '移除 ' + name, exact: true })
+          await remove.waitFor()
+          return { bytes, id, remove }
+        }
+        const red = await upload('红色', 'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGP8z0AYMBGhhmFUEQOdgwAAz+ABFyTybdUAAAAASUVORK5CYII=')
+        const blue = await upload('蓝色', 'iVBORw0KGgoAAAANSUhEUgAAAAwAAAAMCAIAAADZF8uwAAAAF0lEQVR4nGNkYPjPQAgwEVQxqmgAggAAzeIBF5UyoZcAAAAASUVORK5CYII=')
+        checkFiles = async () => {
+          for (const file of [red, blue]) assert.deepEqual(await (await page.request.get(fileUrl + file.id + '/download')).body(), file.bytes)
+        }
+        await red.remove.click()
+        await red.remove.waitFor({ state: 'hidden' })
+        await checkFiles()
+        assert.deepEqual((await readCanvasChat(canvas.id)).turns, [])
+        assert.equal(proposalRequests.length, 0)
+        await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('只看剩下的素材')
+        await panel.getByRole('button', { name: '发送消息' }).click()
+        await panel.getByText('已查看蓝色图片', { exact: true }).waitFor()
+        const [picture] = (await readCanvasChat(canvas.id)).turns
+        assert.deepEqual(picture.attachments.map(a => a.file_id), [blue.id])
+        assert.equal(proposalRequests.length, 1)
+        const images = proposalRequests[0].flatMap(m => m.content).filter(b => b.type === 'image_url')
+        assert.deepEqual(images.map(i => i.image_url.url), ['data:image/png;base64,' + blue.bytes.toString('base64')])
+        console.log(canvas.id, red.id, blue.id, picture.request_id)
+      }
       const modelUrl = canvas.project_id ? storyboardCanvasApi(canvasApi, canvas.id, '/assistant/model', canvas.project_id)
         : canvasApi + '/' + canvas.id + '/assistant/model'
       const model = await fetch(modelUrl, {
@@ -2933,6 +2981,11 @@ try {
       const proposal = activeDecision(approvalTitle)
       await proposal.getByText('第 1 / 6 张', { exact: true }).waitFor({ timeout: 5000 })
       assert.equal(await decisionEntry(approvalTitle, panel.getByRole('article').filter({ hasText: request }).last()).count(), 0)
+      if (freeTrial) {
+        const edits = await pendingEdits(canvas)
+        assert.deepEqual(edits.map(e => [e.before, e.after]), Array.from({ length: 6 }, (_, i) => ['', '逐卡写入 ' + (i + 1)]))
+        assert.equal(new Set(edits.map(e => e.card_id)).size, 6)
+      }
       const decide = async step => {
         await proposal.getByText(`第 ${step} / 6 张`, { exact: true }).waitFor()
         await proposal.getByText('当前问题', { exact: true }).waitFor()
@@ -3028,6 +3081,40 @@ try {
       assert.match(messages[0].text, /镜头 1：批准/)
       assert.match(messages[0].text, /镜头 6：批准/)
       turn = await inspect()
+      if (freeTrial) {
+        const saved = (await (await fetch(canvasUrl)).json()).data
+        assert.ok(!saved.project_id && !saved.chapter_id)
+        assert.deepEqual(turn.proposal.groups.map(g => g.state), Array(6).fill('applied'))
+        for (const group of turn.proposal.groups) {
+          const [edit] = group.edits
+          assert.equal(saved.document.cards.find(card => card.id === edit.card_id).text, edit.after)
+        }
+        const next = '逐卡审批验收：再拟六张'
+        await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(next)
+        await panel.getByRole('button', { name: '发送消息' }).click()
+        await Promise.race([slowReplyStarted, delay(8000).then(() => { throw Error('未收到后续预演请求') })])
+        const count = proposalRequests.length
+        const stopped = page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/stop/snapshot'))
+        await panel.getByRole('button', { name: '停止回复', exact: true }).click()
+        assert.ok((await stopped).ok())
+        acceptSlowReply()
+        await panel.getByText('助手已停止', { exact: true }).waitFor()
+        await page.goto(base + '/canvases')
+        await page.goto(path)
+        await open()
+        await panel.getByText('助手已停止', { exact: true }).waitFor()
+        const history = (await readCanvasChat(canvas.id)).turns
+        const last = history.at(-1)
+        assert.ok(last.stopped && !last.proposal && last.text === next)
+        assert.deepEqual(history.find(t => t.request_id === turn.request_id).proposal, turn.proposal)
+        assert.deepEqual((await (await fetch(canvasUrl)).json()).data, saved)
+        await checkFiles()
+        assert.equal(proposalRequests.length, count)
+        assert.equal(count, 6)
+        assert.deepEqual((await readCanvasChat(scene.id, '?project_id=' + scene.project_id)).turns, [])
+        console.log('逐卡批准和停止', turn.request_id, last.request_id, saved.revision, count)
+        break
+      }
       const cardId = turn.proposal.groups[0].edits[0].card_id
       await page.locator(`[data-card-id="${cardId}"]`).waitFor()
       await panel.getByRole('button', { name: '关闭画布助手' }).click()
@@ -3067,7 +3154,7 @@ try {
         assert.equal((await readCards()).length, 3)
       }
     }
-    console.log('Verified ordinary approval confirmation batches on both canvas kinds.')
+    if (!freeTrial) console.log('Verified ordinary approval confirmation batches on both canvas kinds.')
   } else if (process.env.CANVAS_ASSISTANT_APPROVAL_OVERVIEW_ONLY) {
     for (const canvas of [free, scene]) {
       const path = base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id)

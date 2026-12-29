@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 
 // 两个视频位置来自本次首交。按出镜依据手工接入素材，既有图片运行留在同一张画布。
 
-export async function castingVideos({ page, read, send, studio, controls, api, canvasUrl, young, buffers, stunt, movie, imageRun, right, list }) {
+export async function castingVideos({ looks, page, read, send, studio, controls, api, canvasUrl, young, buffers, stunt, movie, imageRun, right, list }) {
   const endpoint = path => canvasUrl.replace('?', path + '?')
   const tasks = api + '/api/v1/film/tasks'
   const cv = await read(canvasUrl)
@@ -99,8 +99,8 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
       await closeCanvasDetails(page)
       await page.getByRole('button', { name: '打开画布助手' }).click()
     }
-    if (jump) await openAssistant()
-    const prepare = jump ? assistant.getByRole('button', { name: '预检选中卡' }) : detail.getByRole('button', { name: '预检运行' })
+    if (jump || looks) await openAssistant()
+    const prepare = jump || looks ? assistant.getByRole('button', { name: '预检选中卡' }) : detail.getByRole('button', { name: '预检运行' })
     const [preview] = await Promise.all([pending('/precheck'), prepare.click({ timeout: 5000 })])
     const check = (await preview.json()).data
     const dialog = page.getByRole('dialog', { name: '运行预检' })
@@ -156,7 +156,7 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
       const [same] = await send(endpoint('/run-selection'), [{ card_id: model.id, ...command }])
       assert.equal(same.status, 'accepted')
       assert.deepEqual(same.receipt, receipt)
-    } else await openAssistant()
+    } else if (!looks) await openAssistant()
     const history = assistant.getByRole('button', { name: '查看选中卡运行 · ' + receipt.run_id })
     await history.waitFor({ timeout: 5000 })
     await history.locator('..').filter({ hasText: item.file }).waitFor({ timeout: 10000 })
@@ -192,6 +192,10 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     .filter(u => u.source_ref?.startsWith(cv.document.id + ':pick:'))
   const protectedUses = await usages()
   assert.equal(protectedUses.length, 1)
+  if (looks) {
+    const { reviewLooks } = await import('./reviewLooks.mjs')
+    return reviewLooks({ page, download, picked, items, runs, read, send, endpoint, save, controls, tasks })
+  }
   await page.goto(list)
   // 只撤下手工视频输入。选片和交付依据仍在，接下来由方案独立撤销换图。
   place(cv.document).selection = choice

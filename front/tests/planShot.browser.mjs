@@ -2392,7 +2392,7 @@ async function run(layout, index) {
         const observed = ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']
         for (const key of observed) assert.deepEqual(deliveredCounts[key], prepared[key])
         const journey = resumeSegments && (await import('./resumeSegments.mjs')).journey({
-          page, other, send, read, endpoint, controls, api, studio, list, fixture, canvasUrl, videoOwners, stuntFile,
+          page, other, send, read, endpoint, controls, api, studio, list, fixture, canvasUrl, videoOwners, stuntFile, path, detail,
         })
         if (journey) await send(controls, { media_cancel_reply: 'accepted' })
         const primary = videoOwners[0]
