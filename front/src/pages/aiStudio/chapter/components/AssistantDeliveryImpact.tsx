@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { DesignLocation } from './designFocus'
+import { useContext, useState } from 'react'
 import { Alert, Button } from 'antd'
 import { StudioChaptersService, StudioGenerationCanvasesService, type CanvasRead, type PlanRead, type ShotDesignCard } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
@@ -10,6 +11,7 @@ import { arrangedPositions, positionLabels } from '../../generationCanvas/ShotPo
 
 /** 独立读取已保存方案，不使用编辑草稿、借用材料或标准交付的提交状态。 */
 export function AssistantDeliveryImpact({ projectId, plan, sceneId }: { plan: PlanRead; projectId: string; sceneId: string }) {
+  const prepare = useContext(DesignLocation)?.prepareDelivery
   const t = useUiText()
   const [view, setView] = useState<PlanRead>()
   const [canvas, setCanvas] = useState<CanvasRead>()
@@ -52,6 +54,12 @@ export function AssistantDeliveryImpact({ projectId, plan, sceneId }: { plan: Pl
       <option value="all">{t('全部拍摄场次')}</option>
       {view.shots?.map((shot, index) => <option key={shot.id} value={shot.id}>{t('第 {{count}} 镜', { count: index + 1 })}</option>)}
     </select></label>
+    {scope === 'scene' && prepare && view.first_delivery?.canvas_id === plan.first_delivery?.canvas_id &&
+      view.additions?.length === plan.additions?.length && visible.some(({ eligible, shot }) =>
+      eligible && !changed.has(shot.id) && !records.has(shot.id)) &&
+      <Button onClick={() => { setView(undefined); prepare(sceneId) }}>
+        {t(canvas ? '在交付区核对本场补交' : '在交付区核对本场首交')}
+      </Button>}
     {!visible.length && <p>{t('没有范围内的正式镜头，请核对拍摄顺序和文字分镜。')}</p>}
     {visible.map(({ shot, index, truncated, blocked, missing, review, takes }) => {
       const scene = view.structured_script.scenes.find(row => row.items.some(item => shot.item_ids.includes(item.id)))

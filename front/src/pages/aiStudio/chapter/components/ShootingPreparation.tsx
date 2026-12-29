@@ -171,6 +171,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     validEntry(input) && (input.others === undefined || (Array.isArray(input.others) && input.others.every(validEntry))))
   const [editingDirection, setEditingDirection] = useState(!!direction.restored)
   const [directionInput, setDirectionInput] = useState(direction.restored)
+  const deliveryArea = useRef<HTMLElement>(null)
   const fields = useRef<HTMLFieldSetElement>(null)
   const pausedInputs = useRef<string[]>([])
   const [copy, setCopy] = useState<string>()
@@ -191,6 +192,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const [shotRisk, setShotRisk] = useState(false)
   const risk = shotRisk || cueRisk || actingRisk || blockingRisk || editingRisk || soundRisk || spaceRisk || cameraRisk || artRisk || objectRisk || settingsRisk || (!!directionInput && (!plan || direction.failed))
   useLossWarning(risk)
+  const deliveryDisabled = canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection
   const leave = async (next: () => void) => {
     if (busy || (risk && !await confirmPlanDiscard(t('方案尚未保存，放弃修改？')))) return
     if (plan) onSaved?.()
@@ -232,11 +234,11 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
     {plan && request.notice}
     {plan?.first_delivery && <DeliveryScopeImpact plan={plan} withdrawal={{
       projectId: chapter.project_id, editToken: ownership.editToken,
-      disabled: canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection,
+      disabled: deliveryDisabled,
     }} />}
     {canvasPending && <Alert type="warning" message={t('本机画布有未保存的输入，或无法核实保存状态。预览和差异只依据已保存内容。请先在画布窗口保存，再核对交付。')} />}
     {plan?.first_delivery && <PlanDesignComparison recheck={ownership.recheck} owner={key} locate={setFocus} deliver={request.deliver} recordAddition={recordAddition} editToken={ownership.editToken}
-      disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
+      disabled={deliveryDisabled}
       pausedInputs={ownership.paused ? pausedInputs : undefined}
       key={[plan.id, plan.revision, plan.additions?.length].join('-')} plan={plan} projectId={chapter.project_id} />}
     {plan?.first_delivery && <Button disabled={busy}
@@ -254,7 +256,15 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
         rows={5} style={{ width: '100%' }} onFocus={event => event.target.select()} />}
     </>}
     {!valid && <p role="status">{t('原设计位置已变化，请在当前方案中重新选择。')}</p>}
-    <DesignLocation.Provider value={{ location: focus, last }}>
+    <DesignLocation.Provider value={{ location: focus, last,
+      prepareDelivery: delivery.length || deliveryDisabled ? undefined : sceneId => {
+        setDelivery([sceneId])
+        requestAnimationFrame(() => {
+          deliveryArea.current?.focus()
+          deliveryArea.current?.scrollIntoView({ block: 'start' })
+        })
+      },
+    }}>
     <fieldset ref={fields} disabled={!ownership.writable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     {ready && editor}
     {ready && plan && <DesignReviews plan={plan} />}
@@ -286,12 +296,12 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
             })}
           </div>
         }))}
-      {plan && !!delivery.length && <section aria-label={t('交付准备预览')}>
+      {plan && !!delivery.length && <section ref={deliveryArea} tabIndex={-1} aria-label={t('交付准备预览')}>
         <strong>{t('交付准备预览')}</strong>
         <UndeliveredProgress key={plan.id + ':' + plan.revision} plan={plan} locate={setFocus} delivery={delivery} projectId={chapter.project_id}
           restored={request.preview ?? restored?.preview} confirm={(selection, preview) => <FirstPlanDelivery plan={plan} selection={selection} projectId={chapter.project_id}
             deliver={selection => request.deliver(selection, preview)}
-            disabled={canvasPending || request.blocked || !ownership.writable || busy || changed || reviewing || risk || editingDirection}
+            disabled={deliveryDisabled}
             recordAddition={recordAddition}
             open={(id, card, shot) => openDelivered(id, card, shot, preview)} />} />
         <Button onClick={() => setDelivery([])}>{t('取消拟交付')}</Button>

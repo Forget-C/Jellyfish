@@ -14,7 +14,8 @@ const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
 const openGoal = art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
-const partial = workspaceReturn || process.argv.includes('--partial')
+const handoff = process.argv.includes('--handoff')
+const partial = handoff || workspaceReturn || process.argv.includes('--partial')
 const deliver = partial || process.argv.includes('--full')
 const advice = '第一场沿用固定全景。第二场敲门缺摄影，拟提交一次摄影候选，停在核对。第三场开门待选空镜或跟拍。未受理。'
 const received = []
@@ -48,7 +49,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -387,7 +388,7 @@ async function run() {
     assert.equal(received.length, 2)
     assert.deepEqual((await reread(controls)).media_calls, [])
   }
-  await click('返回画布列表')
+  if (!handoff) await click('返回画布列表')
   if (deliver) {
     const tasks = await reread(api + '/api/v1/film/tasks')
     if (workspaceReturn) {
@@ -411,8 +412,26 @@ async function run() {
       assert.deepEqual(await reread(a), before)
       assert.deepEqual(await reread(canvases), original)
     }
-    await open('门外长镜')
-    for (const i of partial ? [2] : [1, 2]) await page.getByLabel('拟交付第 ' + i + ' 场', { exact: true }).check()
+    const createTrial = async name => {
+      const trial = await send(canvases + '&request_id=' + crypto.randomUUID(), {})
+      await send(path + '/canvases/' + trial.id + '/name?project_id=canvas-project',
+        { name, expected_revision: trial.revision }, 'PATCH')
+      return trial
+    }
+    const existing = handoff && await createTrial(before.name)
+    const trialUrl = existing && studio + '/generation-canvases/' + existing.id + '?project_id=canvas-project'
+    const trialState = existing && await reread(trialUrl)
+    const other = handoff && await reread(b)
+    if (handoff) {
+      await click('预览交付影响')
+      await click('在交付区核对本场首交')
+      assert.ok(await page.getByLabel('拟交付第 2 场').isChecked())
+      assert.ok(!await page.getByLabel('拟交付第 1 场').isChecked())
+      assert.deepEqual(await reread(a), before)
+    } else {
+      await open('门外长镜')
+      for (const i of partial ? [2] : [1, 2]) await page.getByLabel('拟交付第 ' + i + ' 场', { exact: true }).check()
+    }
     const submitted = page.waitForResponse(r => r.url().includes('/first-delivery?'))
     await click('交付并打开新画布')
     const result = await submitted
@@ -424,9 +443,22 @@ async function run() {
     assert.equal(paired.document.fixed_source.shooting_plan_id, before.id)
     assert.equal((await reread(a)).first_delivery.added.length, partial ? 1 : 2)
     assert.equal((await reread(a)).first_delivery.canvas_id, canvas_id)
+    if (handoff) {
+      const fixed = paired.document.fixed_source
+      const receipt = (await reread(a)).first_delivery
+      assert.deepEqual(receipt, (await result.json()).data)
+      assert.equal(receipt.basis_version, before.basis_version)
+      assert.equal(fixed.whole_chapter, true)
+      assert.equal(paired.document.cards.find(c => c.id === fixed.card_id).text, before.structured_script.source_text)
+      assert.deepEqual(Object.keys(fixed.shot_basis), [receipt.card_id])
+      assert.equal(receipt.shot_id, before.shots[1].id)
+      assert.equal(received.length, 2)
+      assert.deepEqual((await reread(controls)).media_calls, [])
+    }
     const delivered = await reread(canvases)
-    assert.equal(delivered.items.length, original.items.length + 1)
-    assert.equal(delivered.items[0].id, canvas_id)
+    assert.equal(delivered.items.length, original.items.length + (existing ? 2 : 1))
+    if (existing) assert.deepEqual(delivered.items.map(row => row.id).sort(), [...original.items.map(row => row.id), existing.id, canvas_id].sort())
+    else assert.equal(delivered.items[0].id, canvas_id)
     if (workspaceReturn) {
       const originalPlan = await reread(a)
       const manuscript = structuredClone(scenes)
@@ -471,9 +503,12 @@ async function run() {
       console.log('workspace', id, before.id, canvas_id, candidate.id, received.length)
       return
     }
-    const trial = await send(canvases + '&request_id=' + crypto.randomUUID(), {})
-    await send(path + '/canvases/' + trial.id + '/name?project_id=canvas-project',
-      { name: paired.document.name, expected_revision: trial.revision }, 'PATCH')
+    const trial = existing || await createTrial(paired.document.name)
+    if (handoff) {
+      assert.equal(trialState.document.name, paired.document.name)
+      assert.deepEqual(await reread(trialUrl), trialState)
+      assert.deepEqual(await reread(b), other)
+    }
     const sameName = await reread(studio + '/chat/sessions/canvas/' + trial.id + '/snapshot')
     assert.equal(sameName.history.plan_turns, undefined)
     assert.deepEqual(sameName.history.turns, [])
@@ -597,6 +632,38 @@ async function run() {
     assert.equal((await reread(a)).direction?.camera?.s0, undefined)
     assert.deepEqual((await reread(controls)).media_calls, [])
     if (!references) assert.equal(received.length, partial ? 5 : 4)
+    if (handoff) {
+      const button = name => plan.getByRole('button', { name, exact: true })
+      await button('预览交付影响').click()
+      await button('在交付区核对本场补交').click({ timeout: 5000 })
+      assert.ok(await plan.getByLabel('拟交付第 1 场').isChecked())
+      assert.ok(!await plan.getByLabel('拟交付第 2 场').isChecked())
+      const pending = plan.waitForResponse(r => r.url().includes('/add-shots?'))
+      await plan.getByRole('region', { name: '交付准备预览' }).getByRole('button', { name: '加入原画布' }).click()
+      const addition = await pending
+      assert.ok(addition.ok(), await addition.text())
+      const receipt = (await addition.json()).data
+      const updated = await reread(a)
+      assert.deepEqual(updated.first_delivery, savedPlan.first_delivery)
+      assert.deepEqual(updated.additions, [receipt])
+      assert.equal(receipt.canvas_id, canvas_id)
+      assert.deepEqual(receipt.added.map(row => row.shot_id), [before.shots[0].id])
+      const latest = (await reread(canvas)).document
+      const originalCard = savedPlan.first_delivery.card_id
+      assert.deepEqual(latest.cards.find(c => c.id === originalCard), paired.document.cards.find(c => c.id === originalCard))
+      assert.deepEqual(latest.fixed_source.shot_basis[originalCard], paired.document.fixed_source.shot_basis[originalCard])
+      assert.deepEqual(latest.fixed_source.shot_basis[receipt.card_id].items, { a0: '第一场关灯' })
+      await button('预览交付影响').click({ timeout: 5000 })
+      await preview.getByText(/保留原镜卡/).waitFor()
+      assert.ok((await preview.innerText()).includes(receipt.card_id))
+      assert.deepEqual(await reread(b), other)
+      assert.deepEqual(await reread(trialUrl), trialState)
+      assert.deepEqual((await reread(canvases)).items.map(row => row.id).sort(), list.items.map(row => row.id).sort())
+      assert.equal(received.length, 5)
+      assert.deepEqual((await reread(controls)).media_calls, [])
+      console.log('handoff', before.id, canvas_id, originalCard, receipt.card_id, trial.id)
+      return
+    }
     if (partial) {
       const session = studio + '/chat/sessions/canvas/' + canvas_id
       const checkSelection = async text => {
