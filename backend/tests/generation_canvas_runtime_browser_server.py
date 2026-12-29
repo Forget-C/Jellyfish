@@ -2393,7 +2393,8 @@ async def prepare():
             await db.flush()
             db.add(Model(id='view', name='qwen3-vl-plus', provider_id='vision', category='text'))
         db.add(Model(id=model_id, name=model_id if database_url else 'controlled-text', provider_id=provider_id, category='text',
-                     params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'}} if assistant else
+                     params={'temperature': 0.2}, capability_profile={'tool_calling': {'declaration': 'supported'},
+                         **({'image_inputs': {'declaration': 'supported'}} if os.getenv('CANVAS_ASSISTANT_FRAME') else {})} if assistant else
                      {'max_input_tokens': int(os.environ['CANVAS_TEST_INPUT_TOKENS'])} if os.getenv('CANVAS_TEST_INPUT_TOKENS') else None))
         # 章节交付的无参考分支也会显式选择视频型号核对分镜编号，不请求真实视频。
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
