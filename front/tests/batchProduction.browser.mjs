@@ -8,7 +8,8 @@ import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const usage = process.argv.includes('--usage')
 const subset = process.argv.includes('--subset')
-const queue = process.argv.includes('--queue')
+const queueFile = process.argv.includes('--queue-file')
+const queue = queueFile || process.argv.includes('--queue')
 const lostRuns = process.argv.includes('--lost-runs')
 const restart = process.argv.includes('--worker-restart')
 const external = process.argv.includes('--external-unknown')
@@ -31,6 +32,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
   ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
   ...(queue && { prefix: 's10b26-', port: 22602, apiPort: 22603 }),
+  ...(queueFile && { prefix: 's10b67-', port: 26702, apiPort: 26703 }),
   env: { ...(external && { CANVAS_EXTERNAL_UNKNOWN: '1' }),
     ...(publication && { RECORD_IMAGE_DIGEST: '1' }),
     ...((publication || subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
@@ -250,6 +252,10 @@ async function run() {
   if (usage) {
     const { verifyUsage } = await import('./verifyUsage.mjs')
     return verifyUsage({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls, make, a, history, api })
+  }
+  if (queueFile) {
+    const { verifyQueueFile } = await import('./verifyQueueFile.mjs')
+    return verifyQueueFile({ page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie })
   }
   if (queue) {
     const { verifyQueue } = await import('./verifyQueue.mjs')
