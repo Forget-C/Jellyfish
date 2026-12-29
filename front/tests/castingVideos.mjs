@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { readFileSync } from 'node:fs'
 
 // 两个视频位置来自本次首交。按出镜依据手工接入素材，既有图片运行留在同一张画布。
@@ -47,14 +48,60 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     document.input_order[model.id] = { [input_port]: order }
     items.push({ model, owner, shotId, members, jump, prompt: text + (jump ? '[@1]' : '') })
   }
-  await save(cv.revision, document)
+  // 先用交付时的模型预检替身，再独立调整另一卡的主体顺序。
+  const original = structuredClone(document)
+  const stuntCard = original.cards.find(card => card.id === items[1].model.id)
+  stuntCard.model_id = 'story-video-model'
+  const stale = async preview => {
+    await assert.rejects(send(endpoint('/runs'), {
+      request_id: crypto.randomUUID(), preview_token: preview.preview_token,
+    }), /409 .*PREVIEW_STALE/)
+    assert.deepEqual(await runtime(), imageRun.runs)
+    assert.deepEqual((await read(controls)).media_calls, imageRun.media)
+  }
+  await save(cv.revision, original)
+  const initial = await read(endpoint('/precheck'), { card_id: stuntCard.id })
+  assert.ok(initial.can_run, JSON.stringify(initial.diagnostics))
+  assert.equal(initial.model.id, 'story-video-model')
+  await save((await read(canvasUrl)).revision, document)
+  await stale(initial)
+  // 正文中的引用仍在，清空来源文件后不得按代号补入其他图片。
+  const missing = structuredClone(document)
+  const source = stuntCard.input_bindings[0].source
+  missing.cards.find(card => card.id === source.card_id).file_id = null
+  await save((await read(canvasUrl)).revision, missing)
+  const blocked = await read(endpoint('/precheck'), { card_id: stuntCard.id })
+  assert.equal(blocked.can_run, false, JSON.stringify(blocked.diagnostics))
+  assert.ok(!blocked.preview_token)
+  assert.ok(blocked.diagnostics.some(issue => issue.code === 'OUTPUT_MISSING' && issue.blocks.includes('run')), JSON.stringify(blocked.diagnostics))
+  assert.deepEqual(await runtime(), imageRun.runs)
+  assert.deepEqual((await read(controls)).media_calls, imageRun.media)
+  const reversed = structuredClone(document)
+  const pair = reversed.cards.find(card => card.id === items[0].model.id)
+  pair.input_bindings.reverse()
+  reversed.input_order[pair.id].subject_image.reverse()
+  await save((await read(canvasUrl)).revision, reversed)
+  const previous = await read(endpoint('/precheck'), { card_id: pair.id })
+  assert.ok(previous.can_run)
+  assert.deepEqual(previous.input.media.map(m => m.file_id), [right.file_id, young.file_id])
+  await save((await read(canvasUrl)).revision, document)
+  await stale(previous)
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + cv.id)
   const baseline = await read(controls)
   for (const [i, item] of items.entries()) {
     const { model, owner, shotId, members, jump, prompt } = item
-    const check = await read(endpoint('/precheck'), { card_id: model.id })
+    const detail = await openCanvasCard(page, model.id)
+    const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
+    const [preview] = await Promise.all([pending('/precheck'), detail.getByRole('button', { name: '预检运行' }).click()])
+    const check = (await preview.json()).data
+    const dialog = page.getByRole('dialog', { name: '运行预检' })
+    const summary = await dialog.innerText()
+    console.log('预检展示', summary)
+    assert.equal(check.model.id, 'cast-video')
+    for (const expected of ['viduq3', '16:9', '720p', '5 秒', prompt, ...(jump ? ['普通参考图片'] : ['主体参考 · left', '主体参考 · right'])])
+      assert.ok(summary.includes(expected), expected)
     console.log('预检视频', JSON.stringify(check.input), check.diagnostics)
     assert.ok(check.can_run)
     assert.equal(check.input.text, prompt)
@@ -64,8 +111,10 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     assert.deepEqual(subjects.map(s => [s.name, s.media.map(m => m.file_id)]), jump ? [] : [['left', [young.file_id]], ['right', [right.file_id]]])
     assert.deepEqual(reference_images.map(m => m.file_id), jump ? [stunt.file_id] : [])
     assert.equal((await read(controls)).media_calls.length, baseline.media_calls.length + i)
-    const command = { request_id: crypto.randomUUID(), preview_token: check.preview_token }
-    const receipt = await send(endpoint('/runs'), command)
+    const [accepted] = await Promise.all([pending('/runs'), dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()])
+    const command = accepted.request().postDataJSON()
+    assert.equal(command.preview_token, check.preview_token)
+    const receipt = (await accepted.json()).data
     console.log('视频运行', JSON.stringify(receipt))
     assert.equal(receipt.request_id, command.request_id)
     assert.equal(receipt.card_id, model.id)
@@ -98,6 +147,7 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
   const runs = await runtime()
   const after = await read(controls)
   const taskList = await read(tasks)
+  assert.deepEqual(after.check_calls, [])
   assert.equal(runs.length, 3)
   assert.deepEqual(runs[0], imageRun.runs[0])
   assert.equal(after.media_calls.length, imageRun.media.length + 2)
