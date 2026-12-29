@@ -17,7 +17,7 @@ import { useConfirmationBatch, type ReadyConfirmationBatch } from './useConfirma
 type Decision = 'approve' | 'reject'
 
 export type CardReviewScope = {
-  approveDisplayed?: (text: string) => boolean
+  approveDisplayed?: (text: string, amendment?: string) => boolean
   displayedScope?: () => string | undefined
   disabled: boolean
   choose?: (action: 'approve' | 'revise', text?: string) => boolean
@@ -214,10 +214,11 @@ export type ApprovalBatchSelection = {
 }
 
 /** Select independent groups while preserving a single save and undo for the chosen set. */
-export function AssistantEditGroups({ onManual, groups, versionOf, undone, current, editDisabled, placement,
+export function AssistantEditGroups({ onManual, groups, previousGroup, versionOf, undone, current, editDisabled, placement,
   readOnly = false, historical = false, audit, cardTitles, generationCount = 0, reviewStorageKey, onReviewScopeChange, onBatchReady, onFeedback, feedbackState }: {
   onManual?: (groupIds: string[], cardId: string, text: string) => Promise<void>
   groups: CanvasAssistantEditGroup[]
+  previousGroup?: CanvasAssistantEditGroup
   versionOf?: (group: CanvasAssistantEditGroup) => string
   undone: string[]
   audit?: CanvasAssistantApprovalAudit[] | null
@@ -383,9 +384,25 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
     })
   }
 
-  function approveDisplayed(text: string) {
+  function approveDisplayed(text: string, amendment?: string) {
     if (!reviewContent.current || !onBatchReady || alternatives || noneSelected || editDisabled || editing || activeFeedback ||
       activeGroups.some(groupHasChanged) || reviewContent.current.querySelector('details:not([open])')) return false
+    // 序号绑定集中核对中的原始展示顺序。未提及的组保持待办。
+    if (amendment) {
+      if (!combined || !selectedGroups.includes(activeGroups[0]) || !selectedGroups.includes(activeGroups[1])) return false
+      const [first, second] = activeGroups
+      onBatchReady({
+        submissionId: crypto.randomUUID(),
+        groupIds: [first.id, second.id],
+        choices: [
+          { group_id: first.id, action: 'approve' },
+          { group_id: second.id, action: 'revise', card_id: primaryCard(second), feedback: amendment },
+        ],
+        lines: [text],
+        complete: () => { setExcluded([]); setOverview(undefined) },
+      })
+      return true
+    }
     // 已开始逐卡核对时，沿用此前的明确选择。首卡独立确认不代签后续待办。
     if (batch.index > 0) chooseBatchCard('approve')
     else onBatchReady({
@@ -431,8 +448,12 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
             : outcome === 'failed' ? '执行失败' : outcome === 'blocked' ? '执行受阻'
             : outcome === 'conflict' ? '与当前画布冲突'
             : group.state === 'rejected' ? '建议已拒绝' : '建议已被修订替代')}</span></>}</summary>
-        {group.edits.map(edit => {
+        {group.edits.map((edit, index) => {
           const { target } = edit
+          // 组内修订按原操作位置替换，卡片和目标类型必须仍匹配。
+          const prior = previousGroup?.id === group.id ? previousGroup.edits[index] : undefined
+          const previous = prior && prior.card_id === edit.card_id && prior.target.kind === target.kind && prior.after !== edit.after
+            ? <><dt>{uiText('修订前建议')}</dt><dd>{prior.after || '—'}</dd></> : null
           if (target.kind === 'chapter_scene') return <dl key={edit.card_id}>
             {edit.before && <><dt>{uiText('原值')}</dt><dd>{edit.before}</dd></>}
             <dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd>
@@ -467,6 +488,7 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
           if ('card' in target) return <dl key={edit.card_id}>
             <dt>{uiText('新建卡片')}</dt><dd>{uiText(edit.card_name)} · {edit.card_id.slice(0, 8)}</dd>
             {edit.copy_of && <><dt>{uiText('副本来源')}</dt><dd>{edit.copy_of}</dd></>}
+            {previous}
             {edit.after && <><dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd></>}
           </dl>
           const currentValue = currentText(currentDraft, edit)
@@ -478,6 +500,7 @@ export function AssistantEditGroups({ onManual, groups, versionOf, undone, curre
             <dl>
               <dt>{uiText(removal ? '影响范围' : '原值')}</dt><dd>{edit.before || '—'}</dd>
               {changed && <><dt>{uiText('当前值')}</dt><dd>{currentValue ?? '—'}</dd></>}
+              {previous}
               {!removal && <><dt>{uiText('拟议值')}</dt><dd>{edit.after}</dd></>}
             </dl>
             <DraftPreview edit={edit} document={document} changes={group.edits} />
