@@ -6,7 +6,6 @@ import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDe
 import { type Ref, useImperativeHandle, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpOutlined, CommentOutlined, CloseOutlined, MessageOutlined, StopOutlined } from '@ant-design/icons'
 import { Alert, Input, Select, Spin, type InputRef } from 'antd'
-import { XMarkdown } from '@ant-design/x-markdown'
 import { Sender, Suggestion, ThoughtChain } from '@ant-design/x'
 import { WorkbenchChatCopy, WorkbenchChatReplyFooter, WorkbenchChatStatus, WorkbenchChatToolCalls } from '../../../components/workbench/WorkbenchChatTurn'
 import { WorkbenchChatChoice, WorkbenchChatDecision, WorkbenchChatDecisionEntry, type WorkbenchChatDecisionPlacement } from '../../../components/workbench/WorkbenchChatDecision'
@@ -21,7 +20,7 @@ import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
-import { AssistantMarkdownTable } from './AssistantMarkdownTable'
+import { AssistantMarkdown } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantConfirmationResult } from './AssistantConfirmationResult'
 import type { ConfirmationFeedbackState, SubmitConfirmationFeedback } from './AssistantConfirmationOptions'
@@ -1121,9 +1120,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
                 </> : undefined}
                 {...toolDisclosure(turn.request_id)} /> : undefined,
               styles: { root: { paddingInlineEnd: 0, paddingBlock: 4 }, body: { width: '100%' }, content: { padding: 0, color: 'var(--wb-text)' } },
-              content: <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
-                components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown" content={turn.reply}
-                streaming={{ hasNextChunk: turn === liveTurn && !!progress?.streaming && !pendingQuestion }} />,
+              content: <AssistantMarkdown content={turn.reply}
+                streaming={turn === liveTurn && !!progress?.streaming && !pendingQuestion} />,
             }] : []),
           ]} />
             {!!turn.confirmation_issues?.length && <div role="alert"><ul>

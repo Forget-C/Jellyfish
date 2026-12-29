@@ -21,7 +21,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.chat.admission import command_digest
-from app.services.chapters.plan_assistant import discussion_messages, own_canvas_discussion, paired_history
+from app.services.chapters.plan_assistant import discussion_messages, lock_paired_plan, own_canvas_discussion, paired_history
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.execution_budget import ExecutionBudget
@@ -925,6 +925,8 @@ class CanvasAssistant:
         if command.conflict_retry and not command.conflict_retry.card_id:
             return await self._submit_conflict_retry(canvas_id, command, confirmation_child=confirmation_child,
                                                      conversation_generation=conversation_generation)
+        if self.store.project_id:
+            await lock_paired_plan(self.db, await self.store.get(canvas_id))
         session = await self._lock_session(canvas_id)
         require_conversation_generation(session.conversation_generation, conversation_generation)
         pending = session.pending_request
@@ -1055,9 +1057,9 @@ class CanvasAssistant:
             turns = []
         # 停止轮次只供查阅，不能为新请求携带半截回答、工具结果或审批依据。
         turns = [turn for turn in turns if not turn.stopped]
-        plan_turns = None
-        if selected is None and explanation is None and not command.confirmation_feedback:
-            plan_turns = await paired_history(self.db, await self.store.get(canvas_id), session)
+        plan_turns = await paired_history(self.db, await self.store.get(canvas_id), session, accepting=not resuming)
+        if explanation is not None or command.confirmation_feedback:
+            plan_turns = None
 
         history, dependencies, history_media = await reusable_history(self.store, turns, selected)
         compaction = (usable_canvas_summary(session.compaction, history)

@@ -51,6 +51,11 @@ class PlanDiscussion(BaseModel):
     upstream_version: str | None = Field(None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda value: value is None)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
 
+    @property
+    def has_reference(self) -> bool:
+        """显式引用仅供本轮，禁止扩大场次或作为普通问答接续。"""
+        return bool(self.borrow or self.role_reference or self.upstream_version)
+
     @model_validator(mode="after")
     def single_reference(self):
         """一轮只允许点名一种查证范围。"""

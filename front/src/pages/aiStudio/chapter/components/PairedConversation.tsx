@@ -1,3 +1,4 @@
+import { AssistantMarkdown } from '../../generationCanvas/AssistantMarkdownTable'
 import type { CanvasAssistantExchange, PlanExchange } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
@@ -19,6 +20,6 @@ export function DiscussionText({ item }: { item: PlanExchange | CanvasAssistantE
   return <article className="canvas-assistant-turn">
     <strong>{'command' in item ? item.label : t('画布助手')}</strong>
     <p>{'command' in item ? item.command.text : item.text}</p>
-    <p>{item.reply ?? t('尚未收到完整回复')}</p>
+    {item.reply ? <AssistantMarkdown content={item.reply} /> : <p>{t('尚未收到完整回复')}</p>}
   </article>
 }

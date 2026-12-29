@@ -81,8 +81,7 @@ async def borrow_basis(db, chapter, ref, *, dispatch=True):
         turn = await db.scalar(select(PlanAssistantTurn).filter_by(
             chapter_id=source.id, plan_id=str(ref.plan_id), initiator=request_initiator(db),
             request_id=str(ref.request_id)))
-        if not turn or not turn.reply or any(turn.command.get(key) for key in (
-                "borrow", "role_reference", "upstream_version")):
+        if not turn or not turn.reply or PlanExchange.model_validate(turn).command.has_reference:
             raise unavailable
         return {"来源": f"{source.title} · {turn.label} · 历史问答 {ref.request_id}",
                 "提问": turn.command["text"], "回复": turn.reply}
@@ -137,7 +136,15 @@ def _uses_project(command):
     return command.role_reference and command.role_reference.details
 
 
-async def paired_history(db, canvas, session):
+async def lock_paired_plan(db, canvas):
+    """两端按方案、画布会话的顺序串行受理，覆盖首次发送尚无会话行的情况。"""
+    source = canvas.document.get("fixed_source") or {}
+    plan_id = source.get("shooting_plan_id")
+    if plan_id and canvas.kind == "scene":
+        await db.get(ShootingPlan, (source["chapter_id"], plan_id), with_for_update=True, populate_existing=True)
+
+
+async def paired_history(db, canvas, session, *, accepting=False):
     """只有真实交付、双向指向且未重置的画布才接续本人讨论。"""
     source = canvas.document.get("fixed_source") or {}
     plan_id = source.get("shooting_plan_id")
@@ -156,6 +163,13 @@ async def paired_history(db, canvas, session):
     if not receipt or (receipt["chapter_id"], receipt["plan_id"], receipt["canvas_id"]) != (
             chapter_id, plan_id, canvas.id):
         return None
+    # 受理期间已锁定画布会话。历史展示仍能查看未完成轮次，不能把它当作新一轮的前文。
+    if accepting:
+        pending = await db.scalar(select(PlanAssistantTurn.sequence).filter_by(
+            chapter_id=chapter_id, plan_id=plan_id, initiator=request_initiator(db))
+            .where(PlanAssistantTurn.pending_until > assistant_lease_now()).limit(1).with_for_update())
+        if pending is not None:
+            raise HTTPException(409, "请等待上一轮回复")
     return await history(db, chapter_id, plan_id)
 
 
@@ -178,7 +192,7 @@ async def canvas_discussion(db, plan, project_id):
     source = canvas.document["fixed_source"]
     if (source["chapter_id"], source.get("shooting_plan_id")) != (plan.chapter_id, plan.id):
         raise HTTPException(409, "方案与交付画布不匹配")
-    session = await db.get(CanvasAssistantSession, canvas_id, with_for_update=True)
+    session = await db.get(CanvasAssistantSession, canvas_id, with_for_update=True, populate_existing=True)
     if not session or session.conversation_generation:
         return 0, []
     if session.pending_request:
@@ -191,8 +205,7 @@ async def canvas_discussion(db, plan, project_id):
 def discussion_messages(exchanges, canvas_turns=()):
     """只沿用普通问答。位置引用只授权当轮，两端均不可凭旧回复重新外发。"""
     dialogue = [(item.after_canvas_sequence, 1, item.label + "\n" + item.command.text, item.reply)
-                for item in exchanges if item.reply and not item.command.role_reference
-                and not item.command.upstream_version and not item.command.borrow]
+                for item in exchanges if item.reply and not item.command.has_reference]
     dialogue.extend((turn.sequence, 0, "画布讨论 · 仅供参考\n" + turn.text, turn.reply) for turn in canvas_turns)
     dialogue.sort(key=lambda item: item[:2])
     messages = []
@@ -202,11 +215,18 @@ def discussion_messages(exchanges, canvas_turns=()):
 
 
 def _opening_count(text):
-    """只认明确询问开头若干场的句式，其他提问保留选中场次。"""
-    match = re.match(r"^(?:请问|请帮我)?(?:怎样|如何|怎么)(?:才能|能)?(?:让|把)?前\s*([一二两三四五六七八九1-9])\s*场", text)
-    if not match:
+    """明确提出的开场范围优先。范围有歧义时先核实，不默认改发当前场。"""
+    matches = list(re.finditer(r"前\s*([一二两三四五六七八九十百几\d]+)\s*场", text))
+    if not matches:
         return None
+    match = matches[0]
     number = match[1].replace("两", "二")
+    prefix = text[:match.start()].rstrip()
+    if (len(matches) != 1 or not re.fullmatch(r"[一二三四五六七八九1-9]", number)
+            or re.search(r"(?:不|别|无需|不用|不要)[^，,。；;：:]*$", prefix)
+            or not re.search(r"(?:^|让|把|讨论|分析|看看|规划|比较|调整|关于|针对|设计|改进|优化|请问|"
+                             r"(?:如何|怎样|怎么)(?:才能|能)?|[，,：:])$", prefix)):
+        raise HTTPException(409, "请核对要讨论的开场范围")
     return int(number) if number.isdigit() else "一二三四五六七八九".index(number) + 1
 
 
@@ -246,7 +266,7 @@ def _basis(plan, command):
                         if row.id == command.scene_id)
     camera = command.department == "camera"
     role = "摄影" if camera else "美术"
-    count = None if command.role_reference or command.upstream_version else _opening_count(command.text)
+    count = None if command.has_reference else _opening_count(command.text)
     scope = f"前 {count} 场" if count else f"第 {index} 场"
     label = f"{plan.name} · {role} · {scope} · 修订 {plan.revision}"
     data = {"方案": label}

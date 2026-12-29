@@ -1,3 +1,4 @@
+import { XMarkdown } from '@ant-design/x-markdown'
 import { Children, Fragment, isValidElement, type ReactNode } from 'react'
 
 function elements(children: ReactNode) {
@@ -20,4 +21,11 @@ export function AssistantMarkdownTable({ children }: { children?: ReactNode }) {
       </Fragment>,
     )}</dl>,
   )}</div>
+}
+
+/** 画布流式回复和两端的配对历史沿用同一套转义及窄屏表格规则。 */
+export function AssistantMarkdown({ content, streaming = false }: { content: string, streaming?: boolean }) {
+  return <XMarkdown escapeRawHtml disableDefaultStyles={['table', 'th', 'td']}
+    components={{ table: AssistantMarkdownTable }} className="canvas-assistant-markdown"
+    content={content} streaming={{ hasNextChunk: streaming }} />
 }

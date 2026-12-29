@@ -62,6 +62,9 @@ def conversation_mode(text: str) -> str | None:
     """Identify turns restricted to reading and replying within the current conversation."""
     if re.fullmatch(r'(?:请|帮我|请帮我)?(?:把这些|把它们)?全部完成[。！!]?', text.strip()):
         return 'scope'
+    # 引用的文案和被明确否定的短语不限制本轮，保留其他分句中的只读要求。
+    text = re.sub(r'「[^」]*」|“[^”]*”|‘[^’]*’|"[^"]*"|《[^》]*》', ' ', text)
+    text = re.sub(r'(?:不要|别|不用|无需|不是|不必)\s*(?:只|先|仅|暂不)', ' ', text)
     if re.search(r'(?:先|只|仅)(?:列|给|看|做)?(?:我)?(?:一份|个)?计划', text):
         return 'plan'
     if re.search(r'(?:仅|只|先)讨论|暂不执行', text):

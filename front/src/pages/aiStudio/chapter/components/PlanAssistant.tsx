@@ -93,9 +93,13 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
           setCanvas(data.history.turns.filter(turn => sequences.has(turn.sequence)))
         }
       }
-      const previous = [...turns].reverse().find(item => item.command.department === department)
-      const scene = previous?.command.scene_id ?? order[0]
-      if (!target && scene && order.includes(scene)) await choose(scene)
+      if (!target) {
+        const availableScenes = order.filter(id => plan.shooting_order.includes(id))
+        const previous = [...turns].reverse().find(({ command }) =>
+          command.department === department && availableScenes.includes(command.scene_id))
+        const scene = previous?.command.scene_id ?? availableScenes[0]
+        if (scene) await choose(scene)
+      }
       setHistory(turns)
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
