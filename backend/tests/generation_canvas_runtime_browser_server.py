@@ -116,7 +116,8 @@ def group_check_reply(payload, blocks):
         if len(glasses) == len(evidence):
             for entry, description in zip(evidence, glasses, strict=True):
                 entry['description'] = description
-        reply = {'results': [{'item_id': row['item_id'], 'message': '组合已核对', 'outcome': 'risk',
+        outcome = 'conforming' if os.getenv('CANVAS_REDO_CHECK') else 'risk'
+        reply = {'results': [{'item_id': row['item_id'], 'message': '组合已核对', 'outcome': outcome,
                               'evidence': evidence} for row in payload['requirements']]}
     return httpx.Response(200, json={'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {
         'role': 'assistant', 'content': json.dumps(reply)}}]})
