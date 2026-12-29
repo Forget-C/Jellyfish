@@ -66,6 +66,8 @@ try {
   const canvasPath = studio + '/generation-canvases'
   const canvas = await data(await client.post(canvasPath, { data: { name: run } }))
   const page = await browser.newPage({ locale: 'zh-CN' })
+  if (process.argv.includes('--wide')) await page.setViewportSize({ width: 1920, height: 1080 })
+  if (process.argv.includes('--narrow')) await page.setViewportSize({ width: 375, height: 768 })
   await page.addInitScript(url => { window.__ENV = { BACKEND_URL: url } }, baseURL)
   const ids = []
   for (const name of ['original', 'preview', 'unreadable']) {
