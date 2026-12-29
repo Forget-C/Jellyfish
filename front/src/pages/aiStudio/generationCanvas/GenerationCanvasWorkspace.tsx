@@ -465,7 +465,7 @@ function OwnedCanvasWorkspace({
       </CheckRepairContext.Provider>
       </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant openControl={uncreated ? undefined : () => controlRef.current?.()} selectionRuns={runtime.outputsVerified ? runtime.snapshot.runs : undefined}
+        <CanvasAssistant viewingRun={!!assistantRun} openControl={uncreated ? undefined : () => controlRef.current?.()} selectionRuns={runtime.outputsVerified ? runtime.snapshot.runs : undefined}
           prepareCard={frameDisabled || dirty || saving || failedEdit || editor.unconfirmed || promptEditors.size ||
             runtime.pending || runtime.checking || runtime.storageBlocked || runtime.submitting || selectedCards.some(id => runtime.busyCards.has(id))
             ? undefined : runtime.precheck}
