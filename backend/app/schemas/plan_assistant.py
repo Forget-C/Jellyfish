@@ -48,12 +48,13 @@ class PlanDiscussion(BaseModel):
     department: Literal["camera", "art"]
     borrow: BorrowCard | BorrowScene | BorrowExchange | None = Field(None, exclude_if=lambda value: value is None)
     role_reference: PlanRoleReference | None = Field(None, exclude_if=lambda value: value is None)
+    upstream_version: str | None = Field(None, pattern=r"^[a-f0-9]{64}$", exclude_if=lambda value: value is None)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
 
     @model_validator(mode="after")
     def single_reference(self):
-        """一轮只允许点名一份外部资料或一个角色。"""
-        if self.borrow and self.role_reference:
+        """一轮只允许点名一种查证范围。"""
+        if sum(map(bool, (self.borrow, self.role_reference, self.upstream_version))) > 1:
             raise ValueError("每轮仅可选择一份引用")
         return self
 

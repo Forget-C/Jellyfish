@@ -15,6 +15,7 @@ def test_only_plain_discussion_reaches_next_turn():
             request_id=uuid4(), **common, **extra))
         for reply, extra in [
             ("普通讨论", {}),
+            ("原文查证", {"upstream_version": "a" * 64}),
             ("借用文字", {"borrow": dict(kind="card", chapter_id="chapter", canvas_id="a",
                                    revision=2, card_id="t")}),
         ]
@@ -26,6 +27,10 @@ def test_borrow_only_one_saved_source():
     common = dict(request_id=uuid4(), revision=1, scene_id="s", department="art", text="问题")
     scene = dict(kind="scene", chapter_id="chapter", plan_id=str(uuid4()), revision=2, scene_id="s2")
     assert PlanDiscussion(**common, borrow=scene).borrow.scene_id == "s2"
+    with pytest.raises(ValidationError):
+        PlanDiscussion(**common, borrow=scene, upstream_version="a" * 64)
+    with pytest.raises(ValidationError):
+        PlanDiscussion(**common, upstream_version="invalid")
     with pytest.raises(ValidationError):
         PlanDiscussion(**common, borrow={**scene, "text": "冒充原文"})
     with pytest.raises(ValidationError):

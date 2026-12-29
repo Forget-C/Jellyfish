@@ -13,5 +13,6 @@ export type PlanDiscussion = {
     department: 'camera' | 'art';
     borrow?: (BorrowCard | BorrowScene | BorrowExchange | null);
     role_reference?: (PlanRoleReference | null);
+    upstream_version?: (string | null);
     text: string;
 };

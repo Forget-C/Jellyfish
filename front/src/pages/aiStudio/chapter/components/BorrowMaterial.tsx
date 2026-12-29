@@ -83,7 +83,7 @@ export function BorrowMaterial({ chapterId, busy, choose }: {
       }] : []))
     } else {
       const { data } = await Chapters.planAssistantHistory(scope)
-      setChoices((data ?? []).filter(row => row.reply && !row.command.borrow && !row.command.role_reference).map(row => ({
+      setChoices((data ?? []).filter(row => row.reply && !row.command.borrow && !row.command.role_reference && !row.command.upstream_version).map(row => ({
         label: row.label + ' · ' + row.command.text.slice(0, 32) + ' · ' + row.command.request_id,
         ref: { kind, chapter_id: chapter, plan_id: id, request_id: row.command.request_id },
       })))
