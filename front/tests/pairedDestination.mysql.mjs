@@ -11,8 +11,17 @@ assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const fixture = join(process.env.JELLYFISH_BROWSER_OUTPUT, 'sample.mp4')
 execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:d=5', '-c:v', 'libx264', fixture])
+const borrowSelection = process.argv.includes('--borrow-selection')
+const discussion = []
 const received = []
 const provider = await startAssistant(messages => {
+  if (borrowSelection && messages.some(m => m.content === '借用指定文字')) {
+    discussion.push(messages)
+    return messages.some(m => m.tool_call_id === 'skill')
+      ? { role: 'assistant', content: '仅参考选中文字' }
+      : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
+          function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
+  }
   received.push(messages)
   const calls = [
     ['read_canvas', {}],
@@ -66,6 +75,7 @@ try {
   const saveA = current => send(source + query, { request_id: crypto.randomUUID(), expected_revision: current.revision,
     document: current.document }, 'PUT')
   initial.document.cards.push(shot, video)
+  if (borrowSelection) initial.document.cards.push({ id: 'note', type: 'content.text', text: '试拍留白' })
   await saveA(initial)
   const precheck = await send(source + '/precheck' + query, { card_id: video.id })
   assert.ok(precheck.preview_token, JSON.stringify(precheck.diagnostics))
@@ -177,6 +187,36 @@ try {
     assert.equal(detail.requirements.creative_direction, picture)
     await click(plan, '编辑摄影方向')
     await plan.getByLabel('摄影场次').selectOption('mill')
+    if (borrowSelection && targets.length) {
+      const endpoint = path + '/shooting-plans/' + detail.id
+      const selection = saved.document.cards.find(c => c.id === shot.id).production_positions[0].selection
+      assert.equal(selection.run_id, run.run_id)
+      assert.ok(selection.file_id)
+      assert.deepEqual(await read(endpoint + '/assistant'), [])
+      await click(plan, '打开方案助手')
+      await plan.getByLabel('借用资料').selectOption('card')
+      await plan.getByLabel('来源章节').selectOption(id)
+      await plan.getByLabel('来源画布').selectOption(trial.id)
+      await plan.getByLabel('所选资料').selectOption('0')
+      await plan.getByLabel('给方案助手发消息').fill('借用指定文字')
+      await click(plan, '发送消息')
+      await plan.getByText('仅参考选中文字', { exact: true }).waitFor()
+      assert.equal(discussion.length, 2)
+      for (const messages of discussion) {
+        const payload = JSON.stringify(messages)
+        assert.match(payload, /试拍留白/)
+        for (const text of [selection.file_id, run.run_id, '车门打开', '雨夜', '远景看天边微光', '请核对晨光空镜'])
+          assert.ok(!payload.includes(text), text)
+      }
+      const turns = await read(endpoint + '/assistant')
+      assert.equal(turns.length, 1)
+      assert.equal(turns[0].command.borrow.card_id, 'note')
+      assert.deepEqual(await read(endpoint), detail)
+      assert.deepEqual(await read(source + query), saved)
+      assert.deepEqual((await history()).runs, recorded.runs)
+      assert.deepEqual((await snapshot(trial.id)).history.turns, session.history.turns)
+      console.log('借用后选片、运行及问答保持原样')
+    }
     await plan.getByLabel('本场摄影方向').fill('固定全景')
     const direction = save()
     await click(plan, '采用摄影方向')
@@ -220,5 +260,18 @@ try {
   assert.deepEqual((await history()).runs, recorded.runs)
   assert.equal(received.length, 4)
   assert.equal((await read(controls)).media_calls.length, 1)
+  if (borrowSelection) {
+    const target = targets[1]
+    const endpoint = path + '/shooting-plans/' + target.document.fixed_source.shooting_plan_id + '/assistant'
+    assert.equal((await read(endpoint)).length, 1)
+    assert.equal((await snapshot(target.id)).history.plan_turns.length, 1)
+    await page.close()
+    await read(path + '/canvases/' + trial.id + query + '&expected_revision=' + saved.revision, undefined, 'DELETE')
+    assert.deepEqual(await read(endpoint), [])
+    assert.deepEqual((await snapshot(target.id)).history.plan_turns, [])
+    assert.deepEqual(await read(canvas(target.id) + query), target)
+    assert.deepEqual((await read(canvas(target.id) + '/runtime' + query)).runs, [])
+    assert.equal(discussion.length, 2)
+  }
   console.log(trial.id, run.run_id, saved.revision)
 } finally { await cleanup().finally(() => provider.close()) }
