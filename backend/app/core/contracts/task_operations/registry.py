@@ -77,6 +77,7 @@ class OperationRegistry:
                 "actions": expected.actions.keys() == actual.actions.keys(),
                 "required_actions": expected.required_actions == actual.required_actions,
                 "resources": expected.resources == actual.resources,
+                "output_model": expected.output_model is actual.output_model,
                 "feedback": expected.feedback == actual.feedback,
                 "provider_mode": expected.provider_mode == actual.provider_mode,
                 "return_mode": expected.return_mode == actual.return_mode,

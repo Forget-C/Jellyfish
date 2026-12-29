@@ -10,6 +10,10 @@ if TYPE_CHECKING:
     from .submission import TrustedContext
 
 
+class FeedbackError(ValueError):
+    """区分受限反馈拒绝与业务执行异常。"""
+
+
 @dataclass(frozen=True, slots=True)
 class Claim:
     """每次领取使用独立 round_id，同进程重领也不能复用。"""
@@ -23,7 +27,7 @@ class Claim:
     def __post_init__(self) -> None:
         for identifier in (self.request_id, self.worker_id, self.round_id):
             if not isinstance(identifier, str) or not identifier.strip():
-                raise ValueError("invalid_claim")
+                raise FeedbackError("invalid_claim")
         object.__setattr__(self, "allowed", frozenset(self.allowed))
 
 
@@ -35,10 +39,18 @@ class Stage:
 
 
 @dataclass(frozen=True, slots=True)
+class Progress:
+    """百分比仅描述进展，100 也不能代表任务成功。"""
+
+    percent: int
+
+
 class Feedback:
     """执行器只持有业务回调。"""
 
     stage: Callable[[Literal["running", "saving"]], None]
+    progress: Callable[[int], None]
+    body: Callable[[str], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,12 +59,13 @@ class FeedbackBinding:
 
     claim: Claim
     current: Callable[[], Claim | None]
-    receive: Callable[[Claim, Stage], None]
+    receive: Callable[[Claim, Stage | Progress], None]
+    receive_body: Callable[[Claim, str], None] | None = None
 
     def require(self, actions: frozenset[str]) -> None:
         """执行前及每次接收前重核当前领取事实和动作范围。"""
         if self.current() != self.claim or not actions <= self.claim.allowed:
-            raise ValueError("feedback_denied")
+            raise FeedbackError("feedback_denied")
 
     def bind(self, declared: frozenset[str]) -> Feedback:
         """将反馈固定到本轮目标。"""
@@ -60,8 +73,31 @@ class FeedbackBinding:
 
         def stage(name: Literal["running", "saving"]) -> None:
             if not isinstance(name, str) or name not in ("running", "saving"):
-                raise ValueError("invalid_stage")
+                raise FeedbackError("invalid_stage")
             self.require(frozenset({"stage"}))
             self.receive(self.claim, Stage(name))
 
-        return Feedback(stage)
+        def progress(percent: int) -> None:
+            if not isinstance(percent, int) or isinstance(percent, bool) or not 0 <= percent <= 100:
+                raise FeedbackError("invalid_progress")
+            self.require(frozenset({"progress"}))
+            self.receive(self.claim, Progress(percent))
+
+        callbacks = Feedback()
+        if "stage" in declared:
+            callbacks.stage = stage
+        if "progress" in declared:
+            callbacks.progress = progress
+        if "body" in declared:
+            receive = self.receive_body
+            if receive is None:
+                raise FeedbackError("missing_body_receiver")
+
+            def body(text: str) -> None:
+                if not isinstance(text, str) or not text:
+                    raise FeedbackError("invalid_body")
+                self.require(frozenset({"body"}))
+                receive(self.claim, text)
+
+            callbacks.body = body
+        return callbacks

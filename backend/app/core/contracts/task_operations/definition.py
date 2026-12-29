@@ -7,11 +7,16 @@ from typing import Generic, Literal, TypeVar, cast, get_args
 
 from pydantic import BaseModel, ValidationError
 
-from .feedback import Feedback, FeedbackBinding
+from .feedback import Feedback, FeedbackBinding, FeedbackError
 
 Action = Literal["submit", "query", "poll", "cancel", "download", "resume", "answer"]
 ActionHandler = Callable[[str], object]
 InputT = TypeVar("InputT", bound=BaseModel)
+
+
+@dataclass(frozen=True, slots=True)
+class ReportedFailure:
+    """业务主动返回明确失败，不携带私有信息。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +37,8 @@ class OperationDefinition(Generic[InputT]):
 
     feedback: frozenset[str] = frozenset()
 
+    output_model: type[BaseModel] | None = None
+
     def __post_init__(self) -> None:
         """装配前固定能力快照，必需动作缺失时拒绝整项定义。"""
         object.__setattr__(self, "resources", frozenset(self.resources))
@@ -45,7 +52,7 @@ class OperationDefinition(Generic[InputT]):
         if self.provider_mode not in ("direct", "remote"):
             raise ValueError(f"invalid_provider_mode: {reference}")
         object.__setattr__(self, "feedback", frozenset(self.feedback))
-        if not self.feedback <= {"stage"}:
+        if not self.feedback <= {"stage", "progress", "body"}:
             raise ValueError(f"invalid_feedback: {reference}")
         actions = self.required_actions.union(self.actions)
         if not actions.issubset(get_args(Action)):
@@ -78,6 +85,27 @@ class OperationDefinition(Generic[InputT]):
                 self.operation_key, self.operation_version
             ):
                 raise ValueError("feedback_denied")
-            execute = cast(Callable[[InputT, Feedback], object], self.execute)
-            return execute(data, feedback.bind(self.feedback))
-        return cast(Callable[[InputT], object], self.execute)(data)
+            callbacks = feedback.bind(self.feedback)
+        else:
+            callbacks = None
+
+        try:
+            if callbacks is None:
+                result = cast(Callable[[InputT], object], self.execute)(data)
+            else:
+                result = cast(Callable[[InputT, Feedback], object], self.execute)(data, callbacks)
+        except FeedbackError:
+            raise
+        except Exception:
+            raise ValueError("execution_exception") from None
+
+        if isinstance(result, ReportedFailure):
+            raise ValueError("reported_failure")
+        if self.output_model is None:
+            return result
+        try:
+            if isinstance(result, self.output_model):
+                result = result.model_dump()
+            return self.output_model.model_validate(result, strict=True, extra="forbid")
+        except ValidationError:
+            raise ValueError("invalid_output") from None
