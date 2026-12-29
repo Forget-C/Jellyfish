@@ -5,7 +5,8 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:\d+\/jellyfish_check_s05b_t(?:02|07|16|17|18|19|20|21|23|25|26|27|28|29|31|32|33|41|45|46|47|48|49|50|51|53|54|57|58|59)\w*$/)
 const glasses = process.argv.includes('--glasses')
 const existing = process.argv.includes('--existing-look')
-const references = process.argv.includes('--assistant-references')
+const upstream = process.argv.includes('--upstream-check')
+const references = upstream || process.argv.includes('--assistant-references')
 const received = []
 const provider = references && await (await import('./appearanceAssistant.browser-helpers.mjs')).startAssistant(messages => {
   received.push(JSON.stringify(messages))
@@ -33,7 +34,7 @@ const discard = process.argv.includes('--discard-look')
 const interaction = process.argv.includes('--interaction')
 const copy = process.argv.includes('--copy-look')
 const trace = copy || glasses || atomic || existing || race || scope || interaction || discard || invalid || exitLook || dynamic || process.argv.includes('--trace')
-const port = references ? 39609 : copy ? 31247 : glasses ? 31225 : atomic ? 31248 : existing ? 31219 : race ? 31251 : scope ? 31245 : process.argv.includes('--shared-original') ? 31250 : interaction ? Number(process.env.CAST_PORT || 31257) : discard ? 31254 : invalid ? 31228 : exitLook ? 31253 : dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
+const port = upstream ? 39610 : references ? 39609 : copy ? 31247 : glasses ? 31225 : atomic ? 31248 : existing ? 31219 : race ? 31251 : scope ? 31245 : process.argv.includes('--shared-original') ? 31250 : interaction ? Number(process.env.CAST_PORT || 31257) : discard ? 31254 : invalid ? 31228 : exitLook ? 31253 : dynamic ? 31227 : trace ? 31233 : process.argv.includes('--sync-look') ? 31246 : selective ? 31232 : borrow ? 31218 : locations ? 31249 : derive ? 31220 : recoverLook ? 31241 : retryLook ? 31226 : mixed ? 31229 : quick ? 31207 : cross ? 31223 : process.argv.includes('--bring-look') ? 31221 : 31202
 const lines = [quick ? '短发青年林渡跨过时间之门。' : '青年林渡跨过时间之门。', '老年林渡拄着手杖迎接年轻的自己。', '林渡转身。', '阿青从20到21岁，换职业、换装、短暂受伤，更换演员。']
 const raw = lines.join('\n')
 const identities = [{
@@ -199,7 +200,7 @@ async function run() {
   }
   if (mixed) {
     const { checkMixedActors } = await import('./plan-mixed-actors.mjs')
-    return checkMixedActors({ received: references && received, page, send, read, studio, controls, target, detail, role, button, output, writes })
+    return checkMixedActors({ upstream: upstream && { path, script, people }, received: references && received, page, send, read, studio, controls, target, detail, role, button, output, writes })
   }
   if (discard || exitLook || retryLook || process.argv.includes('--prepare-look')) {
     const { checkPrepareLook } = await import('./plan-prepare-look.mjs')

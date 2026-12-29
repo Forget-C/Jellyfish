@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 
-export async function checkMixedActors({ received, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
+export async function checkMixedActors({ upstream, received, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
   const url = studio + '/entities/character/' + role + '/looks'
   const before = await send(controls)
   writeFileSync(output + '/before.json', JSON.stringify(before))
@@ -92,6 +92,10 @@ export async function checkMixedActors({ received, page, send, read, studio, con
   assert.ok(retained.look_id)
   const snapshot = await read(target)
   assert.equal(snapshot.shared_looks.find(row => row.id === retained.look_id).description, '蓝色工装')
+  if (upstream) {
+    const { checkUpstream } = await import('./plan-upstream.mjs')
+    return checkUpstream({ ...upstream, received, page, button, send, read, controls, target, studio, actor: next })
+  }
   if (received) {
     await button('编辑摄影方向').click()
     await button('打开方案助手').click()
