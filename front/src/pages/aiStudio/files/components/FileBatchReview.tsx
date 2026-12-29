@@ -1,6 +1,6 @@
 import { localChoice } from '../../../../components/localChoice'
 import { useEffect, useRef, useState } from 'react'
-import { Button, Checkbox, Modal, Space, Spin } from 'antd'
+import { Button, Checkbox, Grid, Modal, Space, Spin } from 'antd'
 import { hasFileDraft } from '../fileDraft'
 import { FileBatchHistory, FileReviewLink } from './FileBatchHistory'
 import { FileDeletionProgress, FileRequestProgress } from './FileDeletionProgress'
@@ -24,6 +24,7 @@ function originalSize(detail?: FileDetailRead) {
 
 function ReviewSummary({ items, included }: { items: Item[]; included: Set<string> }) {
   const uiText = useUiText()
+  const { md } = Grid.useBreakpoint()
   let bytes = 0n
   let unknown = 0
   for (const item of items) {
@@ -32,6 +33,10 @@ function ReviewSummary({ items, included }: { items: Item[]; included: Set<strin
     if (size === undefined) unknown++
     else bytes += BigInt(size)
   }
+  if (!md) return <div role="status">
+    <div>{uiText('实际纳入')} {included.size} / {items.length}</div>
+    <div>{uiText('预计释放')} {bytes.toString()} B · {uiText('大小未知')} {unknown}</div>
+  </div>
   return <div role="status" style={{ overflowWrap: 'anywhere' }}>
     {uiText('所选原件')} {items.length}
     {groups.map(group => <span key={group}> · {uiText(group)} {items.filter(item => item.group === group).length}</span>)}
@@ -234,7 +239,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
       {!items ? <Spin /> : (mode !== 'overview' || items.length === 1) && <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
         <p>{uiText('仅统计纳入且大小已知的原件，实际可用空间变化以存储结果为准。')}</p>
         {groups.filter(group => !single || items[mode]?.group === group).map(group => <section key={group}>
-          <h3>{uiText(group)}</h3>
+          <h3>{uiText(group)} · {items.filter(row => row.group === group).length}</h3>
           {items.filter((item, index) => item.group === group && (!single || mode === index)).map(({ id, detail }) =>
             <article key={id} data-review-id={id} data-group={group} tabIndex={-1} ref={single ? card : undefined}>
               {single && <h4>{mode + 1} / {items.length} · {detail?.name ?? id}</h4>}
