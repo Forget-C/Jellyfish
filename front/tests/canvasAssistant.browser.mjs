@@ -1654,20 +1654,25 @@ try {
     saved.document.cards.find(row => row.id === 'target').prompt.segments[0].text = '已改为双手'
     await request('', { request_id: 'manual', expected_revision: saved.revision, document: saved.document }, 'PUT')
     const before = await request('')
+    const products = async () => (await request(checks + '/products')).map(row => row.run_id).sort()
+    const initialRuns = await products()
+    const proposeHand = async () => {
+      await openCanvasCard(page, 'check')
+      await page.getByRole('tab', { name: '检查记录' }).click()
+      const issues = page.getByRole('region', { name: '检查报告' }).getByRole('article')
+      await page.getByRole('combobox', { name: '选择检查报告' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText(/生成后.*产物/).click()
+      await issues.filter({ hasText: '铜扣缺失' }).waitFor()
+      await page.getByRole('combobox', { name: '选择检查报告' }).click()
+      await page.locator('.ant-select-dropdown:visible').getByText(/多材料验收/).click()
+      const hand = issues.filter({ hasText: '左手持伞需复核' })
+      await hand.getByRole('button', { name: '请助手修改 · other' }).waitFor()
+      await hand.getByRole('button', { name: '请助手修改 · target' }).click()
+      await activeDecision(approvalTitle).getByRole('button', { name: '同意', exact: true }).waitFor()
+    }
     await page.reload()
-    await openCanvasCard(page, 'check')
-    await page.getByRole('tab', { name: '检查记录' }).click()
-    const issues = page.getByRole('region', { name: '检查报告' }).getByRole('article')
-    await page.getByRole('combobox', { name: '选择检查报告' }).click()
-    await page.locator('.ant-select-dropdown:visible').getByText(/生成后.*产物/).click()
-    await issues.filter({ hasText: '铜扣缺失' }).waitFor()
-    await page.getByRole('combobox', { name: '选择检查报告' }).click()
-    await page.locator('.ant-select-dropdown:visible').getByText(/多材料验收/).click()
-    const hand = issues.filter({ hasText: '左手持伞需复核' })
-    await hand.getByRole('button', { name: '请助手修改 · other' }).waitFor()
     assert.equal(proposalRequests.length, 0)
-    await hand.getByRole('button', { name: '请助手修改 · target' }).click()
-    await activeDecision(approvalTitle).getByRole('button', { name: '同意', exact: true }).waitFor()
+    await proposeHand()
     const received = JSON.stringify(proposalRequests)
     assert.match(received, /核对换手时机/)
     assert.ok(received.includes(original.find(row => row.materials?.length).id))
@@ -1682,6 +1687,7 @@ try {
     const calls = proposalRequests.length
     const joint = original.find(row => row.materials?.length)
     const invalid = async (canvas, card_ids, generation = 0) => {
+      const calls = proposalRequests.length
       const response = await page.request.post(canvasChatApi + '/' + canvas.id + '/turns', {
         headers: { 'X-Conversation-Generation': String(generation) }, data: {
           request_id: crypto.randomUUID(), text: '请核对换手问题',
@@ -1700,16 +1706,78 @@ try {
     await invalid((await (await page.request.get(canvasApi + '/' + second.id)).json()).data, ['target'])
     await activeDecision(approvalTitle).getByRole('button', { name: '拒绝', exact: true }).click()
     await activeDecision(approvalTitle).waitFor({ state: 'hidden' })
-    await panel.getByRole('button', { name: '重置对话', exact: true }).click()
-    const reset = page.waitForResponse(reply => new URL(reply.url()).pathname.endsWith('/reset'))
-    await page.getByRole('dialog').getByRole('button', { name: '永久清除对话', exact: true }).click()
-    assert.ok((await reset).ok())
-    await invalid(before, ['other', 'target'], 1)
     assert.deepEqual((await request('')).document, before.document)
     assert.deepEqual(await reports(), original)
     assert.equal(reviewCalls.length, 2)
     assert.equal(repairGenerations.length, 2)
-    console.log({ canvas: free.id, second: second.id, reports: original.map(row => row.id), assistant: calls })
+    await panel.getByRole('button', { name: '关闭画布助手' }).click()
+    await panel.waitFor({ state: 'hidden' })
+    await proposeHand()
+    const proposals = async () => (await readCanvasChat(free.id)).turns.filter(turn => turn.proposal)
+    for (let i = 0; i < 80 && (await proposals()).length < 2; i++) await delay(100)
+    const turns = await proposals()
+    assert.deepEqual(turns.map(turn => turn.proposal.state), ['rejected', 'pending'])
+    const latest = structuredClone(before.document)
+    const body = doc => doc.cards.find(card => card.id === 'target').prompt.segments[0]
+    body(latest).text = '另一入口改成左手握柄'
+    const reader = await browser.newContext()
+    const url = canvasApi + '/' + free.id
+    const edit = await reader.request.put(url, { data: {
+      request_id: 'manual-after-preview', expected_revision: before.revision, document: latest,
+    } })
+    assert.ok(edit.ok(), await edit.text())
+    const approve = activeDecision(approvalTitle).getByRole('button', { name: '同意', exact: true })
+    const conflict = activeDecision('写入冲突')
+    await approve.or(conflict).first().waitFor()
+    if (!await conflict.isVisible()) await approve.click()
+    await conflict.locator('summary').filter({ hasText: '查看差异' }).click()
+    for (const value of ['已改为双手', body(latest).text, '右手持伞']) {
+      await conflict.getByText(value, { exact: true }).first().waitFor()
+    }
+    assert.deepEqual((await request('')).document, latest)
+    await conflict.getByRole('button', { name: '同意', exact: true }).click()
+    const revised = activeDecision(approvalTitle)
+    await revised.locator('summary').filter({ hasText: '待审版本' }).click()
+    for (const value of [body(latest).text, '右手持伞']) {
+      await revised.getByText(value, { exact: true }).filter({ visible: true }).first().waitFor()
+    }
+    const afterPreview = proposalRequests.length
+    await approve.click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().filter({ hasText: '已写入 1 张' }).waitFor()
+    const applied = structuredClone(latest)
+    body(applied).text = '右手持伞'
+    const verify = async expected => {
+      const read = async () => (await (await reader.request.get(url)).json()).data.document.cards
+      for (let i = 0; i < 60 && body({ cards: await read() }).text !== body(expected).text; i++) await delay(100)
+      assert.deepEqual(await read(), expected.cards)
+    }
+    await verify(applied)
+    await panel.getByRole('button', { name: '关闭画布助手' }).click()
+    await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+    await verify(latest)
+    await page.getByRole('button', { name: '重做操作', exact: true }).click()
+    await verify(applied)
+    const reopened = await reader.newPage()
+    await reopened.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+    await reopened.goto(base + '/canvases/' + free.id)
+    const editor = await openCanvasCard(reopened, 'target')
+    const prompt = editor.getByRole('textbox', { name: '模型正文', exact: true })
+    await prompt.waitFor()
+    assert.equal(await prompt.innerText(), '右手持伞')
+    await verify(applied)
+    await reader.close()
+    assert.equal(proposalRequests.length, afterPreview)
+    assert.deepEqual(await products(), initialRuns)
+    assert.deepEqual(await reports(), original)
+    assert.equal(reviewCalls.length, 2)
+    assert.equal(repairGenerations.length, 2)
+    await open()
+    await panel.getByRole('button', { name: '重置对话', exact: true }).click()
+    const reset = page.waitForResponse(reply => new URL(reply.url()).pathname.endsWith('/reset'))
+    await page.getByRole('dialog').getByRole('button', { name: '永久清除对话', exact: true }).click()
+    assert.ok((await reset).ok())
+    await invalid(await request(''), ['other', 'target'], 1)
+    console.log({ canvas: free.id, second: second.id, reports: original.map(row => row.id), assistant: proposalRequests.length })
   } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY) {
     const request = await prepareRepairCanvas()
     const checks = '/checks/check'
