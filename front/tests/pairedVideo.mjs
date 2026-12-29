@@ -236,6 +236,16 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
     await verifyTrial()
     if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
+    if (process.argv.includes('--access-check')) {
+      await closeCanvasDetails(page)
+      const { checkRunAccess } = await import('./pairedRunAccess.mjs')
+      await checkRunAccess({ page, b, read, send, controls, tasks, card, submitted, data, runtime })
+      await verifyCalls(after, [...passive, ...media])
+      await verifyTrial()
+      assert.deepEqual((await read(b())).document, ready.document)
+      assert.deepEqual((await read(detail)).first_delivery, receipt)
+      return
+    }
     if (updates || process.argv.includes('--paired-playback')) {
       await closeCanvasDetails(page)
       const { pairedPlayback } = await import('./pairedPlayback.mjs')

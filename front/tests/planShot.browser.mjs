@@ -44,7 +44,8 @@ const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const archiveRecovery = process.argv.includes('--archive-recovery')
 const comparePosition = process.argv.includes('--compare-position')
-const produceStill = comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')
+const originalRace = process.argv.includes('--original-race')
+const produceStill = originalRace || comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
@@ -160,9 +161,11 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(renameReferences && { prefix: 's10b18-', port: 21802, apiPort: 21803 }),
   ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
+  ...(originalRace && { prefix: 's10b66-', port: 26602, apiPort: 26603 }),
   ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   ...(raceCard && { prefix: 's10b27-', port: 22702, apiPort: 22703 }),
+  ...(process.argv.includes('--access-check') && { prefix: 's10b64-', port: 26402, apiPort: 26403 }),
   ...(checkBridge && { prefix: 's10b20-bridge-', port: 22005, apiPort: 22006 }),
   ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
@@ -3117,6 +3120,10 @@ async function run(layout, index) {
       }
       const { produceStartImage } = await import('./produceStartImage.mjs')
       await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition, archiveRecovery, comparePosition })
+      if (originalRace) {
+        const { checkOriginalRace } = await import('./originalRace.mjs')
+        await checkOriginalRace({ page, other, list, studio, canvasUrl, detail, read, send, controls, image, shot, api, query })
+      }
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
         await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
