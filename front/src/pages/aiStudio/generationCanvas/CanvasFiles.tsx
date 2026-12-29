@@ -244,7 +244,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
             : design && shots.length ? <ShotPreview
             thumbnails={new Map(currentResult?.items.map(file => [file.file_id, resolveAssetUrl(file.thumbnail)]))}
             runs={context.runs} canvas={canvas} selectedCards={selectedCards} catalog={context.catalog} outputs={context.outputs} />
-            : picking && shots.length ? <ShotSelections catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
+            : picking && shots.length ? <ShotSelections revision={savedRevision} catalog={context.catalog} outputs={context.outputs} onLocate={locate} canvas={canvas} shots={shots} runs={context.runs} onChange={onChange} /> : <>
           <div className="generation-files-filters">
             <Select aria-label={uiText('媒体类型')} value={mediaType ?? ''} options={[
               { value: '', label: uiText('全部类型') },

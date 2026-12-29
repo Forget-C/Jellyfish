@@ -6,7 +6,7 @@ import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.
 const prompt = text => ({ segments: [{ kind: 'text', id: crypto.randomUUID(), text }] })
 
 // 先固定 A 的文件、选片和运行，再将首交回执绑定到事前登记的两个位置。
-export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, frameVersions, archive }) {
+export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive }) {
   const endpoint = id => (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
   const save = (url, { revision, document }) => send(url(), {
     request_id: crypto.randomUUID(), expected_revision: revision, document,
@@ -110,6 +110,15 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
       execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=128x128:r=10:d=8',
         '-vf', 'drawbox=c=lime:t=fill:enable=between(t\\,7\\,7.4),drawbox=c=blue:t=fill:enable=gte(t\\,7.5)',
         '-c:v', 'libx264', fixture + '/sample.mp4'])
+    }
+    if (continuity) {
+      // 首交之外的手工补镜与前段同角色、相邻，但没有承接或素材引用。
+      const delivered = draft.document.cards.find(c => c.id === shot.id)
+      const person = { participant_id: 'corridor', identity: '林渡', costume: '蓝衣' }
+      delivered.participants = [...(delivered.participants ?? []), person]
+      draft.document.cards.push({ id: 'adjacent', type: 'direction.shot', name: '走廊补镜',
+        participants: [person], design_requirements: { continuity: '补镜独立备注' } })
+      draft.document.design_requirements = { ...draft.document.design_requirements, continuity: '共同要求蓝衣' }
     }
     await save(b, draft)
     if (manualSeven) {
@@ -224,6 +233,11 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     await verifyCalls(after, [...passive, ...media])
     if (manualSeven) {
       await closeCanvasDetails(page)
+      if (continuity) {
+        await continuity.verify({ page, made, shot, b, read, save, controls, after, rear, detail })
+        await verifyCalls(after, passive)
+        return verifyTrial()
+      }
       const { manualHandoff } = await import('./manualHandoff.mjs')
       await manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
