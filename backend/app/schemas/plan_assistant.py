@@ -8,6 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from app.schemas.canvas_assistant_generation import CanvasAssistantSkillUse
 
 
+class PlanRoleReference(BaseModel, extra="forbid"):
+    """位置由正式方案解析，客户端不提交演员、造型正文或文件。"""
+
+    participant_id: str = Field(min_length=1)
+    item_id: str = Field(min_length=1)
+    details: bool = Field(strict=True)
+
+
 class PlanDiscussion(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -15,6 +23,7 @@ class PlanDiscussion(BaseModel):
     revision: int = Field(ge=1)
     scene_id: str = Field(min_length=1)
     department: Literal["camera", "art"]
+    role_reference: PlanRoleReference | None = Field(None, exclude_if=lambda value: value is None)
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
 
 

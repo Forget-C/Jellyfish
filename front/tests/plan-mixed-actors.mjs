@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 
-export async function checkMixedActors({ page, send, read, studio, controls, target, detail, role, button, output, writes }) {
+export async function checkMixedActors({ received, page, send, read, studio, controls, target, detail, role, button, output, writes }) {
   const url = studio + '/entities/character/' + role + '/looks'
   const before = await send(controls)
   writeFileSync(output + '/before.json', JSON.stringify(before))
@@ -92,6 +92,98 @@ export async function checkMixedActors({ page, send, read, studio, controls, tar
   assert.ok(retained.look_id)
   const snapshot = await read(target)
   assert.equal(snapshot.shared_looks.find(row => row.id === retained.look_id).description, '蓝色工装')
+  if (received) {
+    await button('编辑摄影方向').click()
+    await button('打开方案助手').click()
+    await page.getByLabel('@专业与场次').selectOption('camera:s1', { timeout: 4000 })
+    await page.getByLabel('@角色与造型').selectOption({ index: 1 })
+    assert.match(await page.getByLabel('@角色与造型').locator('option:checked').innerText(), /护士.*p1.*i1.*工装/)
+    await button('下一页').last().click()
+    assert.match(await page.getByLabel('@角色与造型').locator('option:checked').innerText(), /护士.*i1/)
+    await button('上一页').last().click()
+    await page.getByLabel('给方案助手发消息').fill('看位置摘要')
+    await button('发送消息').click()
+    await page.getByText('只核对选中动作。').waitFor()
+    assert.equal(received.length, 2)
+    for (const message of received.splice(0)) {
+      assert.match(message, /仅本位置摘要/)
+      assert.doesNotMatch(message, /护士递水|蓝色工装|林雨|江涛|护士离开|护士回头|青年林渡/)
+    }
+    await page.getByLabel('读取本次造型详情').check()
+    await page.getByLabel('给方案助手发消息').fill('核对出镜位置')
+    const post = page.waitForResponse(r => r.url().endsWith('/assistant') && r.request().method() === 'POST')
+    await button('发送消息').click()
+    const response = await post
+    assert.ok(response.ok(), await response.text())
+    await page.getByText('只核对选中动作。').nth(1).waitFor()
+    assert.equal(received.length, 2)
+    for (const message of received) {
+      for (const value of ['护士递水', '蓝色工装', '林雨', '江涛', retained.look_photo.look_image_id]) assert.ok(message.includes(value), value)
+      assert.doesNotMatch(message, /护士离开|护士回头|阿武|晚宴|青年林渡/)
+      for (const image of images) {
+        if (image.id !== retained.look_photo.look_image_id) assert.ok(!message.includes(image.id))
+      }
+      assert.ok(!message.includes(retained.look_photo.file_id))
+    }
+    const [summary, turn] = await read(target + '/assistant')
+    assert.match(summary.label, /正文未读/)
+    assert.match(turn.label, /已读正文/)
+    assert.doesNotMatch(JSON.stringify(turn), /阿武|晚宴|青年林渡/)
+    assert.doesNotMatch(await page.getByRole('log').last().innerText(), /阿武|晚宴|青年林渡/)
+    for (const [change, status] of [
+      [{ revision: snapshot.revision - 1 }, 409],
+      [{ role_reference: { ...turn.command.role_reference, participant_id: 'p5' } }, 409],
+      [{ role_reference: { ...turn.command.role_reference, file_id: 'other' } }, 422],
+    ]) {
+      const denied = await page.request.post(target + '/assistant', {
+        data: { ...turn.command, request_id: crypto.randomUUID(), ...change },
+      })
+      assert.equal(denied.status(), status, await denied.text())
+    }
+    assert.equal(received.length, 2)
+    await page.getByLabel('@专业与场次').selectOption('art:s1')
+    await page.getByLabel('@角色与造型').selectOption({ index: 2 })
+    await page.getByLabel('读取本次造型详情').check()
+    await page.getByLabel('给方案助手发消息').fill('另一个位置')
+    await button('发送消息').click()
+    await page.getByText('只核对选中动作。').nth(2).waitFor()
+    assert.equal(received.length, 4)
+    for (const message of received.slice(2)) {
+      assert.match(message, /美术/)
+      assert.match(message, /护士离开/)
+      assert.doesNotMatch(message, /护士递水|蓝色工装|林雨|只核对选中动作/)
+    }
+    const pending = await page.request.post(target + '/assistant', { data: {
+      ...turn.command, request_id: crypto.randomUUID(), role_reference: { participant_id: 'p4', item_id: 'i2', details: true },
+    } })
+    assert.equal(pending.status(), 409)
+    const visible = [summary]
+    for (const [participant_id, item_id, name, absent] of [
+      ['p2', 'i1', '青年林渡', '护士离开'], ['p4', 'i2', '林渡', '护士递水'],
+    ]) {
+      const other = await send(target + '/assistant', { ...turn.command, request_id: crypto.randomUUID(),
+        role_reference: { participant_id, item_id, details: participant_id === 'p2' } })
+      if (!other.command.role_reference.details) visible.push(other)
+      assert.ok(other.label.includes('@' + name + ' · ' + participant_id))
+      for (const message of received.slice(-2)) {
+        assert.ok(message.includes(participant_id))
+        assert.ok(!message.includes(absent))
+        assert.doesNotMatch(message, /林雨|江涛|蓝色工装|只核对选中动作/)
+      }
+    }
+    assert.equal(received.length, 8)
+    await send(controls, { denied_production_project: 'canvas-project' })
+    for (const request_id of [turn.command.request_id, crypto.randomUUID()]) {
+      const denied = await page.request.post(target + '/assistant', { data: { ...turn.command, request_id } })
+      assert.equal(denied.status(), 403, await denied.text())
+    }
+    assert.deepEqual(await read(target + '/assistant'), visible)
+    assert.equal(received.length, 8)
+    await send(controls, { denied_production_project: '' })
+    assert.ok(turn.skills.some(skill => skill.id === 'shot-staging'))
+    assert.deepEqual(await read(target), snapshot)
+    return
+  }
   const body = last.postDataJSON()
   const headers = { 'X-Storyboard-Window': last.headers()['x-storyboard-window'] }
   const { retain, photo, ...location } = body.look_photo
