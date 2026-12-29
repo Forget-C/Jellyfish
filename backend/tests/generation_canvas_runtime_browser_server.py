@@ -2130,8 +2130,7 @@ async def lifespan(_app):
                     return httpx.Response(400, json={'message': 'controlled media failure'})
             if storyboard_video_fixture and request.url.host == 'video.test':
                 if request.method == 'POST':
-                    if control.pop('media_submit_reply', None) == 'lost':
-                        raise httpx.ReadError('controlled submission response loss', request=request)
+                    reply = control.pop('media_submit_reply', None)
                     remote = 'storyboard-video'
                     if control.get('media_cancel_reply') or control.get('archive_pending'):
                         remote += '-' + str(len(control['media_calls']))
@@ -2139,6 +2138,8 @@ async def lifespan(_app):
                         remote = 'held-video-' + str(len(control['media_calls']))
                     while control['media_hold']:
                         await asyncio.sleep(.02)
+                    if reply == 'lost':
+                        raise httpx.ReadError('controlled submission response loss', request=request)
                     return httpx.Response(200, json={'task_id': remote})
                 control.setdefault('video_queries', []).append(request.url.path)
                 if interrupt_archive('poll'):
