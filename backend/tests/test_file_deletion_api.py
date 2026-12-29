@@ -30,6 +30,12 @@ class DeletionS3:
         assert Bucket == "test-bucket"
         return {"Body": BytesIO(self.objects[Key])}
 
+    def head_object(self, *, Bucket, Key):
+        assert Bucket == "test-bucket"
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": len(self.objects[Key])}
+
     def delete_object(self, *, Bucket, Key):
         assert Bucket == "test-bucket"
         self.deletes.append(Key)
@@ -107,11 +113,13 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
                 backend.failing_key = f"test/files/{failure}.png"
                 await cleaner.run_once()
                 backend.failing_key = None
-            assert backend.deletes == ([original] if failure == "original" else [original, thumbnail])
+            assert backend.deletes == [original, thumbnail]
+            retry = [] if failure == "journal" else [f"test/files/{failure}.png"]
+            assert list(backend.objects) == retry
+            assert (await client.get(path)).json()["data"]["deletion_status"] == "pending"
 
             await cleaner.run_once()
-            assert backend.deletes[-2:] == [original, thumbnail]
-            assert len(backend.deletes) == (3 if failure == "original" else 4)
+            assert backend.deletes == [original, thumbnail, *retry]
             assert not backend.objects
             completed = backend.deletes.copy()
             await cleaner.run_once()
