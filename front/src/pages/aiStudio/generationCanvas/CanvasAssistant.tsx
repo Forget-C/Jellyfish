@@ -1030,6 +1030,8 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       onClick={open ? close : () => openDrawer()} />
     {open && <aside ref={panel} id={panelId} className="canvas-assistant-panel" tabIndex={-1} aria-label={uiText("画布助手")}
       onKeyDown={event => {
+        // 通过 Portal 打开的选材弹窗自行处理 Escape，保留助手和待发附件。
+        if (!event.currentTarget.contains(event.target as Node)) return
         if (!resetOpen && event.key === 'Escape' && !event.nativeEvent.isComposing && !(event.target instanceof HTMLElement && event.target.getAttribute('aria-expanded') === 'true')) {
           event.stopPropagation()
           close()

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { createServer as createViteServer } from 'vite'
-import { browserCleanup, browserOutput, captureBackend } from './browser-runtime.mjs'
+import { browserCleanup, browserOutput, browserStartupAttempts, captureBackend } from './browser-runtime.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const output = await browserOutput('jellyfish-canvas-assistant-media-')
@@ -65,7 +65,11 @@ let server, browser
 const cleanup = browserCleanup(() => ({ browser, server, backend }))
 try {
   let ready = false
-  for (let attempt = 0; attempt < 80; attempt++) {
+  const attempts = browserStartupAttempts({
+    CANVAS_BROWSER_DATABASE_URL: process.env.CANVAS_ASSISTANT_MYSQL_URL,
+    CANVAS_BROWSER_MYSQL_STARTUP_MS: process.env.CANVAS_BROWSER_MYSQL_STARTUP_MS,
+  })
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (backend.exitCode !== null) throw new Error('isolated backend exited')
     try { if ((await fetch(canvases)).ok) { ready = true; break } } catch { /* Startup. */ }
     await delay(250)
