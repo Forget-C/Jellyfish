@@ -71,15 +71,16 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
 }
 
 export async function runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
-  members, prompt, media, beforeRun, previous = [], previewOnly = false }) {
+  members, prompt, media, beforeRun, previous = [], previewOnly = false, openWithKeyboard }) {
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + cv.id)
-  const detail = await openCanvasCard(page, model.id)
+  const open = openWithKeyboard || openCanvasCard
+  const detail = await open(page, model.id)
   const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
-  const preview = pending('/precheck')
-  await detail.getByRole('button', { name: '预检运行' }).click()
-  const check = (await (await preview).json()).data
+  const precheck = detail.getByRole('button', { name: '预检运行' })
+  const [responsePreview] = await Promise.all([pending('/precheck'), openWithKeyboard ? precheck.press('Enter') : precheck.click()])
+  const check = (await responsePreview.json()).data
   console.log('预检', JSON.stringify(check.input))
   assert.ok(check.can_run, JSON.stringify(check.diagnostics))
   const files = members.map(m => m.file_id)
@@ -123,11 +124,11 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   const after = await read(controls)
   assert.equal(after.media_calls.length, media.length + 1)
   const { path, body, digest } = after.media_calls.at(-1)
-  assert.equal(path, '/v1/images/edits')
+  assert.equal(path, members.length ? '/v1/images/edits' : '/v1/images/generations')
   assert.equal(body.model, 'gpt-image-1')
   assert.equal(body.n, 1)
   assert.equal(body.prompt, prompt)
-  assert.deepEqual(body.images, members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
+  assert.deepEqual(body.images ?? [], members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
   assert.equal(node.outputs.length, 1)
   assert.ok(node.result_set_id && node.current_output_updated)
   const file = node.outputs[0].file_id
@@ -135,7 +136,7 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   assert.equal(createHash('sha256').update(await result.body()).digest('hex'), digest)
   console.log('成果', node.result_set_id, file, digest)
   await page.reload()
-  await openCanvasCard(page, model.id)
+  await open(page, model.id)
   await page.getByRole('region', { name: '当前正式输出', exact: true }).waitFor()
   assert.deepEqual(await read(endpoint('/run-receipt'), command), receipt)
   assert.deepEqual((await read(endpoint('/runtime'))).runs, state.runs)
