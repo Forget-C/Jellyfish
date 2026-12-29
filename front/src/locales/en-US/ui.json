@@ -1,4 +1,12 @@
 {
+  "本机草稿": "Local draft",
+  "草稿": "Draft",
+  "请核对另一窗口的修改，处理修订冲突后再执行。": "Review the changes in the other window and resolve the revision conflict before continuing.",
+  "保存未确认。请核对差异，重新保存画布后再执行。": "Save unconfirmed. Review the differences and save the canvas again before continuing.",
+  "可先讨论。采用草稿请保存修改，沿用已保存内容请取消编辑。正式操作前请核对保存状态。": "You can discuss this first. Save your edits to use the draft, or cancel editing to keep the saved version. Check the save status before proceeding.",
+  "最多引用 4 份素材": "You can reference up to 4 media files",
+  "未能核清原选择，请重新核对或取消清单。": "Could not verify the full selection. Check it again or cancel the list.",
+  "重新核对所选文件": "Recheck selected files",
   "请选择镜头": "Select a shot",
   "拆镜或合并相邻镜头": "Split a shot or merge adjacent shots",
   "核对本场分镜生成范围": "Review storyboard scope for this scene",

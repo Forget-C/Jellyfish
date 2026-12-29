@@ -37,3 +37,5 @@ pages/aiStudio/generationCanvas/AssistantDraftNotice.tsx — 保存未确认。�
 pages/aiStudio/generationCanvas/AssistantDraftNotice.tsx — 可先讨论。采用草稿请保存修改，沿用已保存内容请取消编辑。正式操作前请核对保存状态。
 pages/aiStudio/generationCanvas/CanvasAssistant.tsx — 最多引用 4 份素材
 ```
+
+[双线审查复验](../review-fixes.md#剩余票双线审查复验)　补齐缺少的六项英语资源，常规测试和类型检查通过。原工作台失败与跨阶段缺证保留。

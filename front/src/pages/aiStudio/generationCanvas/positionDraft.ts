@@ -1,4 +1,4 @@
-import { promptReferenceLabel } from './inputBindings'
+import { promptSegmentLabel } from './inputBindings'
 import type { CanvasDocument, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { draftDesignPrompt } from '../designPrompt'
 import { arrangedPositions } from './ShotPositions'
@@ -21,8 +21,7 @@ export function replacementDraft(document: CanvasDocument, card: ImageModelCard 
       continue
     }
     if (part.kind !== 'reference') return { issue: '已有正文或引用，请先手动核对' }
-    const binding = card.input_bindings?.find(item => item.id === part.binding_id)
-    const label = promptReferenceLabel(document, card.id, binding)
+    const label = promptSegmentLabel(document, card, part)
     if (!label) return { issue: '请核对参与者身份与素材引用' }
     before += label
     references += label

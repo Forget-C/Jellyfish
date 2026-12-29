@@ -1,9 +1,14 @@
 """Verify an approved layout stays pending until the current editor reports its outcome."""
 
+import asyncio
 import json
 
 import httpx
 import pytest
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+from app.models.canvas_assistant import CanvasAssistantTurn
 
 from app.models.llm import Model
 from tests.test_canvas_assistant_edit_api import assistant_edit_model  # pylint: disable=unused-import
@@ -104,10 +109,12 @@ async def test_large_layout_summary_can_resume_and_reread_original_proposal(canv
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('canvas_client', ['sqlite'], indirect=True)
-@pytest.mark.parametrize('delete_project', [False, True])
-@pytest.mark.parametrize('stop_outcome', [None, 'applied', 'stale'])
-async def test_layout_approval_survives_reload_and_records_one_editor_receipt(canvas_client, monkeypatch, delete_project, stop_outcome):
+@pytest.mark.parametrize(('canvas_client', 'delete_project', 'stop_outcome', 'interrupt'), [
+    ('sqlite', project, outcome, False) for project in (False, True) for outcome in (None, 'applied', 'stale')
+] + [('sqlite', False, None, True), ('sqlite', False, 'before_claim', True), ('mysql', False, None, True)],
+    indirect=['canvas_client'])
+async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
+        canvas_client, monkeypatch, delete_project, stop_outcome, interrupt, request):
     if delete_project:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '布局'})).json()['data']
         target = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -170,7 +177,7 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
               'context': {'draft': draft, 'revision': revision, 'scope': 'selection', 'card_ids': ['left', 'right'],
                           'layout_positions': {'left': {'x': 100, 'y': 100}, 'right': {'x': 310, 'y': 100}}}}
     reviews = []
-    automatic = not delete_project and stop_outcome is None
+    automatic = interrupt or (not delete_project and stop_outcome is None)
     if automatic:
         assert (await canvas_client.patch(assistant + '/approval', json={'approval_mode': 'automatic'})).is_success
         source['text'] = '把这两张卡分组为片头并向右移动210'
@@ -182,9 +189,22 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     decision = canvas_chat_action_url(assistant, '/layout/layout')
     assert (await canvas_client.post(decision, json={'action': 'applied'})).status_code == 409
     assert response.detail['automatic_approval'] == automatic
-    approved = await canvas_client.post(decision, json={'action': 'automatic' if automatic else 'approve'})
-    assert approved.status_code == 200, approved.text
-    assert approved.json()['data']['state'] == 'waiting'
+    if automatic and interrupt:
+        # Simulate an interrupted projection after the independent signing transaction.
+        def interrupt_projection(db, *_):
+            if any(isinstance(row, CanvasAssistantTurn) and row.layout['state'] == 'waiting' for row in db.dirty):
+                raise RuntimeError('projection interrupted')
+
+        event.listen(Session, 'before_flush', interrupt_projection)
+        try:
+            with pytest.raises(RuntimeError, match='projection interrupted'):
+                await canvas_client.post(decision, json={'action': 'automatic'})
+        finally:
+            event.remove(Session, 'before_flush', interrupt_projection)
+    else:
+        approved = await canvas_client.post(decision, json={'action': 'automatic' if automatic else 'approve'})
+        assert approved.status_code == 200, approved.text
+        assert approved.json()['data']['state'] == 'waiting'
     if automatic:
         review, = reviews
         assert review['user_request'] == source['text']
@@ -202,7 +222,20 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     stopped = await canvas_client.post(canvas_chat_action_url(assistant, '/turns/stopped-layout/stop/snapshot'))
     assert stopped.status_code == 200, stopped.text
     assert (await canvas_client.post(stopped_layout, json={'action': 'claim'})).status_code == 409
-    claimed = await canvas_client.post(decision, json={'action': 'claim'})
+    if stop_outcome == 'before_claim':
+        stopped = await canvas_client.post(canvas_chat_action_url(assistant, '/turns/layout/stop/snapshot'))
+        assert stopped.is_success, stopped.text
+        assert (await canvas_client.post(decision, json={'action': 'claim'})).status_code == 409
+        assert len(reviews) == 1
+        assert (await delete_target(revision)).is_success
+        return
+    if request.node.callspec.params['canvas_client'] == 'mysql':
+        replies = await asyncio.gather(*(canvas_client.post(decision, json={'action': 'claim'}) for _ in range(2)))
+        assert all(reply.is_success for reply in replies)
+        assert sorted(reply.json()['meta']['claimed'] for reply in replies) == [False, True]
+        claimed = next(reply for reply in replies if reply.json()['meta']['claimed'])
+    else:
+        claimed = await canvas_client.post(decision, json={'action': 'claim'})
     assert claimed.json()['data']['state'] == 'executing'
     assert claimed.json()['meta'] == {'claimed': True}
     replay = {**claimed.json(), 'meta': {'claimed': False}}
@@ -233,7 +266,9 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     assert acknowledged.json()['data']['state'] == action
     if automatic:
         latest = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
+        assert len(reviews) == 1
         entry, = latest['approval_audit']
+        assert entry['decision_id'] == history.json()['data']['history']['turns'][0]['approval_audit'][0]['decision_id']
         assert (entry['executor'], entry['outcome']) == ('canvas-editor', 'applied')
     assert (await canvas_client.post(decision, json={'action': action})).json() == acknowledged.json()
     other = 'stale' if action == 'applied' else 'applied'

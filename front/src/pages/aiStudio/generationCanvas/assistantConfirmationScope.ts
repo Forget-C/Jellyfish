@@ -3,14 +3,14 @@ import type { useUiText } from '../../../uiText'
 
 type ScopeEdge = Pick<GenerationCanvasEdge, 'source_card' | 'target_card'> & Partial<Pick<GenerationCanvasEdge, 'source_port' | 'target_port'>>
 
-export function confirmationGroupScope({ group, context }: { group: Pick<CanvasAssistantEditGroup, 'edits' | 'review_cards'>; context?: CanvasAssistantReadContext | null }, currentEdges: GenerationCanvasEdge[], cardName: (id: string) => string) {
+export function confirmationGroupScope({ group, context }: { group: Pick<CanvasAssistantEditGroup, 'edits' | 'review_cards'>; context?: CanvasAssistantReadContext | null }, document: CanvasDocument, cardName: (id: string) => string) {
   const affected = new Map(group.review_cards.map(id => [id, cardName(id)]))
   const links = new Map<string, { from: string; to?: string; ports?: string }>()
   const historicalEdges = (context?.edges ?? []) as Partial<GenerationCanvasEdge>[]
   const edges = new Map(historicalEdges.filter((edge): edge is GenerationCanvasEdge =>
     typeof edge.id === 'string' && typeof edge.source_card === 'string' && typeof edge.target_card === 'string')
     .map(edge => [edge.id, edge]))
-  for (const edge of currentEdges) edges.set(edge.id, edge)
+  for (const edge of document.edges ?? []) edges.set(edge.id, edge)
 
   function addLink(id: string, edge: ScopeEdge) {
     const from = affected.get(edge.source_card) ?? cardName(edge.source_card)
@@ -23,7 +23,12 @@ export function confirmationGroupScope({ group, context }: { group: Pick<CanvasA
 
   for (const { card_id, target, before } of group.edits) {
     if (!affected.has(card_id)) affected.set(card_id, cardName(card_id))
-    if ('source_card' in target) addLink(target.connection_id, target)
+    if (target.kind === 'release_binding' && 'binding_id' in target) {
+      const card = document.cards?.find(item => item.id === card_id)
+      const source = card && 'input_bindings' in card
+        ? card.input_bindings?.find(item => item.id === target.binding_id)?.source : undefined
+      if (source && (!source.canvas_id || source.canvas_id === document.id)) affected.set(source.card_id, cardName(source.card_id))
+    } else if ('source_card' in target) addLink(target.connection_id, target)
     else if ('reference_card_id' in target) {
       affected.set(target.reference_card_id, '图片内容卡')
       addLink(target.edge_id, { source_card: target.reference_card_id, source_port: 'image', target_card: card_id, target_port: 'first_frame' })
@@ -43,15 +48,9 @@ export function confirmationGroupScope({ group, context }: { group: Pick<CanvasA
 
 export function confirmationScopeSummary(groups: Parameters<typeof confirmationGroupScope>[0][], currentCard: string,
   document: CanvasDocument, uiText: ReturnType<typeof useUiText>, generationCount = 0) {
-  const scopes = groups.map(group => confirmationGroupScope(group, document.edges ?? [], id => id))
+  const scopes = groups.map(group => confirmationGroupScope(group, document, id => id))
   const related = new Set(scopes.flatMap(scope => [...scope.affected.keys()]))
   const edits = groups.flatMap(({ group }) => group.edits)
-  for (const { card_id, target } of edits) {
-    if (target.kind !== 'release_binding' || !('binding_id' in target)) continue
-    const card = document.cards?.find(item => item.id === card_id)
-    const binding = card && 'input_bindings' in card ? card.input_bindings?.find(item => item.id === target.binding_id) : undefined
-    if (binding && (!binding.source.canvas_id || binding.source.canvas_id === document.id)) related.add(binding.source.card_id)
-  }
   related.delete(currentCard)
   const targets = edits.map(edit => edit.target.kind)
   return [

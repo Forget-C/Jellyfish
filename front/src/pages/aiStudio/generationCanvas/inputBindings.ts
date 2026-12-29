@@ -26,6 +26,10 @@ export function promptInputPort(card: GenerationCard, source: OutputIdentity, co
 
 
 /** 整份对比时展开本画布文字，并保留引用代号与实际来源供核对。 */
+export function promptSegmentLabel(document: CanvasDocument, card: { id: string; input_bindings?: InputBinding[] }, part: PromptReference) {
+  return promptReferenceLabel(document, card.id, card.input_bindings?.find(binding => binding.id === part.binding_id))
+}
+
 export function promptReferenceLabel(document: CanvasDocument, receiver: string, binding?: InputBinding) {
   if (!binding || binding.source.canvas_id !== document.id || binding.input_port !== 'text' || binding.source.port_id !== 'text') return
   const source = document.cards?.find(item => item.id === binding.source.card_id)

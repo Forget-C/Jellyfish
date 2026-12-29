@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict'
+import { requireAssistantTestDatabase } from './assistantTestDatabase.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 import { execFileSync } from 'node:child_process'
 import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
-assert.equal(db.hostname, '127.0.0.1')
-assert.equal(db.protocol, 'mysql+aiomysql:')
-assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+requireAssistantTestDatabase()
 const fixture = join(process.env.JELLYFISH_BROWSER_OUTPUT, 'sample.mp4')
 const received = []
 const provider = await startAssistant(messages => {
@@ -80,6 +78,10 @@ try {
   const current = async () => (await send(path())).document.cards.find(c => c.id === 'door')
   assert.ok(!(await current()).alternatives[0].production_positions[0].selection)
   await page.getByRole('button', { name: '选择拍法、位置和版本' }).click({ timeout: 4000 })
+  for (const version of versions) {
+    const row = page.getByRole('button', { name: '查看运行 · ' + version.run_id }).locator('..')
+    assert.match(await row.innerText(), version === whole || version === fourth ? /当前输出/ : /历史版本/)
+  }
   const saved = () => page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
   await click('选用 · ' + second.file_id)
   await saved()
@@ -197,7 +199,7 @@ try {
   }
   assert.equal(await list.locator('a[href^="/files?file="]').count(), 3)
   const reviewLink = list.getByRole('link', { name: '前往文件管理核对清单' })
-  const href = '/files?review=' + second.file_id + '&review=' + frame.file_id + '&review=' + copy.file_id
+  const href = '/files?review=' + second.file_id + '&review=' + frame.file_id + '&review=' + copy.file_id + '&reviewSource=all'
   assert.equal(await reviewLink.getAttribute('href', { timeout: 4000 }), href)
   for (const reply of ['全部同意', '帮我删掉']) {
     await guardFileReview(reply, list)
@@ -229,6 +231,14 @@ try {
   assert.equal(await list.getByRole('link').count(), 0)
   assert.equal(await list.getByRole('checkbox', { checked: true }).count(), 0)
   await choose(frame).check()
+  await choose(copy).check()
+  // A transient transport failure must not turn the original pair into a one-file review.
+  await page.route(url => url.pathname.endsWith('/files/' + copy.file_id), route => route.abort(), { times: 1 })
+  await list.getByRole('button', { name: '核对所选文件' }).click()
+  await list.getByRole('alert').waitFor({ timeout: 5000 })
+  assert.equal(await list.getByRole('link').count(), 0)
+  await list.getByRole('button', { name: '重新核对所选文件' }).click()
+  assert.equal(await reviewLink.getAttribute('href'), '/files?review=' + frame.file_id + '&review=' + copy.file_id + '&reviewSource=content')
   await list.getByRole('button', { name: '取消清单' }).click()
   assert.equal(await list.count(), 0)
   await prepare.click()

@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
+import { requireAssistantTestDatabase } from './assistantTestDatabase.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
-const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
-assert.equal(db.protocol, 'mysql+aiomysql:')
-assert.equal(db.hostname, '127.0.0.1')
-assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+requireAssistantTestDatabase()
 const received = []
 const separation = process.argv.includes('--active-turn')
 const batch = process.argv.includes('--batch')
@@ -49,6 +47,15 @@ const provider = await startAssistant(async (messages, turn) => {
     return call('preview_canvas_changes', { groups: items.map(([card_id, text]) => ({
       title: '调整为' + text, changes: [{ kind: 'edit_field', change: { card_id, target: { kind: 'card_text' }, text } }],
     })) })
+  }
+  if (JSON.stringify(turn[0]).includes('解除两卡采用')) {
+    if (turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return { role: 'assistant', content: '已预演。' }
+    return call('preview_canvas_changes', { groups: [
+      ...['A', 'B'].map(card_id => ({ title: '取消' + card_id, changes: [
+        { kind: 'remove', card_id, target: { kind: 'release_binding', binding_id: 'selected-image' } },
+      ] })),
+      { title: '调整光照', changes: [{ kind: 'edit_field', change: { card_id: 'light', target: { kind: 'card_text' }, text: '柔和' } }] },
+    ] })
   }
   if (JSON.stringify(turn[0]).includes('新建连线')) {
     if (turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return { role: 'assistant', content: '已预演。' }
@@ -353,6 +360,14 @@ try {
     console.log(many.id, source.request_id)
     await page.getByRole('button', { name: '集中核对' }).click({ timeout: 5000 })
     await page.getByText('采用 3 组 · 5 项操作 · 影响 4 张卡').waitFor()
+    const lightBox = page.getByRole('checkbox', { name: '采用调整光照' })
+    await lightBox.uncheck()
+    await page.getByRole('button', { name: '逐卡核对' }).press('Enter')
+    assert.equal(await page.locator('[data-approval-review-heading]:focus').count(), 1)
+    assert.equal(await lightBox.isChecked({ timeout: 3000 }), false)
+    await page.getByRole('button', { name: '集中核对' }).press('Enter')
+    assert.equal(await lightBox.isChecked(), false)
+    await lightBox.check()
     const confirm = page.getByRole('button', { name: '确认所选改动' })
     assert.ok(await confirm.isDisabled())
     await page.screenshot({ path: output + '/overview.png' })
@@ -382,6 +397,24 @@ try {
     assert.equal(doc.edges[0].target_card, doc.cards.find(card => card.prompt?.segments[0]?.text === '近景').id)
     console.log('集中确认', combinedReceipt.request_id)
     await page.setViewportSize({ width: 1280, height: 720 })
+    const shared = await send(studio + '/generation-canvases', { name: '共享来源' })
+    const targets = ['A', 'B']
+    const sourceImage = { canvas_id: shared.id, card_id: 'reference', port_id: 'image', position: 0 }
+    await send(studio + '/generation-canvases/' + shared.id, { request_id: crypto.randomUUID(), expected_revision: shared.revision,
+      document: { ...shared.document, cards: [light, { id: 'reference', type: 'model.image' },
+        ...targets.map(id => ({ id, type: 'model.image', input_bindings: [{ id: 'selected-image', input_port: 'image', source: sourceImage }] }))],
+        edges: targets.map(id => ({ id, source_card: 'reference', source_port: 'image', target_card: id, target_port: 'image' })),
+        input_order: Object.fromEntries(targets.map(id => [id, { image: [id] }])) } }, 'PUT')
+    await open(shared.id)
+    await speak('解除两卡采用，再调整光照')
+    const release = await completed(shared.id, 0)
+    assert.equal(release.proposal?.groups.length, 3, JSON.stringify(release.proposal_issues))
+    await page.getByRole('button', { name: '集中核对' }).click({ timeout: 5000 })
+    await page.getByText('采用 3 组 · 3 项操作 · 影响 4 张卡').waitFor({ timeout: 3000 })
+    await page.getByRole('checkbox', { name: '采用取消A' }).uncheck()
+    await page.getByText('采用 2 组 · 2 项操作 · 影响 3 张卡').waitFor({ timeout: 3000 })
+    await page.getByRole('checkbox', { name: '采用取消B' }).uncheck()
+    await page.getByText('采用 1 组 · 1 项操作 · 影响 1 张卡').waitFor({ timeout: 3000 })
   }
 
   const third = await create('已过期')

@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
+import { requireAssistantTestDatabase } from './assistantTestDatabase.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
-const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
-assert.equal(db.protocol, 'mysql+aiomysql:')
-assert.equal(db.hostname, '127.0.0.1')
-assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+requireAssistantTestDatabase()
 const joint = process.argv.includes('--scene-review')
 const art = joint || process.argv.includes('--single-art')
 const background = process.argv.includes('--background-camera')
@@ -25,7 +23,8 @@ const layouts = process.argv.includes('--assistant-layouts')
 const delta = layouts || takeover || process.argv.includes('--camera-delta')
 const handoff = delta || process.argv.includes('--handoff')
 const partial = handoff || workspaceReturn || process.argv.includes('--partial')
-const deliver = partial || process.argv.includes('--full')
+const mixedPreview = process.argv.includes('--mixed-preview')
+const deliver = mixedPreview || partial || process.argv.includes('--full')
 const cameraReply = delta ? '平视改成手持仰拍门楣会增加压迫感，建议固定低机位仰拍。' : '延续门框构图。'
 const advice = '第一场沿用固定全景。第二场敲门缺摄影，拟提交一次摄影候选，停在核对。第三场开门待选空镜或跟拍。未受理。'
 const received = []
@@ -68,6 +67,7 @@ const references = process.argv.includes('--references')
 const port = layouts ? 39485 : takeover ? 39156 : editing ? 39161 : sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
+    ...(mixedPreview && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' }),
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }),
   },
@@ -123,6 +123,20 @@ async function run() {
       plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
         plan_still: { shot_id: shot, approach_id: shot, position: { position_id: 'p-door', purpose: 'external', intent: '门框' },
           source: '外拍组' } }, 'PUT')
+      if (mixedPreview) {
+        const model_id = 'story-video-model'
+        await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
+          first_frame: { supported: true, ratios: ['16:9'], reference_kinds: ['image'], max_references: 1,
+            duration_by_resolution: { '720p': [5] } },
+        } } }, 'PATCH')
+        const base = { name, edit_token, basis_version: chapter.basis_version }
+        plan = await send(url, { ...base, revision: plan.revision, video_selection: { scene_id: 's1', model_id } }, 'PUT')
+        plan = await send(url, { ...base, revision: plan.revision, plan_video: [{
+          shot_id: shot, approach_id: shot, position: { position_id: 'p-video', purpose: 'video', start: '静止', end: '敲门', intent: '敲门' },
+          segment: {}, start_seconds: 0, end_seconds: 4, model_id, mode: 'first_frame', resolution: '720p', ratio: '16:9',
+          seconds: 5, references: ['image'],
+        }] }, 'PUT')
+      }
       const task = await send(url + '/direction-tasks', { edit_token, revision: plan.revision, camera: true,
         target: 's0', request_id: crypto.randomUUID() })
       const endpoint = api + '/api/v1/film/tasks/' + task.task_id + '/result'
@@ -544,6 +558,15 @@ async function run() {
     await preview.getByText(/首次交付将新建配对画布/).waitFor()
     assert.match(await preview.innerText(), /可纳入/)
     assert.match(await preview.innerText(), /p-door.*随新镜卡加入/)
+    if (mixedPreview) {
+      assert.match(await preview.innerText(), /p-video.*受限，请核对视频模型和图片输入/)
+      await click('收起交付影响')
+      assert.deepEqual(await reread(a), savedPlan)
+      assert.deepEqual(await reread(canvases), original)
+      assert.equal(received.length, 2)
+      console.log('静态位置可用，视频缺图，公开重读无变化')
+      return
+    }
     assert.match(await preview.innerText(), new RegExp(before.shots[1].id))
     assert.equal(await preview.getByRole('article').count(), 1)
     await preview.getByLabel('预览范围').selectOption('all')

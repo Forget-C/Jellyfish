@@ -21,7 +21,7 @@ import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
 import type { CanvasSnapshot, CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
-import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
+import { parseDisplayedAmendment, AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdown } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
 import { AssistantConfirmationResult } from './AssistantConfirmationResult'
@@ -167,7 +167,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const [externalGroups, setExternalGroups] = useState<Record<string, CanvasAssistantGroupReference[]>>({})
   const [referenceGroups, setReferenceGroups] = useState<{ id: string; name: string; members: string[] }[]>([])
   const [browseReferences, setBrowseReferences] = useState(false)
-  const options = useMemo(() => assistantReferences(document, outputs, uiText), [document, outputs, uiText])
+  const options = useMemo(() => assistantReferences(document, selectionRuns, uiText), [document, selectionRuns, uiText])
   const [pins, setPins] = useState<AssistantReference[]>([])
   const referenceIds = [...new Set([...cardReferences, ...referenceGroups.flatMap(group => group.members),
     ...pins.flatMap(pin => pin.members)])]
@@ -727,7 +727,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
       }
     }
     if (draftPromoting || savingModel || savingApproval || uploadingReference || !turns || !text) return
-    const amendment = !resume && /^第一项同意[，,]\s*第二项(改慢(?:些|一点)?)[。！!]?$/.exec(text)
+    const amendment = resume ? undefined : parseDisplayedAmendment(text)
     const intent = amendment ? 'displayed' : resume ? undefined : confirmationKind(text)
     if (sendingNow.current || lifecycle.busy || pendingQuestion) return
     // 核对原件时，口头同意不进入画布审批队列，也不向模型提交删除指令。
@@ -746,7 +746,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
       const displayedApproval = (intent === 'displayed' || intent === 'single') && typedScope.current && typedScope.current === displayedScope()
       if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled
         && (displayedApproval || intent === 'selected' || intent === 'revise')
-        && (intent === 'displayed' ? 'approveDisplayed' in activeScope && activeScope.approveDisplayed?.(text, amendment ? amendment[1] : undefined)
+        && (intent === 'displayed' ? 'approveDisplayed' in activeScope && activeScope.approveDisplayed?.(text, amendment)
           : activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' || intent === 'single' ? text : undefined))) {
         setDraft('')
         setConfirmationHint(undefined)
@@ -771,10 +771,12 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
         canvas_id, card_ids,
         groups: externalGroups[canvas_id]?.filter(group => group.card_ids.every(id => card_ids.includes(id))),
       }))
+    const results = pins.filter(pin => pin.file)
     const requestBody: CanvasAssistantMessage = resume
       ? resume.confirmation_feedback ? resume : { ...resume, request_id: crypto.randomUUID() }
       : {
-          text,
+          // Preserve every visible identity; the attachment API accepts each file only once.
+          text: [text, ...results.map(pin => '「' + pin.label + '」')].join('\n'),
           request_id: crypto.randomUUID(),
           stream_reply: true,
           repairs: repairSource,
@@ -809,6 +811,12 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
         if (modelId) await Canvases.canvasAssistantSetModel({canvasId, projectId, requestBody: {model_id: modelId}})
       }
       if (!panelOpen.current || !isCurrentConversation()) return
+      if (!resume && results.length) {
+        const { data } = await Canvases.canvasRuntime({ canvasId, projectId })
+        if (!panelOpen.current || !isCurrentConversation()) return
+        const fresh = assistantReferences(document, data?.runs, uiText)
+        if (results.some(pin => !fresh.some(option => option.value === pin.value))) throw new Error('RESULT_CHANGED')
+      }
       const bound = bindChatSession('canvas', canvasId, conversationGeneration)
       setSending(false)
       const result = await lifecycle.submit(canvasId, {
@@ -867,6 +875,11 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
           setSendError('stale-preview')
           return
         }
+      }
+      if (detail === 'RESULT_CHANGED') {
+        pending.current = undefined
+        setConfirmationHint(uiText('请移除失效引用或更新编组后继续。'))
+        return
       }
       if (!localDraft) setFailedReplyId(requestBody.request_id)
       setSendError(assistantSendError(detail))
@@ -1504,7 +1517,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
           {(add, attachments) => <>
             {attachments}
             {(!!referenceIds.length || Object.values(externalReferences).some(ids => ids.length)) && <div className="canvas-assistant-files" aria-label={uiText('引用卡片')}>
-              {pins.map(pin => <WorkbenchButton key={pin.value} variant="quiet" onClick={() => {
+              {pins.map(pin => <WorkbenchButton key={pin.value} title={pin.label} variant="quiet" onClick={() => {
                 setPins(current => current.filter(item => item.value !== pin.value))
                 pending.current = undefined
               }}>{pin.label} ×</WorkbenchButton>)}

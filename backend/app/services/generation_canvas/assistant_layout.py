@@ -14,6 +14,7 @@ from app.schemas.canvas_assistant_layout import (
     CanvasAssistantGrouping, CanvasAssistantLayout, CanvasAssistantPlacement, CardId, MoveCanvasCards,
 )
 from app.schemas.canvas_assistant import CanvasAssistantExchange
+from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit, CanvasAssistantIndependentReview
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService, ApprovalSubmission
 from app.services.generation_canvas.approval_upgrade import expired_approval, require_unexpired_approval
 from app.services.generation_canvas.assistant_events import publish_events
@@ -52,6 +53,36 @@ def _layout_access(canvas_id):
 
 def layout_basis(layout):
     return 'canvas-layout:' + CanvasStore.command_digest(layout.model_dump(mode='json', exclude={'state'}))
+
+
+async def signed_layout_audit(db, turn, layout, request=None):
+    """Recover a committed decision without invoking a reviewer or modifying a read snapshot."""
+    if not automatic_layout_allowed(turn, layout) or 'layout' in (turn.expired_approval_kinds or ()):
+        return None
+    service = ApprovalService(db)
+    access = _layout_access(turn.canvas_id)
+    try:
+        if request is None:
+            request_id = turn.approval_requests['layout']
+            await service.require_initiator(request_id)
+            request = await service.read(access, request_id)
+        if (not request.active or request.object_type != 'canvas-layout' or request.object_id != turn.request_id
+                or request.version != turn.request_id or request.snapshot_ref != layout_basis(layout)
+                or request.group_states.get(_LAYOUT_GROUP) != 'approved'):
+            return None
+        decisions = await service.list_decisions(access, request.id)
+    except ApprovalError:
+        return None
+    for decision in decisions:
+        if (decision.source == 'automatic' and decision.actor_id == access.actor_id and decision.action == 'approve'
+                and decision.version == request.version and decision.group_ids == (_LAYOUT_GROUP,)):
+            return CanvasAssistantApprovalAudit(
+                source_id=turn.request_id, mode='automatic', action='approve', group_ids=[_LAYOUT_GROUP],
+                outcome='approved', decision_id=decision.id,
+                review=CanvasAssistantIndependentReview(status='approved', reviewer_model_id=turn.model_id,
+                                                        reason='已查回此组的原决定'),
+            )
+    return None
 
 
 async def issue_canvas_layout_approval(db, turn: CanvasAssistantTurn) -> None:
@@ -128,6 +159,12 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
             raise expired_approval()
     except ApprovalError as error:
         raise expired_approval() from error
+    if audit := await signed_layout_audit(db, turn, result, request):
+        result.state = 'waiting'
+        turn.layout = result.model_dump(mode='json')
+        turn.approval_audit = [audit.model_dump(mode='json')]
+        if action == 'automatic':
+            return result, False
     if action == 'automatic':
         with tool_tracing.approval_call(source_id, True):
             return await _automatic_layout(db, project_id, turn, request, conversation_generation), False
@@ -175,7 +212,6 @@ async def decide_assistant_layout(db, project_id, canvas_id, source_id, action, 
 
 async def _automatic_layout(db, project_id, turn, request, generation):
     """Reacquire the canvas after review and publish a waiting layout only for a signed group."""
-    from app.schemas.canvas_assistant_edit import CanvasAssistantApprovalAudit
     from app.services.generation_canvas.assistant_versioned_approval import automatic_decisions
 
     canvas_id, source_id = turn.canvas_id, turn.request_id

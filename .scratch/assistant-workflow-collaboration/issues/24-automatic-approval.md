@@ -44,3 +44,5 @@ git diff --check
 python -m pytest -q tests/test_canvas_assistant_edit_api.py -k 'requires_approval and mysql and restart'
 python -m pytest -q tests/test_canvas_assistant_edit_api.py -k 'requires_approval and mysql and conflict'
 ```
+
+[双线审查复验](../review-fixes.md#剩余票双线审查复验)　签发后投影中断可查回原决定。保留敏感操作禁用自动签发的回归。

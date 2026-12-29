@@ -76,16 +76,15 @@ export function AssistantDeliveryImpact({ projectId, plan, sceneId }: { plan: Pl
         : truncated ? t('拒绝截断跨场镜头，请核对完整场次。')
         : blocked ? t('镜头存在冲突，请核对文字分镜。')
           : missing.length ? t('受限，请先完成前场分镜。')
-            : review || view.structured_script.identity_basis?.status !== 'confirmed' ? t('受限，请先核对剧本与身份。')
-              : takes.some(take => take.videos.some(row => !scene || !view.video_models?.[scene.id] || !videoSourceReady(row, shot)))
-                ? t('受限，请核对视频模型和图片输入，或在交付时排除该位置。') : ''
+            : review || view.structured_script.identity_basis?.status !== 'confirmed' ? t('受限，请先核对剧本与身份。') : ''
       const positions = takes.flatMap(take => [...take.stills, ...take.videos])
       return <article key={shot.id}>
         <strong>{[...new Set(shot.item_ids.map(id => labels.get(id)))].join('、')} · {t('第 {{count}} 镜', { count: index + 1 })} · {shot.intent}</strong>
         <div>{shot.id} {record && <>→ {record.card_id}</>} · {reason || (record
           ? t('保留原镜卡与已有制作，变更请到设计差异核对。')
           : t(canvas ? '可补交新镜卡，请到交付区确认范围。' : '可纳入新镜卡，请到交付区确认范围。'))}</div>
-        {positions.map(({ position, approach_id }) => {
+        {positions.map(row => {
+          const { position, approach_id } = row
           const id = position.position_id
           const existing = actual.find(item => item.position_id === id)
           const original = fixed.find(item => item.position.position_id === id)
@@ -95,7 +94,9 @@ export function AssistantDeliveryImpact({ projectId, plan, sceneId }: { plan: Pl
                 ? t('位置冲突，保留画布安排，请核对拍法。')
                 : existing ? t('保留现有位置及选片，差异需单独确认。')
                   : original ? t('原位置已移除，拒绝自动重建，请核对画布。')
-                    : t(record ? '拟补充位置，请确认制作关系。' : '随新镜卡加入')
+                    : 'mode' in row && (!scene || !view.video_models?.[scene.id] || !videoSourceReady(row, shot))
+                      ? t('受限，请核对视频模型和图片输入，或在交付时排除该位置。')
+                      : t(record ? '拟补充位置，请确认制作关系。' : '随新镜卡加入')
           return <div key={approach_id + id}>
             {t(positionLabels[position.purpose])} · {id} · {position.intent} · {action}
             {card?.productions?.filter(row => row.position_id === id).map(row => <span key={row.model_card_id}> → {row.model_card_id}</span>)}

@@ -4,19 +4,11 @@ import re
 
 from app.schemas.canvas_assistant_structure import AddCanvasCardTarget, AddTextCard, ConnectCardsTarget
 from app.schemas.canvas_edit_intents import CardTextEdit
-from app.schemas.generation_canvas import CanvasDocument
-from app.services.automatic_approval import ApprovalEffect
-from app.services.generation_canvas.assistant_targets import PREVIEW_ONLY, explicit_generation_quantity, shot_request_matches
+from app.services.generation_canvas.assistant_targets import PREVIEW_ONLY
 
 _AMBIGUOUS = re.compile(r'[?？「」『』“”"`]|不要|别|是否|可以吗|怎么样|如何|如果|能否|例如|比如|'
                         r'\b(?:do not|don.t|should|could|might|if|example)\b', re.I)
 _PREFIX = r'(?:(?:请\s*)?(?:帮我\s*)?|please\s+)'
-_DELETE = re.compile(_PREFIX + r'(?:删除|删掉|移除|delete|remove)\s*(.+)', re.I)
-_RELEASE = re.compile(_PREFIX + r'(?:解除|取消(?:采用)?|断开|unlink|release|disconnect)\s*(.+)', re.I)
-_INPUT_NAMES = {
-    'first_frame': '首帧', 'last_frame': '尾帧', 'key_frame': '关键帧', 'text': '文本',
-    'subject_image': '主体图', 'subject_video': '主体视频', 'audio': '音频',
-}
 
 
 def automatically_reviewed_change(proposal, group_ids=None):
@@ -57,43 +49,6 @@ def automatic_approval_allowed(text: str, context: dict | None, proposal, docume
             and bool(re.fullmatch(_PREFIX + r'(?:把|将)(?:这张卡|所选卡片)的正文改为' + re.escape(change.after), command)))
 
 
-def explicit_canvas_effects(text: str, context: dict, document: CanvasDocument,
-                            effects: tuple[ApprovalEffect, ...]) -> frozenset[ApprovalEffect]:
-    """从可信用户原话及固定指代提取对象、绑定和生成数量均匹配的明确指令。"""
-    if _AMBIGUOUS.search(text) or PREVIEW_ONLY.search(text):
-        return frozenset()
-    command = text.strip().rstrip('。.!！')
-    resolved_ids = context.get('target_card_ids', [])
-    generation = explicit_generation_quantity(text)
-    approved = set()
-    for effect in effects:
-        card_id = effect.target_id
-        if card_id not in resolved_ids:
-            continue
-        if effect.kind == 'delete_card' and _explicit_delete(command, context, card_id):
-            approved.add(effect)
-        if (effect.kind == 'release_binding' and context.get('scope') == 'selection'
-                and resolved_ids == [card_id] and _explicit_release(command, context, card_id, effect.binding_id)):
-            approved.add(effect)
-        if (effect.kind == 'generate' and generation and generation[0] == effect.count
-                and context.get('scope') == 'selection'):
-            matches = [card.id for card in document.cards if card.id in resolved_ids and card.type.startswith('model.')
-                       and shot_request_matches(text, document, card.id)]
-            if matches == [card_id]:
-                approved.add(effect)
-    return frozenset(approved)
-
-
-def _explicit_delete(command: str, context: dict, card_id: str) -> bool:
-    match = _DELETE.fullmatch(command)
-    return bool(match and _names_card(match[1], context, card_id))
-
-
-def _explicit_release(command: str, context: dict, card_id: str, binding_id: str) -> bool:
-    match = _RELEASE.fullmatch(command)
-    return bool(match and _names_binding(match[1], context, card_id, binding_id))
-
-
 def _names_card(value: str, context: dict, card_id: str) -> bool:
     label = value.strip().casefold()
     if context.get('scope') == 'selection' and context['target_card_ids'] == [card_id] and label in {
@@ -105,19 +60,3 @@ def _names_card(value: str, context: dict, card_id: str) -> bool:
         context.get('display_titles', {}).get(card['id'], '').strip().casefold(),
     }]
     return named_cards == [card_id]
-
-
-def _names_binding(value: str, context: dict, card_id: str, binding_id: str) -> bool:
-    card = next((entry for entry in context['cards'] if entry['id'] == card_id), {})
-    bindings = card.get('input_bindings', [])
-    binding = next((item for item in bindings if item['id'] == binding_id), None)
-    if binding is None:
-        return False
-    label = value.strip().casefold()
-    if label in {binding_id.casefold(), '引用 ' + binding_id.casefold()}:
-        return True
-    if len(bindings) == 1 and label in {'这条引用', '该引用', '当前引用', 'this reference'}:
-        return True
-    port = binding['input_port']
-    return (_INPUT_NAMES.get(port) and label == _INPUT_NAMES[port] + '引用'
-            and sum(item['input_port'] == port for item in bindings) == 1) or False

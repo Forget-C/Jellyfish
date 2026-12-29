@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
+import { requireAssistantTestDatabase } from './assistantTestDatabase.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
-const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
-assert.equal(db.protocol, 'mysql+aiomysql:')
-assert.equal(db.hostname, '127.0.0.1')
-assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+requireAssistantTestDatabase()
 const received = []
 const provider = await startAssistant((messages, turn) => {
   received.push(messages)

@@ -1,9 +1,19 @@
-import type { CanvasDocument, CanvasSnapshot, ShotDesignCard } from '../../../services/generated'
+import type { CanvasDocument, CanvasSnapshot, ShotDesignCard, ShotSelection } from '../../../services/generated'
 
 export type AssistantReference = { value: string; label: string; members: string[]; file?: string }
 
-/** 选项按稳定身份匹配。名称和序号仅作展示，制作归属与结果替换后旧选项失效。 */
-export function assistantReferences(doc: CanvasDocument, outputs: CanvasSnapshot['current_outputs'] | undefined,
+/** A shared file does not make a previous run or a different slot current. */
+export function isCurrentSelection(choice: ShotSelection, runs?: CanvasSnapshot['runs'], outputs?: CanvasSnapshot['current_outputs']) {
+  const run = runs?.find(item => item.id === choice.run_id)
+  const node = run?.nodes.find(item => item.card_id === choice.card_id)
+  const origin = node?.outputs.find(item => item.file_id === choice.file_id && item.source.position === choice.position)
+  return !!node?.result_set_id && !!origin && !!outputs?.[choice.card_id]?.some(output =>
+    output.result_set_id === node.result_set_id && output.file_id === choice.file_id &&
+    output.source.port_id === origin.source.port_id && output.source.position === choice.position)
+}
+
+/** 结果按运行和位置固定。后续生成不改变指向，原结果不可读时选项失效。 */
+export function assistantReferences(doc: CanvasDocument, runs: CanvasSnapshot['runs'] | undefined,
   t: (text: string) => string) {
   const options: AssistantReference[] = []
   const add = (keys: (string | number)[], label: string, members: string[], file?: string) => {
@@ -46,11 +56,20 @@ export function assistantReferences(doc: CanvasDocument, outputs: CanvasSnapshot
   for (const scene of doc.storyboard?.scenes ?? []) {
     add(['sceneCard', scene.scene_id], t('场次') + ' · ' + scene.title + ' · ' + scene.scene_id, [scene.card_id])
   }
-  for (const items of Object.values(outputs ?? {})) {
-    for (const { source, result_set_id: set, file_id: file, available, modality } of items) {
-      if (!set || !file || !available || source.canvas_id !== doc.id || !['image', 'video'].includes(modality)) continue
-      add(['result', set, source.port_id, source.position, file],
-        t('结果') + ' ' + (source.position + 1) + ' · ' + source.card_id + ' · ' + set + ' · ' + file, [source.card_id], file)
+  // Only expose readable, completed results from this canvas. Keep each position even when files coincide.
+  const cards = new Set(doc.cards?.map(card => card.id))
+  for (const run of runs ?? []) {
+    if (run.canvas_id !== doc.id) continue
+    for (const node of run.nodes) {
+      const set = node.result_set_id
+      if (!set || node.status !== 'succeeded' || !cards.has(node.card_id)) continue
+      for (const { source, file_id: file, available, modality } of node.outputs) {
+        if (!file || !available || source.canvas_id !== doc.id || source.card_id !== node.card_id ||
+          !['image', 'video'].includes(modality)) continue
+        const identity = [source.card_id, run.id, set, source.port_id, file]
+        add(['result', source.position, ...identity],
+          t('结果') + ' ' + (source.position + 1) + ' · ' + identity.join(' · '), [source.card_id], file)
+      }
     }
   }
   return options

@@ -83,7 +83,7 @@ from app.services.generation_canvas.assistant_lifecycle import clear_removed_can
 from app.services.generation_canvas.assistant_queue import (
     complete_queued_turn, enqueue_message, pending_queue, queue_item, remove_message,
 )
-from app.services.generation_canvas.assistant_layout import CanvasAssistantLayoutDraft, automatic_layout_allowed, decide_assistant_layout, issue_canvas_layout_approval
+from app.services.generation_canvas.assistant_layout import CanvasAssistantLayoutDraft, automatic_layout_allowed, decide_assistant_layout, issue_canvas_layout_approval, signed_layout_audit
 from app.core.tenant_access import request_initiator
 from app.services.generation_canvas.assistant_generation_approvals import stop_assistant_generation
 from app.services.generation_canvas.assistant_generation import (
@@ -465,7 +465,10 @@ class CanvasAssistant:
             )
         exchange.tool_calls = close_unconfirmed_calls(exchange.tool_calls)
         exchange.generation = await read_generation(self.db, turn.canvas_id, turn.request_id)
-        if approval_mode == 'automatic' and automatic_layout_allowed(turn, exchange.layout):
+        if audit := await signed_layout_audit(self.db, turn, exchange.layout):
+            exchange.layout.state = 'waiting'
+            exchange.approval_audit = [audit]
+        elif approval_mode == 'automatic' and automatic_layout_allowed(turn, exchange.layout):
             exchange.automatic_approval = True
         if approval_mode == 'automatic' and not (turn.context or {}).get('check_issue') and not (exchange.instructions or exchange.canvas_references or exchange.revises_card_id or exchange.conflict_retry) and exchange.proposal and exchange.proposal.state == 'pending':
             canvas = await self.store.get(turn.canvas_id)
@@ -485,6 +488,10 @@ class CanvasAssistant:
         if turn is None:
             return await self._stop_pending(session, source_id)
         if not turn.stopped:
+            if turn.layout and (audit := await signed_layout_audit(
+                    self.db, turn, CanvasAssistantLayout.model_validate(turn.layout))):
+                turn.layout = {**turn.layout, 'state': 'waiting'}
+                turn.approval_audit = [audit.model_dump(mode='json')]
             turn.stopped = True
             if turn.proposal and turn.proposal['state'] == 'pending':
                 proposal = {**turn.proposal, 'state': 'superseded'}

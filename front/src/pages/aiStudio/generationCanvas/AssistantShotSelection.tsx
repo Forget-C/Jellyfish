@@ -1,3 +1,4 @@
+import { isCurrentSelection } from './assistantReferences'
 import { AssistantFileList } from './AssistantFileList'
 import { StudioFilesService } from '../../../services/generated'
 import { frameOriginals } from './frameOriginals'
@@ -75,7 +76,7 @@ export function AssistantShotSelection({ fileReview, fileList, turn, canvas, run
         {choices.map(choice => {
           const selected = item.selection?.file_id === choice.file_id && item.selection.card_id === choice.card_id
             && item.selection.run_id === choice.run_id && item.selection.position === choice.position
-          const current = outputs?.[choice.card_id]?.some(output => output.file_id === choice.file_id)
+          const current = isCurrentSelection(choice, runs, outputs)
           const action = t(selected ? '已选用' : item.selection ? '替换' : '选用')
           const runId = choice.run_id
           const time = runId && accepted.get(runId)

@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
+import { requireAssistantTestDatabase } from './assistantTestDatabase.mjs'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 
-const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
-assert.equal(db.protocol, 'mysql+aiomysql:')
-assert.equal(db.hostname, '127.0.0.1')
-assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+requireAssistantTestDatabase()
 const received = []
 const provider = await startAssistant((messages, turn) => {
   received.push(messages)
@@ -70,19 +68,33 @@ try {
   assert.equal(node.status, 'succeeded', JSON.stringify(node))
   assert.equal(node.outputs.length, 3)
   const file = node.outputs[1].file_id
+  const again = await send(url + '/precheck', { card_id: card.id })
+  const next = await send(url + '/runs', { request_id: crypto.randomUUID(), preview_token: again.preview_token })
+  let snapshot
+  for (let i = 0; i < 120; i++) {
+    snapshot = await send(url + '/runtime')
+    if (snapshot.runs.find(item => item.id === next.run_id)?.lifecycle === 'finished') break
+    await page.waitForTimeout(200)
+  }
+  assert.notEqual(snapshot.current_outputs.morning[1].result_set_id, node.result_set_id)
+  const identity = '结果 2 · morning · ' + run.id + ' · ' + node.result_set_id + ' · ' + node.outputs[1].source.port_id + ' · ' + file
   const bytes = await (await page.request.get(studio + '/files/' + file + '/download')).body()
   await page.goto(origin + '/canvases/' + canvas.id)
   await page.getByRole('button', { name: '打开画布助手' }).click()
   const sender = page.getByRole('textbox', { name: '给画布助手发消息' })
   await sender.fill('核对 @')
   await page.getByLabel('选择引用', { exact: true }).first().fill('结果 2 ·')
-  await page.locator('.ant-select-item-option').filter({ hasText: '结果 2 ·' }).first().click({ timeout: 5000 })
+  await page.locator('.ant-select-item-option').filter({ hasText: identity }).first().click({ timeout: 5000 })
+  assert.ok((await page.getByRole('button', { name: identity }).count()) > 0)
   await sender.fill('核对指定图片')
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
   await page.getByText('已核对第二版。').waitFor()
   const turn = await completed(canvas.id, 0)
   assert.deepEqual(turn.attachments.map(item => item.file_id), [file])
   const user = received.at(-1).find(message => message.role === 'user')
+  assert.equal(turn.text, '核对指定图片\n「' + identity + '」')
+  assert.ok(!turn.generation && !turn.automatic_approval)
+  assert.ok(JSON.stringify(user.content).includes(identity))
   assert.deepEqual(user.content.filter(part => part.type === 'image_url').map(part => part.image_url.url.split(',')[1]),
     [bytes.toString('base64')])
   const project = 'canvas-project'

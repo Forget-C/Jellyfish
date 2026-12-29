@@ -106,7 +106,7 @@ export function AssistantWriteConflicts({ document, cardTitles, placement, stora
       conflictChoices: Object.values(choices),
       lines: Object.entries(choices).map(([identity, choice]) => {
         const group = conflicts.find(item => item.identity === identity)
-        const names = group ? [...confirmationGroupScope(group, document.edges ?? [], cardName).affected.values()].map(name => uiText(name)).join('、') : choice.group_id
+        const names = group ? [...confirmationGroupScope(group, document, cardName).affected.values()].map(name => uiText(name)).join('、') : choice.group_id
         return uiText('{{name}}：{{reason}}', { name: names, reason: [uiText(conflictActionLabels[choice.action]), choice.feedback].filter(Boolean).join(' · ') })
       }),
       reopen,
