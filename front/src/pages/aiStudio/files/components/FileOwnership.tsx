@@ -94,7 +94,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <p>{typeof detail.size_bytes !== 'number' ? uiText('文件大小未知') : uiText('文件大小') + ' ' + detail.size_bytes + ' B'}</p>
     <p>{uiText(detail.read_basis ? readBasis[detail.read_basis] : '读取依据未核清')}</p>
     <p>{summary}</p>
-    {detail.history_eligibility === 'retain' && <p>{detail.deletion_project_id
+    {(detail.history_eligibility === 'retain' || ((projectId || canvasFilesHref) && detail.can_request_deletion && !detail.deletion_project_id)) && <p>{detail.deletion_project_id
       ? uiText('可在所属项目核对删除')
       : detail.can_request_deletion
         ? projectId || canvasFilesHref
@@ -110,7 +110,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
-      <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} projectId={projectId} onAccepted={onRemoved} />}
+      <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} projectId={projectId ?? detail.deletion_project_id ?? undefined} onAccepted={onRemoved} />}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

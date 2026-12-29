@@ -50,7 +50,9 @@ export function FileDeletion({ file, projectId, onAccepted }: {
         : projects.length
           ? uiText("将解除以上所有项目归属并永久删除原件。所有人都无法再使用原件，且不可恢复。")
           : uiText("无项目归属。删除后所有人都无法再使用原件，且不可恢复。")}</p>
-      <p>{uiText("删除后保留文件记录，无法再预览或下载原件。")}</p>
+      <p>{file.history_eligibility === 'eligible'
+        ? uiText('仅历史使用。删除后保留生成条件和原结论，不能再播放、下载、另存或选用原件。')
+        : uiText("删除后保留文件记录，无法再预览或下载原件。")}</p>
       {status === 'draft' && <Alert type="warning" message={uiText("请先保存或放弃其他标签页中未保存的选图，再重新核对删除。")} />}
       {status === 'failed' && <Alert type="warning" message={reason || uiText("未能确认删除结果，请以核对进度为准。")}
         description={!reason && <FileDeletionProgress key={file.id} fileId={file.id} />} />}

@@ -1327,6 +1327,8 @@ class CanvasNodeRead(BaseModel):
     text: str
     basis: dict[str, Any]
     outputs: list[CanvasResolvedOutput]
+    output_deletions: dict[str, Literal["pending", "deleted"]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value, description="按原件 ID 标明重开时已受理或已完成的删除")
     result_set_id: str | None
     current_output_updated: bool
     provider_receipt: dict[str, Any] | None = None

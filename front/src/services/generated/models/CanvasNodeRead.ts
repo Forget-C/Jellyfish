@@ -17,6 +17,10 @@ export type CanvasNodeRead = {
     text: string;
     basis: Record<string, any>;
     outputs: Array<CanvasResolvedOutput>;
+    /**
+     * 按原件 ID 标明重开时已受理或已完成的删除
+     */
+    output_deletions?: Record<string, 'pending' | 'deleted'>;
     result_set_id: (string | null);
     current_output_updated: boolean;
     provider_receipt?: (Record<string, any> | null);
