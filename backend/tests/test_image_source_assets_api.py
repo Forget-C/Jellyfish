@@ -638,12 +638,15 @@ async def test_file_detail_separates_read_access_from_active_uses(client):
     assert detail["read_basis"] == "tenant_admin"
     assert detail["visible_usage_count"] == 0
 
-    for count, name in enumerate(("演员甲", "演员乙"), 1):
+    for count, (name, angle) in enumerate((("演员甲", "LEFT"), ("演员乙", "BACK")), 1):
         created = await client.post("/api/v1/studio/entities/actor/image-source", json={
-            "id": f"actor-{count}", "name": name, "images": [{"file_id": file_id, "view_angle": "LEFT"}],
+            "id": f"actor-{count}", "name": name, "images": [{"file_id": file_id, "view_angle": angle}],
         })
         assert created.status_code == 201, created.text
         detail = (await client.get(f"{files}/{file_id}")).json()["data"]
         assert detail["read_basis"] == "tenant_admin"
         assert detail["visible_usage_count"] == count
+        assert [(row["asset_id"], row["view_angle"]) for row in detail["asset_locations"]] == [
+            ("actor-1", "LEFT"), ("actor-2", "BACK"),
+        ][:count]
         assert not detail["can_request_deletion"]

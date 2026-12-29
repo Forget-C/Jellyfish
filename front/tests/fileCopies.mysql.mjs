@@ -39,7 +39,8 @@ try {
   const actors = studio + '/entities/actor'
   const source = randomUUID()
   await data(await admin.post(actors, { data: { id: source, name: run, project_id: a } }))
-  await data(await admin.post(actors + '/' + source + '/images', { data: { file_id: image.id } }))
+  const sourcePhotos = actors + '/' + source + '/images'
+  const side = await data(await admin.post(sourcePhotos, { data: { file_id: image.id, view_angle: 'LEFT' } }))
   const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ locale: 'zh-CN' })
@@ -92,6 +93,7 @@ try {
       assert.deepEqual(Object.keys(detail.projects), projects)
       assert.equal(detail.usage_count, 1)
       assert.equal(detail.asset_locations[0].asset_id, asset)
+      assert.equal(detail.asset_locations[0].view_angle, 'LEFT')
       assert.equal(detail.name, id === image.id ? image.name : 'portrait-' + id)
       assert.deepEqual(await (await member.get(files + '/' + id + '/download')).body(), buffer)
     }
@@ -120,8 +122,58 @@ try {
     assert.deepEqual(await readFile(await saved.path()), buffer)
     await target.getByRole('button', { name: '预览' + copiedName }).click()
     const modal = target.getByRole('dialog')
-    await modal.getByRole('link', { name: /演员 · library-/ }).waitFor()
+    const copyLink = modal.getByRole('link', { name: /演员 · library-.*档案照 · 侧面/ })
+    const [copyEditor] = await Promise.all([target.waitForEvent('popup'), copyLink.click()])
+    const copyMember = (await data(await member.get(files + '/' + copied))).asset_locations[0].image_id
+    await copyEditor.getByRole('button', { name: '预览侧面图片 ' + copyMember, exact: true, pressed: true }).waitFor({ timeout: 10000 })
+    await copyEditor.close()
     await modal.locator('img').first().evaluate(img => img.decode())
+
+    // C-01 不再是主图且已换角的演员仍占用档案照，逐成员移除。
+    const front = await upload(run + '-front')
+    const main = await data(await admin.post(sourcePhotos, { data: { file_id: front.id, view_angle: 'FRONT' } }))
+    await data(await admin.patch(sourcePhotos + '/' + main.id, { data: {
+      is_primary: true, expected_choice: { file_id: front.id, view_angle: 'FRONT', primary: side.id },
+    } }))
+    const cast = studio + '/entities/character'
+    const roleId = randomUUID()
+    await data(await admin.post(cast, { data: { id: roleId, name: roleId, project_id: a } }))
+    const replacement = randomUUID()
+    await data(await admin.post(actors, { data: { id: replacement, name: replacement, project_id: a } }))
+    const checkSide = async () => {
+      const detail = await data(await admin.get(files + '/' + image.id))
+      assert.equal(detail.usage_count, 1)
+      assert.deepEqual(detail.asset_locations.map(row => [row.asset_id, row.image_id, row.view_angle]), [[source, side.id, 'LEFT']])
+      assert.equal(detail.can_request_deletion, false)
+      assert.equal((await admin.delete(files + '/' + image.id, { params: { project_id: a } })).status(), 409)
+    }
+    await checkSide()
+    for (const [actor_id, expected_actor_id] of [[source, null], [replacement, source], [null, replacement]]) {
+      await data(await admin.put(cast + '/' + roleId + '/default-actor', { data: { actor_id, expected_actor_id } }))
+      await checkSide()
+    }
+    const back = await data(await admin.post(sourcePhotos, { data: { file_id: image.id, view_angle: 'BACK' } }))
+    const both = await data(await admin.get(files + '/' + image.id))
+    assert.equal(both.usage_count, 2)
+    assert.deepEqual(both.asset_locations.map(row => [row.image_id, row.view_angle]), [[side.id, 'LEFT'], [back.id, 'BACK']])
+    await page.goto(web + '/files')
+    await page.getByRole('button', { name: '预览' + image.name, exact: true }).click()
+    for (const [photo, label] of [[side, '侧面'], [back, '背面']]) {
+      const link = page.getByRole('dialog').getByRole('link', { name: new RegExp('档案照 · ' + label + ' #' + photo.id + '$') })
+      const [located] = await Promise.all([page.waitForEvent('popup'), link.click()])
+      await located.getByRole('button', { name: '预览' + label + '图片 ' + photo.id, pressed: true, exact: true }).waitFor({ timeout: 10000 })
+      await located.close()
+    }
+    const removeBack = sourcePhotos + '/' + back.id
+    const reviewed = await data(await admin.get(removeBack + '/removal'))
+    await data(await admin.delete(removeBack, { params: { review: reviewed.review } }))
+    await checkSide()
+    assert.equal((await data(await admin.get(sourcePhotos))).items.find(row => row.is_primary).id, main.id)
+    for (const id of [front.id, image.id, shared, copied]) {
+      const reader = id === shared || id === copied ? member : admin
+      assert.deepEqual(await (await reader.get(files + '/' + id + '/download')).body(), buffer)
+    }
+    console.log('C-01', source, side.id, back.id, main.id, copyMember)
 
     const original = await data(await admin.get(files + '/' + image.id))
     const sourceImage = original.asset_locations[0].image_id
