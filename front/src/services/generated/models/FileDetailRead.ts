@@ -59,6 +59,10 @@ export type FileDetailRead = {
      */
     deletion_status?: ('pending' | 'deleted' | null);
     canvas_locations?: (Array<FileCanvasLocation> | null);
+    /**
+     * 按可见画布 ID 列出本原件的人工素材备注
+     */
+    material_notes?: Record<string, string>;
     task_locations?: Array<FileTaskLocation>;
     /**
      * 可回看的项目生成任务 ID

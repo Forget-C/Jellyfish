@@ -1,3 +1,4 @@
+import { FileHistoryImpacts } from './FileHistoryImpacts'
 import { FilePlanLocations } from './FilePlanLocations'
 import { FileDeletionProgress } from './FileDeletionProgress'
 import { FileDeletion } from './FileDeletion'
@@ -74,7 +75,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   if (detail.deleted) return <FileDeletionProgress key={fileId} fileId={fileId} />
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
-    ? uiText(detail.task_locations?.length ? '仅历史使用' : '未使用 · 0 处')
+    ? uiText(detail.usage_status === 'history' ? '仅历史使用' : '未使用 · 0 处')
     : typeof detail.usage_count === 'number'
       ? uiText('使用中 · {{count}} 处', { count: detail.usage_count })
       : count > 0
@@ -102,6 +103,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
           </a>
           : uiText('可在全局文件管理核对删除')
         : uiText('暂不可删除文件')}</p>
+    <FileHistoryImpacts detail={detail} />
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FilePlanLocations detail={detail} />
