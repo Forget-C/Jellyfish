@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Checkbox, Flex, Input } from 'antd'
 import { WorkbenchButton as Button } from '../../../components/workbench/WorkbenchButton'
-import { StudioGenerationCanvasesService as Canvases, StudioFilesService as Files, type CanvasDocument } from '../../../services/generated'
+import { ApiError, StudioGenerationCanvasesService as Canvases, StudioFilesService as Files, type CanvasDocument } from '../../../services/generated'
 import { useUiText } from '../../../uiText'
 import { arrangedPositions, officialPositions, positionLabels, positionText } from './ShotPositions'
 import { presentationShots, shotScenes } from './shotPresentation'
@@ -25,7 +25,7 @@ function originals(canvas: CanvasDocument, t: ReturnType<typeof useUiText>) {
 }
 
 type Entry = ReturnType<typeof originals>[number]
-type Reviewed = Entry & { sourceName?: string; filename?: string; seconds?: number; note?: string }
+type Reviewed = Entry & { sourceName?: string; filename?: string; seconds?: number; note?: string; failure?: string }
 
 // 只读已领取的原件，不把预计使用时长或生成参数当成实长。
 function measuredSeconds(url: string): Promise<number | undefined> {
@@ -47,12 +47,12 @@ function measuredSeconds(url: string): Promise<number | undefined> {
 
 function downloadSheet(rows: Reviewed[], t: ReturnType<typeof useUiText>) {
   const header = ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态', '场次']
-  const records = rows.map(({ number, scenes, shot, item, formal, filename, seconds, note }) => {
+  const records = rows.map(({ number, scenes, shot, item, formal, filename, seconds, note, failure }) => {
     const sound = shot.sound?.document
       ? shot.sound.document.segments?.map(part => part.kind === 'text' ? part.text : '').join('')
       : shot.sound?.text
     return [number, t(formal ? '正式' : '备选'), positionText(t, item), filename, item.use_seconds,
-      filename ? seconds : undefined, sound, item.handoff, note, filename ? t('可用') : t('缺项'), scenes.map(scene => scene.title).join(' · ')]
+      filename ? seconds : undefined, sound, item.handoff, note, failure ?? (filename ? t('可用') : t('缺项')), scenes.map(scene => scene.title).join(' · ')]
   })
   const cell = (value: unknown) => {
     const text = String(value ?? '')
@@ -121,12 +121,17 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
       }
       const actual = stem + (suffix[blob.type.split(';')[0]] ?? '')
       const seconds = blob.type.startsWith('video/') ? await measuredSeconds(link.href) : undefined
-      setReview(list => list?.map(row => row.key === key ? { ...row, filename: actual, seconds } : row))
+      setReview(list => list?.map(row => row.key === key ? { ...row, filename: actual, seconds, failure: undefined } : row))
       link.download = actual
       link.click()
       window.setTimeout(() => URL.revokeObjectURL(link.href), 60000)
-    } catch {
-      setReview(list => list?.map(row => row.fileId === fileId ? { ...row, filename: undefined } : row))
+    } catch (error) {
+      const status = error instanceof ApiError ? error.status : undefined
+      const unavailable = status === 403 || status === 404 || status === 409
+      const failure = status === 403 ? t('无权下载，请恢复权限后返回选择并重新核对。')
+        : unavailable ? t('原件不可用或下载已失效，请返回选择并重新核对。') : t('下载中断，请重试下载原件。')
+      setReview(list => list?.map(row => row.key === key
+        ? { ...row, filename: unavailable ? undefined : row.filename, failure } : row))
     } finally { setBusy(undefined) }
   }
   const formal = rows.filter(row => row.formal)
@@ -151,6 +156,7 @@ export function ShotOriginals({ canvas, projectId }: { canvas: CanvasDocument; p
           {review.some(other => other.fileId !== row.fileId && other.sourceName === row.sourceName) && <strong> {t('重名')}</strong>}
         </div>}
         {row.fileId && review.filter(other => other.fileId === row.fileId).length > 1 && <strong>{t('重复使用')}</strong>}
+        {row.failure && <div role="alert">{row.failure}</div>}
         {row.filename ? <Flex wrap align="center" gap="small">{row.filename}
           <Button size="small" disabled={!!busy} loading={busy === row.key} onClick={() => download(row)}>{t('下载原件')}</Button>
         </Flex> : <strong>{t('缺项')}</strong>}
