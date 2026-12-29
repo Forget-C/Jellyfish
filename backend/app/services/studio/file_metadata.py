@@ -263,31 +263,53 @@ class SqlAlchemyFileMetadataRepository:
         await remove_upload_retention(self._db, usage_ids)
 
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
-        """只返回清理所需的信息，避免在存储 I/O 期间持有行对象。"""
+        """每页只扫描一次共享关系，领取后按主键复核。"""
         rows = (await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
             FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None), FileItem.id > after_id,
         ).order_by(FileItem.id).limit(limit))).all()
         if not rows:
             return []
         candidates = {key for _, original, thumb in rows for key in (original, thumb) if key}
-        # 一页只核对一次。任一未申请文件都保留对象；同时申请时由最后一件负责清理。
-        # MySQL 的缩略图列可能忽略大小写，按存储键原文归集。
         references = await self._db.execute(select(
-            FileItem.id, FileItem.storage_key, FileItem.thumbnail_key, FileItem.delete_requested_at,
+            FileItem.id, FileItem.storage_key, FileItem.thumbnail_key,
         ).where(
             FileItem.deleted_at.is_(None),
             or_(FileItem.storage_key.in_(candidates), FileItem.thumbnail_key.in_(candidates)),
-        ).order_by(FileItem.id))
-        owners: dict[str, str | None] = {}
-        for file_id, original, thumb, requested in references:
+        ))
+        # MySQL 缩略图列可能忽略大小写，按存储键原文归集。
+        by_key: dict[str, set[str]] = {}
+        for file_id, original, thumb in references:
             for key in (original, thumb):
-                if key and owners.get(key, file_id) is not None:
-                    owners[key] = file_id if requested else None
+                if key:
+                    by_key.setdefault(key, set()).add(file_id)
         return [
-            PendingFileDeletion(file_id, tuple(key for key in dict.fromkeys((original, thumb))
-                                               if key and owners.get(key) == file_id))
+            PendingFileDeletion(
+                file_id, tuple(sorted(by_key[original] | by_key.get(thumb, set()))),
+                tuple(key for key in dict.fromkeys((original, thumb)) if key),
+            )
             for file_id, original, thumb in rows
         ]
+
+    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[str, ...] | None:
+        """已受理文件的对象键固定，最后完成的一件负责释放共享对象。"""
+        rows = (await self._db.execute(select(
+            FileItem.id, FileItem.storage_key, FileItem.thumbnail_key,
+            FileItem.delete_requested_at, FileItem.deleted_at,
+        ).where(FileItem.id.in_(item.reference_ids)))).all()
+        if len(rows) != len(item.reference_ids):
+            return None
+        protected = set()
+        keys = None
+        for file_id, original, thumb, requested, deleted in rows:
+            if deleted:
+                continue
+            if file_id != item.id:
+                protected.update((original, thumb))
+            elif requested:
+                keys = (original, thumb)
+        if keys is None or {key for key in keys if key} != set(item.keys):
+            return None
+        return tuple(key for key in item.keys if key not in protected)
 
     async def mark_delete_storage_failed(self, file_id: str) -> None:
         """迟到的失败不能覆盖已完成的申请。"""
