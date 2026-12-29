@@ -20,6 +20,7 @@ from app.services.generation_canvas.assistant import CanvasAssistant, MODEL_DEAD
 from app.services.generation_canvas.assistant_access import AssistantDispatch
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.assistant_execution import accept_turn, require_new_intent
+from app.services.generation_canvas.assistant_skills import skill_catalog, skill_mentions
 from app.services.studio.project_access import require_chapter
 
 
@@ -136,6 +137,12 @@ async def discuss(db, chapter, plan_id, command):
         if last.pending_until and last.pending_until > assistant_lease_now():
             raise HTTPException(409, "请等待上一轮回复")
     label, basis = _basis(shooting_plans.detail(plan), command)
+    required = set(skill_mentions(command.text)) - {"plan"}
+    required.add("shot-staging")
+    if "分场规划" in basis:
+        required.add("script-planning")
+    if required.difference(skill_catalog()):
+        raise HTTPException(409, "指定的专业技能不可用，无法按该方法讨论。可在专业区手动编辑，或调整要求后重试。")
     assistant = CanvasAssistant(db, chapter.project_id)
     model_info = await assistant.resolve_model(None)
     model, _, capability = model_info
