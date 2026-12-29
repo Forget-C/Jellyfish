@@ -14,7 +14,8 @@ const inflight = settled || process.argv.includes('--inflight')
 const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const mixedFirst = process.argv.includes('--mixed-first')
+const prepareMixed = process.argv.includes('--prepare-mixed')
+const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
 const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
@@ -49,7 +50,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pairDelete ? { prefix: 's09b52-', port: 39752, apiPort: 39852 } : {}),
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(taskFocus ? { prefix: 's09b66-', port: 39766, apiPort: 39866 } : {}),
-  ...(mixedFirst ? { prefix: 's09b28-', port: 39728, apiPort: 39828 } : {}),
+  ...(mixedFirst ? { prefix: 's09b28-', port: prepareMixed ? 20301 : 39728, apiPort: prepareMixed ? 20302 : 39828 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
@@ -184,8 +185,14 @@ journey: try {
   }
   if (mixedFirst) {
     const save = async patch => { batch = await send(target, { ...base, revision: batch.revision, ...patch }, 'PUT') }
+    if (prepareMixed) {
+      const settings = api + '/api/v1/llm/model-settings'
+      await send(settings, { default_text_model_id: (await send(settings)).default_text_model_id,
+        default_video_model_id: 'story-video-model' }, 'PUT')
+    }
     const complete = crypto.randomUUID()
     await save({ add_shot: { id: complete, item_ids: ['a9'], intent: '全景', technique: '平视', picture: '场景9', duration: 4 } })
+    if (prepareMixed) await save({ add_shot: { id: crypto.randomUUID(), item_ids: ['a10'], intent: '未选', technique: '平视', picture: '未选仓库', duration: 4 } })
     const still = { shot_id: complete, approach_id: complete, purpose: 'start_frame', position_id: 'opening' }
     await save({ plan_still: { shot_id: complete, approach_id: complete,
       position: { purpose: still.purpose, position_id: still.position_id, intent: '雨中' } } })
@@ -681,6 +688,7 @@ journey: try {
       assert.equal(await delivery.getByRole('button', { name: '交付并打开新画布' }).count(), 0)
       assert.deepEqual(await read(studio + '/generation-canvases'), canvases)
       await yard.check()
+      if (prepareMixed) await page.getByLabel('本次工作第 10 场', { exact: true }).check()
       await page.getByLabel('本次工作第 9 场', { exact: true }).check()
       await page.getByLabel('拟交付第 9 场', { exact: true }).check()
       await page.getByLabel('拟交付第 8 场', { exact: true }).check()
@@ -717,7 +725,7 @@ journey: try {
     assert.ok(response.ok(), await response.text())
     const receipt = (await response.json()).data
     assert.deepEqual(receipt.added.map(row => row.scene_id), mixedFirst ? ['yard', 's8', 's9'] : ['yard'])
-    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', ...(mixedFirst ? [] : ['本批未选'])])
+    assert.deepEqual(receipt.omitted.map(row => row.reason), ['等待前场分镜', '镜头存在冲突', ...(mixedFirst && !prepareMixed ? [] : ['本批未选'])])
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
     const canvasPath = studio + '/generation-canvases/' + receipt.canvas_id + query
     const canvas = await read(canvasPath)
@@ -770,6 +778,26 @@ journey: try {
     assert.deepEqual(held.metadata, active.metadata)
     assert.equal(held.usage.plan.requests, active.usage.plan.requests)
     verifyTraffic(await read(controls))
+    if (prepareMixed) {
+      assert.deepEqual(receipt.omitted.map(row => row.shot_id), [1, 2, 5].map(i => batch.shots[i].id))
+      assert.doesNotMatch(JSON.stringify(canvas.document), /未选仓库/)
+      assert.equal(cards.filter(card => card.type.startsWith('model.')).length, 4)
+      const { prepareDelivered } = await import('./prepareDelivered.mjs')
+      await prepareDelivered(page, url + '&canvases=' + id, canvas, () => read(canvasPath))
+      verifyTraffic(await read(controls))
+      assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
+      assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      assert.deepEqual(await read(trialUrl), original)
+      assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
+      for (const previous of [draft, pendingChoice, wait, held]) {
+        const current = await result(previous.task_id)
+        for (const key of ['stage', 'status', 'metadata', 'result']) assert.deepEqual(current[key], previous[key])
+      }
+      const counts = Object.fromEntries(['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'media_calls', 'video_posts',
+        'video_queries', 'video_downloads'].map(key => [key, before[key]?.length ?? '未知']))
+      console.log(receipt, taskIds(tasks), counts)
+      break journey
+    }
     const panel = page.getByRole('region', { name: '设计进度' })
     const openTask = async task => {
       await page.goto(url + '&canvases=' + id)
