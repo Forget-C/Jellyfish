@@ -77,8 +77,16 @@ export async function verifyStopVariants({ page, panel, open, variants, request,
   await stale('/turns', { request_id: original.request_id, text: variants })
   await page.reload()
   await open()
-  assert.equal((await history()).turns.length, 0)
+  const cleared = await history()
+  assert.equal(cleared.turns.length, 0)
+  assert.equal(cleared.conversation_generation, waiting.conversation_generation + 1)
   assert.equal(received.length, count)
+  // 重置恢复了默认模型，重新选回原工具模型以核对同一提供方上下文。
+  await request('/assistant/model', { model_id: 'browser-tool-model' }, 'PATCH', {
+    'X-Conversation-Generation': String(cleared.conversation_generation),
+  })
+  await page.reload()
+  await open()
   await send('新一代只讨论')
   for (let i = 0; i < 100 && !(await history()).turns.length; i++) await delay(100)
   assert.deepEqual((await history()).turns.map(t => t.text), ['新一代只讨论'])

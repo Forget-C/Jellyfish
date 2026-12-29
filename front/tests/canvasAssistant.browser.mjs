@@ -1031,8 +1031,8 @@ try {
   }
   async function prepareRepairCanvas() {
     const url = canvasApi + '/' + free.id
-    const request = async (path, body, method = body ? 'POST' : 'GET') => {
-      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const request = async (path, body, method = body ? 'POST' : 'GET', headers = {}) => {
+      const response = await fetch(url + path, { method, headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
       assert.ok(response.ok, await response.clone().text())
       return (await response.json()).data
     }
