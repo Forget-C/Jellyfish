@@ -5,7 +5,9 @@ status: accepted
 
 # 流程按业务回执接续，图检查点按需保留
 
-S02f 已确认，待实施和验证。沿用 [ADR 0100](0100-agent-resume-and-retry.md)、[0108](0108-task-ownership-and-authorization.md) 与 [0116](0116-execution-progress-and-ownership.md)。
+[ADR 0125](0125-task-foundation-before-orchestration.md) 已暂停原扩展路线。以下保留 S02f 原决策与依据。
+
+沿用 [ADR 0100](0100-agent-resume-and-retry.md)、[0108](0108-task-ownership-and-authorization.md) 与 [0116](0116-execution-progress-and-ownership.md)。
 
 ## 故障可能发生在两次保存之间
 

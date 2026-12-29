@@ -5,7 +5,9 @@ status: accepted
 
 # 按实际推进职责迁移标准流程，逐项退出重复编排
 
-S02f 已确认，待实施和验证。承接 [ADR 0117](0117-agent-execution-cutover.md)，与 [0118](0118-standard-workflows.md)、[0119](0119-workflow-resumption.md) 一起使用。
+[ADR 0125](0125-task-foundation-before-orchestration.md) 已暂停原扩展路线。以下保留 S02f 原决策与依据。
+
+承接 [ADR 0117](0117-agent-execution-cutover.md)，与 [0118](0118-standard-workflows.md)、[0119](0119-workflow-resumption.md) 一起使用。
 
 ## 迁移范围由可验证的收益决定
 

@@ -2,7 +2,7 @@
 
 **S02e 需求已确认，进展按各批交接记录核对。** 目标是让创作者从章节、分镜、画布或实验室发起同一类智能操作时，能得到一致的资源限制、接续保护和结束说明。后台任务可以已结束，用户要求的范围仍有缺口。界面及助手必须能说清哪些已生效、还缺什么、为什么停止、怎样才可以继续。
 
-[S02f 标准业务流程](standard-workflows.md)单向复用本专题的执行契约。业务流程决定哪项工作具备业务前提，S02e 核实是否允许实际执行。图位置、原有进展和业务回执的分工见[接续规则](standard-workflows.md#持久化与接续)。S02e.7 只按其实际集成版本核验，后续接入按[替代说明](standard-workflows-transition.md)补验。
+按 [S02g](generic-tasks.md#与智能执行及直接入口协作) 的目标设计，业务适配器负责连接任务或轮次和共享执行。任务公共层与 S02e 相互独立。S02e.7 的验收以实际集成版本为准。[S02f 原接续规则](standard-workflows.md#持久化与接续)保留供追溯，原编排扩展已暂停，见[后续交接](generic-tasks-transition.md#与后续编排的交接)。
 
 [领域术语](../../../GLOSSARY.md#任务执行) · [502 个确认编号](../../../.scratch/chapter-agent-workflow/shared-agent-execution-index.md) · [旧决策替代与升级](shared-agent-execution-transition.md) · [七批交付](../../../.scratch/chapter-agent-workflow/delivery-map.md#共享执行的七个批次)
 

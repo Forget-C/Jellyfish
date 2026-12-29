@@ -1,6 +1,8 @@
 # 标准业务流程编排与智能执行协作
 
-**S02f 已确认，待实施和验证。** 目标是让已明确的业务工作能从任一获准入口按同一规则执行，局部受阻时保住独立成果，重开后能查明下一步。以业务可核对的成果、决定与实际调用为准。
+**S02f 原扩展路线已暂停。** S02f.1 成果保留，S02f.2 独立验证未通过扩大迁移条件。依据 [ADR 0125](../adr/0125-task-foundation-before-orchestration.md)，先按 [S02g](generic-tasks.md) 验证单项任务。本文保留原决定，后续执行以[最新交接](generic-tasks-transition.md#与后续编排的交接)为准。
+
+原目标是让已明确的业务工作能从任一获准入口按同一规则执行，局部受阻时保住独立成果，重开后能查明下一步。以业务可核对的成果、决定与实际调用为准。
 
 [领域术语](../../../GLOSSARY.md#任务执行) · [328 个确认编号](../../../.scratch/chapter-agent-workflow/standard-workflows-index.md) · [旧决策替代与入口交接](standard-workflows-transition.md) · [七个增量](../../../.scratch/chapter-agent-workflow/delivery-map.md#标准业务流程的七个增量)
 

@@ -6,7 +6,7 @@
 
 人物资产的后续决定见[专题设计](person-assets.md)、[旧决策替代说明](person-asset-transition.md)与[人物资产确认索引](../../../.scratch/chapter-agent-workflow/person-assets-index.md)。人物资产 P、R 独立编号。F103～F106 与 Q48 按下文更新，故事角色及实际出镜的划分继续有效。
 
-[S02f 标准业务流程编排与智能执行协作](standard-workflows.md)细化 F536、F539～F544、F555、F559。标准流程按既定业务依赖推进，开放意图由助手自主规划，后台工作仍由现有任务体系承接。各入口按[替代与交接规则](standard-workflows-transition.md)分别验证。S02f 的 Q、B、R 独立编号。
+[S02f 原设计](standard-workflows.md)曾细化 F536、F539～F544、F555、F559。保留既定业务依赖与开放目标自主规划的区别。原扩展路线暂停，先按 [S02g](generic-tasks.md) 解决单项任务与业务操作的职责划分。后续组合入口按[替代说明](generic-tasks-transition.md#与后续编排的交接)另行确认。两个专题独立编号。
 
 ## 本轮共识与首期范围
 

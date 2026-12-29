@@ -1,5 +1,7 @@
 # 任务执行架构
 
+> 本文描述现行任务机制。已确认、待实施的职责调整与字段升级见 [S02g 专题设计](../design/generic-tasks.md)及[迁移清单](../design/generic-tasks-transition.md)。
+
 ## 状态与维护入口
 
 本地任务生命周期的唯一真相源是 `tasks.status`，唯一写入口是 `TaskService`。API 接收请求并组织响应，Worker 执行外部操作和报告事实，`TaskQueries` 读取任务及结果。其他服务不得直接创建、修改或删除 Task 行。

@@ -5,7 +5,9 @@ status: accepted
 
 # 标准业务流程使用 LangGraph，开放目标由助手自主规划
 
-S02f 已确认，待实施和验证。细化 [ADR 0049](0049-storyboard-agent-execution.md)、[0088](0088-assistant-workflow-execution.md) 与 [0115](0115-shared-agent-execution.md)。
+[ADR 0125](0125-task-foundation-before-orchestration.md) 已暂停原扩展路线。以下保留 S02f 原决策与依据。
+
+细化 [ADR 0049](0049-storyboard-agent-execution.md)、[0088](0088-assistant-workflow-execution.md) 与 [0115](0115-shared-agent-execution.md)。
 
 ## 为什么需要两种组织方式
 

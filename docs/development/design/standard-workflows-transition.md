@@ -1,6 +1,8 @@
 # 标准业务流程旧决策替代与入口交接
 
-**S02f 已确认，尚未切换。** 本文规定后续各业务的接管范围和退出证据。现有入口按仓库核对点 `d0e0483cb` 定位，实施和切换时须重新清点实际合入版本。本文不改变原规格、票据或验收结论。
+**S02f 原扩展路线已暂停。** S02f.1 成果保留，S02f.2 独立验证未通过扩大迁移条件。依据 [ADR 0125](../adr/0125-task-foundation-before-orchestration.md)，先按 [S02g](generic-tasks.md) 验证单项任务。本文保留原决定，后续执行以[最新交接](generic-tasks-transition.md#与后续编排的交接)为准。
+
+原设计规定后续各业务的接管范围和退出证据。现有入口按仓库核对点 `d0e0483cb` 定位，实施和切换时须重新清点实际合入版本。本文不改变原规格、票据或验收结论。
 
 [专题设计](standard-workflows.md) · [确认索引](../../../.scratch/chapter-agent-workflow/standard-workflows-index.md) · [分批依赖](../../../.scratch/chapter-agent-workflow/delivery-map.md#标准业务流程的七个增量) · [ADR 0120](../adr/0120-workflow-migration.md)
 
