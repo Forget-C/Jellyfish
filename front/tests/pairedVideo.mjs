@@ -6,7 +6,7 @@ import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.
 const prompt = text => ({ segments: [{ kind: 'text', id: crypto.randomUUID(), text }] })
 
 // 先固定 A 的文件、选片和运行，再将首交回执绑定到事前登记的两个位置。
-export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive }) {
+export async function prepareTrial({ page, device, updates, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive }) {
   const endpoint = id => (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
   const save = (url, { revision, document }) => send(url(), {
     request_id: crypto.randomUUID(), expected_revision: revision, document,
@@ -236,11 +236,12 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     await verifyTrial()
     if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
-    if (process.argv.includes('--paired-playback')) {
+    if (updates || process.argv.includes('--paired-playback')) {
       await closeCanvasDetails(page)
       const { pairedPlayback } = await import('./pairedPlayback.mjs')
       const before = await read(tasks)
-      await pairedPlayback({ page, studio, b, read, save, shot, made })
+      await pairedPlayback({ page, studio, b, read, save, shot, made, updates, device, fixture, tasks, detail, controls })
+      if (updates) { await verifyCalls(after, passive); return verifyTrial() }
       assert.deepEqual(await read(tasks), before)
       assert.deepEqual((await read(b('/runtime'))).runs, runtime.runs)
       await verifyCalls(after, [...passive, ...media])

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 
-export async function pairedPlayback({ page, studio, b, read, save, shot, made }) {
+export async function pairedPlayback({ page, studio, b, read, save, shot, made, updates, ...extra }) {
   const canvas = await read(b())
   const { cards } = canvas.document
   const source = async card_id => {
@@ -70,6 +70,7 @@ export async function pairedPlayback({ page, studio, b, read, save, shot, made }
   await expectVideo(made, true)
   await click('试看 · ' + trial.file_id.slice(0, 8))
   await expectVideo(trial, true)
+  if (updates) return (await import('./pairedUpdates.mjs')).pairedUpdates({ page, b, read, shot, made, trial, player, expectVideo, ...extra })
   await click('返回已选')
   await expectVideo(made, true)
   await click('下一段')
