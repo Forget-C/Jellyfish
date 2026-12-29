@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
 
+from .feedback import FeedbackBinding
 from .registry import OperationRegistry
 
 
@@ -71,7 +72,8 @@ class Submission(OperationReference):
 
 
 def invoke_submission(
-    registry: OperationRegistry, context: TrustedContext, request: dict[str, object]
+    registry: OperationRegistry, context: TrustedContext, request: dict[str, object],
+    *, feedback: FeedbackBinding | None = None,
 ) -> object:
     """使用可信引用调用登记的业务执行器，直接返回当次输出。"""
     try:
@@ -85,4 +87,10 @@ def invoke_submission(
         context.operation_key, context.operation_version
     ):
         raise ValueError("unauthorized_operation")
-    return registry.invoke(context.operation_key, context.operation_version, dict(data.payload))
+    if feedback is not None and (
+        feedback.claim.context != context or feedback.claim.request_id != data.request_id
+    ):
+        raise ValueError("feedback_denied")
+    return registry.invoke(
+        context.operation_key, context.operation_version, dict(data.payload), feedback=feedback
+    )
