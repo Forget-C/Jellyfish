@@ -11,13 +11,16 @@ const windowTrial = process.argv.includes('--window')
 const exitSource = process.argv.includes('--exit-source')
 const withdraw = exitSource || process.argv.includes('--withdraw')
 const namesakes = process.argv.includes('--namesakes')
-const linked = process.argv.includes('--linked')
+const undoLinked = process.argv.includes('--undo-linked')
+const linked = undoLinked || process.argv.includes('--linked')
 const produce = linked || withdraw || namesakes || process.argv.includes('--produce')
 assert.ok(exitSource ? librarySource && !namesakes : !withdraw || !(namesakes || librarySource), '逐级撤回使用候选建档')
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  linked
+  undoLinked
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24301\/jellyfish_check_s10b43_\w+$/
+    : linked
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24001\/jellyfish_check_s10b40_\w+$/
     : exitSource
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21301\/jellyfish_check_s10b13_\w+$/
@@ -33,7 +36,7 @@ assert.match(
 )
 
 const trace = process.argv.includes('--trace')
-const port = linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -78,6 +81,7 @@ const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
   if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
+  if (undoLinked) console.log('撤销应恢复两镜人选和照片，保留另行绑定、历史及手改。重新采用后旧图失效只恢复独立摄影，禁止额外调用。')
   if (linked) console.log('准备分析与候选各一次，门左窗右共换人和图，漏选拒绝、失效项保留、独立拍法可改。交付不发图，分别授权两镜各一次编辑。')
   else if (exitSource) console.log('分析一次，导入和交付不发图。撤原项目权限后发项目副本，采用片段定妆照，换主图仍发原定妆照。撤当前项目权限、原件缺失及暂不可读都不新增任务，恢复原图、重选本镜各发一次，停止后只发文字。')
   else if (withdraw) console.log('分析一次、建档一次。保留青年林渡演员和原件，只发本次、片段、镜头、本场各一图，明确不用仅发文字，解除后先主图，再选同名套别的右侧默认，预检和重读不增加任务。')
@@ -618,7 +622,7 @@ async function run() {
     await button('适应全部').waitFor()
     if (linked) {
       const { linkedCasting } = await import('./linkedCasting.mjs')
-      return linkedCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec, button,
+      return linkedCasting({ undoLinked, page, read, send, studio, controls, api, canvasUrl, target, cv, rec, button,
         callsBefore, tasksBefore, young, old, namesakePhoto, replacement, actor, buffers, photo: choices.find(i => i.actual_actor?.id === replacement),
         list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
     }
