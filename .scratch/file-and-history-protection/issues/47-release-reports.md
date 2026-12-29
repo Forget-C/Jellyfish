@@ -25,3 +25,5 @@
 - vZOU2x6e 受理并清理两份原件，报告和任务逐值不变，重开却找不到第三版备注。检查记录、归档按本报告的固定材料 ID 关联画布备注；历史输入与报告预览共用原件状态读取，只有明确可用才挂载播放器。现有报告和任务用量契约无金额，明确显示费用未知，未证明带金额样本。未另验退役验收卡或全套工作台。再次送验、同名替换交 48。
 - Crd9f4mI 退出 0。第一版 86f0ce7f 仅双报告，第三版 35ebf03c 有备注、单独验收和接缝报告。两件默认未勾，带版本漏选 409，选择后取消清空且详情不变。重新逐件选择后各 200，Worker 只减少 generated/2e7b864a78c04818a5fcbd6f10df1ba6/0、generated/d22948d8302d4c1593bf9954543042ea/0，无额外缩略图；重放申请时间不变，下载 410。选片 34ca1005 仍受保护。六份报告与任务逐值不变，重开接缝报告显示原结论、受控文字证据、费用未知、备注及原件已删除，无第三版播放器，第四版 5e044d03 下载字节一致且可播放。文件管理与清理生成实收零新增。选片候选退出及另存阻断沿 44 的同一输出路径。
 - lMvrgpPn 退出 0。按 49 相同独占端口和制样，使用本票依赖运行 node front/tests/planShot.browser.mjs --five-versions --derived-media，临时入口 bash /private/tmp/jf12-47-derived。源视频 feb0e0b6 清理后独立帧 2e45215a 与音轨 b48d0937 保留，播放与解码通过。N77y7ugr 后端 88 passed、2 项弃用提示。uv run --frozen --no-sync pylint app 10/10，typecheck、productionJourneys.test.mjs 3/3、Chrome workbenchUi.browser.mjs 通过，定向 ESLint 0 错误、9 条日志警告。Vite CSS、动态导入及 Node 弃用提示保留。
+
+- 审查复验。86b0a3528 未核清历史来源保留，已核实旧输出与普通参考组合按版本确认。配对画布 RepsclQg、lm2OPICB、Ca4sSlB4 复验旧输出、上传输入、报告与备注，重放更新为 409。混合普通参考用例为后端夹具。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

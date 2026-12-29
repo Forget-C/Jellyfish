@@ -26,3 +26,5 @@
 - 清理和文件服务回归 16 通过，前端 typecheck 通过，定向 ESLint 仅 1 处日志警告。环境 PATH 无 uv，使用同一后端虚拟环境的 `python -m pylint app` 得 10.00/10。
 - 附加故障初验 t32.OR3V8o。临时 Worker 仅可读任务表和部分文件列，在调度阶段即报 OperationalError，未进入文件核查，不能作为核查失败的证据。
 - t32.NSdOEv 复验通过。7 件已受理后，额外启动同库受限 Worker，仅授 files 的 id、tenant_id、deleted_at、delete_requested_at、storage_key 读权限，其他临时表授 SELECT 和 UPDATE。缺 thumbnail_key 读权限时进入文件维护，记录 file maintenance failed: OperationalError，停下该进程后核实存储 DELETE 为零。再启动正常 Worker，沿原申请完成，后续退出最后依赖的 2aae9e14 和 148fd42e 也仅各删除一次。全过程 9 个不同对象各一次 204，无额外生成。此故障覆盖无法读取待核对清单，未单独注入第二条 SQL 的执行故障。
+
+- 审查复验。f7430fcc7 持锁后按键重查共享持有人并核完同前缀分页。t96.Gtovle 私有桶保留两个邻件和共享对象，故障及迟到共享登记另见清理测试。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

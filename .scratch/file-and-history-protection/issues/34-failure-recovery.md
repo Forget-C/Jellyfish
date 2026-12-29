@@ -26,3 +26,5 @@
 - 测试环境另建 jellyfish_check_34，经 `python -m tests.isolated_mysql migrate` 迁移，JELLYFISH_TEST_STORAGE=1 直连隔离存储。执行 `python -m pytest -q tests/test_file_access_api.py tests/test_file_deletion_api.py tests/test_studio_files_service.py` 23 通过，包含真实不存在的桶、另一用户与另一租户不可见、MySQL 行锁。pnpm --dir front run typecheck 通过，定向 ESLint 零错误、五处测试输出警告。无 uv，使用虚拟环境 python -m pylint app 10.00/10。四个角色及资产脚本同步当前迁移头断言，node --check 通过，未重跑其业务全程。前端交互只验证这里的 Chromium 样本。全量回归交集成线执行。
 - 迁移专项使用本机 mysql:9.0 一次性容器。在 backend 启用 RUN_U04、RUN_U12、RUN_SCOPE33、RUN_U08 为 1，运行 `python -m pytest -q tests/test_execution_preflight.py tests/test_retirement_scope.py tests/test_rollback_deltas.py tests/test_upgrade_reentry.py`。首轮 4 通过、2 失败，test_retire_reviewed_scope 与 test_reenter_upgrade 的 c08023000001 旧快照查询尚不存在的 files.delete_storage_failed，MySQL 1054。31670dda3 仅在旧快照使用迁移默认值 false，升级后仍选真实列比较。同步至 43b216c9c 仅增加其他票的记录与测试，无本票运行路径变化。
 - 上述两项修复后按原环境单独复验，2 通过（143.20 秒）。连同未受影响的四项，六项均有通过记录。
+
+- 审查复验。f7430fcc7 持锁后按键重查共享持有人并核完同前缀分页。t96.Gtovle 私有桶保留两个邻件和共享对象，故障及迟到共享登记另见清理测试。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

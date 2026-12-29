@@ -24,3 +24,5 @@
 - S01b 18、S02g.2 20 交接。GET /api/v1/studio/files 的 order 识别 generated_at、size_bytes，沿用 is_desc。8000 被其他会话占用，临时将本票抓取目标改到已核实的独占 52251，运行 pnpm --dir front run openapi:update 后还原端口，逐文件排除仅多一行的生成差异。OpenAPI 与生成客户端仅变更 order 说明。排序需对所有获准候选核对测量值，大目录性能未压测。复用 TaskQueries.files_locations，没有新增任务查询接口、引用、任务字段、公共模型、迁移和 Trace 判定。任务切换后同版重跑上述用例，复核输出来源、授权、时间和跨位置保护。
 - dec50e3c4 已合入集成 380f6a29c。自动审批先因疑似删除测试拒绝同步之后的集成线，核实 2dc396e21 只新增测试并固定提交后，仍因 62 的撤销改动超出本票授权被拒。保留本票结果，交集成方合并后复验。
 - uv run pylint app 10/10，uv run pytest -q tests/test*file*.py -m 'not integration' 为 25 通过、1 跳过、16 排除。pnpm --dir front run typecheck、node --check 和 git diff --check 通过。定向 ESLint 仅脚本两处既有 console 警告。
+
+- 审查复验。86b0a3528 在分页与跨页全选前核对逐件可见报告。范围外项目报告的 SQLite HTTP 夹具由仍命中 clip 修复到移除报告后才重新命中。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

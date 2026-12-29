@@ -26,3 +26,5 @@
 - bash /private/tmp/jf12-57-migrate 在独占 35257 的空库 jellyfish_check_s12b57migration_时间戳实测 FwSrT1D9，从空库升级到 34，再到 57，回退 34 后再次升级，两次均为 b12057000001 单头。首次 Pylint 提示 R0916，拆分主体核对和单件核对后通过。未独立重跑角色恢复业务、全量回归或项目页布局矩阵，由集成验证。
 - pbTl8aNR 复验通过。caf484f1 三件分别为 07b7c9ac 已受理后丢响应、135510cc 拒绝、22b5af26 待核实。两次并发重投 409、清单重放 409、空清单 422、追加排除件 409。Worker 只少 generated/377afda03fa44d648c48915c88dcb387/0，已删除后释放旧 pending 响应未回退。另一管理员无单。另一会话同主体顺序插入 343d4772，按批号查回原三项不漂移，入口改项目查无此单，浏览器前后翻页不串单。此处是两张单交错读写，非同时首次登记。管理与清理期间受控提供方调用不增加。回到画布主动制样 45c3ed23 后再重放原单 409，字节与清单不变，无额外视频请求。未到达服务端的待核实件不自动重发。
 - 按批号调整后 TS2550 报数组 at 超出既有目标，改下标，pnpm --dir front run typecheck、productionJourneys.test.mjs 3 例和 git diff --check 通过，定向 ESLint 零错误、14 个测试日志警告。后端 test_file_deletion_api、services/studio/test_files_delete、test_tenant_queries 共 12 例通过。
+
+- 审查复验。ea2b6626a、b45b6a0a3 登记失败保留名单、允许核对原批号并重新读取，草稿跳过按本人原单记录未受理。t94.TaGglw 断线前后无自动删除，重开混合原单仍为两件。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

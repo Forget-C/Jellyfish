@@ -22,3 +22,5 @@
 - S01b 18 与 S02g.2 20 交接。GET /api/v1/studio/files 新增可选 search、tag，前者为显示名称或单个标签不区分大小写的子串，后者为单个标签精确匹配。筛选时须读取获准候选的名称及标签，大规模目录性能未压测。没有新增引用、公共任务字段、迁移或 Trace 业务判定。切换任务表后复建相同样本复验来源、历史与跨画布状态。按 backend/tests/support/file_media_access.py 设置隔离实例和实际 Worker，导出 S12A_PYTHON=$PWD/backend/.venv/bin/python，在根目录依次运行 node front/tests/fileCanvasReturn.mysql.mjs、node front/tests/fileUnverified.mysql.mjs、node front/tests/fileDeletionState.mysql.mjs。
 - t50.x5pTPO 上述三脚本均退出 0，s12b-ce46129f00e741ba 的 missing 和 unreadable 均恢复，e28fd2b6 删除中未进入闲置。同版 uv run pytest -q tests/test*file*.py -m 'not integration' 为 25 通过、1 跳过、16 排除。最初 PATH 未找到 uv，补入本机工具目录后 uv run pylint app 10/10，pnpm --dir front run typecheck 通过。定向 ESLint 中 useManagedFiles 无问题，07 已记录的测试脚本内部函数错误和四处日志警告仍在。
 - 终态复验 t50.Vl5TdX 退出 0。另起空库桶和 API，设置 S12A_WAIT_WORKER=1 与上述 S12A_PYTHON，运行 node front/tests/fileDeletionState.mysql.mjs，见 pending 日志后再启动实际 Worker。未使用依次为原件 8d749084、空、同名新件 907e71c4。原件已删且下载 410，副本 bab4f715、跨租户对照 78825468、同名新件仍可读，桶只减少目标对象，提供方 0 调用。
+
+- 审查复验。86b0a3528 在分页与跨页全选前核对逐件可见报告。范围外项目报告的 SQLite HTTP 夹具由仍命中 clip 修复到移除报告后才重新命中。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

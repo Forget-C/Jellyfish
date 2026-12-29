@@ -23,3 +23,5 @@
 - S01b 18 未改变智能任务采用、阻止或恢复，无 Trace 判定。S02g.2 20 无新增任务字段、查询、业务引用、迁移或持久模型。OpenAPI 仅 FileDetailRead 和文件 DELETE 新增可选 batch_revision，隔离进程 app.openapi() 导出并同步 generated client。任务表切换后同版复跑，核对历史、选片、备注、报告、受理和实际释放。
 - cCYTYm6R 补验通过。无效版本及另一管理员沿用原核对均 409，非管理员 403，项目只读拒绝旧确认，恢复原身份后独立重读不变。771883aa 受理后下载 410，ba01ffc9 新备注保留，04399b9a 待核实，Worker 清理后重放 409，桶仅少 generated/8722fa6271544fc8ae1f802e0bf8d96e/0。后端 test_file_deletion_api.py、services/studio/test_files_delete.py 共 5 通过，uv run pylint app 10.00，pnpm --dir front run typecheck、productionJourneys.test.mjs 3/3、git diff --check 通过。定向 ESLint 无错误，12 条测试日志警告，保留原 Vite 动态导入及 Node 弃用提示。
 - c9d152784 同步 4d4e56a96 后，RawIXI0S 同版重建退出 0。d28933a7 已受理，a6ff6878 未受理，87075ea3 待核实。仅减少 generated/076674a3a6114300997a7d0f0c0b5d27/0。
+
+- 审查复验。ea2b6626a、b45b6a0a3 登记失败保留名单、允许核对原批号并重新读取，草稿跳过按本人原单记录未受理。t94.TaGglw 断线前后无自动删除，重开混合原单仍为两件。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
