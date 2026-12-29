@@ -42,7 +42,7 @@ try {
   console.log(id, canvas.id, file)
   const actor = studio + '/entities/actor'
   await post(actor, { id, name: id, project_id: id })
-  await post(actor + '/' + id + '/images', { file_id: file })
+  const image = await post(actor + '/' + id + '/images', { file_id: file })
   const twin = await post(studio + '/chapters/' + chapter + '/canvases' + query + '&request_id=' + randomUUID())
   await data(await client.put(studio + '/generation-canvases/' + twin.id + query, { data: {
     request_id: randomUUID(), expected_revision: twin.revision, document: { ...twin.document, name: canvas.document.name },
@@ -155,6 +155,78 @@ try {
     console.log(locale, theme, sizes.length)
     await layout.close()
   }
+  // 同名画布接手同一原件，原画布仅保留生成来源。
+  const member = actor + '/' + id + '/images/' + image.id
+  const removal = await get(member + '/removal')
+  await data(await client.delete(member, { params: { review: removal.review } }))
+  const copies = []
+  for (let i = 0; i < 25; i++) {
+    const copy = await data(await client.post(files + '/upload', { multipart: {
+      project_id: id, file: { name: id + '.png', mimeType: 'image/png', buffer: provider.images[0] },
+    } }))
+    copies.push({ id: 'copy' + i, type: 'content.image', file_id: copy.id })
+  }
+  const update = async (endpoint, change) => {
+    const current = await get(endpoint + query)
+    await data(await client.put(endpoint + query, { data: {
+      request_id: randomUUID(), expected_revision: current.revision,
+      document: { ...current.document, cards: change(current.document.cards) },
+    } }))
+  }
+  await update(studio + '/generation-canvases/' + twin.id, cards =>
+    [...cards, { id: 'reuse', type: 'content.image', file_id: file }, ...copies])
+  await update(path, cards => cards.filter(card => card.id !== 'm'))
+  const protectedFile = await get(files + '/' + file)
+  assert.equal(protectedFile.usage_count, 1)
+  assert.equal(protectedFile.can_request_deletion, false)
+  await grant({ [id]: 'read' })
+  const other = await request.newContext({ baseURL: backend, extraHTTPHeaders: headers })
+  const reread = await data(await other.get(files + '/' + file))
+  await other.dispose()
+  assert.deepEqual(reread.canvas_locations.map(row => [row.canvas_id, row.card_id]), [[twin.id, 'reuse']])
+  assert.equal(reread.can_request_deletion, false)
+  const source = await browser.newPage({ locale: 'zh-CN' })
+  await source.addInitScript(endpoint => { window.__ENV = { BACKEND_URL: endpoint } }, backend)
+  await source.goto(url)
+  await source.getByRole('button', { name: '画布成果', exact: true }).click()
+  await source.getByRole('button', { name: '预览 ' + detail.name, exact: true }).click()
+  const version = source.getByRole('region', { name: '媒体预览' })
+  await version.getByText('本画布未在用', { exact: true }).waitFor({ timeout: 4000 })
+  await version.getByText('暂不可删除文件').waitFor()
+  const [manager] = await Promise.all([source.waitForEvent('popup'),
+    version.getByRole('link', { name: '在文件管理中查看当前画布' }).click()])
+  const dialog = manager.getByRole('dialog')
+  await dialog.getByText('#' + file).waitFor()
+  const use = dialog.locator('a[href$="/' + twin.id + '?card=reuse"]')
+  const [used] = await Promise.all([manager.waitForEvent('popup'), use.click()])
+  await used.locator('[data-card-id="reuse"]').waitFor()
+  await used.close()
+  await manager.bringToFront()
+  await manager.keyboard.press('Escape')
+  const action = name => manager.getByRole('button', { name, exact: true })
+  await action('批量管理').click()
+  await action('选择已加载文件').click()
+  await manager.getByText('已选 2 项').waitFor()
+  await action('筛选位置').click()
+  await manager.getByRole('combobox', { name: '按画布筛选' }).fill(twin.id)
+  await manager.locator('.ant-select-item-option-content:visible').filter({ hasText: twin.id }).first().click()
+  await action('筛选位置').click()
+  await action('批量管理').waitFor()
+  const search = manager.getByLabel('搜索文件名或标签')
+  await search.fill(id)
+  await search.press('Enter')
+  const next = action('继续检索')
+  await next.or(manager.getByText('已显示全部 25 个文件')).waitFor()
+  if (await next.isVisible()) await next.click()
+  await manager.getByText('已显示全部 25 个文件').scrollIntoViewIfNeeded()
+  await action('预览' + id).last().click()
+  const selected = await dialog.getByText(/^#[\w-]+$/).innerText()
+  assert.ok(copies.some(card => '#' + card.file_id === selected))
+  await manager.close()
+  await source.bringToFront()
+  await version.getByText('#' + file).waitFor()
+  await source.close()
+  console.log('Scoped return', canvas.id, twin.id, file, selected)
   assert.equal(provider.calls.length, calls)
 } finally {
   provider?.close()
