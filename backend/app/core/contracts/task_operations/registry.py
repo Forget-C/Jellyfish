@@ -5,6 +5,7 @@ from types import MappingProxyType
 from typing import Any
 
 from .definition import OperationDefinition
+from .feedback import FeedbackBinding
 
 
 def _check_version(key: str, version: int) -> None:
@@ -45,10 +46,11 @@ class OperationRegistry:
         return definition
 
     def invoke(
-        self, operation_key: str, operation_version: int | None, payload: dict[str, object]
+        self, operation_key: str, operation_version: int | None, payload: dict[str, object],
+        *, feedback: FeedbackBinding | None = None,
     ) -> object:
         """执行一次并直接返回本次输出。"""
-        return self.lookup(operation_key, operation_version).run_validated(payload)
+        return self.lookup(operation_key, operation_version).run_validated(payload, feedback)
 
     @classmethod
     def assemble_pair(
@@ -75,6 +77,7 @@ class OperationRegistry:
                 "actions": expected.actions.keys() == actual.actions.keys(),
                 "required_actions": expected.required_actions == actual.required_actions,
                 "resources": expected.resources == actual.resources,
+                "feedback": expected.feedback == actual.feedback,
                 "provider_mode": expected.provider_mode == actual.provider_mode,
                 "return_mode": expected.return_mode == actual.return_mode,
                 "call_mode": expected.call_mode == actual.call_mode,
