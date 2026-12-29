@@ -283,7 +283,26 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
 
 
 async def _ordinary_history_output(db, detail, usages):
-    """仅处理已与场次画布节点、任务输出序号核对过的原件。单有生成登记不足以放行。"""
+    """有登记时核对场次节点。独立画布删除会解除全部运行登记，仅凭本人已发布的唯一历史输出核实。"""
+    if not usages and detail.history_eligibility == "eligible" and len(detail.task_locations) == 1:
+        from app.models.generation_canvas import CanvasRunNode
+        from app.models.task import Task
+
+        task = detail.task_locations[0]
+        if task.role != "output" or task.state != "history" or task.task_id != detail.generation_task_id:
+            return False
+        rows = await db.execute(select(Task.initiator_user_id, TaskOutput.ordinal, FileItem.storage_key)
+            .select_from(Task).join(TaskOutput, TaskOutput.task_id == Task.id)
+            .join(FileItem, FileItem.id == TaskOutput.file_id)
+            .where(Task.id == task.task_id, Task.project_id.is_(None), Task.target_type == "canvas_node",
+                   Task.target_id.is_not(None), Task.is_legacy.is_(False), TaskOutput.file_id == detail.id,
+                   TaskOutput.delivery_status == "published",
+                   ~select(CanvasRunNode.id).where(CanvasRunNode.id == Task.target_id).exists()))
+        outputs = rows.all()
+        if len(outputs) != 1:
+            return False
+        user_id, ordinal, key = outputs[0]
+        return user_id == db.access.principal.user.user_id and key == f"generated/{task.task_id}/{ordinal}"
     return (
         detail.history_eligibility in {"eligible", "extra_confirmation"}
         and detail.task_locations
@@ -448,7 +467,7 @@ async def request_file_deletion(
     """锁内重新核实本人可处理的项目、用途及历史，解除已确认的归属后仍须通过底层保护。"""
     from app.services.studio.files import build_file_service
 
-    if project_id is None and (confirmed_project_ids is None) != (confirmed_revision is None):
+    if confirmed_project_ids is not None and confirmed_revision is None:
         raise FileConflict("请重新核对文件归属和使用")
     # 共享锁阻止项目变更，并允许先取得原件锁的保存事务校验用途登记的项目外键。
     if confirmed_project_ids is not None:
@@ -478,9 +497,9 @@ async def request_file_deletion(
         raise FileConflict("请重新核对文件归属和使用")
     if include_history != (detail.history_eligibility == "extra_confirmation"):
         raise FileConflict("请重新核对文件归属和使用")
+    if confirmed_revision != detail.deletion_revision:
+        raise FileConflict("请重新核对文件归属和使用")
     if project_id is not None or confirmed_project_ids is not None:
-        if confirmed_revision != detail.deletion_revision:
-            raise FileConflict("请重新核对文件归属和使用")
         if confirmed_project_ids is not None:
             if not detail.can_request_deletion or set(confirmed_project_ids) != detail.projects.keys():
                 raise FileConflict("请重新核对文件归属和使用")
