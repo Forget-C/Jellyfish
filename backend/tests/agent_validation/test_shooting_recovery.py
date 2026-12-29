@@ -1,4 +1,5 @@
 """F721。每个障碍单独建案，回环提供方只根据实际工具反馈回答。"""
+from contextlib import contextmanager
 from io import BytesIO
 import json
 from time import monotonic
@@ -96,12 +97,18 @@ class Case:
 
 @pytest.fixture(scope='module')
 def chapter():
+    with shooting_chapter() as prepared:
+        yield prepared
+
+
+@contextmanager
+def shooting_chapter(**environment):
     assert not (BACKEND / '.env').exists()
     replies = Replies()
     person = dict(unit=1, name='林渡', excerpt='林渡', reason='直接出现', attributes=dict(kind='person'))
     replies.queue = [(json.dumps(dict(identities=[person])), 'stop')]
     with workload(replies,
-                  isolated_images=True, provider_handler=observe) as (client, _, receipts, launch):
+                  isolated_images=True, provider_handler=observe, **environment) as (client, _, receipts, launch):
         worker = launch()
         read, _ = setup_script(client, worker, '林渡。' + TEXT + '灯灭。')
         scene = dict(id='hall', location='走廊', requirements='不可露脸',

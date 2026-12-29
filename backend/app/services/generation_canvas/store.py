@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 
 
 
+trace_canvas_save = None
+
+
 @dataclass(frozen=True)
 class SceneCanvasSeed:
     """场次入口校验后的初始依据与归属，与画布在同一事务内保存。"""
@@ -397,6 +400,8 @@ class CanvasStore:
         if receipt_fields is not None:
             response.update(receipt_fields)
         await self.record_save_receipt(canvas_id, command.request_id, digest, response)
+        if trace_canvas_save:
+            trace_canvas_save(prepared.previous_document, prepared.document, response["revision"])
         return response
 
     async def card_outputs(self, canvas_id: str, card_id: str):

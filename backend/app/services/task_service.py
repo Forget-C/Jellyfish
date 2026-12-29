@@ -75,6 +75,9 @@ def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
+trace_media_output: Callable[[Task, list[TaskOutput]], None] | None = None
+trace_cancel: Callable[[Task], None] | None = None
+trace_decision: Callable[[Task, str, bool, bool], None] | None = None
 trace_receipt: Callable[[Task, bool], None] | None = None
 
 
@@ -966,7 +969,7 @@ class TaskService:
                 await self.finish(row.id, result=result, error_code='source_invalidated',
                                   error='原文分析依据已变更，请按最新依据重新核对')
 
-    async def answer_source(self, chapter: Chapter, command: SourceDecision) -> TaskCreatedRead:
+    async def answer_source(self, chapter: Chapter, command: SourceDecision, *, request_id: str) -> TaskCreatedRead:
         """章节锁与任务锁内重验依据和事项，拒绝后不可再接续。"""
         from app.services.chapters.analysis import matches_analysis_basis
 
@@ -988,6 +991,8 @@ class TaskService:
                         receipt.status = TaskStatus.succeeded
                     if previous['item'].get('partial'):
                         receipt.status = TaskStatus.running
+                    if trace_decision:
+                        trace_decision(row, request_id, True, False)
                     return receipt
                 raise HTTPException(409, '事项已失效')
         if (row.stage != AWAITING_SOURCE or row.status != TaskStatus.running
@@ -1022,6 +1027,8 @@ class TaskService:
             row.result = dict(row.result, pending=pending, decisions=decisions, budget=report)
             receipt.status = TaskStatus.running
             self._publish_status(row)
+            if trace_decision:
+                trace_decision(row, request_id, False, False)
             await self.db.flush()
             return receipt
         candidate = state.get('source_delivery')
@@ -1050,8 +1057,17 @@ class TaskService:
             row.started_at = None
             row.deadline_at = utcnow() + timedelta(days=1)
             self._publish_status(row)
+        self._trace_continuation(row, request_id, row.status == TaskStatus.queued)
         await self.db.flush()
         return receipt
+
+    @staticmethod
+    def _trace_continuation(row, request_id, queued):
+        """新受理替换执行父级。关闭观测时同样不能沿用上次请求。"""
+        if trace_decision:
+            trace_decision(row, request_id, False, queued)
+        elif queued and "_traceparent" in row.input_snapshot:
+            row.input_snapshot = {k: v for k, v in row.input_snapshot.items() if k != "_traceparent"}
 
     async def answer_storyboard_question(self, task_id: str, command: StoryboardAnswer, *, current_scene: bool) -> tuple[int, bool]:
         """返回消息游标和本次是否首次受理，重放不能消费后续问题的暂存输入。"""
@@ -1064,6 +1080,8 @@ class TaskService:
         answer = command.model_dump(mode='json', exclude={'feedback_id'})
         if previous := answers.get(command.question_id):
             if previous['answer'] == answer:
+                if trace_decision:
+                    trace_decision(row, '', True, False)
                 return previous['cursor'], False
             raise HTTPException(409, '此问题已收到答复，请刷新后重新核对')
         question = state.get('pending')
@@ -1131,6 +1149,7 @@ class TaskService:
         row.status, row.stage = TaskStatus.queued, 'queued'
         row.started_at = None
         row.deadline_at = utcnow() + timedelta(days=1)
+        self._trace_continuation(row, '', True)
         self._publish_status(row)
         await self.db.flush()
         return cursor, True
@@ -1261,6 +1280,8 @@ class TaskService:
         if row.id != task_id or (await task_reads(self.db, [target])).get(row.id) != TaskRead.PRIVATE:
             raise HTTPException(404, "Task not found")
         await require_task_access(self.db, row.project_id, task_id=row.id, action="cancel")
+        if trace_cancel:
+            trace_cancel(row)
         if row.status in TERMINAL_TASK_STATUSES:
             return row
         # 接管或恢复可清空 started_at 重新排队。持任务行锁读取最新领取事件，避免误停已启动工作。
@@ -1364,6 +1385,8 @@ class TaskService:
                 expected = int((row.input_snapshot.get("operation_input") or {}).get("count", 1))
                 if sorted(output.ordinal for output in outputs) != list(range(expected)):
                     raise ValueError("all media outputs must be saved before completing a task")
+                if trace_media_output:
+                    trace_media_output(row, outputs)
             if deliver is not None:
                 await deliver(self.db, row)
             status = TaskStatus.succeeded

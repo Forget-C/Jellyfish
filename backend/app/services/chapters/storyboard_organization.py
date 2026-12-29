@@ -465,7 +465,9 @@ def preview(row, task, original, groups, result, context, positions, reviewed):
              for group in groups for link in group.links if link.basis not in ('related', 'detail', 'duplicate')}
     survivors = {}
     trial = {**result, 'assignments': {}, 'link_checks': links, 'survivors': survivors}
-    _apply(deepcopy(row), task, original, groups, trial, context, positions.copy(), reviewed, original)
+    from app.output_tracing import organization_stage
+    with organization_stage('organization.preview', trial):
+        _apply(deepcopy(row), task, original, groups, trial, context, positions.copy(), reviewed, original)
     # 未选成员只提供保留归属，参与逐边核对，但不扩大本轮可操作名单。
     entries = {key: dict(story=item['story'], reason='protected' if item['protected'] else 'existing')
                for key, item in original.items()}
@@ -506,7 +508,9 @@ async def deliver(db, task, original, groups, result, context):
     row, current = await members(db, task, lock=True, positions=positions, reviewed=reviewed)
     if not row or row.stage != 'configure':
         return
-    _apply(row, task, original, groups, result, context, positions, reviewed, current)
+    from app.output_tracing import organization_stage
+    with organization_stage('organization.apply', result):
+        _apply(row, task, original, groups, result, context, positions, reviewed, current)
     # 终态结果会替换等待期间的逐场任务表，保留未进入整理的来源供重开核对。
     sources = task.input_snapshot.get('organization_sources') or task.result
     if sources and not task.input_snapshot.get('manual_targets'):

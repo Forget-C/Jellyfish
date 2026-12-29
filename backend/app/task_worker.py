@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import aclosing
+from contextlib import ExitStack, aclosing
 from copy import copy
 from dataclasses import dataclass
 from functools import partial
@@ -325,11 +325,6 @@ class TaskWorker:
         executor.sessions = access.sessions()
         if claim.poll:
             await executor._poll(claim.task_id)
-        elif self.tracing:
-            from app.observability import execute_task
-            task = await executor._load(claim.task_id)
-            if task is not None:
-                await execute_task(self.tracing, task, executor._execute)
         else:
             await executor._execute(claim.task_id)
 
@@ -374,12 +369,16 @@ class TaskWorker:
     async def _execute(self, task_id: str) -> None:
         """本地执行一次；图片同步结果收取，远端 ID 持久化后释放提交名额。"""
         token = None
+        tracing = ExitStack() if self.tracing else None
         usage_token = active_editor_usage.set(None)
         try:
             async with asyncio.timeout(self.limits.execution_seconds):
                 task = await self._load(task_id)
                 if task is None:
                     return
+                if tracing:
+                    from app.observability import task_execution
+                    tracing.enter_context(task_execution(self.tracing, task))
                 if task.kind == "chapter_analysis" or (isinstance(task.execution_progress, dict) and task.execution_progress.get("source_basis")):
                     async with self.sessions() as db:
                         source_admission(task, db.access.principal)
@@ -458,6 +457,9 @@ class TaskWorker:
                 inp = await build_media_input(task, snapshot, files, access=access, authorize=verify_media)
                 if await self._load(task_id) is None:
                     return
+                if self.tracing:
+                    from app.observability import media_references
+                    media_references(task, snapshot)
                 tracks_external_id = _tracks_kling_external_id(task)
                 if task.target_type == 'canvas_node' or task.execution_mode == "remote":
                     async with self.sessions.begin() as db:
@@ -518,6 +520,11 @@ class TaskWorker:
                     await TaskService(db).pause_source(task_id, self.worker_id, item)
             else:
                 await self._stop_chapter_budget(task_id, str(error))
+                if (self.tracing and task.target_type == 'chapter_analysis'
+                        and task.input_snapshot.get('agent_input', {}).get('facts_only')
+                        and error.scope == 'task' and error.resource == 'requests'):
+                    from app.output_tracing import fact_request_limit
+                    fact_request_limit()
         except TimeoutError:
             if token and not active_budget.get().remaining_seconds:
                 await self._stop_chapter_budget(task_id, active_budget.get().time_error)
@@ -555,10 +562,21 @@ class TaskWorker:
             if token is not None:
                 active_budget.reset(token)
             active_editor_usage.reset(usage_token)
+            if tracing:
+                tracing.close()
 
     async def _recover_simplification(self, task: Task) -> None:
         access = await verify_execution(self, task)
-        result, validation = recover_simplification(task, access.principal)
+        try:
+            result, validation = recover_simplification(task, access.principal)
+        except DispatchDenied as error:
+            if self.tracing and error.code == "dispatch_unknown":
+                from app.output_tracing import recovery
+                recovery("dispatch_unknown", task.execution_progress)
+            raise
+        if self.tracing:
+            from app.output_tracing import recovery
+            recovery("reused", task.execution_progress)
         basis = ModelExecutionBasis.model_validate(task.input_snapshot["model_execution_basis"])
         active_editor_usage.set(EditorUsage(task.id, basis.provider_key, basis.model_name))
         deliver = deliver_simplification(result, self.worker_id, validation=validation, checkpoint=task.execution_progress)
@@ -1040,6 +1058,14 @@ class TaskWorker:
             else:
                 await TaskService(db).finish(task.id, result=result, deliver=deliver)
             await db.commit()
+            if self.tracing and task.target_type == 'chapter_analysis':
+                from app.output_tracing import adoption, fact_outcome
+                adoption(result.get('applied'))
+                if task.input_snapshot.get('agent_input', {}).get('facts_only'):
+                    fact_outcome(result)
+                elif task.input_snapshot.get('agent_input', {}).get('outline_only') and result.get('applied'):
+                    from app.output_tracing import pending_outline
+                    pending_outline()
 
     async def _storyboard_task(self, task: Task, llm, stopped: Event, *, harness: StoryboardHarness | None = None) -> None:
         """Review the frozen draft, optionally repair once, then publish only the verified candidate."""
@@ -1165,6 +1191,9 @@ class TaskWorker:
                 'repair_details': checkpoint.get('repair_details'),
                 'rechecked_storyboard_shots': checkpoint.get('rechecked_storyboard_shots', []),
                 'structure_history': checkpoint.get('structure_history')}
+            if self.tracing:
+                from app.output_tracing import storyboard_result
+                storyboard_result(result)
             if checkpoint.get('decision_reason'):
                 result['decision_reason'] = checkpoint['decision_reason']
             if task.target_type == 'storyboard_draft':
@@ -1576,6 +1605,7 @@ class TaskWorker:
 
     async def _write_storyboard_prompts(self, task, llm, stopped, checkpoint, prior, *, repair_guidance=None, verified=None):
         """Persist each completed unit before proceeding; retry never repeats valid writing."""
+        from app.output_tracing import storyboard_prompt
         from app.services.directing.storyboard_prompt import writing_inputs, input_identity, write_video_prompt, apply_video_prompt
         from app.schemas.generation_canvas import VideoModelCard
         document = CanvasDocument.model_validate(checkpoint['document'])
@@ -1595,6 +1625,7 @@ class TaskWorker:
                 inputs['review_findings'] = {**findings, **(repair_guidance or {}).get(card.id, {})}
             previous = saved_cards.get(card.id, {})
             draft = checkpoint['prompt_drafts'].get(card.id)
+            source = "reused"
             if draft and identities.get(card.id) == input_identity(inputs, draft):
                 apply_video_prompt(card, StoryboardPromptOutput.model_validate(draft), inputs['designs'])
             elif not card.generated_prompt or card.id in identities:
@@ -1614,7 +1645,9 @@ class TaskWorker:
                        for names in hidden.values() for name in names):
                     raise DirectingOutputError('提示词提前揭示后场称呼，请沿用本场称呼及遮挡')
                 apply_video_prompt(card, result, inputs['designs'])
+                source = "generated"
                 checkpoint['prompt_drafts'][card.id] = result.model_dump(mode='json')
+            storyboard_prompt(card, inputs, source)
             checkpoint['prompt_inputs'][card.id] = input_identity(inputs, checkpoint['prompt_drafts'].get(card.id))
             checkpoint['document'] = document.model_dump(mode='json')
             async with self.sessions() as db:
@@ -1798,6 +1831,9 @@ class TaskWorker:
             checkpoint['rechecked_storyboard_shots'] = inputs['recheck_shot_ids']
         elif checkpoint.get('approved_change_question'):
             checkpoint['rechecked_storyboard_shots'] = [shot['id'] for shot in inputs['storyboard_draft']['shots']]
+        if self.tracing:
+            from app.output_tracing import storyboard_review
+            storyboard_review(review.state, bool(repair))
         return review
 
     @staticmethod
@@ -1988,6 +2024,9 @@ class TaskWorker:
         async with access.session() as db:
             await TaskService(db).finish(task.id, result=result, deliver=require_check_inputs)
             await db.commit()
+        if self.tracing and category in (VISUAL_PRODUCT_CHECK, VIDEO_PRODUCT_CHECK):
+            from app.output_tracing import canvas_review
+            canvas_review(results)
 
     async def _canvas_reference_check(self, task: Task, observation: dict):
         """Read only the associated image and report whether any pixels were supplied."""
@@ -2134,10 +2173,18 @@ class TaskWorker:
                     raise DirectingOutputError('任务已取消，停止结构纠错')
             args = {**args, 'structure_checkpoint': checkpoint}
         work = (execute, llm, args) if execute else (generate_script_result, task.kind, llm, args)
-        if self.tracing and task.kind == "script_simplify":
+        options = {}
+        if self.tracing and (task.kind in ("chapter_idea", "script_simplify", "chapter_analysis", "shooting_direction", "directing_storyboard", "directing_divide")
+                             or task.target_type in ("storyboard_objects", "storyboard_clues", "storyboard_organization")):
+            if task.kind == "directing_storyboard":
+                options["storyboard_stage"] = {
+                    None: "draft", draft_storyboard: "draft",
+                    review_storyboard: "recheck" if "recheck_shot_ids" in args else "review",
+                    repair_storyboard: "repair",
+                }.get(execute)
             from app.worker_tracing import execute_thread
             work = (execute_thread, self.tracing, *work)
-        future = asyncio.wrap_future(self.text_pool.submit(*work))
+        future = asyncio.wrap_future(self.text_pool.submit(*work, **options))
         self.text_threads[task.id] = future
 
         def done(completed):

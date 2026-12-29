@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from app.services.structured_script.guidance import guidance_record
 from app.schemas.structured_script import SCRIPT_CONTEXT, ScriptDraft
+from app.output_tracing import script_step
 from app.services.directing.errors import DirectingOutputError
 from app.services.structured_script.mixed import shot_content
 from app.services.structured_script.novel import NOTE_SCOPE, novel_rows, presentation_row
@@ -169,6 +170,8 @@ def convert_script(inputs, llm, progress):
         raise DirectingOutputError('仅有说明，请补写剧情或手动编写')
     if any(row.issue == 'unrecognized' for row in rows):
         rows = novel_rows(llm, inputs, rows, progress)
+    else:
+        script_step("existing_rules")
     rows, format_waits = shot_content(rows)
     repairs = [dict(field=key, original=value.original_span[0], corrected=value.span[0], excerpt=value.evidence.quote)
                for row in rows for key, value in row.fields.items()
@@ -177,6 +180,8 @@ def convert_script(inputs, llm, progress):
     rows, refs, waits = _available_rows(inputs, rows, start, end, format_waits)
     rows, boundary_waits = _pending_boundaries(inputs, rows, refs)
     waits.extend(boundary_waits)
+    if boundary_waits:
+        script_step("boundary_wait")
     waits.extend(format_waits)
     deferred = None
     # 保留原句只适用于有效但未能确定唯一指向的注解，不能补齐结构、格式或缺失依据。

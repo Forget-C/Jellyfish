@@ -1,7 +1,9 @@
 """按宿主核实的提交、累计与任务事实关联确定性流程。"""
 
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import astuple, dataclass, field, replace
+from functools import wraps
 from itertools import groupby
 from json import dumps
 from operator import itemgetter
@@ -14,6 +16,41 @@ from . import Origin, Workflow, _evaluate, current_origin
 from .metering import Meter, Metered
 from .consultation import Advice, Consultation, Request, Specialist
 from .materials import Material, MaterialUse, Source, Step
+
+
+@dataclass
+class NodeFacts:
+    """仅在开发回调范围内记录当前节点核对过的前提和实际收件数。"""
+
+    dependencies: list[str] = field(default_factory=list)
+    received: int = 0
+    specialist: int = 0
+    references: list[str] = field(default_factory=list)
+
+
+node_facts: ContextVar[NodeFacts | None] = ContextVar("workflow_node_facts", default=None)
+
+
+call_observer: ContextVar[Callable | None] = ContextVar("workflow_call_observer", default=None)
+
+
+def _observed(kind):
+    """只把已有入口的执行区间及返回决策交给当前开发回调。"""
+    def decorate(function):
+        @wraps(function)
+        def invoke(*args, **kwargs):
+            observer = call_observer.get()
+            if observer is None:
+                return function(*args, **kwargs)
+            with observer(kind) as facts:
+                result = function(*args, **kwargs)
+                facts["action"] = result.decision.action
+                facts["reason"] = result.decision.reason
+                if kind == "decision":
+                    facts["capacity"] = result.decision.capacity
+                return result
+        return invoke
+    return decorate
 
 
 @dataclass(frozen=True)
@@ -325,6 +362,8 @@ class Actions:
             for req in self._host.requirements.get(consumer, ())
         )
         self.dependencies.extend(results)
+        if results and (facts := node_facts.get()):
+            facts.dependencies.extend(dep.status for dep in results[:32 - len(facts.dependencies)])
         return results
 
     def _classify(self, consumer: Step, req: Requirement) -> Dependency:
@@ -482,9 +521,13 @@ class Actions:
         if any(gap.object_ref == step.object_ref for gap in self.gaps.values()) or self._pending(step):
             return None
         if step.task_id and (self.replay or not isinstance(action, Action) or action.kind != "read"):
+            if (facts := node_facts.get()) and len(facts.references) < 32:
+                facts.references.append("task")
             return step.task_id
         if self.replay:
             if receipt := self.replay.adoption(step):
+                if (facts := node_facts.get()) and len(facts.references) < 32:
+                    facts.references.append("adoption")
                 return receipt.receipt_id
         return self._submit(step, action, request)
 
@@ -523,6 +566,8 @@ class Actions:
                 accepted = replace(self._accepted, scope=decision.scope)
                 if isinstance(action, Specialist):
                     answer, self._assignments[step] = action.deliver(accepted, self._assignments)
+                    if facts := node_facts.get():
+                        facts.specialist += 1
                 else:
                     answer = action.consult(accepted, request)
             except ValueError as exc:
@@ -531,6 +576,8 @@ class Actions:
             self.advice.append((step, answer))
         else:
             answer = action.receive(step)
+            if facts := node_facts.get():
+                facts.received += 1
             self.receipts.append(answer)
         return answer
 
@@ -747,6 +794,7 @@ def _route(run, replay, original, resume):
     return _run(run)
 
 
+@_observed("resume")
 def _resume(run, replay):
     accepted, submission, operation, host = run.accepted, run.submission, run.operation, run.host
     original = replay.original
@@ -767,6 +815,7 @@ def _resume(run, replay):
                    operation=result.operation or link.operation, submission=submission)
 
 
+@_observed("lookup")
 def _lookup(run, original, replay):
     flow, accepted, submission, operation, host = run.flow, run.accepted, run.submission, run.operation, run.host
     if not submission.matches(flow, original.accepted.context, operation):
@@ -782,7 +831,7 @@ def _lookup(run, original, replay):
 
 def _run(run: _Execution, replay: Replay | None = None,
          continuation: ae.Continuation | None = None) -> Result:
-    flow, accepted, submission, operation, host = run.flow, run.accepted, run.submission, run.operation, run.host
+    flow, accepted, submission, host = run.flow, run.accepted, run.submission, run.host
     tasks = _verified_tasks(submission, host)
     if tasks is None:
         return Result(replace(accepted, action="reject", reason="task_mismatch"))
@@ -795,6 +844,13 @@ def _run(run: _Execution, replay: Replay | None = None,
     if replay and host.eligibility.scope != context.scope:
         context = replace(context, scope=host.eligibility.scope, authorized_scope=host.eligibility.scope)
     feedback = _evaluate(flow, context, actions, key=submission.key, source=host.handoff)
+    return _conclude(run, replay, tasks, actions, feedback)
+
+
+@_observed("decision")
+def _conclude(run, replay, tasks, actions, feedback):
+    """按实际反馈、回执和受阻步骤确定本次执行的交付范围。"""
+    accepted, submission, host = run.accepted, run.submission, run.host
     dependencies = tuple(actions.dependencies)
     waiting: dict[str, set[Step]] = {}
     for dep in dependencies:
@@ -874,6 +930,7 @@ class RestrictedEntry:
     visible: bool = False
     original: ae.ExecutionCheckpoint | None = None
 
+    @_observed("restricted")
     def call(self, payload: object) -> Result:
         """与直接调用共用提交、资格及动作检查。"""
         if self.visible is not True:

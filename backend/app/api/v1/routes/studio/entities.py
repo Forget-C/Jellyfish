@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import Request, APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel, Field
 
@@ -123,10 +123,15 @@ async def create_asset_analysis_task(
              responses={409: {"model": ApiResponse[None], "description": "角色档案照已停写或请求与已有记录冲突"}},
              summary="从上传图片或资产库创建独立图片来源对象")
 async def create_image_source_entity(
-    entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+    request: Request, entity_type: str, body: ImageSourceRequest, db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ):
-    from app.services.studio.image_sources import create_image_source
-    return created_response(await create_image_source(db, entity_type=entity_type, request=body))
+    from app.services.studio.image_sources import create_image_source, primary_image
+    result = await create_image_source(db, entity_type=entity_type, request=body)
+    if entity_type == "actor" and result.get("origin") == "created" and body.images:
+        if observe := getattr(request.app.state, "trace_person", None):
+            observe("candidate_actor", actor_id=result["id"],
+                    file_id=primary_image(body).file_id)
+    return created_response(result)
 
 
 @router.post("/actor/{entity_id}/candidate-photos", operation_id="adopt_candidate_photos",

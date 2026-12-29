@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import tool_tracing
 from app.core.identity import IdentityUnavailable, InvalidMembership, MissingIdentity, UnknownUser
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn
 from app.schemas.canvas_assistant import CanvasAssistantConflictRetry, CanvasAssistantExchange, CanvasAssistantMessage
@@ -264,7 +265,11 @@ async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
 
     reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate)
     service = AutomaticApprovalService(sessions, policy, reviewer)
+    for group in groups:
+        tool_tracing.approval_group(group)
     returns = await service.approve(access, request.id, version=request.version, group_ids=groups)
+    for result in returns:
+        tool_tracing.approval_group(result.group_id, results=result.status)
     # 复核器会把发送失败转为人工确认。失权时不得借这个兜底结果继续写入对话。
     await guard.verify()
     choices = [(result.decision, CanvasAssistantIndependentReview(status='approved', reviewer_model_id=model_id,
@@ -790,6 +795,8 @@ async def decide_proposal_version(
         receipts = []
         for decision, _ in choices:
             receipts.extend(await approvals.read_receipts(access, decision.id))
+        for receipt in receipts:
+            tool_tracing.approval_group(receipt.group_id, receipts=receipt.state)
         result = assistant_edit_result(turn, choices[0][0], tuple(receipts), reopened)
     else:
         result = CanvasAssistantProposalResult(proposal=CanvasAssistantProposal.model_validate(turn.proposal), canvas=reopened)

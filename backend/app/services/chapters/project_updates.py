@@ -36,10 +36,11 @@ async def _apply(db, chapter, group):
                             else '所选项不符合写入条件，请重新核对')
 
 
-async def receipt(db, chapter, request_id, body=None):
+async def receipt(db, chapter, request_id, body=None, *, observe=None):
     """调用方先锁项目和章。查询与重放均不改变已确认的决定。"""
     key = (chapter.project_id, str(request_id))
     row = await db.get(ChapterUpdateReceipt, key, with_for_update=body is not None)
+    reused = row is not None
     initiator = request_initiator(db)
     fingerprint = digest(body.model_dump(mode='json')) if body else None
     if row:
@@ -60,6 +61,8 @@ async def receipt(db, chapter, request_id, body=None):
         await db.flush()
     else:
         raise HTTPException(404, '未找到匹配的项目更新')
+    if body and observe:
+        observe("项目更新", receipt=row, reused=reused)
     owners = {owner for result in row.result['results'] for owner in result['created']}
     current = {item['owner']: item['project_identity_id']
                for item in (chapter.understanding or {}).get('project_matches', [])

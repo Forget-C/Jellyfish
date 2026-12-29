@@ -11,6 +11,8 @@ def build_chat_agent(model, *, tools, middleware, system_prompt, checkpointer=No
                      budget=None, tool_result_middleware=None):
     """Apply result middleware before announcing that a tool has completed."""
     layers = [budget.model_middleware()] if budget else []
+    from app.tool_tracing import observe_tools
+    observe_tools(layers)
     layers.extend(middleware)
     if on_tool is not None:
         @wrap_tool_call

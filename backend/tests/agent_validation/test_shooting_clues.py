@@ -24,6 +24,10 @@ def test_clue_reclaim_obeys_accepted_and_runtime_limits():
 
 @pytest.mark.parametrize('case', ['hit', 'empty', 'failed', 'stale'])
 def test_chapter_clue_delivery(case):
+    run_clue_delivery(case)
+
+
+def run_clue_delivery(case, endpoint=None):
     from hashlib import sha256
     import json
     from threading import Event
@@ -60,7 +64,7 @@ def test_chapter_clue_delivery(case):
                 yield json.dumps(dict(clues=clues)) if first else hold_window, 'stop'
                 first = False
 
-    with workload(answers(), provider_handler=provider) as (client, _, receipts, launch):
+    with workload(answers(), endpoint, endpoint, provider_handler=provider) as (client, _, receipts, launch):
         def data(response):
             assert response.is_success, response.text
             return response.json()['data']
@@ -113,7 +117,7 @@ def test_chapter_clue_delivery(case):
             assert result['result']['clues'] == clues and not reopen()['clue_tasks']
         if case != 'hit':
             assert json.loads(receipts[1]['request']['messages'][-1]['content'])['chapter_clues'] == []
-            return
+            return task, data(first)['task_id']
         system = receipts[0]['request']['messages'][0]['content']
         assert '模型请求 0/6' in system and '/180 秒' in system
         assert reopen()['object_clue_scope'] == []

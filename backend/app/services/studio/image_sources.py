@@ -139,6 +139,13 @@ async def image_source_origin(db, entity_type, request):
     return "upload"
 
 
+def primary_image(request):
+    """已校验的上传请求未指定主图时采用第一张。"""
+    if request.primary_file_id:
+        return next(image for image in request.images if image.file_id == request.primary_file_id)
+    return request.images[0]
+
+
 async def create_image_source(db, *, entity_type, request):
     """按请求身份幂等创建上传资产或项目导入副本，并在同一事务写入成员。"""
     entity_type = normalize_entity_type(entity_type)
@@ -264,9 +271,10 @@ async def create_image_source(db, *, entity_type, request):
                 raise HTTPException(503, "图片复制中断，请核对原图后重试导入") from exc
         else:
             seen = set()
-            for index, image in enumerate(request.images):
+            primary = primary_image(request)
+            for image in request.images:
                 db.add(spec.image_model(**{spec.id_field: target.id, "file_id": image.file_id,
-                    "view_angle": image.view_angle, "is_primary": image.file_id == request.primary_file_id if request.primary_file_id else index == 0,
+                    "view_angle": image.view_angle, "is_primary": image is primary,
                     "is_view_default": image.view_angle != "UNKNOWN" and image.view_angle not in seen}))
                 seen.add(image.view_angle)
             await db.flush()

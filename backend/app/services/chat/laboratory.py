@@ -20,6 +20,7 @@ from langchain_core.messages.utils import get_buffer_string
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.turn_context import reply_turn
 from app.core.contracts.model_capabilities import EffectiveModelCapabilities, ModelCapabilityProfile
 from app.core.contracts.model_execution import ModelExecutionBasis
 from app.core.contracts.model_provider import UnsupportedModelInput
@@ -74,7 +75,8 @@ def runtime_summary(media, reply):
             if current != reply.basis:
                 raise HTTPException(409, 'LAB_MODEL_CHANGED')
         prompt = DEEPAGENTS_DEFAULT_SUMMARY_PROMPT.format(messages=get_buffer_string(messages, format='xml'))
-        response = await client.ainvoke(prompt.rstrip())
+        async with reply_turn(media.turn_id, purpose="runtime_summary"):
+            response = await client.ainvoke(prompt.rstrip())
         return response.text.strip()
 
     return create_summarization_middleware(reply.client, StateBackend(), summarizer=summarize)
@@ -425,7 +427,8 @@ async def compact(db, session_id, *, conversation_generation=0) -> bool:
     client = build_provider_agent_model(provider=provider, model=model, thinking=False, authorize=authorize,
                                        configure=chat_parameters(caps, profile, not caps.non_streaming))
     await db.rollback()
-    summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
+    async with reply_turn(turn_id, purpose="history_compaction"):
+        summary = await summarize_conversation(client, previous.get('summary'), turns, max_input_tokens=caps.max_input_tokens)
     session = await session_for(db, session_id, lock=True)
     # 等待会话锁时许可可能撤回。摘要提交前重核原授权，引用文件保持锁定至事务结束。
     await authorize(None)
@@ -919,7 +922,7 @@ async def send(db, session_id, body, *, recovering=None, on_accepted=None, conve
                                   for a in artifacts], ensure_ascii=False)
             conversation.append(HumanMessage(content='本会话此前归档的产物（仅元数据）：' + catalog))
         conversation.append(HumanMessage(content=content))
-        async with turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
+        async with reply_turn(body.request_id), turn_recovery.heartbeat(sessions, session_id, body.request_id, owner):
             media = LaboratoryMediaTools(sessions,
                                         session_id, body.request_id, choices, body.file_ids,
                                         owner, generation, references, artifacts)

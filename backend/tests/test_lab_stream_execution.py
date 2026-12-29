@@ -54,7 +54,12 @@ def segments():
             if body['model'] == 'other-text':
                 chunks = [('晴', None), ('天', 'stop')]
             for text, reason in chunks:
+                if getattr(self.server, "usage", None):
+                    report = json.dumps({"choices": [], "usage": self.server.usage})
+                    self.wfile.write(f"data: {report}\n\n".encode())
                 chunk = {'choices': [{'index': 0, 'delta': {'content': text}, 'finish_reason': reason}]}
+                if reason:
+                    chunk['choices'].extend(getattr(self.server, 'extra_choices', ()))
                 if reason == 'tool_calls':
                     chunk['choices'][0]['delta'] = {'tool_calls': [{
                         'index': 0, 'id': 'late-image', 'type': 'function',

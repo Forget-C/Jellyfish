@@ -9,7 +9,7 @@ import httpx
 from httpx_sse import EventSource, SSEError
 
 from app.core.contracts.model_provider import UnsupportedModelInput, ProviderChatEvent, ProviderChatResult
-from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls, settle_cancelled
+from app.core.integrations.openai.chat import OpenAIConnection, collect_tool_calls, notify_observer, settle_cancelled
 
 
 def _inputs(messages):
@@ -129,8 +129,10 @@ class OpenAIResponses(OpenAIConnection):
             finally:
                 await response.aclose()
 
-    async def invoke(self, messages, *, options=None):
-        async with self._request(self._payload(messages, options, stream=False)) as (raw, receipt):
+    async def _invoke(self, messages, options, observe):
+        body = self._payload(messages, options, stream=False)
+        notify_observer(observe, body=body)
+        async with self._request(body) as (raw, receipt):
             await raw.aread()
         try:
             response = raw.json()
@@ -150,14 +152,16 @@ class OpenAIResponses(OpenAIConnection):
                 await receipt("failed")
             raise
         result = ProviderChatResult([choice], usage)
+        notify_observer(observe, response=response, result=result)
         if receipt:
             await receipt(result)
         if choice.finish_reason in ("failed", "cancelled"):
             raise ValueError("Responses request did not produce a result")
         return result
 
-    async def stream(self, messages, *, options=None):
+    async def _stream(self, messages, options, observe):
         body = self._payload(messages, options, stream=True)
+        notify_observer(observe, body=body)
         has_calls = refused = False
         parts = []
         calls = {}
@@ -207,7 +211,9 @@ class OpenAIResponses(OpenAIConnection):
             if receipt:
                 await settle_cancelled(receipt, "partial" if parts or has_calls else "sent", cancelled)
             raise
-        except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError):
+        except (httpx.HTTPError, SSEError, KeyError, TypeError, ValueError) as exc:
+            if observe and isinstance(exc, httpx.TimeoutException):
+                notify_observer(observe, timeout=True)
             if receipt:
                 await receipt("partial" if parts or has_calls else "sent")
             yield ProviderChatEvent("error", error="Provider Responses stream could not be read")

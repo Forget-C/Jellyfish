@@ -13,6 +13,7 @@ from langchain_core.tools import tool
 
 from app.schemas.canvas_assistant import CanvasAssistantSkillLoad, CanvasAssistantSkillUse
 from app.services.product_skills import BundledSkill
+from app.tool_tracing import observe_skill
 
 SKILL_ROOT = Path(__file__).resolve().parents[2] / 'assistant_skills'
 
@@ -74,15 +75,16 @@ def text_skill_context(text: str, *, planning: bool) -> list[ProductSkill]:
             if (planning and skill_id == 'script-planning') or any(keyword in text for keyword in keywords)]
 
 
-async def load_skill(skill: ProductSkill | None, report=None) -> str | None:
+async def load_skill(skill: ProductSkill | None, report=None, *, origin="direct") -> str | None:
     """Read guidance and report a timed load, including unavailable skills."""
     start, started_at = monotonic(), datetime.now(UTC)
     identity = skill.receipt().model_dump() if skill else {'id': 'unknown-skill', 'name': '未知技能'}
     state = 'failed'
     try:
         if skill is None:
-            return None
-        instructions = skill.instructions()
+            with observe_skill(None, origin):
+                return None
+        instructions = skill.instructions(origin=origin)
         if instructions:
             state = 'completed'
         return instructions or None
@@ -103,7 +105,7 @@ def skill_tools(used: dict[str, CanvasAssistantSkillUse], report=None, start_rea
         if start_read and skill:
             await start_read('load_canvas_skill', skill.receipt().model_dump(),
                              source='native', call_id=runtime.tool_call_id)
-        body = await load_skill(skill, report)
+        body = await load_skill(skill, report, origin="tool")
         if skill is None or body is None:
             return ToolMessage(content='Unknown or unavailable canvas skill. Choose an identifier from the supplied catalog.',
                                tool_call_id=runtime.tool_call_id, name='load_canvas_skill', status='error')

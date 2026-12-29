@@ -13,6 +13,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.turn_context import reply_turn
 from app.core.contracts.streaming import (
     GenerationStreamEvent,
     StreamAcceptedData,
@@ -233,7 +234,7 @@ async def stream_text_run(run_id: str) -> None:
     try:
         stream_input = await _get_stream_input(run_id)
         pieces = _stream_chat(stream_input.model, stream_input.content)
-        async with aclosing(public_text_batches(pieces)) as chunks:
+        async with reply_turn(run_id), aclosing(public_text_batches(pieces)) as chunks:
             async for text in chunks:
                 async with stream_input.delivery_lock:
                     if await _runtime.is_cancel_requested(run_id):

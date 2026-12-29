@@ -24,6 +24,8 @@ from app.services.chat.admission import command_digest
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS, compacted_history_message, summarize_conversation
 from app.services.chat.conversation import require_conversation_generation
 from app.services.chat.execution_budget import ExecutionBudget
+from app.tool_tracing import tool_decision
+from app.turn_context import reply_turn
 from app.services.chat.harness import build_chat_agent
 from app.services.chat.tool_calls import close_unconfirmed_calls
 from app.services.chat.tool_results import largest_tool_result_fragment, present_tool_result
@@ -1300,7 +1302,8 @@ class CanvasAssistant:
                                         and scoped.scope == 'canvas' else ()),
                         read_history=read_history,
                     )
-                    reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
+                    async with reply_turn(command.request_id):
+                        reply, skills, observed = await run_reply_stream(canvas_id, command.request_id, result)
                     if command.confirmation_feedback:
                         interpreted = interpret_confirmation_feedback(reply)
                         feedback_intent, reply = interpreted.intent, interpreted.reply
@@ -1892,7 +1895,7 @@ class CanvasAssistant:
         skill_report = checkpoint.report_skill_load if checkpoint else None
         skill_prompt = []
         for skill in assigned:
-            body = await load_skill(skill, skill_report)
+            body = await load_skill(skill, skill_report, origin="preload")
             if body:
                 used_skills[skill.id] = skill.receipt()
                 skill_prompt.append(f'\n[专业技能 {skill.id}]\n{body}\n')
@@ -2064,6 +2067,7 @@ class CanvasAssistant:
                     await checkpoint.access.verify()
                     prior = await checkpoint.bind_tool(call_id, digest)
                     if prior.get('conflict'):
+                        tool_decision("rejected")
                         return ToolMessage(content='调用编号已使用，请用新编号发起不同请求。',
                                            name=name, tool_call_id=call_id, status='error')
                     saved = tool_results.get(call_id, prior.get('reply'))
@@ -2074,6 +2078,7 @@ class CanvasAssistant:
                                                      state='failed' if status == 'error' else 'completed')
                         response = ToolMessage(content=content, name=name, tool_call_id=call_id, status=status)
                         _restore_tool_receipts([response], used_skills, layout_draft, tool_results)
+                        tool_decision("reused")
                         return response
                     if prior and name in ('request_canvas_check', 'submit_canvas_approval'):
                         raise HTTPException(409, 'Canvas tool write outcome is unknown')
@@ -2117,9 +2122,11 @@ class CanvasAssistant:
                     if target and (not context.target_card_ids or not any(
                             page.get('revision') == context.revision and page.get('view') != 'summary'
                             and any(card['id'] == target['card_id'] for card in page['cards']) for page in pages)):
+                        tool_decision("rejected")
                         return ToolMessage(content='请确认仍存在的目标，并按所选 ID 读取最新正文。',
                                            name=name, tool_call_id=request.tool_call['id'], status='error')
                     if (pages or reading_summary) and not has_canvas_detail(pages):
+                        tool_decision("rejected")
                         return ToolMessage(content='请先用 read_canvas 的 detail 视图读取本次修改涉及的卡片。',
                                            name=name, tool_call_id=request.tool_call['id'], status='error')
                 if on_phase and name in (PREVIEW_TOOL, 'preview_canvas_structure'):
@@ -2146,6 +2153,7 @@ class CanvasAssistant:
             if (layout_draft and name == 'preview_canvas_layout' and isinstance(saved, dict) and saved['name'] == name):
                 # The receipt can commit before LangGraph checkpoints the tool response.
                 layout_draft.proposal = CanvasAssistantLayout.model_validate_json(saved.get('original', saved['content']))
+                tool_decision("reused")
                 return ToolMessage(content=saved['content'], name=name, tool_call_id=call_id)
             response = await handler(request)
             if (name not in PROJECTED_CANVAS_TOOLS or not isinstance(response, ToolMessage)

@@ -6,7 +6,7 @@ from typing import get_args
 from fastapi import HTTPException
 from sqlalchemy import update
 
-from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, ClassificationReading, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
+from app.core.contracts.source_analysis import CANDIDATE_RELATIONS, AnalysisInput, AnalysisResult, ClassificationReading, PositionedPassage, LocatedClue, LocatedEvent, LocatedFeature, LocatedMention, Reading
 from app.models.studio import Chapter
 from app.models.task import Task
 from app.schemas.studio.projects import ChapterRead
@@ -352,11 +352,13 @@ def _analyze_story(llm, inputs, *, forecast=False):
 
 def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
     """在本段内解析编号与引文，保留全章坐标。"""
+    from app.output_tracing import chapter_location, validation
     try:
         headings = set()
         positions = []
         if inputs.classification_only:
-            batch = ClassificationReading.model_validate_json(response.text)
+            with validation('ClassificationReading', fields=('classifications', *PositionedPassage.model_fields)):
+                batch = ClassificationReading.model_validate_json(response.text)
             if any(row.start is not None for row in batch.classifications):
                 positions = [row.start for row in batch.classifications]
             reading = Reading(classifications=[row.model_dump(exclude={'start'}) for row in batch.classifications])
@@ -364,7 +366,10 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
             headings = {(units[row.line.unit][0] + row.marker.offset, row.marker.quote)
                         for row in source_structure(inputs.raw_text) if row.marker}
         else:
-            reading = Reading.model_validate_json(response.text)
+            with validation('Reading', fields=('classifications', 'events', 'references_note'),
+                            source=inputs.raw_text if not (inputs.authorized or candidate or left)
+                            and right == len(inputs.raw_text) else None):
+                reading = Reading.model_validate_json(response.text)
         rows = []
         events = []
         mentions = []
@@ -393,6 +398,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
             else:
                 start = inputs.raw_text.find(item.excerpt, cursor, right)
                 if start < 0 or inputs.raw_text[cursor:start].strip():
+                    chapter_location('excerpt_not_found' if start < 0 else 'gap', index, cursor)
                     raise ValueError
             if not item.excerpt.strip():
                 raise ValueError
@@ -436,6 +442,7 @@ def validate_reading(response, lookup, inputs, left, right, *, candidate=False):
                 marker=item.marker, scope=item.scope, question=item.question))
         if not positions and inputs.raw_text[cursor:right].strip():
             raise ValueError
+        chapter_location('complete')
         bridge_mentions([m for m in mentions if m], inputs.identities)
         references = locate_references(passages, mentions, inputs, left, right)
     except ValueError as error:
@@ -706,6 +713,8 @@ async def deliver_analysis(db, task, result):
     if not matches_analysis_basis(chapter, task):
         result['applied'] = False
         _record_goal(task.input_snapshot['agent_input'], result)
+        from app.output_tracing import adoption_blocked
+        adoption_blocked('basis_changed')
         result['not_applied_reason'] = '原文分析依据已变化，请核对后重新提交'
         return
 
@@ -829,7 +838,9 @@ def supplement_division(llm, inputs):
             or budget.division_input != inputs.model_dump(mode="json")):
         raise DirectingOutputError("补分析未取得原划分任务的冻结输入授权")
     llm.verify_execution()
+    from app.output_tracing import division_analysis
     if completed := (budget.analysis or {}).get('completed'):
+        division_analysis('checkpoint')
         return completed
     reading = inputs.understanding
     text = inputs.script_text
@@ -843,6 +854,7 @@ def supplement_division(llm, inputs):
             end -= 1
         spans.append([start, end])
     if not spans:
+        division_analysis("reused")
         return reading
     request = AnalysisInput(raw_text=text, explanations=inputs.source_explanations,
                             classifications=rows, identities=[], decisions=[], classification_only=True, authorized=spans)
@@ -851,5 +863,6 @@ def supplement_division(llm, inputs):
     if remaining := list(gaps(text, combined['classifications'], spans)):
         raise DirectingOutputError(f'补分析仍缺分类 {remaining}，无法继续划分')
     llm.checkpoint_division(combined)
+    division_analysis('supplemented')
     budget.source_spans = ()
     return combined

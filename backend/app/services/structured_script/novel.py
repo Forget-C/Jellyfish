@@ -8,6 +8,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.structured_script.guidance import GuidanceDecision, conversion_guidance, decisions_for
+from app.output_tracing import script_step
 from app.schemas.structured_script import ContinuityKind
 from app.services.directing.errors import AnalysisBasisChanged, DirectingOutputError
 from app.services.directing.task_budget import BudgetExceeded
@@ -363,6 +364,7 @@ def _retry_table(llm, inputs, rows, plan, record, issue):
     tables = [*plan.tables[:index], *patch.tables, *plan.tables[index+1:]]
     result = _convert(inputs, rows, Arrangement(parts=plan.parts, tables=tables))
     record['state'] = 'repaired'
+    script_step("repaired")
     return result
 
 
@@ -407,6 +409,7 @@ def _checked_batch(llm, inputs, rows, record):
         retained = [replace(item, issue=record['state']) if item is row else item for item in rows]
         return _convert(inputs, retained, Arrangement(parts=[*prefix, *suffix]))
     record['state'] = 'repaired'
+    script_step("repaired")
     return result
 
 
@@ -426,6 +429,10 @@ def _equivalent_start(part, previous, plan):
 def _convert(inputs, rows, plan):
     """按行核验完整覆盖，重复句使用累计偏移量定位。"""
     rows = apply_tables(inputs, rows, plan.tables)
+    if plan.tables:
+        script_step("model_rules")
+    if plan.parts:
+        script_step("direct")
     guidance = list(conversion_guidance(inputs))
     parts = iter(plan.parts)
     result = []
@@ -444,6 +451,7 @@ def _convert(inputs, rows, plan):
         while cursor < len(text):
             part = next(parts, None)
             if not part or not text.startswith(part.excerpt, cursor):
+                script_step("coverage_rejected")
                 raise DirectingOutputError('小说原文有遗漏或改写，请核对：' + text)
             line = _slice(row.line, cursor, part.excerpt)
             # 交叉叙事按呈现次序保留各段，回到同一条线也不将中间的场次挪走。

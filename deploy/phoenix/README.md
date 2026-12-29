@@ -78,6 +78,10 @@ export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6006/v1/traces
 - 必须使用上述回环 IP 和完整路径。localhost、gRPC 或通用 OTLP 变量均不能替代该配置。缺少 dev 组的 SDK 或插桩、端点格式错误时检查启动警告。修正后重启两个进程。
 - 尊重已有的 `OTEL_SDK_DISABLED=true`（忽略大小写）。空值、false 和未设置均不禁用 SDK。默认根采样，继承有效父级决定。
 - 项目 jellyfish 中应能辨认 jellyfish-api 与 jellyfish-worker。仅看到一端时检查两端配置、采样及旧任务缺少上下文的可能。批量导出存在延迟，队列满或退出时允许丢记录。
-- 属性上限 512，字符串上限 131072，事件上限 128。超限可能省略或截断，结构化文本可能无法解析。无法从记录还原正文、私有地址、异常详情或费用。
+- 属性上限 512，字符串上限 131072，事件上限 128。超限可能省略或截断，结构化文本可能无法解析。部分模型、工具及校验记录可能含获准合成正文和模板片段。不要共享原始记录。不能据此还原完整请求、私有地址、异常详情或费用。
+
+在 jellyfish 项目的 Traces 页用已有合成任务号筛选，例如 `attributes['task.id'] == '<任务号>'`。有轮次号时改用 `turn.id`。先按时间窗和父子 ID 找到真正领取的请求，再沿 task.execute、model.invoke 到 output.validate 查首错。重放可能只有 POST，旧回执可能没有父级。用公开回执、业务重读和受控提供方实收核实采用与发送次数。
+
+排查工具时打开同轮**后续** model.invoke 的 Input → Raw，按调用号对照 tool_calls 与 tool_call_id。Phoenix 23 默认可能显示 Tools 的函数声明。Raw 对应 input.value，模型 Output 不能证明工具返回。跨 Trace 的先后顺序不证明父子关系。遇到 input.omitted、长度提示或缺字段时只记录可辨范围。首次[人工核对](../../.scratch/agent-observability-coverage/issues/48-phoenix-walkthrough.md)未能确认工具参数与结果，以上为排查建议。
 
 停止提交，待任务结束后正常停止 API 和 Worker，再按上文停止 Phoenix。关闭临时终端或撤销本次设置的端点变量，再普通启动两个进程。无需修改业务环境文件或删除专用卷。

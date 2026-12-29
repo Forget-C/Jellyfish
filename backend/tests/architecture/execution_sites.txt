@@ -21,7 +21,7 @@ core/integrations/media_provider.py _send self.client.request
 core/integrations/media_provider.py cancel self.client.post
 core/integrations/openai/chat.py _receive client.send
 core/integrations/openai/chat.py _submit client.post
-core/integrations/openai/chat.py stream client.send
+core/integrations/openai/chat.py _stream client.send
 core/integrations/openai/responses.py _request client.send
 scripts/character_originals.py read_original client.stream
 services/chapters/direction_agent.py _ask llm.invoke
@@ -127,3 +127,4 @@ task_worker.py _invoke_media provider.invoke
 task_worker.py _stream_canvas_text llm.astream
 task_worker.py _text build_langchain_chat
 task_worker.py _text llm.ainvoke
+worker_tracing.py observe_stream stream

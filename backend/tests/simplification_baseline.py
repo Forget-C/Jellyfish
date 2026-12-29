@@ -158,11 +158,12 @@ def wait_for(process, check):
 
 
 @contextmanager
-def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None, legacy_env=None):
+def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_api=False, provider_handler=handler, mysql=False, candidate_requests=None, variant='', shared_drafts=False, shared_chapters=False, shared_images=False, isolated_images=False, revocable_access=False, competing_users=False, interrupt_delivery=None, initialize=None, legacy_env=None, without_otel=False):
     """Keep the API and disposable database alive across Worker launches."""
     api_module = ["uvicorn", "app.main:app"]
     # 原候选组条件只作历史对照。当前 API 只接收能收紧默认值的隔离约束。
     limits = (worker_env or {}).get("tighten")
+    isolated_images = isolated_images or shared_images
     if variant or candidate_requests is not None:
         raise ValueError("旧候选组已退出，不能选择策略或固定候选额度")
     if competing_users:
@@ -177,6 +178,8 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
         if limits or shared_drafts or shared_chapters or reload_api or (BACKEND / '.env').exists():
             raise ValueError('内存参考图仅供隔离受控任务使用')
         api_module = ['uvicorn', 'tests.agent_validation.image_api:image_api', '--factory']
+        if shared_images:
+            api_module[1] = "tests.agent_validation.image_api:shared_api"
     elif limits or shared_drafts or shared_chapters:
         if reload_api or (BACKEND / ".env").exists():
             raise ValueError("需要无 .env 的独立验证进程")
@@ -198,6 +201,13 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
             if key in {"DATABASE_URL", "S3_BUCKET_NAME", "S3_ENDPOINT_URL", "S3_ORPHAN_CLEANUP_SCOPE", "PATH"}
         }
         env.update(PYTHONPATH=str(BACKEND), HOME=str(root), MCP_ENABLED="false", JELLYFISH_DEV_RUNTIME_DIR=str(root / "runtime"))
+        if without_otel:
+            # Hide only the optional packages in both child interpreters, preserving the transitive API.
+            for name in ("sdk", "instrumentation", "exporter"):
+                package = root / "opentelemetry" / name
+                package.mkdir(parents=True)
+                (package / "__init__.py").write_text("raise ModuleNotFoundError(__name__)")
+            env["PYTHONPATH"] = os.pathsep.join((str(root), str(BACKEND)))
         if legacy_env:
             if mysql or (BACKEND / ".env").exists() or set(legacy_env) - {
                 "JELLYFISH_SOURCE_AGENT", "JELLYFISH_SOURCE_LIMITS", "SOURCE_VARIANT",
@@ -251,11 +261,11 @@ def workload(case, api_env=None, worker_env=None, *, diagnostics=None, reload_ap
 
         def launch(*, interrupt=None):
             options = {k: v for k, v in (worker_env or {}).items() if k.startswith("OTEL_")}
-            if interrupt:
+            if shared_images or interrupt:
                 isolated = {**env, **options}
                 validate_worker_environment(isolated, sqlite_root=sqlite_root)
-                worker = subprocess.Popen([sys.executable, '-m', 'tests.agent_validation.interrupt', interrupt],
-                                          cwd=BACKEND, env=isolated, stderr=diagnostics)
+                command = ['tests.agent_validation.image_api'] if shared_images else ['tests.agent_validation.interrupt', interrupt]
+                worker = subprocess.Popen([sys.executable, '-m', *command], cwd=BACKEND, env=isolated, stderr=diagnostics)
             else:
                 worker = start_test_worker({**env, **options}, sqlite_root=sqlite_root, stderr=diagnostics)
             if interrupt in ('edits', 'shared-requests', 'shared-tools', 'shared-round', 'shared-retry', 'shared-split'):
@@ -304,6 +314,10 @@ def run_case(case, *, api_env=None, worker_env=None, headers=None, request_id=No
         if "traceparent" in public:
             raise AssertionError("Trace context leaked into task receipts or provider inputs")
         evidence = {key: result[key] for key in ("status", "result", "usage", "error", "error_code")}
+        # Compare independent processes by business outcomes, excluding wall-clock durations.
+        if usage := evidence["usage"]:
+            for layer in (usage, usage["plan"], usage["stages"]["script_simplify"]):
+                layer.pop("elapsed_ms")
         evidence.update(
             same_task=task_id == replay.json()["data"]["task_id"] == final["task_id"] == result["task_id"],
             http=[first.status_code, replay.status_code, conflict.status_code],
@@ -321,18 +335,22 @@ class Baseline(unittest.TestCase):
         self.assertTrue(evidence["same_task"])
         self.assertEqual(evidence["http"], [201, 201, 409])
         self.assertEqual(evidence["task_status"], evidence["status"])
-        self.assertIsNone(evidence["usage"])
-        expected = ["f2a8fe51aa3d28829caf21b51a06e1165eceae162601c04311929d9e2c8c1713"]
-        if case == "failure":
-            expected.append("1927d9fa2bb055f81131f1e29a9984297629555e3f87c71a78eb2aa9297111f5")
-        self.assertEqual(evidence["requests"], expected)
+        self.assertEqual(evidence["requests"], [
+            "783eb1f91b486aeab72bf43129aedb86743fed3330f337c9607d0528974aba05",
+        ])
+        usage = evidence["usage"]
+        for layer in (usage["plan"], usage["stages"]["script_simplify"]):
+            self.assertEqual(layer["requests"], 1)
+            self.assertEqual(layer["input_tokens"], 120 if case == "success" else 0)
+            self.assertEqual(layer["output_tokens"], 30 if case == "success" else 0)
+            self.assertEqual(layer["unavailable"], 0 if case == "success" else 1)
         return evidence
 
     def test_failure(self):
         evidence = self.check_case("failure")
         self.assertEqual(evidence["status"], "failed")
-        self.assertEqual(evidence["error_code"], "submission_failed")
-        self.assertEqual(evidence["error"], "供应商请求失败，HTTP 400")
+        self.assertEqual(evidence["error_code"], "provider_failed")
+        self.assertEqual(evidence["error"], "模型服务返回失败，请核对服务状态后重试")
         self.assertIsNone(evidence["result"])
 
     def test_success(self):
