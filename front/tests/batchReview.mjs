@@ -5,10 +5,14 @@ export async function verifyBatchReview({ files, versions, page, read, file, rep
   const [report, used, note, plainHistory, extraNote] = versions.map(v => v.file_id)
   const current = versions.at(-1).file_id
   const estimate = process.argv.includes('--estimates')
-  assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, estimate
+  const submit = process.argv.includes('--accept-batch')
+  if (submit) {
+    assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, /@127\.0\.0\.1:33255\/jellyfish_check_s12b55_\d+$/)
+    assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39355')
+  } else assert.match(process.env.CANVAS_BROWSER_DATABASE_URL, estimate
     ? /@127\.0\.0\.1:33254\/jellyfish_check_s12b54_\d+$/
     : /@127\.0\.0\.1:33253\/jellyfish_check_s12b53_\d+$/)
-  assert.equal(process.env.S3_ENDPOINT_URL, estimate ? 'http://127.0.0.1:39354' : 'http://127.0.0.1:39353')
+  if (!submit) assert.equal(process.env.S3_ENDPOINT_URL, estimate ? 'http://127.0.0.1:39354' : 'http://127.0.0.1:39353')
   assert.equal(process.env.CANVAS_BROWSER_PRIVATE_BUCKET, '1')
   const bytes = estimate && await download(note)
   const upload = async (buffer, fields = {}) => {
@@ -18,6 +22,8 @@ export async function verifyBatchReview({ files, versions, page, read, file, rep
     assert.ok(response.ok(), await response.text())
     return (await response.json()).data.id
   }
+  const omitted = submit && await upload(await download(note))
+  const uncertain = submit && await upload(await download(note))
   const copies = estimate ? [await upload(bytes), await upload(bytes), await upload(Buffer.alloc(0)), await upload(bytes)] : []
   const deniedProject = 'other-' + crypto.randomUUID().slice(0, 8)
   let denied, incomplete
@@ -115,6 +121,56 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
   await item(note).waitFor({ timeout: 12000 })
   assert.equal(await check(note).isChecked(), true)
   assert.equal(await check(report).isChecked(), false)
+  if (submit) {
+    await check(omitted).uncheck()
+    await check(report).check()
+    const changed = await read(b())
+    changed.document.material_notes[note] = '新备注'
+    await save(b, changed)
+    const original = await read(file(omitted))
+    assert.ok(original.batch_revision)
+    assert.equal((await page.request.delete(file(omitted) + '?batch_revision=invalid')).status(), 409)
+    const become = async data => assert.ok((await page.request.post(controls, { data })).ok())
+    const previous = file(omitted) + '?batch_revision=' + original.batch_revision
+    await become({ subject: ['default', 'library-manager'] })
+    assert.equal((await page.request.delete(previous)).status(), 409)
+    await become({ subject: ['default', 'reader'] })
+    assert.equal((await page.request.delete(previous)).status(), 403)
+    await become({ subject: ['default', 'admin'], read_only: true })
+    const history = before[0]
+    const oldReport = file(report) + '?project_id=canvas-project&confirmed_history=include&confirmed_revision=' +
+      history.deletion_revision + '&batch_revision=' + history.batch_revision
+    const restricted = await page.request.delete(oldReport)
+    assert.ok([403, 404].includes(restricted.status()), await restricted.text())
+    await become({ subject: ['default', 'admin'] })
+    assert.deepEqual(await read(file(omitted)), original)
+    assert.deepEqual(await read(file(report)), history)
+    const submitted = files.waitForResponse(res => res.request().method() === 'DELETE' &&
+      new URL(res.url()).pathname.endsWith('/' + report))
+    const sent = []
+    files.on('request', req => {
+      if (req.method() === 'DELETE') sent.push(new URL(req.url()).pathname.split('/').pop())
+    })
+    await files.route('**/files/' + uncertain + '*', route => route.request().method() === 'DELETE'
+      ? route.abort('connectionfailed') : route.continue())
+    await click('确认永久删除')
+    for (const [id, result] of [[report, '已受理'], [note, '未受理'], [uncertain, '待核实']]) {
+      await dialog.getByText(result + ' · #' + id, { exact: true }).waitFor({ timeout: 8000 })
+    }
+    assert.deepEqual(sent.sort(), [report, note, uncertain].sort())
+    assert.equal((await read(file(report))).deletion_status, 'pending')
+    assert.equal((await page.request.get(file(report) + '/download')).status(), 410)
+    assert.deepEqual((await read(file(note))).material_notes, { [changed.id]: '新备注' })
+    for (const id of [omitted, uncertain, note, used]) assert.ok((await download(id)).length)
+    console.log('批量回执', await dialog.innerText())
+    const { verifyFileCleanup } = await import('./outputDeletion.mjs')
+    const removal = await verifyFileCleanup({ page, read, url: file(report), id: report, response: await submitted, replayStatus: 409 })
+    console.log('批量清理', removal.keys)
+    assert.deepEqual(await reports(), evidence)
+    assert.deepEqual(await read(file(omitted)), original)
+    await files.close()
+    return
+  }
   await item(used).locator('summary').click()
   await item(used).locator('a[href*="/canvases/"]').first().waitFor({ timeout: 3000 })
   await click('取消整单')

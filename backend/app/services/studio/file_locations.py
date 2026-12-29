@@ -271,6 +271,12 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         else:
             detail.can_request_deletion = True
         detail.deletion_revision = await _deletion_revision(db, view.id, usages, len(projects))
+    if detail.can_request_deletion or detail.deletion_project_id:
+        # 批量清单还包括无项目原件和无版本直传件，均须绑定当前主体及具体登记。
+        principal = db.access.principal
+        rows = sorted((row.id, row.project_id, row.chapter_id, row.usage_kind, row.source_ref) for row in usages)
+        snapshot = [principal.membership.tenant_id, principal.user.user_id, view.id, rows, detail.deletion_revision]
+        detail.batch_revision = sha256(json.dumps(snapshot).encode()).hexdigest()
     return detail
 
 
@@ -436,7 +442,7 @@ async def verified_registrations(db, canvases, fixed, usages, assets=()):
 
 async def request_file_deletion(
     db: TenantAsyncSession, file_id: str, project_id: str | None, confirmed_project_ids: list[str] | None = None,
-    confirmed_revision: str | None = None, *, include_history: bool = False,
+    confirmed_revision: str | None = None, *, include_history: bool = False, batch_revision: str | None = None,
 ) -> None:
     """锁内重新核实本人可处理的项目、用途及历史，解除已确认的归属后仍须通过底层保护。"""
     from app.services.studio.files import build_file_service
@@ -454,6 +460,8 @@ async def request_file_deletion(
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
     # 原有无版本 DELETE 保留缺失即成功的幂等约定。带版本核对仅重放真实记录。
+    if batch_revision is not None and (not record or record.delete_requested_at or record.deleted_at):
+        raise FileConflict("请重新核对文件归属和使用")
     if confirmed_revision is not None and not record:
         raise FileNotFound("File not found")
     if not record or record.delete_requested_at or record.deleted_at:
@@ -463,6 +471,8 @@ async def request_file_deletion(
     service = build_file_service(db)
     view, usages = await service.get_file(file_id)
     detail = await file_usage_detail(db, view, usages)
+    if batch_revision is not None and batch_revision != detail.batch_revision:
+        raise FileConflict("请重新核对文件归属和使用")
     if include_history != (detail.history_eligibility == "extra_confirmation"):
         raise FileConflict("请重新核对文件归属和使用")
     if project_id is not None or confirmed_project_ids is not None:

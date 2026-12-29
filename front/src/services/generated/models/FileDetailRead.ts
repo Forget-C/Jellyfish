@@ -83,6 +83,10 @@ export type FileDetailRead = {
      */
     deletion_project_id?: (string | null);
     /**
+     * 本人批量清单中该原件的核对版本，批量确认时逐件提交
+     */
+    batch_revision?: (string | null);
+    /**
      * 归属或历史影响的核对版本，非空时须随删除申请提交
      */
     deletion_revision?: (string | null);
