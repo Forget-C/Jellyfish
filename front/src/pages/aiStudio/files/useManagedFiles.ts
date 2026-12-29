@@ -48,9 +48,9 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
         ? { shortcut: usageStatus } as const
         : { usageStatus }
       // On return replay only the pages already requested, including explicit search rounds.
-      const limit = restore ? cursor.current.page : filtered ? 4 : 1
+      const limit = restore ? cursor.current.page : demo && filtered ? 4 : 1
       for (let round = 0; round < limit && next.more; round++) {
-        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, ...ranges, canvasId, fileType, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
+        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, ...ranges, canvasId, fileType, search: query, tag, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
         if (generation !== epoch.current) return
@@ -59,7 +59,7 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
         latestTotal = data.pagination?.total
         next = { page: next.page + 1, scanned: next.scanned + items.length, more: items.length > 0 && (latestTotal === undefined ? items.length === 24 : (next.page + 1) * 24 < latestTotal) }
         setTags(previous => [...new Set([...previous, ...items.flatMap(file => file.tags)])].sort())
-        const pageMatches = items.filter(file => (!query || file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) || file.tags.some(value => value.toLocaleLowerCase().includes(query.toLocaleLowerCase()))) && (!tag || file.tags.includes(tag)))
+        const pageMatches = demo ? items.filter(file => (!query || file.name.toLocaleLowerCase().includes(query.toLocaleLowerCase()) || file.tags.some(value => value.toLocaleLowerCase().includes(query.toLocaleLowerCase()))) && (!tag || file.tags.includes(tag))) : items
         collected.push(...pageMatches)
         matched += pageMatches.length
         if (!refresh) {
