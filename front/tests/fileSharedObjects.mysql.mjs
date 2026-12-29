@@ -58,15 +58,17 @@ db = pymysql.connect(host="127.0.0.1", port=332${suffix}, user="synth", password
 s3 = boto3.client("s3", endpoint_url="http://127.0.0.1:392${suffix}", region_name="us-east-1",
                   aws_access_key_id="synthuser", aws_secret_access_key="synthpass")
 s3.put_object(Bucket="synth-files", Key=sys.argv[1], Body=sys.stdin.buffer.read(), ContentType="image/png")
+for suffix in (".a", ".b"):
+    s3.put_object(Bucket="synth-files", Key=sys.argv[3]+suffix, Body=b"neighbor")
 with db.cursor() as c:
     for file_id, key in json.loads(sys.argv[2]).items():
         assert c.execute("UPDATE files SET thumbnail_key=%s WHERE id=%s AND tenant_id='default' AND thumbnail_key IS NULL", (key, file_id)) == 1
 db.commit()
-`, thumb, JSON.stringify({ [same]: key(same), [separate]: thumb, [shared]: key(keep), [reader]: key(held), [pair[1]]: key(pair[0]) })], { input: preview })
+`, thumb, JSON.stringify({ [same]: key(same), [separate]: thumb, [shared]: key(keep), [reader]: key(held), [pair[1]]: key(pair[0]) }), key(plain)], { input: preview })
   const targets = [plain, same, separate, shared, held, ...pair]
   const removed = [plain, same, separate, shared, ...pair].map(key).concat(thumb)
   const before = objects()
-  for (const k of [...removed, key(held), key(keep)]) assert.ok(before.includes(k))
+  for (const k of [...removed, key(held), key(keep), key(plain) + ".a", key(plain) + ".b"]) assert.ok(before.includes(k))
   const survivors = async () => {
     assert.equal((await data(await client.get(project))).cover_file_id, copy)
     for (const id of [copy, keep, reader]) assert.deepEqual(await read(id), image)
