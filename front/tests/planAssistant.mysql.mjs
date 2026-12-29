@@ -24,7 +24,7 @@ const provider = await startAssistant(messages => {
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'plan-assistant-', port: deliver ? 39105 : 39101, apiPort: deliver ? 38105 : 38101, env: {
+  prefix: 'plan-assistant-', port: partial ? 39105 : deliver ? 39115 : 39101, apiPort: partial ? 38105 : deliver ? 38115 : 38101, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }),
   },
@@ -94,6 +94,7 @@ journey: try {
   assert.equal(received.length, 2)
   await click('返回画布列表')
   if (deliver) {
+    const tasks = await reread(api + '/api/v1/film/tasks')
     await open('门外长镜')
     for (const i of partial ? [2] : [1, 2]) await page.getByLabel('拟交付第 ' + i + ' 场', { exact: true }).check()
     const submitted = page.waitForResponse(r => r.url().includes('/first-delivery?'))
@@ -107,7 +108,15 @@ journey: try {
     assert.equal(paired.document.fixed_source.shooting_plan_id, before.id)
     assert.equal((await reread(a)).first_delivery.added.length, partial ? 1 : 2)
     assert.equal((await reread(a)).first_delivery.canvas_id, canvas_id)
-    const tasks = await reread(api + '/api/v1/film/tasks')
+    const delivered = await reread(canvases)
+    assert.equal(delivered.items.length, original.items.length + 1)
+    assert.equal(delivered.items[0].id, canvas_id)
+    const trial = await send(canvases + '&request_id=' + crypto.randomUUID(), {})
+    await send(path + '/canvases/' + trial.id + '/name?project_id=canvas-project',
+      { name: paired.document.name, expected_revision: trial.revision }, 'PATCH')
+    const sameName = await reread(studio + '/chat/sessions/canvas/' + trial.id + '/snapshot')
+    assert.equal(sameName.history.plan_turns, undefined)
+    assert.deepEqual(sameName.history.turns, [])
     await click('打开画布助手')
     await page.getByText('只讨论机位', { exact: true }).waitFor({ timeout: 5000 })
     await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('延续之前的构图吗')
@@ -139,8 +148,18 @@ journey: try {
       await plan.getByRole('button', { name: '发送消息' }).click()
       await plan.getByText('第一场也可沿用。').waitFor()
       assert.match(received.at(-1), /延续门框构图/)
-      assert.equal((await reread(a + '/assistant')).at(-1).command.scene_id, 's0')
+      const last = (await reread(a + '/assistant')).at(-1)
+      assert.equal(last.command.scene_id, 's0')
+      assert.equal(last.after_canvas_sequence, 1)
+      await page.reload()
+      await click('打开画布助手')
+      const log = page.getByRole('log').filter({ hasText: '第一场也可沿用。' })
+      await log.waitFor()
+      assert.match(await log.innerText(), /只讨论机位.*延续门框构图.*第一场也可沿用/s)
+      assert.deepEqual((await reread(canvas)).document, paired.document)
     }
+    assert.deepEqual((await reread(controls)).media_calls, [])
+    assert.equal(received.length, partial ? 5 : 4)
     break journey
   }
   await open('独立讨论')
