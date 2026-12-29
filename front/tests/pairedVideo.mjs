@@ -237,6 +237,7 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
     if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
     if (process.argv.includes('--access-check')) {
+      await closeCanvasDetails(page)
       const { checkRunAccess } = await import('./pairedRunAccess.mjs')
       await checkRunAccess({ page, b, read, send, controls, tasks, card, submitted, data, runtime })
       await verifyCalls(after, [...passive, ...media])

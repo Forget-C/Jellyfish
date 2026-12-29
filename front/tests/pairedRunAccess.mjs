@@ -22,17 +22,6 @@ export async function checkRunAccess({ page, b, read, send, controls, tasks, car
   await control({ denied_actions: ['execute'] })
   assert.deepEqual(await read(b('/run-receipt'), submitted), data)
   await denied(page.request.post(b('/run-selection'), { data: [{ ...next, card_id: card }] }), 403)
-  await control({ subject: ['default', 'limited'], denied_actions: ['execute'] })
-  const other = await page.context().newPage()
-  try {
-    await other.goto(page.url())
-    await other.getByRole('button', { name: '取得编辑权' }).click()
-    await page.getByRole('button', { name: '取得编辑权' }).waitFor()
-    await denied(other.request.post(b('/run-receipt'), { data: submitted }), 409)
-    await denied(other.request.post(b('/runs'), { data: next }), 403)
-  } finally {
-    await other.close()
-  }
   for (const [scope, status] of [[{ denied_projects: ['canvas-project'] }, 403], [{ subject: ['other', 'admin'] }, 404]]) {
     await control(scope)
     await denied(page.request.get(b()), status)
@@ -62,9 +51,11 @@ export async function checkRunAccess({ page, b, read, send, controls, tasks, car
     assert.equal(busy.receipt, null)
     assert.ok(busy.message.includes(accepted.run_id))
     const result = () => read(tasks + '/' + id + '/result')
+    assert.equal((await result()).status, 'queued')
     if (stage === 'claimed') {
       await control({ hold_execution: id, allow_checks: 1, pause_worker: false })
       await until(async () => (await read(controls)).execution_checks === 2)
+      assert.equal((await result()).stage, 'submitting')
     }
     await control({ denied_task: id, hold_execution: null, pause_worker: false })
     await until(async () => (await result()).status === 'failed')
@@ -77,6 +68,25 @@ export async function checkRunAccess({ page, b, read, send, controls, tasks, car
     assert.deepEqual(run.nodes.map(n => [n.task_id, n.status, n.outputs]), [[id, 'failed', []]])
     assert.deepEqual(current.current_outputs, runtime.current_outputs)
     console.log(stage, accepted.request_id, accepted.run_id, id, failed.error_code, rival.request_id)
+  }
+  await control({})
+  const opened = page.waitForEvent('popup')
+  await page.evaluate(() => { window.open('about:blank') })
+  const other = await opened
+  try {
+    await other.goto(page.url())
+    const take = other.getByRole('button', { name: '取得编辑权' })
+    await take.waitFor({ timeout: 10000 })
+    await control({ denied_actions: ['execute'] })
+    await take.click()
+    await page.getByText('此画布当前只读', { exact: true }).waitFor()
+    await take.waitFor({ state: 'hidden' })
+    await denied(other.request.post(b('/runs'), { data: next }), 403)
+    await control({ subject: ['default', 'limited'], denied_actions: ['execute'] })
+    await denied(other.request.post(b('/run-receipt'), { data: submitted }), 409)
+    await denied(other.request.post(b('/runs'), { data: next }), 403)
+  } finally {
+    await other.close()
   }
   await control({})
   const final = await read(b('/runtime'))
