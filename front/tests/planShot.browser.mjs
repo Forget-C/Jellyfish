@@ -48,6 +48,8 @@ const stunt = deliverText || supplement || multi || process.argv.includes('--del
 const checkBridge = process.argv.includes('--check-bridge')
 const fiveVersions = process.argv.includes('--five-versions')
 const historyCheck = process.argv.includes('--history-check')
+const replaceCheck = process.argv.includes('--replace-check')
+if (replaceCheck && !historyCheck) throw new Error('--replace-check 需配合 --history-check 使用')
 if (historyCheck && !fiveVersions) throw new Error('--history-check 需配合 --five-versions 使用')
 const optimize = process.argv.includes('--optimize-check') && await (await import('./optimizeCheck.mjs')).fixture()
 const judgmentCheck = !!optimize || process.argv.includes('--judgment-check')
@@ -169,6 +171,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(continuity && { prefix: 's10b38-', port: 23802, apiPort: 23803 }),
   ...(process.argv.includes('--review-media') && { prefix: 's10b49-', port: 24902, apiPort: 24903 }),
   ...(historyCheck && { prefix: 's10b55-', port: 25502, apiPort: 25503 }),
+  ...(replaceCheck && { prefix: 's10b56-', port: 25602, apiPort: 25603 }),
   ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
   ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
