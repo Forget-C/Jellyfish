@@ -10,7 +10,8 @@ assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const joint = process.argv.includes('--scene-review')
 const art = joint || process.argv.includes('--single-art')
 const background = process.argv.includes('--background-camera')
-const single = background || process.argv.includes('--single-camera')
+const reconnect = process.argv.includes('--reconnect-camera')
+const single = reconnect || background || process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
 const compareProgress = process.argv.includes('--compare-progress')
@@ -59,7 +60,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -68,9 +69,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
 }).catch(error => { provider.close(); throw error })
 async function run() {
   console.log(output)
-  const page = await device()
+  let page = await device()
   const controls = api + '/test/runtime-controls'
-  const { send } = storyboardRequests(page, controls)
+  const { send, track } = storyboardRequests(page, controls)
   const { send: reread } = storyboardRequests(await device(), controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
   const click = name => page.getByRole('button', { name, exact: true }).click()
@@ -337,19 +338,56 @@ async function run() {
         assert.equal(followup.reply, '只讨论门框构图。')
       }
       await click('收起方案助手')
-      const replay = await send(a + '/direction-tasks', response.request().postDataJSON())
-      assert.equal(replay.task_id, task)
-      const queued = await reread(api + '/api/v1/film/tasks/' + task + '/result')
-      assert.equal(queued.status, 'queued')
-      assert.ok(queued.initiator_user_id)
-      await click('查看设计进度')
-      const progress = page.getByRole('region', { name: '设计进度' })
-      const row = progress.locator('p').filter({ hasText: task })
-      await row.getByText('摄影 · 已排队').waitFor({ timeout: 5000 })
-      assert.ok((await row.innerText()).includes('发起人 · ' + queued.initiator_user_id))
-      await send(controls, { pause_worker: false })
+      if (reconnect) {
+        await click('返回画布列表')
+        await page.reload()
+        await open('门外长镜')
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('s1')
+        await click('打开方案助手')
+        await page.getByText(advice).waitFor()
+        await click('查看设计进度')
+        const queued = page.getByRole('region', { name: '设计进度' }).locator('p').filter({ hasText: task })
+        await queued.getByText('摄影 · 已排队').waitFor()
+        assert.equal(received.length, 2)
+        assert.deepEqual(await tasks(), [task, ...previous])
+        await page.close()
+        assert.equal((await reread(controls)).direction_calls?.length ?? 0, 0)
+        await reread(controls, { pause_worker: false })
+        for (let i = 0; i < 100; i++) {
+          if ((await reread(api + '/api/v1/film/tasks/' + task + '/result')).status === 'succeeded') break
+          await new Promise(resolve => setTimeout(resolve, 150))
+        }
+        assert.equal((await reread(api + '/api/v1/film/tasks/' + task + '/result')).status, 'succeeded')
+        const completed = await reread(controls)
+        assert.equal(completed.direction_calls.length, 2)
+        assert.deepEqual(completed.media_calls, [])
+        assert.equal(received.length, 2)
+        page = await device()
+        track(page)
+        await open('门外长镜')
+        const claim = page.getByRole('button', { name: '接管方案' })
+        await claim.or(page.locator('button:enabled').filter({ hasText: '编辑摄影方向' })).first().waitFor()
+        if (await claim.isVisible()) await claim.click()
+        await click('编辑摄影方向')
+        await page.getByLabel('摄影场次').selectOption('s1')
+        await click('查看设计进度')
+        console.log(turn.command.request_id, task, '完成于关窗期间')
+      } else {
+        const replay = await send(a + '/direction-tasks', response.request().postDataJSON())
+        assert.equal(replay.task_id, task)
+        const queued = await reread(api + '/api/v1/film/tasks/' + task + '/result')
+        assert.equal(queued.status, 'queued')
+        assert.ok(queued.initiator_user_id)
+        await click('查看设计进度')
+        const progress = page.getByRole('region', { name: '设计进度' })
+        const row = progress.locator('p').filter({ hasText: task })
+        await row.getByText('摄影 · 已排队').waitFor({ timeout: 5000 })
+        assert.ok((await row.innerText()).includes('发起人 · ' + queued.initiator_user_id))
+        await send(controls, { pause_worker: false })
+      }
     }
-    await page.getByText('摄影候选待核对', { exact: true }).waitFor()
+    if (!reconnect) await page.getByText('摄影候选待核对', { exact: true }).waitFor()
     await click('打开方案助手')
     await page.getByText(advice).waitFor()
     const result = await reread(api + '/api/v1/film/tasks/' + task + '/result')
@@ -392,6 +430,7 @@ async function run() {
     }
     assert.deepEqual(await reread(a + '/assistant'), [turn])
     assert.equal(received.length, 2)
+    if (reconnect) return
     if (!eligibility) {
       for (const text of ['前一场的机位如何衔接？', '前两场还是前三场？', '不要讨论前三场']) {
         const ambiguous = await page.request.post(a + '/assistant', { data: {
