@@ -14,7 +14,9 @@ const inflight = settled || process.argv.includes('--inflight')
 const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const prepareMixed = process.argv.includes('--prepare-mixed')
+const shootMixed = process.argv.includes('--shoot-mixed')
+const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo()
+const prepareMixed = shootMixed || process.argv.includes('--prepare-mixed')
 const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
 const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
@@ -51,6 +53,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pendingWork ? { prefix: 's09b07-', port: 39707, apiPort: 39807 } : {}),
   ...(taskFocus ? { prefix: 's09b66-', port: 39766, apiPort: 39866 } : {}),
   ...(mixedFirst ? { prefix: 's09b28-', port: prepareMixed ? 20301 : 39728, apiPort: prepareMixed ? 20302 : 39828 } : {}),
+  ...(shootMixed ? { prefix: 's10b05-', port: 20502, apiPort: 20503 } : {}),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
@@ -64,7 +67,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
-  env: { ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+  env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -252,9 +255,9 @@ journey: try {
     } })
     await until(correction, 'succeeded')
     waiting = await start('s6', { wait_for_scene: 'later' })
-    await send(controls, { report_mode: 'hold-scope' })
+    if (!shootMixed) await send(controls, { report_mode: 'hold-scope' })
     running = await start('s7')
-    await until(running, 'running')
+    await until(running, shootMixed ? 'succeeded' : 'running')
     if (taskFocus) following = await start('s10')
   }
   await send(target + '/editor', { edit_token: base.edit_token, action: 'release' })
@@ -714,7 +717,7 @@ journey: try {
     assert.equal(wait.stage, 'waiting_plan_storyboard')
     assert.equal(draft.result.shots[0].picture, '晨光下空厂')
     const active = await result(running)
-    assert.equal(active.status, 'running')
+    assert.equal(active.status, shootMixed ? 'succeeded' : 'running')
     if (mixedFirst) {
       verifyTraffic(await read(controls))
       assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
@@ -774,7 +777,7 @@ journey: try {
     assert.match(JSON.stringify(canvas.document), /场景1/)
     assert.doesNotMatch(JSON.stringify(canvas.document), /晨光下空厂|汽笛渐弱|场景5|场景3/)
     const held = await result(running)
-    assert.equal(held.status, 'running')
+    assert.equal(held.status, active.status)
     assert.deepEqual(held.metadata, active.metadata)
     assert.equal(held.usage.plan.requests, active.usage.plan.requests)
     verifyTraffic(await read(controls))
@@ -782,11 +785,17 @@ journey: try {
       assert.deepEqual(receipt.omitted.map(row => row.shot_id), [1, 2, 5].map(i => batch.shots[i].id))
       assert.doesNotMatch(JSON.stringify(canvas.document), /未选仓库/)
       assert.equal(cards.filter(card => card.type.startsWith('model.')).length, 4)
-      const { prepareDelivered } = await import('./prepareDelivered.mjs')
-      await prepareDelivered(page, url + '&canvases=' + id, canvas, () => read(canvasPath))
-      verifyTraffic(await read(controls))
-      assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
-      assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      if (shootMixed) {
+        const { shootDelivered } = await import('./shootMixed.mjs')
+        await shootDelivered({ page, list: url + '&canvases=' + id, canvas, read, studio, query, fixture,
+          controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting })
+      } else {
+        const { prepareDelivered } = await import('./prepareDelivered.mjs')
+        await prepareDelivered(page, url + '&canvases=' + id, canvas, () => read(canvasPath))
+        verifyTraffic(await read(controls))
+        assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
+        assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      }
       assert.deepEqual(await read(trialUrl), original)
       assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
       for (const previous of [draft, pendingChoice, wait, held]) {
@@ -2595,4 +2604,7 @@ journey: try {
   assert.deepEqual(await read(file), usages)
   await verifyIdle()
   console.log('分批准备', batch.id, batch.revision, file_id, before.analysis_calls.length, before.media_calls.length)
-} finally { await cleanup() }
+} finally {
+  await cleanup()
+  if (fixture) await fixture.cleanup()
+}
