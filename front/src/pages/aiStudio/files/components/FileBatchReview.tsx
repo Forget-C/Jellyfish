@@ -14,6 +14,30 @@ import { FileTaskLocations } from './FileTaskLocations'
 const groups = ['可删除', '需额外确认', '受保护'] as const
 type Item = { id: string; detail?: FileDetailRead; group: typeof groups[number] }
 
+function originalSize(detail?: FileDetailRead) {
+  const size = detail?.size_bytes
+  return typeof size === 'number' && Number.isSafeInteger(size) && size >= 0 ? size : undefined
+}
+
+function ReviewSummary({ items, included }: { items: Item[]; included: Set<string> }) {
+  const uiText = useUiText()
+  let bytes = 0n
+  let unknown = 0
+  for (const item of items) {
+    if (!included.has(item.id)) continue
+    const size = originalSize(item.detail)
+    if (size === undefined) unknown++
+    else bytes += BigInt(size)
+  }
+  return <div role="status" style={{ overflowWrap: 'anywhere' }}>
+    {uiText('所选原件')} {items.length}
+    {groups.map(group => <span key={group}> · {uiText(group)} {items.filter(item => item.group === group).length}</span>)}
+    {' · '}{uiText('实际纳入')} {included.size}
+    <div>{uiText('预计释放')} {bytes.toString()} B · {uiText('文件大小未知')} {unknown}</div>
+    {uiText('仅统计纳入且大小已知的原件，实际可用空间变化以存储结果为准。')}
+  </div>
+}
+
 function classify(detail: FileDetailRead, projectId?: string): Item['group'] {
   if (detail.deleted || detail.deletion_status || detail.usage_count !== 0 ||
     !(projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion)) return '受保护'
@@ -65,6 +89,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel }: {
     <Modal open={open} title={uiText('删除文件')} onCancel={cancel} width={760}
       footer={<Button onClick={cancel}>{uiText('取消整单')}</Button>}>
       <p>{uiText('将解除所列归属并永久删除纳入的原件。记录保留，原件不可恢复，无法再复看。')}</p>
+      {items && <ReviewSummary items={items} included={included} />}
       {!items ? <Spin /> : <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
         {groups.map(group => <section key={group}>
           <h3>{uiText(group)}</h3>
@@ -76,6 +101,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel }: {
               }}>{detail?.name} · #{id}</Checkbox>
               {!detail ? <p>{uiText('无法读取文件详情')}</p> : detail.deleted || detail.deletion_status
                 ? <p>{uiText('文件不可用')}</p> : <>
+                  <div>{originalSize(detail) === undefined ? uiText('文件大小未知') : originalSize(detail) + ' B'}</div>
                   <div><FileUsageLabel status={detail.usage_status} /></div>
                   {Object.entries(detail.projects ?? {}).map(([key, name]) => <div key={key}>{name} · #{key}</div>)}
                   <FileHistoryImpacts detail={detail} />
