@@ -240,6 +240,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
       {!position && !source && <BorrowMaterial key={topic + history.length} chapterId={plan.chapter_id} busy={busy} choose={setBorrow} />}
       <span>{t('只讨论已保存内容，不修改设计、不交付或生成媒体。')}</span>
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
+        placeholder={!position && !source && borrow === undefined ? t('输入“核对本场多专业设计”可一起查阅本场各专业决定') : undefined}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
       <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
       {canPrepare && selectedDepartment === department && sceneId === target && designAction}
