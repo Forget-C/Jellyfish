@@ -254,6 +254,71 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
   assert.equal(body.images.length, 1)
   assert.deepEqual(Buffer.from(body.images[0].split(',')[1], 'base64'), image)
   console.log('后段', receipt, part.outputs[0].file_id, route, body.duration)
+  if (process.argv.includes('--original-bytes')) {
+    const second = { file_id: part.outputs[0].file_id, card_id: rear, run_id: run.id, modality: 'video', position: 0 }
+    const picks = [made, second]
+    const shot = canvas => canvas.document.cards.find(c => c.id === receipt.production.shot_card_id)
+    await page.reload()
+    await button('画布成果').click()
+    await button('镜头选片').click()
+    for (const pick of picks) {
+      await button('试看 · ' + pick.file_id.slice(0, 8)).locator('xpath=..').getByRole('button', { name: /^选用 / }).click()
+      await wait(async () => shot(await read(b())).production_positions.some(p => p.selection?.file_id === pick.file_id))
+    }
+    const saved = await read(b())
+    assert.deepEqual(shot(saved).production_positions.map(p => p.selection), picks)
+    const usage = async () => Promise.all(picks.map(async pick => {
+      const file = await read(studio + '/files/' + pick.file_id)
+      assert.ok(file.canvas_locations.some(row => row.card_id === pick.card_id))
+      return [file.canvas_locations, file.plan_locations]
+    }))
+    const before = await usage()
+    const tasks = api + '/api/v1/film/tasks'
+    const baseline = await read(tasks)
+    const runs = (await runtime()).runs
+    await page.reload()
+    await button('画布成果').click()
+    const grants = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.endsWith('/files/export')) grants.push(request.postDataJSON())
+    })
+    await button('原件交接').click()
+    await button('核对原件').click()
+    const files = button('下载原件')
+    await files.first().waitFor()
+    assert.equal(await files.count(), 2)
+    const receive = async target => {
+      const [file] = await Promise.all([page.waitForEvent('download'), target.click()])
+      return file
+    }
+    const names = []
+    for (const [i, bytes] of [original, video].entries()) {
+      const file = await receive(files.nth(i))
+      names.push(file.suggestedFilename())
+      const actual = await readFile(await file.path())
+      assert.equal(actual.length, bytes.length)
+      assert.deepEqual(actual, bytes)
+      assert.equal(duration(actual), [8, 5][i])
+      console.log('原件', names[i], actual.length, duration(actual))
+    }
+    await button('附制作说明').click()
+    const sheet = await receive(button('下载制作说明 CSV'))
+    assert.deepEqual(grants, picks.map(pick => ({ file_ids: [pick.file_id] })))
+    const rows = (await readFile(await sheet.path(), 'utf8')).split('\r\n').slice(1)
+    assert.deepEqual(rows.map(row => row.split('","').slice(3, 6)), [[names[0], '7', '8'], [names[1], '5', '5']])
+    await page.reload()
+    assert.deepEqual(await read(b()), saved)
+    assert.deepEqual(await usage(), before)
+    assert.deepEqual(await download(made.file_id), original)
+    assert.deepEqual(await download(second.file_id), video)
+    assert.deepEqual((await runtime()).runs, runs)
+    assert.deepEqual(await read(tasks), baseline)
+    const observed = await read(controls)
+    for (const key of ['media_calls', 'video_posts', 'video_queries', 'video_downloads', 'video_cancellations']) {
+      assert.deepEqual(observed[key], calls[key])
+    }
+    return
+  }
   const current = await read(b())
   current.document.cards.find(c => c.id === rear).input_bindings = []
   await save(b, current)
