@@ -108,8 +108,9 @@ export function TaskCenter({ workbench = false, onCanvasHistory }: { workbench?:
       if (source?.kind === 'shooting_direction' && source.project_id && task.onNavigate &&
         ['succeeded', 'failed'].includes(task.status) && !shown.current.has(task.taskId)) {
         shown.current.add(task.taskId)
-        // 抽屉已显示进度，浮层提醒会挡住历史入口。
-        if (open || location.pathname !== '/projects/' + encodeURIComponent(source.project_id) ||
+        // 抽屉或同号助手回执已就地更新，避免浮层重复提醒、遮挡操作。
+        if (open || document.querySelector(`[data-design-receipt="${CSS.escape(task.taskId)}"]`) ||
+          location.pathname !== '/projects/' + encodeURIComponent(source.project_id) ||
           task.finishedAtTs && task.finishedAtTs * 1000 < performance.timeOrigin ||
           new URLSearchParams(location.search).get('directionTask') === task.taskId) continue
         // 同套方案连续返回的结果共用一个提醒，历史和进度保留逐项回执。

@@ -25,7 +25,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
   target: string
   choose: (id: string) => Promise<void>
   order: string[]
-  designAction?: React.ReactNode
+  designAction?: (canPrepare: boolean) => React.ReactNode
 }) {
   const t = useUiText()
   const [canvas, setCanvas] = useState<CanvasAssistantExchange[]>([])
@@ -139,7 +139,8 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
-  const canPrepare = available && !busy && !text.trim() && !position && !source && borrow === undefined
+  const designScope = available && !position && !source && borrow === undefined
+  const canPrepare = designScope && !busy && !text.trim()
   const sceneShots = plan.shots?.filter(shot => scene?.items.some(item => shot.item_ids.includes(item.id)))
   const structureOptions = canPrepare && prepareStoryboard ? (plan.shots ?? []).flatMap((shot, i, shots) => {
     const inScene = (row: typeof shot) => row.item_ids.every(id => scene?.items.some(item => item.id === id))
@@ -254,7 +255,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
         placeholder={!position && !source && borrow === undefined ? t('输入“核对本场多专业设计”可一起查阅本场各专业决定') : undefined}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
       <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
-      {canPrepare && selectedDepartment === department && sceneId === target && designAction}
+      {designScope && selectedDepartment === department && sceneId === target && designAction?.(canPrepare)}
     </Space>}
   </>
 }

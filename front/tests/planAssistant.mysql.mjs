@@ -14,7 +14,8 @@ const reconnect = process.argv.includes('--reconnect-camera')
 const single = reconnect || background || process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
-const compareProgress = process.argv.includes('--compare-progress')
+const editing = process.argv.includes('--editing-progress')
+const compareProgress = editing || process.argv.includes('--compare-progress')
 const standard = compareProgress || process.argv.includes('--standard-camera')
 const sequence = process.argv.includes('--sequence')
 const openGoal = sequence || standard || art || eligibility || process.argv.includes('--open-goal')
@@ -63,7 +64,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = takeover ? 39156 : sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = takeover ? 39156 : editing ? 39161 : sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -315,12 +316,31 @@ async function run() {
         await card.getByText(task.slice(0, 8), { exact: true }).waitFor({ timeout: 8000 })
         await card.getByText('排队中', { exact: true }).waitFor()
       }
+      const editor = page.getByLabel('给方案助手发消息')
+      const capture = () => editor.evaluate(input => ({
+        text: input.value, focused: document.activeElement === input,
+        start: input.selectionStart, end: input.selectionEnd, scroll: input.scrollTop,
+      }))
+      let before
+      if (editing) {
+        if (process.argv.includes('--narrow')) await page.setViewportSize({ width: 390, height: 844 })
+        await editor.fill('保留输入，稍后再讨论摄影。\n'.repeat(40))
+        await editor.focus()
+        await editor.evaluate(input => { input.setSelectionRange(65, 79); input.scrollTop = 80 })
+        before = await capture()
+        assert.ok(before.focused && before.end > before.start && before.scroll > 0)
+      }
       await send(controls, { pause_worker: false })
       await panel.getByText(/第 2 场.*摄影候选待核对/).waitFor()
       if (observer) {
         const center = observer.getByRole('dialog', { name: '任务中心' })
         const card = center.getByRole('group', { name: task })
         await card.getByText('执行完成', { exact: true }).waitFor({ timeout: 8000 })
+        if (editing) {
+          await panel.getByRole('status').filter({ hasText: '摄影候选待核对' }).waitFor({ timeout: 2500 })
+          assert.deepEqual(await capture(), before)
+          assert.equal(await page.getByText('专业设计有更新', { exact: true }).count(), 0)
+        }
         assert.doesNotMatch(await card.innerText(), /%/)
         await center.getByRole('button', { name: /历\s*史/ }).click()
         const history = observer.getByRole('dialog', { name: '任务历史' })
