@@ -1,6 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { useFileReturn } from './components/useFileReturn'
-import { FileDeletionProgress } from './components/FileDeletionProgress'
+import { FileDeletionFailures, FileDeletionProgress } from './components/FileDeletionProgress'
 import { FileOwnership } from './components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
@@ -151,7 +151,8 @@ export default function FileManager() {
     return () => observer.disconnect()
   }, [filtered, busy, error, more, load])
   const selected = new Set(selectedIds)
-  const refresh = () => { void data.load(true) }
+  const [failureRefresh, setFailureRefresh] = useState(0)
+  const refresh = () => { void data.load(true); setFailureRefresh(value => value + 1) }
   const uploadPersonalFile = async (file: File) => {
     setUploading(true)
     setUploadFailed(false)
@@ -212,6 +213,7 @@ export default function FileManager() {
         </div>
       )}
       <WorkspaceScrollPanel ref={root} tabIndex={-1} className="management-panel">
+        {!DEMO_MODE && !globalTarget && !filters.canvasId && <FileDeletionFailures refresh={failureRefresh} />}
         {deletedTarget && deletedTarget === globalTarget &&
           <Alert type="info" message={<FileDeletionProgress key={deletedTarget} fileId={deletedTarget} />} />}
         {targetFailed && <Alert type="warning" message={uiText("无法读取文件详情")} />}

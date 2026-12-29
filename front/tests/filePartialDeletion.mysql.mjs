@@ -21,11 +21,19 @@ s3 = boto3.client("s3", endpoint_url="http://127.0.0.1:382${suffix}", region_nam
 print(json.dumps([item["Key"] for item in s3.list_objects_v2(Bucket="synth-files").get("Contents", [])]))
 `], { encoding: 'utf8' }))
 }
+const persistent = process.env.S12B_PERSISTENT === '1'
+let bucketOffline = false
+let bucketChecks = 0
 const faults = new Map()
 const failed = new Set()
 const released = []
 const host = '127.0.0.1'
 const proxy = createServer((req, res) => {
+  if (bucketOffline) {
+    if (req.method === 'GET') bucketChecks++
+    res.writeHead(404).end()
+    return
+  }
   const key = req.url.split('?')[0].slice('/synth-files/'.length)
   if (faults.get(key) === req.method) {
     failed.add(key)
@@ -95,7 +103,20 @@ db.commit()
   faults.set(original(ids[0]), 'DELETE')
   faults.set(thumb(ids[1]), 'DELETE')
   faults.set(original(ids[2]), 'HEAD')
+  bucketOffline = persistent
   console.log('pending, verify storage', ids)
+  if (persistent) {
+    for (let i = 0; i < 250 && bucketChecks < before.length; i++) await sleep(200)
+    assert.equal(bucketChecks, before.length)
+    assert.deepEqual(objects(), before)
+    for (const id of ids) assert.equal(await status(id), 'pending')
+    bucketOffline = false
+    await page.goto(web + '/files')
+    await page.getByText(/存储操作失败/).first().waitFor({ timeout: 10000 })
+    for (const id of ids) await page.getByText('#' + id, { exact: false }).waitFor()
+    assert.doesNotMatch(await page.locator('body').innerText(), /synthpass|synthuser|synth-files|NoSuchBucket/)
+    console.log('bucket unavailable', bucketChecks, objects())
+  }
   for (let i = 0; i < 250 && (failed.size < 3 || released.length < 2); i++) await sleep(200)
   assert.deepEqual(failed, new Set(faults.keys()))
   assert.deepEqual(objects(), [...faults.keys()].sort())
@@ -112,6 +133,23 @@ db.commit()
     assert.equal((await bind.json()).data.code, 'INVALID_MEDIA_FILE')
   }
   console.log('partial', released, objects())
+  if (persistent) {
+    faults.delete(thumb(ids[1]))
+    faults.delete(original(ids[2]))
+    await page.goto(web + '/files?file=' + ids[0])
+    const refresh = page.getByRole('button', { name: '核对删除进度' }).first()
+    await refresh.click()
+    await page.getByText(/存储操作失败/).first().waitFor()
+    const upload = page.getByRole('button', { name: '上传文件' })
+    await upload.focus()
+    for (let i = 0; i < 60 && (await status(ids[1]) !== 'deleted' || await status(ids[2]) !== 'deleted'); i++) await sleep(1000)
+    assert.equal(await status(ids[1]), 'deleted')
+    assert.equal(await status(ids[2]), 'deleted')
+    assert.equal(await status(ids[0]), 'pending')
+    assert.deepEqual(objects(), [original(ids[0])])
+    assert.ok(await upload.evaluate(button => button === document.activeElement))
+    console.log('persistent', objects(), released)
+  }
   faults.clear()
   for (const id of ids) {
     for (let i = 0; i < 70 && await status(id) === 'pending'; i++) await sleep(1000)

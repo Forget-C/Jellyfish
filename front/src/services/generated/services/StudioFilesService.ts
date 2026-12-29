@@ -127,6 +127,31 @@ export class StudioFilesService {
         });
     }
     /**
+     * List Deletion Failures
+     * 仅列出当前仍有权查看且因存储故障待重试的文件。
+     * @returns ApiResponse_PaginatedData_FileRead__ Successful Response
+     * @throws ApiError
+     */
+    public static fileDeletionFailures({
+        page = 1,
+        pageSize = 10,
+    }: {
+        page?: number,
+        pageSize?: number,
+    }): CancelablePromise<ApiResponse_PaginatedData_FileRead__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/deletion/failures',
+            query: {
+                'page': page,
+                'page_size': pageSize,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * List File Positions
      * 返回文件目录中可按身份筛选的项目、章节和画布。
      * @returns ApiResponse_FilePositions_ Successful Response
