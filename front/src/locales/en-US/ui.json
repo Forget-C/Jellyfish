@@ -2585,6 +2585,7 @@
   "当前画布": "Current canvas",
   "使用状态": "Usage status",
   "在用": "In use",
+  "本画布未在用": "Unused on this canvas",
   "未在用": "Unused",
   "{{count}} 张卡片在用": "Used by {{count}} card(s)",
   "定位使用卡片 {{name}}": "Locate card {{name}}",
