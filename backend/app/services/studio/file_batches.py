@@ -81,6 +81,17 @@ def _account(status, row, estimate):
     return result
 
 
+async def skip_batch_item(db: TenantAsyncSession, batch_id: str, file_id: str):
+    """本地暂存阻断只登记本人未提交项，不能改写既有结果或授权删除。"""
+    batch = await db.scalar(select(Batch).where(Batch.batch_id == batch_id).with_for_update())
+    if (not batch or batch.initiator_user_id != request_initiator(db)
+            or file_id not in batch.revisions or file_id in batch.results):
+        raise HTTPException(409, "请查回原申请")
+    if batch.project_id:
+        await require_project(db, batch.project_id, "delete")
+    batch.results = {**batch.results, file_id: False}
+
+
 async def submit_batch_item(db: TenantAsyncSession, batch_id: str, file_id: str, project_id: str | None,
                             revision: str | None, **confirmation) -> bool:
     """锁定本人原单。已处理项拒绝再次执行，拒绝时回滚解除归属等中间写入。"""

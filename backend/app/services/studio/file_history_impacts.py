@@ -63,3 +63,26 @@ async def has_history_impact(db, file_id: str, confirmed=None) -> bool:
         if note.strip():
             notes[canvas_id] = note
     return notes != expected
+
+
+
+async def directory_reports(db, scopes, visible):
+    """分页前一次读取送验材料。画布可见性须按每件文件的归属分别核实。"""
+    report = CanvasCheckReport.report
+    rows = select(CanvasCheckReport.canvas_id, report["content"], report["product"],
+                  report["materials"], report["joint_products"])
+    history, hidden = set(), set()
+    for canvas_id, content, product, materials, joint in await db.execute(rows):
+        canvas = visible.get(canvas_id)
+        entries = [content, product]
+        for group in (materials, joint):
+            entries.extend(group if isinstance(group, list) else [group])
+        for entry in entries:
+            key = entry.get("file_id") if isinstance(entry, dict) else None
+            if not isinstance(key, str) or key not in scopes:
+                continue
+            if not canvas or (canvas.project_id and canvas.project_id not in scopes[key]):
+                hidden.add(key)
+            else:
+                history.add(key)
+    return history, hidden

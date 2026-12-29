@@ -547,6 +547,7 @@ async def test_remote_image_submission_and_every_poll_use_current_credentials(ru
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('runtime', ['app-handler'], indirect=True)
 async def test_new_complete_images_replace_whole_set_and_prior_order_remains_in_history(runtime, image_storage):
     from app.task_worker import TaskWorker
     await image_card(runtime)
@@ -574,6 +575,24 @@ async def test_new_complete_images_replace_whole_set_and_prior_order_remains_in_
     assert [item['file_id'] for item in history['outputs']] == [item['file_id'] for item in old]
     assert len(history['outputs']) == 3
     assert next(run['nodes'][0] for run in state['runs'] if run['id'] == second['run_id'])['current_output_updated']
+    # 复建第二轮同时用过旧输出作普通参考的历史关系，原件仍须按同一历史版本确认。
+    from app.models.task import TaskInput
+    from app.services.studio.file_usages import upsert_file_usage
+
+    key = old[0]['file_id']
+    consumer = next(run['nodes'][0] for run in state['runs'] if run['id'] == second['run_id'])
+    async with runtime.sessions.begin() as db:
+        db.add(TaskInput(task_id=second['task_ids'][0], role_path='reference_images', ordinal=0, file_id=key))
+        await upsert_file_usage(db, file_id=key, project_id=runtime.project_id, chapter_id=None,
+                                usage_kind='canvas_run', source_ref=f'{runtime.canvas_id}:{consumer["id"]}')
+    path = '/api/v1/studio/files/' + key
+    detail = (await runtime.client.get(path)).json()['data']
+    assert detail['usage_status'] == 'history' and detail['history_eligibility'] == 'eligible', detail
+    assert detail['can_request_deletion'] and detail['deletion_revision'], detail
+    assert (await runtime.client.delete(path)).status_code == 409
+    assert (await runtime.client.delete(path, params={
+        'project_id': runtime.project_id, 'confirmed_revision': detail['deletion_revision'],
+    })).status_code == 200
     assert len(calls) == 2
 
 

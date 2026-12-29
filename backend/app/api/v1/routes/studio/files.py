@@ -21,7 +21,7 @@ from app.models.types import FileType
 from app.schemas.common import ApiResponse, PaginatedData, created_response, empty_response, paginated_response, success_response
 from app.schemas.studio import FileDetailRead, FileRead, FileUpdate
 from app.schemas.studio.files import FileBatchManifest, FileBatchReceipt, FilePositions, FileProjectResult
-from app.services.studio.file_batches import batch_receipt, register_batch, submit_batch_item
+from app.services.studio.file_batches import batch_receipt, register_batch, skip_batch_item, submit_batch_item
 from app.services.studio.file_access import require_file_project
 from app.services.studio.file_join import file_join_targets, join_file_project, remove_file_project
 from app.services.studio.file_receipts import file_project_result
@@ -79,6 +79,17 @@ async def register_file_batch(
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可删除文件")
     await register_batch(db, str(batch_id), body)
+    return empty_response()
+
+
+@router.post("/deletion/batches/{batch_id}/skip/{file_id}", operation_id="skip_file_batch_item")
+async def skip_file_batch_item(
+    batch_id: UUID, file_id: str, db: AsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[None]:
+    """本地未保存的选择阻断提交时，在本人原单记录未受理。"""
+    if not db.access.principal.membership.is_tenant_admin:
+        raise HTTPException(403, "仅租户管理员可操作删除申请")
+    await skip_batch_item(db, str(batch_id), file_id)
     return empty_response()
 
 
@@ -301,6 +312,7 @@ async def update_file_meta(
     "/{file_id}",
     response_model=ApiResponse[None],
     summary="申请删除文件",
+    description="须登记本人清单并提交批号才能查回受理结果。旧版无版本的幂等空操作返回 meta.accepted=false。",
     responses={409: {"model": ApiResponse[None], "description": "文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法"}},
 )
 async def delete_file_api(
@@ -325,10 +337,12 @@ async def delete_file_api(
                 # 单件写入已由保存点回滚，正常结束外层事务才能保留拒绝回执。
                 return JSONResponse(empty_response(code=409, message="请重新核对文件归属和使用").model_dump(), status_code=409)
             return empty_response()
-        await request_file_deletion(
+        accepted = await request_file_deletion(
             db, file_id, project_id, confirmed_project_ids, confirmed_revision,
             include_history=confirmed_history == "include", batch_revision=batch_revision,
         )
+        if not accepted:
+            return empty_response(meta={"accepted": False})
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except FileConflict as error:

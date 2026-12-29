@@ -264,6 +264,8 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         if len(projects) == 1:
             detail.deletion_project_id = next(iter(projects))
         detail.deletion_revision = await _deletion_revision(db, view.id, usages, len(projects), history=detail)
+    elif detail.usage_status == "history":
+        detail.history_eligibility = "retain"
     elif (admin and detail.usage_status == "unused" and projects and len(detail.removal_project_ids) == len(projects)
             and await _ordinary_upload(db, view.id, projects, usages)):
         if len(projects) == 1:
@@ -288,13 +290,14 @@ async def _ordinary_history_output(db, detail, usages):
         and all(task.state == "history" for task in detail.task_locations)
         and any(task.role == "output" for task in detail.task_locations)
         and any(row.usage_kind == "canvas_history" for row in usages)
-        and all(row.usage_kind == "canvas_history" or ordinary_ownership(row) for row in usages)
-        and await _verified_history_inputs(db, detail)
+        and all(row.usage_kind in {"canvas_history", "canvas_run"} or ordinary_ownership(row) for row in usages)
+        and await _verified_history_inputs(db, detail, usages)
     )
 
 
-async def _verified_history_inputs(db, detail):
-    """只允许已核实的派生源视频和本次逐文件核对的报告输入。"""
+async def _verified_history_inputs(db, detail, usages):
+    """普通参考必须有已核实的画布节点登记，派生和报告输入另核来源。"""
+    from app.models.generation_canvas import CanvasRunNode
     from app.models.task import Task
     from app.services.generation_canvas.checks import CHECK_REPORT_TARGET
     from app.services.task_service import CANVAS_MEDIA_PROCESSING
@@ -302,6 +305,8 @@ async def _verified_history_inputs(db, detail):
     inputs = {task.task_id for task in detail.task_locations if task.role == "input"}
     if not inputs:
         return True
+    node_ids = [row.source_ref.partition(":")[2] for row in usages if row.usage_kind == "canvas_run"]
+    registered = set(await db.scalars(select(CanvasRunNode.task_id).where(CanvasRunNode.id.in_(node_ids))))
     reports = {item.report_id for item in detail.report_impacts}
     rows = await db.execute(select(
         TaskInput.task_id, TaskInput.role_path, TaskInput.ordinal, Task.kind, Task.target_type, Task.target_id,
@@ -311,7 +316,8 @@ async def _verified_history_inputs(db, detail):
         processing = kind == CANVAS_MEDIA_PROCESSING and role == "source_video" and ordinal == 0
         check = (kind == "canvas_check" and role == "check_product"
                  and target_type == CHECK_REPORT_TARGET and target_id in reports)
-        if not (processing or check):
+        ordinary = task_id in registered and kind not in {"canvas_check", CANVAS_MEDIA_PROCESSING}
+        if not (processing or check or ordinary):
             return False
         verified.add(task_id)
     return verified == inputs
@@ -319,18 +325,13 @@ async def _verified_history_inputs(db, detail):
 
 async def _ordinary_history_input(db, detail, usages):
     """只释放普通上传的场次画布输入。全部历史任务都须有已核实的运行登记。"""
-    from app.models.generation_canvas import CanvasRunNode
-
-    if detail.history_eligibility != "eligible" or not detail.task_locations or any(
+    if detail.history_eligibility == "retain" or any(
         task.role != "input" or task.state != "history" for task in detail.task_locations
     ):
         return False
     uploads = [row for row in usages if row.usage_kind != "canvas_run"]
-    if not uploads or not await _ordinary_upload(db, detail.id, detail.projects, uploads):
-        return False
-    node_ids = [row.source_ref.partition(":")[2] for row in usages if row.usage_kind == "canvas_run"]
-    tasks = await db.scalars(select(CanvasRunNode.task_id).where(CanvasRunNode.id.in_(node_ids)))
-    return set(tasks) == {task.task_id for task in detail.task_locations}
+    return (bool(uploads) and await _ordinary_upload(db, detail.id, detail.projects, uploads)
+            and await _verified_history_inputs(db, detail, usages))
 
 
 async def _deletion_revision(db, file_id, usages, project_count, *, history=None):
@@ -443,7 +444,7 @@ async def verified_registrations(db, canvases, fixed, usages, assets=()):
 async def request_file_deletion(
     db: TenantAsyncSession, file_id: str, project_id: str | None, confirmed_project_ids: list[str] | None = None,
     confirmed_revision: str | None = None, *, include_history: bool = False, batch_revision: str | None = None,
-) -> None:
+) -> bool:
     """锁内重新核实本人可处理的项目、用途及历史，解除已确认的归属后仍须通过底层保护。"""
     from app.services.studio.files import build_file_service
 
@@ -459,13 +460,15 @@ async def request_file_deletion(
         await require_project(db, project_id, "delete", lock={"read": True})
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
-    # 原有无版本 DELETE 保留缺失即成功的幂等约定。带版本核对仅重放真实记录。
+    # 旧版无申请号的 DELETE 保持幂等，空操作不得解释为本人受理。
     if batch_revision is not None and (not record or record.delete_requested_at or record.deleted_at):
         raise FileConflict("请重新核对文件归属和使用")
     if confirmed_revision is not None and not record:
         raise FileNotFound("File not found")
     if not record or record.delete_requested_at or record.deleted_at:
-        return
+        if confirmed_revision is not None:
+            raise FileConflict("请查回原申请")
+        return False
     if record.id != file_id or record.is_project_cover:
         raise FileConflict("请核对原件或在项目设置中管理封面")
     service = build_file_service(db)
@@ -488,9 +491,10 @@ async def request_file_deletion(
         if include_history:
             service = build_file_service(db, confirmed_history=detail)
         await service.request_delete(file_id)
-        return
+        return True
     if detail.projects or not detail.can_request_deletion:
         # 保留可见长期参考的解除说明，未知或隐藏依赖不附带位置。
         await metadata.require_unreferenced(record)
         raise FileConflict("原件来源或依赖未核清，请保留文件")
     await service.request_delete(file_id)
+    return True

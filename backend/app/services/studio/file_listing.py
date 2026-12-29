@@ -13,6 +13,7 @@ from app.schemas.studio.files import FileRead
 from app.services.generation_canvas.files import canvas_locations
 from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.services.studio.file_access import file_condition
+from app.services.studio.file_history_impacts import directory_reports
 from app.services.studio.file_locations import file_measurements, fixed_locations, usage_status, verified_registrations
 from app.services.studio.file_scope import project_private_file_query
 from app.services.studio.file_receipts import known_upload_ids
@@ -121,10 +122,12 @@ async def _directory_metadata(db, ids):
         elif row.project_id:
             missing.add(row.file_id)
     notes = {}
-    canvases, incomplete_canvases = await canvas_locations(db, scope, notes=notes)
+    visible = {}
+    canvases, incomplete_canvases = await canvas_locations(db, scope, notes=notes, visible=visible)
+    reports, hidden = await directory_reports(db, scope, visible)
     tasks, generated, incomplete = await TaskQueries(db).files_locations(ids)
     used, blocked = await _assets(db, ids, projects)
-    blocked.update(incomplete, missing, incomplete_canvases)
+    blocked.update(incomplete, missing, incomplete_canvases, hidden)
     owned = set(await db.scalars(known_upload_ids(ids)))
     directing = {key for key, entries in usages.items() if any(
         row.usage_kind in {"directing_take", "directing_reference"} for row in entries
@@ -141,7 +144,7 @@ async def _directory_metadata(db, ids):
         if complete and not active:
             known = bool(key in owned or scope[key] or tasks[key])
             complete = known and await verified_registrations(db, canvases[key], fixed, usages[key])
-        states[key] = usage_status(active, complete, tasks[key] or key in notes)
+        states[key] = usage_status(active, complete, tasks[key] or key in notes or key in reports)
     measurements = await file_measurements(db, {
         key: generated.get(key) for key in ids
     })
