@@ -22,7 +22,7 @@ async def reference_preview(runtime, image_storage, request, tmp_path):
     return await upload_reference(runtime, tmp_path, getattr(request, "param", 5))
 
 
-async def upload_reference(runtime, tmp_path, seconds=5):
+async def upload_reference(runtime, tmp_path, seconds=5, *, ordinary=False):
     video = tmp_path / "input.mp4"
     two_clips = seconds == "combined"
     seconds = 11 if two_clips else seconds
@@ -33,7 +33,8 @@ async def upload_reference(runtime, tmp_path, seconds=5):
 
     runtime.app.include_router(router, prefix="/files")
     uploaded = await runtime.client.post("/files/upload", files={"file": ("ref.mp4", video.read_bytes(), "video/mp4")},
-        data={"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
+        data={"project_id": runtime.project_id} if ordinary else
+             {"project_id": runtime.project_id, "usage_kind": "canvas_upload", "source_ref": runtime.canvas_id})
     assert uploaded.status_code == 201, uploaded.text
     file_id = uploaded.json()["data"]["id"]
     async with runtime.sessions.begin() as db:

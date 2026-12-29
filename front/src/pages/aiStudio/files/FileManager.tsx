@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom'
 import { useFileReturn } from './components/useFileReturn'
+import { FileDeletionProgress } from './components/FileDeletionProgress'
 import { FileOwnership } from './components/FileOwnership'
 import { FileFilters, FileUsageLabel, type FileFiltersValue } from './components/FileFilters'
 import { useUiText } from '../../../uiText'
@@ -103,15 +104,22 @@ export default function FileManager() {
   const globalTarget = params.has('canvas') ? null : params.get('file')
   const { remember } = fileReturn
   const pendingGlobal = useRef<ReturnType<typeof StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet>>()
+  const [deletedTarget, setDeletedTarget] = useState<string>()
   const [targetFailed, setTargetFailed] = useState(false)
   useEffect(() => {
+    setDeletedTarget(undefined)
+    setTargetFailed(false)
     if (!globalTarget || DEMO_MODE) return
     const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId: globalTarget })
     pendingGlobal.current = request
     void request.then(({ data: file }) => {
       if (pendingGlobal.current !== request) return
-      if (!file || file.id !== globalTarget || file.deleted) {
+      if (!file || file.id !== globalTarget) {
         setTargetFailed(true)
+        return
+      }
+      if (file.deleted) {
+        setDeletedTarget(file.id)
         return
       }
       remember(file.id)
@@ -204,6 +212,8 @@ export default function FileManager() {
         </div>
       )}
       <WorkspaceScrollPanel ref={root} tabIndex={-1} className="management-panel">
+        {deletedTarget && deletedTarget === globalTarget &&
+          <Alert type="info" message={<FileDeletionProgress key={deletedTarget} fileId={deletedTarget} />} />}
         {targetFailed && <Alert type="warning" message={uiText("无法读取文件详情")} />}
         {target && !busy && !visible.some(file => file.id === target && !file.deleted) &&
           <Alert type="info" showIcon message={uiText(!error && more
