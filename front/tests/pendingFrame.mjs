@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFile, readFile } from 'node:fs/promises'
+import { writeFile, readFile, rename } from 'node:fs/promises'
 import { execFileSync } from 'node:child_process'
 
 // 首次提取在解码前等待预检，显式重试才使用真实 ffmpeg。
@@ -71,17 +71,30 @@ export async function verifyPendingFrame({ page, list, studio, query, canvas, vi
   const { run_id, task_ids } = await send(url('/runs'), { request_id: crypto.randomUUID(), preview_token })
   assert.equal(task_ids.length, 1)
   const processing = await wait('processing')
+  const videoId = (await runtime()).current_outputs[front.id][0].file_id
+  const file = studio + '/files/' + videoId
+  const protectedSource = async () => {
+    const detail = await read(file)
+    console.log('源视频', videoId, detail.canvas_locations, detail.usage_status, detail.usage_count)
+    assert.deepEqual(detail.canvas_locations.map(row => [row.card_id, row.kind]).sort(),
+      [[front.id, 'current_output'], [tail.id, 'adopted_input']].sort())
+    assert.equal(detail.usage_status, 'in_use')
+    assert.equal((await page.request.delete(file + query)).status(), 409)
+  }
+  await protectedSource()
   await blocked('处理中')
   await writeFile(fixture + '/released', '')
   const failed = await wait('failed')
   assert.equal(failed.processing_task_id, processing.processing_task_id)
   assert.ok(failed.processing_error)
+  await protectedSource()
   await blocked(failed.processing_error)
   await writeFile(fixture + '/retry', '')
   const retry = await send(url('/cards/' + tail.id + '/processing/retry'), { failed_task_id: failed.processing_task_id })
   assert.notEqual(retry.processing_task_id, failed.processing_task_id)
   const ready = await wait('ready')
   assert.equal(ready.processing_task_id, retry.processing_task_id)
+  await protectedSource()
   const preview = await check(rear)
   assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
   assert.equal(preview.input.video_media.frames.first.file_id, ready.file_id)
@@ -123,5 +136,73 @@ export async function verifyPendingFrame({ page, list, studio, query, canvas, vi
   for (const id of [...task_ids, failed.processing_task_id, ready.processing_task_id]) assert.ok(tasks.some(t => t.task_id === id))
   assert.equal(after.video_posts.length, 1)
   for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls']) assert.deepEqual(after[key], prepared[key])
+  const files = await page.context().browser().newPage({ locale: 'zh-CN' })
+  await files.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  await files.goto(new URL('/files?file=' + videoId, page.url()).href)
+  const opened = files.waitForEvent('popup')
+  await files.getByRole('dialog').getByRole('link', { name: /已采用输入/ }).press('Enter')
+  const target = await opened
+  await target.waitForURL('**/canvases/' + canvas.id + '?card=' + tail.id)
+  await target.locator('[data-card-id="' + tail.id + '"]').waitFor()
+  await target.close()
+  await files.close()
+  await page.goto(list)
+  const detached = structuredClone(document)
+  detached.edges = detached.edges.filter(edge => edge.target_card !== tail.id)
+  delete detached.input_order[tail.id]
+  const persist = async document => send(url(''), {
+    document, expected_revision: (await read(url(''))).revision, request_id: crypto.randomUUID(),
+  }, 'PUT')
+  await persist(detached)
+  await wait('waiting')
+  const remaining = await read(file)
+  assert.deepEqual(remaining.canvas_locations.map(row => row.card_id), [front.id])
+  assert.equal(remaining.usage_count, 1)
+  assert.equal((await page.request.delete(file + query)).status(), 409)
+  assert.deepEqual(await download(ready.file_id), last)
+
+  // 另上传同字节的独立原件，入队后撤卡，仅保留任务输入。
+  await send(controls, { pause_worker: true })
+  const uploaded = await page.request.post(studio + '/files/upload', { multipart: {
+    project_id: document.project_id, file: { name: 'isolated.mp4', mimeType: 'video/mp4', buffer: video },
+  } })
+  assert.ok(uploaded.ok(), await uploaded.text())
+  const { id } = (await uploaded.json()).data
+  assert.notEqual(id, videoId)
+  const isolated = structuredClone(detached)
+  isolated.cards.push({ id: 'clip', type: 'content.video', file_id: id })
+  isolated.edges.push({ id: 'clip-tail', source_card: 'clip', source_port: 'video', target_card: tail.id, target_port: 'video' })
+  isolated.input_order[tail.id] = { video: ['clip-tail'] }
+  await persist(isolated)
+  const { processing_task_id: task } = await wait('processing')
+  await persist(detached)
+  const source = studio + '/files/' + id
+  const verifyTask = async state => {
+    for (let step = 0; step < 100; step++) {
+      const detail = await read(source)
+      if (detail.task_locations[0]?.state === state) {
+        console.log('独立提取', id, detail.task_locations, detail.usage_count)
+        assert.deepEqual(detail.task_locations, [{ task_id: task, role: 'input', state }])
+        assert.deepEqual(detail.canvas_locations, [])
+        assert.equal(detail.usage_count, state === 'history' ? 0 : 1)
+        assert.equal(detail.usage_status, state === 'history' ? 'history' : 'in_use')
+        if (state !== 'history') assert.equal((await page.request.delete(source + query)).status(), 409)
+        assert.deepEqual(await download(id), video)
+        return
+      }
+      await page.waitForTimeout(100)
+    }
+    assert.fail(JSON.stringify((await read(source)).task_locations))
+  }
+  await verifyTask('queued')
+  // 让 Worker 完成领取并实际读取原件后再阻断解码。
+  await rename(fixture + '/released', fixture + '/first-release')
+  await rename(fixture + '/retry', fixture + '/first-retry')
+  await send(controls, { pause_worker: false })
+  await verifyTask('running')
+  await writeFile(fixture + '/released', '')
+  await verifyTask('history')
+  assert.deepEqual(await download(videoId), video)
+  assert.deepEqual((await read(controls)).media_calls, after.media_calls)
   console.log('制作', run_id, video.length, frame.length, after.video_queries, after.video_downloads, tasks.map(t => [t.task_id, t.status]))
 }
