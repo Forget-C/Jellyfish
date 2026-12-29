@@ -683,6 +683,9 @@ class TaskService:
                 or row.stage not in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN)):
             return False
         if row.cancel_requested_at:
+            # 画布节点已显示取消中，终结前保留本次外发回执不明的事实。
+            if row.target_type == 'canvas_node':
+                row.remote_status = SUBMISSION_UNKNOWN
             await self.finish(task_id, cancelled=True)
         elif row.stage != SUBMISSION_UNKNOWN:
             row.stage = SUBMISSION_UNKNOWN

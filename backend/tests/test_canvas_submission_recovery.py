@@ -22,7 +22,7 @@ from tests.test_generation_canvas_runs import runtime  # noqa: F401
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('runtime', ['independent', 'mysql-first-run'], indirect=True)
-@pytest.mark.parametrize('interruption', ['before-send', 'remaining-time', 'lost-response', 'unsupported', 'poll', 'download', 'save', 'publish', 'failed'])
+@pytest.mark.parametrize('interruption', ['before-send', 'remaining-time', 'lost-response', 'cancel-in-flight', 'unsupported', 'poll', 'download', 'save', 'publish', 'failed'])
 async def test_canvas_restarts_without_recreating_video(runtime, image_storage, interruption, monkeypatch):
     unsupported = interruption == 'unsupported'
     runtime.app.include_router(router, prefix='/files')
@@ -78,6 +78,11 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
             if unsupported:
                 raise httpx.ReadError('accepted without lookup')
             assert json.loads(request.content)['options']['external_task_id'] == task_id
+            if interruption == 'cancel-in-flight':
+                stopped = await runtime.client.post(runtime.url + '/runs/' + accepted['run_id'] + '/cancel')
+                assert stopped.status_code == 200, stopped.text
+                assert (await reread())['stage'] == 'cancelling'
+                raise httpx.ReadError('response lost after local cancellation')
             if interruption == 'lost-response':
                 raise httpx.ReadError('accepted before disconnect')
             return httpx.Response(200, json={'data': {'id': 'original'}})
@@ -175,6 +180,13 @@ async def test_canvas_restarts_without_recreating_video(runtime, image_storage, 
 
         lost = interruption not in ('before-send', 'remaining-time')
         await restart_and_tick(claim_only=not lost)
+        if interruption == 'cancel-in-flight':
+            assert (await reread())['stage'] == 'tracking_stopped'
+            fresh = (await runtime.client.post(runtime.url + '/precheck', json={'card_id': 'video'})).json()['data']
+            assert fresh['duplicate_charge_task_id'] == task_id
+            await restart_and_tick(idle=True)
+            assert len(calls) == 1
+            return
         assert (await reread())['stage'] == ('submission_unknown' if lost else 'submitting')
         assert len(calls) == int(lost)
         if unsupported:

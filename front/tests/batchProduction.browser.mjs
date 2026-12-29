@@ -12,7 +12,8 @@ const queue = process.argv.includes('--queue')
 const lostRuns = process.argv.includes('--lost-runs')
 const restart = process.argv.includes('--worker-restart')
 const external = process.argv.includes('--external-unknown')
-const selection = restart || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
+const cancellation = process.argv.includes('--cancellation')
+const selection = restart || cancellation || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
@@ -20,6 +21,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
   ...(restart && { prefix: 's10b29-', port: 22902, apiPort: 22903 }),
+  ...(cancellation && { prefix: 's10b32-', port: 23202, apiPort: 23203 }),
   ...(external && { prefix: 's10b30-', port: 23002, apiPort: 23003 }),
   ...(lostRuns && { prefix: 's10b28-', port: 22802, apiPort: 22803 }),
   ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
@@ -172,13 +174,18 @@ async function run() {
     const { verifyLighting } = await import('./dynamicProduction.mjs')
     return verifyLighting({ page, list, click, base, target, plan, update, send, read, endpoint, save, calls, make, names, keys })
   }
-  if (external) {
-    console.log('交付零调用，天亮查回，开门未知，停止后仅明确授权再发一次，原请求保留')
+  if (external || cancellation) {
+    if (cancellation) console.log('保留天亮原件和选片，重做取消后迟到，开门排队撤销，关门正常完成。另验确认和未知，不重发。')
+    else console.log('交付零调用，天亮查回，开门未知，停止后仅明确授权再发一次，原请求保留')
     await page.goto(list)
     await click(base.name)
     const first = await deliver(1, true)
     await calls()
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', movie])
+    if (cancellation) {
+      const { verifyCancellation } = await import('./verifyCancellation.mjs')
+      return verifyCancellation({ page, first, b: endpoint(first.canvas_id), read, send, save, click, controls, reader, studio, movie, api })
+    }
     const { verifyExternal } = await import('./externalUnknown.mjs')
     return verifyExternal({ page, first, b: endpoint(first.canvas_id), read, click, controls, reader, studio, movie })
   }
