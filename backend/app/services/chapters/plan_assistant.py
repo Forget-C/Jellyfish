@@ -304,6 +304,31 @@ def _upstream(chapter, command):
             "当前章节原文": current.raw_text or "暂无原文"}
 
 
+def _scene_design(plan, scene):
+    """只读本场采用记录。人工例外覆盖共同决定，待核内容不当作定稿。"""
+    direction = plan.direction.model_dump() if plan.direction else {}
+    items = [item.id for item in scene.items]
+    people = [person.id for person in scene.participants]
+    targets = [scene.id, *items]
+    decisions = {key: group["text"] for group in direction.get("shared", []) for key in group["targets"]}
+    decisions.update(direction.get("decisions", {}))
+    design = {"导演决定": {key: decisions[key] for key in targets if key in decisions}}
+    for part, keys in (("camera", [scene.id]), ("art", [scene.id]), ("editing", [scene.id]),
+                       ("performance", people), ("sound", items), ("blocking", items), ("cues", items)):
+        reviews = plan.design_reviews.get(part, {})
+        values = direction.get(part, {})
+        design[part] = {key: "待核对" if reviews.get(key) else values[key] for key in keys if key in values}
+    design["本场承接"] = [{"位置": row["target"], "事项": row["subject"], "所需依据": row["need"]}
+                          for row in direction.get("carry", []) if row["target"] in items]
+    design["连续性记录"] = [{"位置": row["edge"]["target"], "事项": row["edge"]["subject"],
+                            "所需依据": row["need"], "处理": row.get("action") or "待核对"}
+                           for row in direction.get("continuity", []) if row["edge"]["target"] in items]
+    if plan.requirements:
+        design["专业要求"] = {key: value for key, value in plan.requirements.model_dump().items()
+                              if key.endswith("_requirements") and value}
+    return design
+
+
 def _basis(plan, command):
     if plan.revision != command.revision or command.scene_id not in plan.shooting_order:
         raise HTTPException(409, "方案版本或拍摄范围已变化，请重新选择场次")
@@ -330,6 +355,8 @@ def _basis(plan, command):
         decision = (direction.camera if camera else direction.art).get(scene.id)
         if not count and decision and not plan.design_reviews.get(command.department, {}).get(scene.id):
             data[role + "设计"] = decision.text
+    if not count and not command.has_reference and re.match(r"请?核对本场多专业设计(?:[，,。？?：: ]|$)", command.text):
+        data["本场多专业设计"] = _scene_design(plan, scene)
     if plan.requirements:
         requirement = (plan.requirements.cinematography_requirements if camera
                        else plan.requirements.art_requirements)

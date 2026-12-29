@@ -1,3 +1,4 @@
+import { promptReferenceLabel } from './inputBindings'
 import type { CanvasDocument, ImageModelCard, VideoModelCard } from '../../../services/generated'
 import { draftDesignPrompt } from '../designPrompt'
 import { arrangedPositions } from './ShotPositions'
@@ -9,8 +10,28 @@ export function positionDraft(document: CanvasDocument, card: ImageModelCard | V
   return positionBasis(document, card, seconds)
 }
 
+/** 单卡更新只替换整份文字。逐项保留明确绑定的引用，预览与落稿使用同一顺序。 */
+export function replacementDraft(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null) {
+  const basis = positionBasis(document, card, seconds, true)
+  if ('issue' in basis) return basis
+  let before = '', references = ''
+  for (const part of card.prompt?.segments ?? []) {
+    if (part.kind === 'text') {
+      before += part.text
+      continue
+    }
+    if (part.kind !== 'reference') return { issue: '已有正文或引用，请先手动核对' }
+    const binding = card.input_bindings?.find(item => item.id === part.binding_id)
+    const label = promptReferenceLabel(document, card.id, binding)
+    if (!label) return { issue: '请核对参与者身份与素材引用' }
+    before += label
+    references += label
+  }
+  return { ...basis, comparison: { before, after: basis.text + references } }
+}
+
 /** 两种编写方式共用取材规则。智能编写另由助手读取现稿，候选仍须用户采用。 */
-export function positionBasis(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null, writing = false) {
+export function positionBasis(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null, allowTextReferences = false) {
   const matches = document.cards?.flatMap(shot => shot.type === 'direction.shot' && 'productions' in shot
     ? (shot.productions ?? []).filter(item => item.model_card_id === card.id).map(item => ({ shot, item })) : [])
   if (matches?.length !== 1 || !matches[0].item.position_id) return { issue: '请在镜头卡中指定唯一制作位置' }
@@ -21,8 +42,8 @@ export function positionBasis(document: CanvasDocument, card: ImageModelCard | V
   const sound = video && shot.sound
   const camera = shot.design_requirements?.cinematography
   const scoped = position.alternative || position.purpose === 'segment'
-  // 智能编写由助手按绑定读取现稿，只允许正文已明确引用的本画布文字。
-  const unresolved = card.input_bindings?.some(binding => !writing ||
+  // 单卡更新只允许正文已明确引用的本画布文字。
+  const unresolved = card.input_bindings?.some(binding => !allowTextReferences ||
     binding.source.canvas_id !== document.id || binding.input_port !== 'text' || binding.source.port_id !== 'text' ||
     !document.cards?.some(source => source.id === binding.source.card_id && source.type === 'content.text') ||
     !card.prompt?.segments?.some(part => part.kind === 'reference' && part.binding_id === binding.id))

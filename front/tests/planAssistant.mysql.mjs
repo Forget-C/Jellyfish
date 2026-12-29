@@ -7,7 +7,8 @@ const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
-const art = process.argv.includes('--single-art')
+const joint = process.argv.includes('--scene-review')
+const art = joint || process.argv.includes('--single-art')
 const background = process.argv.includes('--background-camera')
 const single = background || process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
@@ -31,6 +32,11 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
   }
   requests.push(metadata)
   received.push(JSON.stringify(messages))
+  if (joint && received.at(-1).includes('遮住门牌')) return { role: 'assistant', content: '已核对遮挡决定。' }
+  if (joint && currentTurn.some(m => m.tool_call_id === 'skill')) {
+    return { role: 'assistant', content:
+      '摄影拟露门牌，剪辑要求延后揭示。请先决定遮挡方式，美术暂缓。' }
+  }
   if (background && received.length > 2) return { role: 'assistant', content: '只讨论门框构图。' }
   if (eligibility && !metadata.tools?.length) return { role: 'assistant', content: '机位可以靠近门框。' }
   if (partial && String(currentTurn[0]?.content).startsWith('只核对当前选区')) {
@@ -51,7 +57,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -89,6 +95,13 @@ async function run() {
     const url = path + '/shooting-plans/' + crypto.randomUUID()
     const edit_token = crypto.randomUUID()
     let plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: 0 }, 'PUT')
+    if (joint && name === '门外长镜') {
+      plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
+        direction: { statement: '保持悬念', decisions: { s2: '推门后才揭示', s1: '邻场秘密' },
+          art: { s0: { text: '人工红门' } }, camera: { s2: { video_ratio: '', text: '近拍门牌' } },
+          performance: { visitor: '门卫回头' }, sound: { a2: { layers: '门轴响' } },
+          editing: { s2: { coverage: '延后揭示', continuity: '维持门轴方向' } } } }, 'PUT')
+    }
     if (deliver && name === '独立讨论') {
       plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
         add_shot: { id: crypto.randomUUID(), item_ids: ['a0', 'a1'], intent: '跨场', technique: '平视', picture: '门外', duration: 4,
@@ -147,6 +160,38 @@ async function run() {
     await click('返回画布列表')
   }
   await open('门外长镜')
+  if (joint) {
+    const discuss = async (question, reply) => {
+      await click('编辑美术与环境')
+      await page.getByLabel('美术场次').selectOption('s2')
+      if (!received.length) await click('与助手讨论美术')
+      const input = page.getByLabel('给方案助手发消息')
+      assert.match(await input.getAttribute('placeholder') ?? '', /核对本场多专业设计/)
+      await input.fill(question)
+      await click('发送消息')
+      await page.getByText(reply).waitFor({ timeout: 15000 })
+    }
+    await discuss('核对本场多专业设计，门牌何时揭示？', '摄影拟露门牌，剪辑要求延后揭示。请先决定遮挡方式，美术暂缓。')
+    assert.deepEqual(await reread(a), before)
+    for (const text of ['推门后才揭示', '近拍门牌', '门卫回头', '门轴响', '延后揭示', '维持门轴方向']) {
+      assert.ok(received[0].includes(text), text)
+    }
+    assert.doesNotMatch(received[0], /邻场秘密|人工红门/)
+    await page.getByLabel('本场美术决定', { exact: true }).fill('遮住门牌')
+    await click('采用美术决定')
+    await page.getByRole('button', { name: '编辑美术与环境' }).waitFor()
+    const adopted = await reread(a)
+    assert.deepEqual(adopted.direction, { ...before.direction, art: { ...before.direction.art, s2: { text: '遮住门牌', place_id: '' } } })
+    await discuss('核对本场美术决定', '已核对遮挡决定。')
+    assert.match(received.at(-1), /遮住门牌/)
+    assert.doesNotMatch(received.at(-1), /邻场秘密|人工红门|门卫回头|门轴响/)
+    assert.deepEqual(await reread(a), adopted)
+    const control = await send(controls)
+    assert.deepEqual(control.direction_calls ?? [], [])
+    assert.deepEqual(control.media_calls, [])
+    console.log(a, adopted.revision, received.length)
+    return
+  }
   if (openGoal) {
     await click('编辑导演决定')
     await page.getByRole('textbox', { name: '决定内容' }).fill('保持悬念')
