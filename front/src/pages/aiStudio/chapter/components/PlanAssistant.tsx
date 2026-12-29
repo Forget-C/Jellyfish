@@ -16,14 +16,14 @@ function sceneText(scene: ScriptScene_Output) {
 }
 
 /** 沿用专业区的场次选择。只有未选场次时，打开讨论才恢复该专业上次的位置。 */
-export function PlanAssistant({ projectId, plan, department, target, choose, order, cameraAction }: {
+export function PlanAssistant({ projectId, plan, department, target, choose, order, designAction }: {
   projectId: string
   plan: PlanRead
   department: PlanDiscussion['department']
   target: string
   choose: (id: string) => Promise<void>
   order: string[]
-  cameraAction?: React.ReactNode
+  designAction?: React.ReactNode
 }) {
   const t = useUiText()
   const [canvas, setCanvas] = useState<CanvasAssistantExchange[]>([])
@@ -208,7 +208,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
       <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
       {available && !busy && !text.trim() && !position && !source && borrow === undefined &&
-        selectedDepartment === 'camera' && sceneId === target && cameraAction}
+        selectedDepartment === department && sceneId === target && designAction}
     </Space>}
   </>
 }
