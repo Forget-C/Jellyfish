@@ -3224,7 +3224,7 @@ try {
       const sent = parameterRequests
       if (lastCorrection) {
         const editor = await takeOverCanvas(path)
-        await page.getByRole('button', { name: '取得编辑权' }).click()
+        await page.getByRole('button', { name: '取得编辑权' }).press('Enter')
         await editor.getByRole('button', { name: '取得编辑权' }).waitFor()
         await editor.close()
       }
