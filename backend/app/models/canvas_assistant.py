@@ -228,7 +228,7 @@ class CanvasAssistantGeneration(Base):
 
 
 class PlanAssistantTurn(Base):
-    """首交前按章节和方案保存只读对话。请求先占位，断线重送不得再次推理。"""
+    """按章节和方案保存只读对话。请求先占位，断线重送不得再次推理。"""
 
     __tablename__ = "plan_assistant_turns"
     __table_args__ = (
@@ -249,6 +249,11 @@ class PlanAssistantTurn(Base):
     reply: Mapped[str | None] = mapped_column(Text().with_variant(MEDIUMTEXT(), "mysql"))
     skills: Mapped[list | None] = mapped_column(JSON)
     pending_until: Mapped[datetime | None] = mapped_column(DateTime)
+
+    @property
+    def after_canvas_sequence(self):
+        """方案轮次受理时可见的画布位置。首交前没有画布。"""
+        return self.pending_request.get("after_canvas_sequence", 0)
 
     @property
     def command(self):

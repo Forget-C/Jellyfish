@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from app.schemas.canvas_assistant import CanvasAssistantSkillUse
+from app.schemas.canvas_assistant_generation import CanvasAssistantSkillUse
 
 
 class PlanRoleReference(BaseModel, extra="forbid"):
@@ -30,6 +30,7 @@ class PlanDiscussion(BaseModel):
 class PlanExchange(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    after_canvas_sequence: int = 0
     command: PlanDiscussion
     label: str
     model_id: str

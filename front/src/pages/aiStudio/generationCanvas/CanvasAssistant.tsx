@@ -1,3 +1,5 @@
+import { chapterLocation } from '../directing/chapterNavigation'
+import { DiscussionText, pairedConversation } from '../chapter/components/PairedConversation'
 import { ChapterDestination } from './ChapterDestination'
 import type { AskCheckRepair, WritePrompt } from './PromptEditingContext'
 import { assistantSkillDetails, AssistantSkillDetails } from './AssistantSkillDetails'
@@ -286,7 +288,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const runningId = pendingQuestion ? undefined : lifecycle.stoppableTurn
   const activeRequestId = lifecycle.commandPending ? lifecycle.stoppableTurn : undefined
   const [choosingDestination, setChoosingDestination] = useState(false)
-  const independentChapter = !document.fixed_source?.delivery && document.fixed_source?.chapter_id
+  const independentChapter = !document.fixed_source?.shooting_plan_id && !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
   const canSend = !!draftText && !!turns && !draftPromoting &&
     !stopping && !savingModel && !savingApproval && !uploadingReference && !referenceIsMissing &&
@@ -1067,7 +1069,10 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
         setReadingEarlier(!follow)
       }}>
         {approvalError && <p role="alert">{uiText("无法完成自动审批，请核对当前设置和修改建议")}</p>}
-        {turns?.length === 0 && !pendingServerRequest && !sending && !draft.trim() &&
+        {snapshot?.plan_turns && document.fixed_source?.shooting_plan_id && <WorkbenchButton variant="quiet"
+          href={chapterLocation(projectId, document.fixed_source.chapter_id) + '&prepare=' + document.fixed_source.shooting_plan_id}
+          target="_blank" rel="noreferrer">{uiText('继续完善拍摄方案')}</WorkbenchButton>}
+        {!snapshot?.plan_turns?.length && turns?.length === 0 && !pendingServerRequest && !sending && !draft.trim() &&
           <div className="canvas-assistant-starters">
             {starters.map(starter => <WorkbenchButton key={starter} onClick={() => fillSuggestion(uiText(starter))}>{uiText(starter)}</WorkbenchButton>)}
           </div>}
@@ -1075,7 +1080,9 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
           action={<WorkbenchButton onClick={() => { void refresh() }}>{uiText("重试")}</WorkbenchButton>} />}
         {stopError && <Alert type="error" message={uiText("暂时无法停止助手")} />}
         {!turns && !historyError && <Spin aria-label={uiText("正在读取助手对话")} />}
-        {displayedTurns?.map(turn => <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
+        {pairedConversation(snapshot?.plan_turns ?? [], displayedTurns).map(turn => 'command' in turn
+          ? <DiscussionText key={'plan:' + turn.command.request_id} item={turn} />
+          : <article className="canvas-assistant-turn" data-assistant-turn={turn.request_id} key={turn.request_id}>
           <WorkbenchConversation items={[
             ...(!turn.revises_group_id && !turn.confirmation_child ? [{
               key: 'user', role: 'user' as const, placement: 'end' as const, variant: 'borderless' as const,

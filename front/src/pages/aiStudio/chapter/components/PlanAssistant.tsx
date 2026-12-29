@@ -1,6 +1,8 @@
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
+import { bindChatSession } from '../../../../services/chatSession'
+import { DiscussionText, pairedConversation } from './PairedConversation'
 import { useState } from 'react'
-import { StudioChaptersService, type PlanDiscussion, type PlanExchange, type PlanRead } from '../../../../services/generated'
+import { StudioChaptersService, type CanvasAssistantExchange, type PlanDiscussion, type PlanExchange, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
 
@@ -13,6 +15,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   order: string[]
 }) {
   const t = useUiText()
+  const [canvas, setCanvas] = useState<CanvasAssistantExchange[]>([])
   const [history, setHistory] = useState<PlanExchange[]>()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -50,6 +53,13 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     try {
       const { data } = await StudioChaptersService.planAssistantHistory(scope)
       const turns = data ?? []
+      if (plan.first_delivery) {
+        const { data } = await bindChatSession('canvas', plan.first_delivery.canvas_id).snapshot()
+        if (data?.kind === 'canvas' && 'turns' in data.history) {
+          const sequences = new Set(data.history.plan_canvas_sequences)
+          setCanvas(data.history.turns.filter(turn => sequences.has(turn.sequence)))
+        }
+      }
       const previous = [...turns].reverse().find(item => item.command.department === department)
       const scene = previous?.command.scene_id ?? order[0]
       if (!target && scene && order.includes(scene)) await choose(scene)
@@ -81,11 +91,8 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     {error && <Alert type="error" message={error} />}
     {history && <Space direction="vertical" style={{ width: '100%', overflowWrap: 'anywhere' }}>
       <div role="log" style={{ maxHeight: '35vh', overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
-        {history.map(item => <article key={item.command.request_id}>
-          <strong>{item.label}</strong>
-          <p>{item.command.text}</p>
-          <p>{item.reply ?? t('尚未收到完整回复')}</p>
-        </article>)}
+        {pairedConversation(history, canvas).map(item =>
+          <DiscussionText key={'command' in item ? 'plan:' + item.command.request_id : item.request_id} item={item} />)}
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
       <label>@{t('专业与场次')} <select aria-label="@专业与场次" value={topic} disabled={busy}
