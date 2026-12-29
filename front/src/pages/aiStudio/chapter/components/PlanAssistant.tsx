@@ -6,7 +6,8 @@ import { lookCast } from './lookCast'
 import { TextComparison } from '../../../../components/TextComparison'
 import { bindChatSession } from '../../../../services/chatSession'
 import { DiscussionText, pairedConversation } from './PairedConversation'
-import { useState } from 'react'
+import { DesignLocation } from './designFocus'
+import { useContext, useState } from 'react'
 import { StudioChaptersService, type CanvasAssistantExchange, type ChapterRead, type ScriptScene_Output, type PlanDiscussion, type PlanExchange, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -38,6 +39,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
   const [compare, setCompare] = useState(false)
   const [borrow, setBorrow] = useState<PlanDiscussion['borrow']>()
   const [page, setPage] = useState(0)
+  const prepareStoryboard = useContext(DesignLocation)?.prepareStoryboard
   const scope = { chapterId: plan.chapter_id, planId: plan.id }
   const scenes = plan.structured_script.scenes
   const topic = focus || department + ':' + target
@@ -131,6 +133,8 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
+  const canPrepare = available && !busy && !text.trim() && !position && !source && borrow === undefined
+  const sceneShots = plan.shots?.filter(shot => scene?.items.some(item => shot.item_ids.includes(item.id)))
   const role = selectedDepartment === 'camera' ? t('摄影') : t('美术')
   return <>
     <Button disabled={busy} onClick={() => history ? setHistory(undefined) : void open()}>
@@ -151,6 +155,16 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
             {key === 'camera' ? t('摄影') : t('美术')} · {t('第 {{count}} 场', { count: i + 1 })} {row.location}
           </option>))}
       </select></label>
+      {canPrepare && prepareStoryboard && (!sceneShots?.length
+        ? <Button onClick={() => prepareStoryboard('draft', sceneId)}>{t('核对本场分镜生成范围')}</Button>
+        : <label>{t('在此镜后补镜')} <select value="" onChange={event => {
+          if (event.target.value) prepareStoryboard('add-shot', event.target.value)
+        }}>
+          <option value="">{t('选择单条目镜头，核对后授权')}</option>
+          {sceneShots.filter(shot => shot.item_ids.length === 1).map(shot => <option key={shot.id} value={shot.id}>
+            {t('第 {{count}} 镜', { count: (plan.shots ?? []).indexOf(shot) + 1 })} · {shot.picture || shot.sound}
+          </option>)}
+        </select></label>)}
       {available && <AssistantDeliveryImpact key={JSON.stringify([topic, plan.revision])} projectId={projectId} plan={plan} sceneId={sceneId} />}
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label={"@" + t('角色与造型')} style={{ maxWidth: '100%' }}
@@ -207,8 +221,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
       <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
-      {available && !busy && !text.trim() && !position && !source && borrow === undefined &&
-        selectedDepartment === department && sceneId === target && designAction}
+      {canPrepare && selectedDepartment === department && sceneId === target && designAction}
     </Space>}
   </>
 }
