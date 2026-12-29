@@ -76,6 +76,7 @@ const shotTickets = {
   'desktop-production': server(70),
   'narrow-production': server(71),
   'corridor-first': server(72),
+  'corridor-first assistant-corridor': server(72, 80),
   'resume-resegment': server(75),
 }
 
