@@ -259,7 +259,12 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         admin and detail.usage_status == "unused"
         and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
     )
-    if (admin and detail.usage_status == "unused" and projects and len(detail.removal_project_ids) == len(projects)
+    if _ordinary_history_output(detail, usages):
+        detail.can_request_deletion = True
+        if len(projects) == 1:
+            detail.deletion_project_id = next(iter(projects))
+        detail.deletion_revision = await _deletion_revision(db, view.id, usages, len(projects), history=detail)
+    elif (admin and detail.usage_status == "unused" and projects and len(detail.removal_project_ids) == len(projects)
             and await _ordinary_upload(db, view.id, projects, usages)):
         if len(projects) == 1:
             detail.deletion_project_id = next(iter(projects))
@@ -269,11 +274,28 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
     return detail
 
 
-async def _deletion_revision(db, file_id, usages, project_count):
+def _ordinary_history_output(detail, usages):
+    """仅处理已与场次画布节点、任务输出序号核对过的原件。单有生成登记不足以放行。"""
+    return (
+        detail.history_eligibility == "eligible"
+        and detail.task_locations
+        and all(task.role == "output" and task.state == "history" for task in detail.task_locations)
+        and any(row.usage_kind == "canvas_history" for row in usages)
+        and all(row.usage_kind == "canvas_history" or ordinary_ownership(row) for row in usages)
+    )
+
+
+async def _deletion_revision(db, file_id, usages, project_count, *, history=None):
     """归属行和最近生效的回执共同标识本次核对，避免移除再加入时复用旧行号。"""
     receipt = await db.scalar(select(FileProjectReceipt.request_id).where(
         FileProjectReceipt.file_id == file_id, FileProjectReceipt.changed.is_(True),
     ).order_by(FileProjectReceipt.id.desc()).limit(1))
+    if history:
+        # 本人确认的历史原件即使只属一个项目也须提交版本，拒绝无版本旧删除请求。
+        rows = sorted((row.id, row.project_id, row.usage_kind, row.source_ref) for row in usages)
+        tasks = sorted((task.task_id, task.role) for task in history.task_locations)
+        scope = [db.access.principal.user.user_id, file_id, rows, tasks, receipt]
+        return sha256(json.dumps(scope).encode()).hexdigest()
     # 仅未发生归属变动的单项目直传保留无版本确认。
     if project_count == 1 and receipt is None:
         return None
@@ -370,7 +392,7 @@ async def request_file_deletion(
     db: TenantAsyncSession, file_id: str, project_id: str | None, confirmed_project_ids: list[str] | None = None,
     confirmed_revision: str | None = None,
 ) -> None:
-    """锁内核实来源与实际画布。仅有历史时仍须经过原删除保护，不新增释放入口。"""
+    """锁内重新核实本人可处理的项目、用途及历史，解除已确认的归属后仍须通过底层保护。"""
     from app.services.studio.files import build_file_service
 
     if project_id is None and (confirmed_project_ids is None) != (confirmed_revision is None):
@@ -403,14 +425,11 @@ async def request_file_deletion(
                 raise FileConflict("请重新核对文件归属和使用")
         elif detail.deletion_project_id != project_id:
             raise FileConflict("请重新核对文件归属和使用")
-        # 同一事务内仅解除核实过的上传归属。最终全局保护拒绝时一起回滚。
+        # 同一事务内仅解除核实过的归属和历史目录登记，保留任务和运行记录。最终全局保护拒绝时一起回滚。
         await metadata.remove_upload_retention(tuple(row.id for row in usages))
         await service.request_delete(file_id)
         return
-    historical_output = not detail.report_impacts and not detail.material_notes and detail.usage_status == "history" and all(
-        task.role == "output" for task in detail.task_locations
-    )
-    if (detail.projects or not detail.can_request_deletion) and not historical_output:
+    if detail.projects or not detail.can_request_deletion:
         # 保留可见长期参考的解除说明，未知或隐藏依赖不附带位置。
         await metadata.require_unreferenced(record)
         raise FileConflict("原件来源或依赖未核清，请保留文件")

@@ -63,6 +63,10 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
         <small className="generation-history-badge">{uiText("输入或发布条件有变，本次结果仅入历史")}</small>}
       {!active && node.status !== 'succeeded' && hasResult && <small className="generation-history-badge">{uiText("部分成果")}</small>}
     </div>
+    {node.outputs.map((item, index) => {
+      const state = item.file_id && node.output_deletions?.[item.file_id]
+      return state && <p key={index}>{uiText('结果 {{index}}', { index: index + 1 })} · {uiText(state === 'deleted' ? '原件已删除' : '原件正在删除')}</p>
+    })}
     {hasResult && <div className="generation-history-result">
       {image && <div className="generation-drawer-media generation-history-media"><MediaPreview key={image} fileId={image} type="image" /></div>}
       {playableFile && playerType && <div className="generation-drawer-media generation-history-media" data-player-open={playerOpen}>
@@ -84,7 +88,7 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
         {index + 1}
       </WorkbenchButton>)}
     </div>}
-    {!hasResult && !error && !active && <p className="generation-history-empty">{node.outputs.length ? uiText("成果暂不可预览") : uiText("暂无成果")}</p>}
+    {!hasResult && !error && !active && !node.output_deletions && <p className="generation-history-empty">{node.outputs.length ? uiText("成果暂不可预览") : uiText("暂无成果")}</p>}
     {(text || image || canSave || canCancel) && <WorkbenchDialogActions className="generation-history-actions" secondary={<>
       {text && <WorkbenchButton variant="quiet" icon={<CopyOutlined />} onClick={() => onCopy(text)}>{uiText("复制正文")}</WorkbenchButton>}
       {image && <WorkbenchButton variant="quiet" icon={<ExpandOutlined />} onClick={() => setFullImage(true)}>{uiText("打开完整图片")}</WorkbenchButton>}

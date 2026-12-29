@@ -335,10 +335,33 @@ class CanvasRuntime:
         production_inputs = {}
         outputs = await CanvasCurrentState(self.db, self.project_id).current_outputs(
             canvas, production_inputs=production_inputs)
-        return CanvasSnapshot(cursor=head.cursor, runs=[_run_read(run, [by_run[run.id]]) for run in runs],
+        history = [_run_read(run, [by_run[run.id]]) for run in runs]
+        await _mark_deleted_outputs(self.db, history)
+        return CanvasSnapshot(cursor=head.cursor, runs=history,
             current_outputs=outputs, production_inputs_current=production_inputs)
 
 
+
+
+async def _mark_deleted_outputs(db, runs):
+    """仅修饰快照，保持原运行和结果集不变。失权与读取故障均不能证明原件已删除。"""
+    from app.models.studio import FileItem
+    from app.services.studio.file_access import file_condition
+
+    nodes = [node for run in runs for node in run.nodes]
+    ids = {item.file_id for node in nodes for item in node.outputs if item.file_id}
+    if not ids:
+        return
+    rows = await db.execute(select(FileItem.id, FileItem.delete_requested_at, FileItem.deleted_at).where(
+        FileItem.id.in_(ids), await file_condition(db),
+    ))
+    states = {key: "deleted" if deleted else "pending" if pending else None for key, pending, deleted in rows}
+    for node in nodes:
+        for item in node.outputs:
+            if item.file_id and states.get(item.file_id, "unknown"):
+                item.available = False
+                if state := states.get(item.file_id):
+                    node.output_deletions[item.file_id] = state
 
 
 async def active_canvas_task(db: AsyncSession, canvas_ids: list[str], *, include_checks: bool = True) -> str | None:
