@@ -47,6 +47,10 @@ export type FileDetailRead = {
      */
     usage_status?: ('unused' | 'history' | 'in_use' | 'unknown' | null);
     /**
+     * 当前主体的一项有效读取依据，不表示可删除或可查看全部用途
+     */
+    read_basis?: ('tenant_admin' | 'owner' | 'project' | 'task' | 'asset' | null);
+    /**
      * deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件
      */
     deletion_status?: ('pending' | 'deleted' | null);
