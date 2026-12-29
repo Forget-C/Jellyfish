@@ -6,13 +6,15 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-const selection = process.argv.includes('--selection')
+const usage = process.argv.includes('--usage')
+const selection = usage || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
+  ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
   env: { CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
@@ -55,7 +57,7 @@ async function run() {
   let plan = { revision: 0 }
   const update = async data => { plan = await send(target, { ...base, revision: plan.revision, ...data }, 'PUT') }
   await send(api + '/api/v1/llm/models/' + model_id, { capability_profile: { video_modes: {
-    text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [8] } },
+    text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': usage ? [5, 8] : [8] } },
   } } }, 'PATCH')
   await update({ shooting_order: order })
   if (dynamic) await update({ direction: { art: { yard: { text: '墙上刻字' }, road: { text: '路边石碑' } },
@@ -64,14 +66,14 @@ async function run() {
   for (const [i, shot_id] of keys.entries()) {
     const owner = { shot_id, approach_id: shot_id }
     const position_id = 'segment' + i
-    await update({ add_shot: { id: shot_id, item_ids: [items[i].id], intent: names[i], technique: '平视', picture: names[i], duration: 8 } })
+    await update({ add_shot: { id: shot_id, item_ids: [items[i].id], intent: names[i], technique: '平视', picture: names[i], duration: usage ? 2 : 8 } })
     if (dynamic && !i) {
       await update({ plan_still: { ...owner, position: { purpose: 'start_frame', position_id: 'opening', intent: '院门' } } })
       await update({ write_prompt: { ...owner, purpose: 'start_frame', position_id: 'opening', text: '院门特写' } })
       await update({ plan_still: { ...owner, position: { purpose: 'audio', position_id: 'sound', intent: '门外雨声' } } })
     }
     await update({ plan_video: [{ ...owner, position: { position_id, purpose: 'video', start: '静止', end: names[i], intent: names[i] },
-      segment: {}, start_seconds: 0, end_seconds: 8, model_id, mode: 'text_to_video', resolution: '720p', ratio: '16:9', seconds: 8 }] })
+      segment: {}, start_seconds: 0, end_seconds: usage ? 2 : 8, model_id, mode: 'text_to_video', resolution: '720p', ratio: '16:9', seconds: usage ? 5 : 8 }] })
     await update({ write_prompt: { ...owner, position_id, purpose: 'video', text: names[i] } })
   }
   if (dynamic) for (const [shot_id, rows] of Object.entries(plan.shot_designs)) {
@@ -107,7 +109,7 @@ async function run() {
   await calls()
   console.log('准备', initial.analysis_calls.length, initial.direction_calls?.length)
   const make = async (url, card_id, text, color, row, positionId = row?.position_ids[0]) => {
-    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8', '-c:v', 'libx264', movie])
+    execFileSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=' + (usage && row ? 5 : 8), '-c:v', 'libx264', movie])
     const before = (await read(url('/runtime'))).runs
     let receipt
     if (row) {
@@ -189,6 +191,10 @@ async function run() {
     return receipt
   }
   const first = await deliver(1, true)
+  if (usage) {
+    const { verifyUsage } = await import('./verifyUsage.mjs')
+    return verifyUsage({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls, make, a, history, api })
+  }
   if (selection) {
     const { verifySelection } = await import('./verifySelection.mjs')
     return verifySelection({ page, first, b: endpoint(first.canvas_id), list, save, read, click, calls, controls, studio, trialPick, a, original, history })
