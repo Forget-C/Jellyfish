@@ -2303,7 +2303,8 @@ try {
       assert.ok(saved.ok, await saved.clone().text())
       const { revision } = (await saved.json()).data
       await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
-      await open()
+      // reopen 由另一会话发起审批，待整批回执到达后再打开，避免提前固定首个冲突的处理范围。
+      if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY !== 'reopen') await open()
       const projectQuery = canvas.project_id ? '?project_id=' + canvas.project_id : ''
       const session = canvasChatApi + '/' + canvas.id
       const response = await writeJson(session + '/turns' + projectQuery, 'POST', {
@@ -2338,12 +2339,13 @@ try {
         assert.ok(signed, 'Expected a signed decision before the final write')
         const edit = await writeJson(canvasUrl(''), 'PUT', {
           request_id: 'manual-after-approval', expected_revision: revision,
-          document: { ...draft, cards: draft.cards.map(item => {
-            if (item.id === 'conflict-4') return { ...item, text: '批准后手改' }
-            if (item.id === 'linked-reference') return { ...item, text: '无关改动' }
-            if (['conflict-1', 'conflict-2'].includes(item.id)) return { ...item, text: '建议构图 ' + item.id.at(-1) }
-            return item
-          }) },
+          document: { ...draft, display_titles: { ...draft.display_titles, 'card:conflict-3': '批准后改名' },
+            cards: draft.cards.map(item => {
+              if (item.id === 'conflict-4') return { ...item, text: '批准后手改' }
+              if (item.id === 'linked-reference') return { ...item, text: '无关改动' }
+              if (['conflict-1', 'conflict-2'].includes(item.id)) return { ...item, text: '建议构图 ' + item.id.at(-1) }
+              return item
+            }) },
         })
         await rm(approvalGate)
         assert.ok(edit.ok, await edit.clone().text())
@@ -2365,6 +2367,7 @@ try {
         const before = await reread()
         assert.equal(before.revision, manual + 1)
         assert.equal(before.document.cards.find(item => item.id === 'conflict-3').text, '建议构图 3')
+        assert.equal(before.document.display_titles['card:conflict-3'], '批准后改名')
         assert.equal(text(before), '批准后手改')
         const versions = await audit()
         const updated = versions.find(turn => turn.conflict_retry)
