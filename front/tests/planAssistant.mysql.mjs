@@ -19,7 +19,8 @@ const standard = compareProgress || process.argv.includes('--standard-camera')
 const sequence = process.argv.includes('--sequence')
 const openGoal = sequence || standard || art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
-const delta = process.argv.includes('--camera-delta')
+const takeover = process.argv.includes('--takeover')
+const delta = takeover || process.argv.includes('--camera-delta')
 const handoff = delta || process.argv.includes('--handoff')
 const partial = handoff || workspaceReturn || process.argv.includes('--partial')
 const deliver = partial || process.argv.includes('--full')
@@ -49,6 +50,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
       : { role: 'assistant', tool_calls: [{ id: 'selection', index: 0, type: 'function',
           function: { name: 'read_canvas', arguments: '{}' } }] }
   }
+  if (takeover && received.at(-1).includes('请复核本场交付决定')) return { role: 'assistant', content: '本场交付已核对。' }
   if (deliver && received.at(-1).includes('第一场呢')) return { role: 'assistant', content: '第一场也可沿用。' }
   if (deliver && received.length > 2 && !messages.some(m => m.tool_call_id === 'read_canvas')) {
     return { role: 'assistant', tool_calls: [{ id: 'read_canvas', index: 0, type: 'function',
@@ -61,7 +63,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = takeover ? 39156 : sequence ? 39134 : reconnect ? 39162 : delta ? 39133 : joint ? 39128 : compareProgress ? 39160 : standard ? 39155 : handoff ? 39132 : background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -844,12 +846,39 @@ async function run() {
         for (const text of ['平视', '手持仰拍门楣', proposed]) assert.ok((await camera.innerText()).includes(text))
         await choice.selectOption('')
         assert.equal(await button('更新画布').count(), 0)
-        await choice.selectOption('adopt')
+        await choice.selectOption(takeover ? 'keep' : 'adopt')
         const applied = plan.waitForResponse(r => r.url().includes('/apply-design') && r.request().method() === 'POST')
         await button('更新画布').click()
         const response = await applied
         assert.ok(response.ok(), await response.text())
         const change = (await response.json()).data
+        if (takeover) {
+          assert.deepEqual(change.applied, {})
+          assert.deepEqual(change.kept, { [originalCard]: ['camera'] })
+          const decided = await reread(a)
+          const priorTasks = (await reread(api + '/api/v1/film/tasks')).items.map(row => row.task_id)
+          assert.equal(decided.kept_designs[originalCard].camera.actual, '手持仰拍门楣')
+          await button('打开方案助手').click()
+          await plan.getByRole('log').getByText(/摄影取舍记录.*手持仰拍门楣/).waitFor({ timeout: 4000 })
+          await plan.getByLabel('@专业与场次').selectOption('camera:s1')
+          await plan.getByLabel('给方案助手发消息').fill('请复核本场交付决定')
+          const checked = plan.waitForResponse(r => r.url().endsWith('/assistant') && r.request().method() === 'POST')
+          await button('发送消息').click()
+          assert.ok((await checked).ok())
+          assert.match(received.at(-1), /摄影取舍记录.*已选择保留画布的镜号.*不重提/)
+          assert.equal(received.length, 6)
+          assert.deepEqual(await reread(a), decided)
+          assert.deepEqual((await reread(canvas)).document, latest)
+          assert.deepEqual(await reread(trialUrl), trialState)
+          const independent = await reread(candidate.endpoint)
+          assert.deepEqual(independent, {
+            ...candidate.result, metadata: { ...candidate.result.metadata, review_revision: decided.revision },
+          })
+          assert.deepEqual((await reread(api + '/api/v1/film/tasks')).items.map(row => row.task_id), priorTasks)
+          assert.deepEqual((await reread(controls)).media_calls, [])
+          console.log('takeover', change, candidate.id, decided.revision, received.length)
+          return
+        }
         assert.deepEqual(change.applied, { [originalCard]: ['camera'] })
         assert.equal(change.canvas_id, canvas_id)
         const after = await reread(canvas)

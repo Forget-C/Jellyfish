@@ -1,4 +1,5 @@
 import { AssistantDeliveryImpact } from './AssistantDeliveryImpact'
+import { deliveryItems } from './deliveryItems'
 import { BorrowMaterial } from './BorrowMaterial'
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { chapterLocation } from '../../directing/chapterNavigation'
@@ -28,6 +29,7 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
 }) {
   const t = useUiText()
   const [canvas, setCanvas] = useState<CanvasAssistantExchange[]>([])
+  const [decisions, setDecisions] = useState<PlanRead>()
   const [history, setHistory] = useState<PlanExchange[]>()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -96,7 +98,11 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
     try {
       const { data } = await StudioChaptersService.planAssistantHistory(scope)
       const turns = data ?? []
+      setDecisions(undefined)
       if (plan.first_delivery) {
+        // 仅保留画布的决定不会提升方案修订，重开原讨论时单独查回。
+        const latest = (await StudioChaptersService.getShootingPlan(scope)).data
+        if (latest?.first_delivery?.canvas_id === plan.first_delivery.canvas_id) setDecisions(latest)
         const { data } = await bindChatSession('canvas', plan.first_delivery.canvas_id).snapshot()
         if (data?.kind === 'canvas' && 'turns' in data.history) {
           const sequences = new Set(data.history.plan_canvas_sequences)
@@ -157,6 +163,11 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
       <div role="log" style={{ maxHeight: '35vh', overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
         {pairedConversation(history, canvas).map(item =>
           <DiscussionText key={'command' in item ? 'plan:' + item.command.request_id : item.request_id} item={item} />)}
+        {decisions?.first_delivery && [decisions.first_delivery, ...(decisions.additions ?? [])].flatMap(deliveryItems).map(row => {
+          const camera = decisions.kept_designs?.[row.card_id]?.camera
+          if (!camera || !history.some(({ command }) => command.scene_id === row.scene_id && command.department === 'camera')) return null
+          return <p key={row.card_id}>{t('摄影取舍记录')} · {row.shot_id} · {t('已保留画布')} · {camera.actual}</p>
+        })}
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
       <label>@{t('专业与场次')} <select aria-label={"@" + t('专业与场次')} value={topic} disabled={busy}

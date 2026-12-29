@@ -329,6 +329,18 @@ def _scene_design(plan, scene):
     return design
 
 
+def _kept_camera_shots(plan, scene_id):
+    """只传同场的镜号和历史取舍，不从方案讨论外发画布手稿。"""
+    if not plan.first_delivery or not plan.kept_designs:
+        return []
+    withdrawn = {row.card_id for row in plan.withdrawals}
+    kept = {row.shot_id for batch in [plan.first_delivery, *plan.additions]
+            for row in batch.added or [batch]
+            if row.scene_id == scene_id and row.card_id not in withdrawn
+            and "camera" in plan.kept_designs.get(row.card_id, {})}
+    return [index for index, shot in enumerate(plan.shots, 1) if shot.id in kept]
+
+
 def _basis(plan, command):
     if plan.revision != command.revision or command.scene_id not in plan.shooting_order:
         raise HTTPException(409, "方案版本或拍摄范围已变化，请重新选择场次")
@@ -357,6 +369,10 @@ def _basis(plan, command):
             data[role + "设计"] = decision.text
     if not count and not command.has_reference and re.match(r"请?核对本场多专业设计(?:[，,。？?：: ]|$)", command.text):
         data["本场多专业设计"] = _scene_design(plan, scene)
+    if camera and not count and not command.has_reference:
+        if kept := _kept_camera_shots(plan, scene.id):
+            data["摄影取舍记录"] = {"已选择保留画布的镜号": kept,
+                               "说明": "尊重人工取舍，不重提这些镜头已拒绝的覆盖建议。现稿如有变化请核对设计差异。"}
     if plan.requirements:
         requirement = (plan.requirements.cinematography_requirements if camera
                        else plan.requirements.art_requirements)
