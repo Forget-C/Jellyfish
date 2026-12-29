@@ -243,7 +243,9 @@ async function run() {
       await scene.selectOption('s1')
       await send(controls, { report_mode: 'blocked' })
       await authorize.click({ timeout: 4000 })
-      await page.getByText('美术设计受阻 · 表达要求冲突').waitFor({ timeout: 15000 })
+      const blocked = '美术设计受阻 · 表达要求冲突'
+      await page.getByText(blocked, { exact: true }).waitFor({ timeout: 15000 })
+      await page.locator('[data-design-receipt]').filter({ hasText: '第 2 场 · 门外 · 缺项 · ' + blocked }).waitFor()
       assert.deepEqual(await reread(a), adopted)
       await send(controls, { report_mode: 'done' })
       await scene.selectOption('s2')
