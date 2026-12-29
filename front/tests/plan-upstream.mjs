@@ -6,7 +6,7 @@ export async function checkUpstream({ path, script, received, page, button, send
   const actorPath = studio + '/entities/actor/' + actor.id
   const snapshot = async () => Promise.all([read(path), read(people), read(actorPath), read(target), send(controls).then(r => r.analysis_calls)])
   const before = await snapshot()
-  const plan = await read(target)
+  const plan = before[3]
   assert.equal(plan.structured_script.scenes[0].items[0].text, '护士递水')
   await button('编辑摄影方向').click()
   await button('打开方案助手').click()
@@ -49,6 +49,11 @@ export async function checkUpstream({ path, script, received, page, button, send
     assert.equal(denied.status(), status, await denied.text())
   }
   assert.ok(!await panel.getByLabel('本轮对照当前正式剧本和原文').isChecked())
+  const denied = await page.request.post(target + '/assistant', {
+    data: { ...turn.command, upstream_version: undefined, request_id: crypto.randomUUID(),
+      borrow: { kind: 'exchange', chapter_id: plan.chapter_id, plan_id: plan.id, request_id: turn.command.request_id } },
+  })
+  assert.equal(denied.status(), 409, await denied.text())
   assert.deepEqual(await snapshot(), before)
   assert.equal(received.length, 2)
 }

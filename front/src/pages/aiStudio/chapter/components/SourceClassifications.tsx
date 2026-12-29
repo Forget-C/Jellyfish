@@ -25,7 +25,8 @@ type Batch = { items: SourceClassification[]; raw: string } & (
   { category: SourceClassification['category'] } | { key: 'keep' | 'exclude'; purpose: Purpose }
 )
 
-export function SourceClassifications({ returnIssue, editSource, readOnly, relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+export function SourceClassifications({ initialIdentities, returnIssue, editSource, readOnly, relationActions, factReceipt, checks, classificationReceipt, identityActions, reading, previousFacts, items, raw, span, onChange, locate, disabled, identities, onIdentities, background }: {
+  initialIdentities?: boolean
   returnIssue?: Judgment
   editSource: (issue: Judgment, explain: boolean) => void
   readOnly: boolean
@@ -47,7 +48,7 @@ export function SourceClassifications({ returnIssue, editSource, readOnly, relat
   disabled: boolean
 }) {
   const uiText = useUiText()
-  const [tab, setTab] = useState(returnIssue ? '待核对' : '内容分类')
+  const [tab, setTab] = useState(returnIssue ? '待核对' : initialIdentities ? '故事身份' : '内容分类')
   const [target, setTarget] = useState<Judgment | undefined>(returnIssue)
   const [reference, setReference] = useState<SourceSpan>()
   // 只重开原专项同一条待核对记录，指向变更不代表原疑问已解决。

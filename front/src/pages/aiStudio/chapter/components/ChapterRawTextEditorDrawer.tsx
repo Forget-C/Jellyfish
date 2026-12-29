@@ -629,7 +629,8 @@ function ChapterEditor({
     if (!chapterId || loading || loadError || !open || !canWrite()) return
     try { writeWorkDraft(draftKey + ':area', { area }) } catch { /* 不影响工作稿保护 */ }
   }, [area, chapterId, draftKey, loading, loadError, open, canWrite])
-  const [pane, setPane] = useState<EditorPane>(local?.pane === 'explanations' ? 'explanations' : 'body')
+  const showIdentities = params.get('panel') === 'story' && params.get('identity') === '1'
+  const [pane, setPane] = useState<EditorPane>(showIdentities || local?.pane === 'explanations' ? 'explanations' : 'body')
   const layout = useRef<HTMLDivElement>(null)
   const [drawerBody, setDrawerBody] = useState<HTMLElement | null>(null)
   const [textFields, setTextFields] = useState<HTMLDivElement | null>(null)
@@ -1832,7 +1833,7 @@ function ChapterEditor({
         setExplanations(local?.notes ?? data.source_explanations ?? []); setSavedExplanations(data.source_explanations ?? [])
         setSavedRawText(nextRaw)
         setSavedCondensedText(nextCondensed)
-        setPane(local?.pane === 'explanations' ? 'explanations' : 'body')
+        setPane(showIdentities || local?.pane === 'explanations' ? 'explanations' : 'body')
       })
       .catch(cause => {
         if (active) setLoadError(apiErrorMessage(cause))
@@ -3538,7 +3539,7 @@ function ChapterEditor({
                 {protectedLocally && <span role="status"> · {uiText("已暂存到本浏览器，清除数据或换设备后无法恢复。")}</span>}
               </div>
             </section>
-            {understanding && <SourceClassifications readOnly={!ownership.editable} returnIssue={returnIssue}
+            {understanding && <SourceClassifications initialIdentities={showIdentities} readOnly={!ownership.editable} returnIssue={returnIssue}
               editSource={(issue, explain) => {
                 if (!canWrite() || issue.subject.needs_review || sourceSlice(rawText, issue.subject) !== issue.subject.excerpt) return
                 setReturnIssue(issue)
