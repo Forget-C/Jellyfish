@@ -34,7 +34,8 @@ const replacePrompt = stalePreview || jointReview || process.argv.includes('--re
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const compareEntries = process.argv.includes('--compare-entries')
-const produceStunt = process.argv.includes('--produce-stunt')
+const effectiveSettings = process.argv.includes('--effective-settings')
+const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt')
 const produceStill = produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
@@ -122,7 +123,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
-  env: { ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
+  env: { ...(effectiveSettings && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -186,7 +188,7 @@ async function run(layout, index) {
       id: 'other-video', name: stunt || transition ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { ...((jointReview || jointConfig) && { max_prompt_chars: 20 }), video_modes: {
         text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
-        ...(transition ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
+        ...(transition || effectiveSettings ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
           max_references: 1, duration_by_resolution: { '720p': [5] } } } : {}),
         ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': updateConfig ? [5, 6, 8] : [5] } } } : {}),
@@ -2882,10 +2884,10 @@ async function run(layout, index) {
     }
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')
-      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries })
+      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings })
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
-        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt })
+        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
       }
     }
     return

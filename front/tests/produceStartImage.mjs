@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries }) {
+export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings }) {
   const still = canvas.document.cards.find(c => c.type === 'model.image')
   const card_id = still.id
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
@@ -51,6 +51,18 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   const first = await select('gpt-image-1-mini', 'single-image')
   const old = await preview()
   check(old, first)
+  const paramsWanted = effectiveSettings ? { target_ratio: '1:1', resolution_profile: 'standard', count: 2 }
+    : { target_ratio: null, resolution_profile: null, count: 1 }
+  if (effectiveSettings) {
+    const { document, revision } = await read(endpoint(''))
+    document.cards.find(c => c.id === card_id).config = paramsWanted
+    await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: revision, document }, 'PUT')
+    await page.reload()
+    await openCanvasCard(page, card_id)
+    const changed = await preview()
+    console.log('更改数量', changed.model, changed.diagnostics)
+    check(changed, revision + 1)
+  }
   const current = await select('gpt-image-1', 'story-image-model')
   const rejected = await page.request.post(endpoint('/runs'), { data: {
     request_id: crypto.randomUUID(), preview_token: old.preview_token,
@@ -63,7 +75,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   const fresh = (await (await precheck).json()).data
   assert.equal(old.model.id, 'single-image')
   assert.equal(fresh.model.id, 'story-image-model')
-  assert.deepEqual(fresh.model.params, { target_ratio: null, resolution_profile: null, count: 1 })
+  assert.deepEqual(fresh.model.params, paramsWanted)
   console.log('起始图修订', canvas.revision, first, current, fresh.input.text, fresh.model)
   check(fresh, current)
   assert.deepEqual((await read(controls)).media_calls, [])
@@ -93,7 +105,7 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   const [node] = state.runs[0].nodes
   assert.equal(node.status, 'succeeded', node.error_message)
   assert.equal(node.task_id, receipt.task_ids[0])
-  assert.equal(node.outputs.length, 1)
+  assert.equal(node.outputs.length, paramsWanted.count)
   assert.ok(node.result_set_id && node.current_output_updated)
   const calls = (await read(controls)).media_calls
   assert.equal(calls.length, 1)
@@ -102,21 +114,27 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   console.log(path, params, digest, node.outputs)
   assert.equal(path, '/v1/images/edits')
   assert.equal(body.model, 'gpt-image-1')
-  assert.equal(body.n, 1)
+  assert.equal(body.n, paramsWanted.count)
+  if (effectiveSettings) assert.equal(body.size, '1024x1024')
   assert.equal(body.prompt, '晨光落在厂房image 1')
   assert.equal(images.length, 1)
   assert.ok(Buffer.from(images[0].image_url.split(',')[1], 'base64').equals(sameContent))
   const result = await read(api + '/api/v1/film/tasks/' + receipt.task_ids[0] + '/result')
   assert.equal(result.status, 'succeeded')
-  const file = result.outputs[0].file_id
-  assert.equal(node.outputs[0].file_id, file)
-  assert.equal(state.current_outputs[card_id][0].file_id, file)
-  const download = await page.request.get(studio + '/files/' + file + '/download')
-  assert.ok(download.ok())
-  assert.equal(createHash('sha256').update(await download.body()).digest('hex'), digest)
+  const digests = effectiveSettings ? [digest, calls[0].second_digest] : [digest]
+  assert.equal(new Set(digests).size, paramsWanted.count)
+  for (const [i, expected] of digests.entries()) {
+    const file = result.outputs[i].file_id
+    assert.equal(node.outputs[i].file_id, file)
+    assert.equal(state.current_outputs[card_id][i].file_id, file)
+    const download = await page.request.get(studio + '/files/' + file + '/download')
+    assert.ok(download.ok())
+    assert.equal(createHash('sha256').update(await download.body()).digest('hex'), expected)
+  }
   await page.reload()
   await openCanvasCard(page, card_id)
   const saved = (await read(endpoint(''))).document.cards.find(c => c.id === card_id)
+  if (effectiveSettings) assert.deepEqual(saved.config, paramsWanted)
   assert.deepEqual(saved.prompt, still.prompt)
   assert.deepEqual(saved.input_bindings, still.input_bindings)
   const reopened = await read(endpoint('/runtime'))

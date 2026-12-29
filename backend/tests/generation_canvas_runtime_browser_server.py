@@ -1711,7 +1711,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -2069,10 +2069,15 @@ async def lifespan(_app):
                     Image.new('RGB', (80 + ordinal, 96), (0, ordinal * 40, 80)).save(result, 'PNG')
                 else:
                     Image.new('RGB', (72 if look else 64, 96), 'navy' if look else 'teal').save(result, 'PNG')
+                response_body = {'data': [{'b64_json': b64encode(result.getvalue()).decode()}]}
                 if os.environ.get('RECORD_IMAGE_DIGEST') == '1':
                     from hashlib import sha256
                     call['digest'] = sha256(result.getvalue()).hexdigest()
-                response_body = {'data': [{'b64_json': b64encode(result.getvalue()).decode()}]}
+                    if os.getenv('CANVAS_IMAGE_PAIR') and payload.get('n') == 2:
+                        second = BytesIO()
+                        Image.new('RGB', (64, 96), 'olive').save(second, 'PNG')
+                        response_body['data'].append({'b64_json': b64encode(second.getvalue()).decode()})
+                        call['second_digest'] = sha256(second.getvalue()).hexdigest()
                 if os.getenv('PORTRAIT_TEST_BILLING') == '1':
                     usage = {'input_tokens': 30, 'output_tokens': 10, 'total_tokens': 40}
                     response_body['usage'] = usage
@@ -2448,6 +2453,8 @@ if __name__ == '__main__':
 
         def readable_path(key, operation):
             path = object_path(key)
+            if key == control.get('offline_media_key'):
+                raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, operation)
             if key == control.get('unavailable_media_key') or not path.exists():
                 raise ClientError({'Error': {'Code': 'NoSuchKey'}}, operation)
             return path
