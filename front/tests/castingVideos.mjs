@@ -1,3 +1,4 @@
+import { verifySelectedOriginal } from './selectedOriginal.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
@@ -131,6 +132,7 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     place(expected).selection = choice
     assert.deepEqual(restored.document.cards, expected.cards)
     assert.deepEqual(await usages(), protectedUses)
+    await verifySelectedOriginal({ page, read, studio }, cv.document.id, selected.file)
     assert.deepEqual(await download(selected.file), readFileSync(movie))
     assert.deepEqual(await read(endpoint('/run-receipt'), imageRun.command), imageRun.receipt)
     assert.deepEqual(await runtime(), runs)

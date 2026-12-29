@@ -1,3 +1,4 @@
+import { verifySelectedOriginal } from './selectedOriginal.mjs'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { manualHandoff } from './manualHandoff.mjs'
@@ -148,7 +149,10 @@ async function optimizeAndExport(context) {
     const usage = (await read(studio + '/files/' + id)).canvas_locations
     assert.equal(usage.some(row => row.canvas_id === receipt.canvas_id && row.kind === 'current_output'),
       [versions[4].file_id, joined.file_id].includes(id) || ![front, rear].includes(source))
-    if (picks.some(pick => pick.file_id === id)) assert.ok(usage.some(row => row.card_id === shot.id))
+    if (picks.some(pick => pick.file_id === id)) {
+      assert.ok(usage.some(row => row.card_id === shot.id))
+      await verifySelectedOriginal(context, receipt.canvas_id, id)
+    }
   }
   const compact = process.argv.includes('--narrow-production')
   if (compact || process.argv.includes('--desktop-production')) {
