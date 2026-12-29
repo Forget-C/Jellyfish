@@ -124,12 +124,20 @@ export async function verifyOfficial({ page, read, send, list, url, canvas, shot
     await click('全画布')
     await click('正式连播')
     const player = page.getByRole('region', { name: '实际成果' })
+    const playing = pick => page.waitForFunction(file => {
+      const video = document.querySelector('[aria-label="实际成果"] video')
+      return video?.src.includes(file) && video.readyState >= 2
+    }, pick.file_id, { timeout: 5000 })
+    // 单镜会恢复上次播放位置。局部切回后第三段仍在正式队列中，先核实续播，再逐段回到开头。
+    if (pairRange && !official) {
+      for (const pick of [order[2], order[1]]) {
+        await playing(pick)
+        await player.getByRole('button', { name: '上一段', exact: true }).click()
+      }
+    }
     for (const [i, pick] of order.entries()) {
       if (i) await player.getByRole('button', { name: '下一段', exact: true }).click()
-      await page.waitForFunction(file => {
-        const video = document.querySelector('[aria-label="实际成果"] video')
-        return video?.src.includes(file) && video.readyState >= 2
-      }, pick.file_id, { timeout: 5000 })
+      await playing(pick)
     }
     assert.ok(await player.getByRole('button', { name: '下一段', exact: true }).isDisabled())
     console.log('正式连播', order.map(p => p.file_id))
