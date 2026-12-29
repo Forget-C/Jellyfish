@@ -13,3 +13,27 @@
 - [ ] 在收到部分正文、写入成功丢回执及流程位置与业务结果不一致时恢复，已生效事实优先复用，缺可信回执先查询。
 - [ ] 未终结工作沿原任务恢复，终结后明确重试建立关联并沿用适用累计，仅补未完成部分。
 - [ ] 等待前保存问题和接续位置，重启或重复通知不产生第二个有效执行者，已完成内容不重复消耗。
+
+## Comments
+
+自 3f2e7b749 核对 67 断流与 71 发送未知，均仅沿用已证路径。新增 a704ad6f2，经 61666180d 合入 13052a6ae 后复验。S01b、S02g 交接沿用画布会话答复、审批、快照与 GET 画布、章节单项分析及任务状态和结果。仅测试覆盖变化，无新增业务入口、任务读写机制、公共模型、迁移或 OpenAPI。判定不读 Trace。
+
+独立树无业务配置，env -i，MySQL 8.0.39 回环 33672，每次新空库 jellyfish_check_s10b74_s11i72_ 加时间和进程号。独立临时目录和私有文件，合成数据，本机受控提供方。浏览器沿 67，API 和网页端口 18672、19672。后端用本树 PYTHONPATH、临时 HOME、JELLYFISH_TEST_MYSQL_URL，每节点单独执行。
+
+```sh
+CANVAS_ASSISTANT_PARAMETER_ONLY=partial-recover node front/tests/canvasAssistant.browser.mjs
+pnpm --dir front run typecheck
+python -m pytest -qs "backend/tests/agent_validation/$node"
+```
+
+72.1 复用 67 的部分正文重开与 71 原号先查。自由画布首轮 7d3c7f74 误按整批一次修订预期 2，实得 3，核对逐组提交后按两组独立写入校验，2f467315 通过。合入后 50be58e3，原轮 parameter-choice 待答问题 97883d9e，刷新后原预演和剩余 260 秒相同。并发同答复均 202 且回执相同，业务只记一答，保留构图预演后仅补时长。匹配该指令的提供方实收 2→5，确认两组后截断成功响应，再开两次仅一份写入结果，构图与 3 秒均落地，修订 1→3 后不变，实收仍 5。操作 2c7733b1 使用 100 秒，MySQL 结算请求 6、工具 1、输入 84735、输出 134，预占请求 0、输出仍 327680，不把按指令匹配的次数等同全部调用，不推定实际费用或已释放。类型检查通过，保留 Vite CSS、动态导入及 Node 弃用告警。
+
+- test_mysql_canvas_groups.py 通过。独立连接在写入、回执和提交断点中断，首组已写保留，第二组冲突，丢响应 248026b4 两组已写且重放不多写。另有换片两序。
+- test_mysql_replay.py::test_replay[lost] 通过。同号并发受理、旧 Worker 在工具后退出，新 Worker 仍用原任务，重复工具回执相同，实收 3、工具只计 1、输出 225，业务三条事件。
+- lab_mysql_answers.py 通过。实际 Worker 下同答、异答及逆序各实收 9，一个答复事件、一个新增任务，原文件可查，答复前失效或停止仅 7。
+- test_mysql_identity_budget.py::test_identity_restart[retry] 通过。第二批 429 后明确关联重试仍失败，保留首批黑衣人，仅后段待处理，任务与操作累计请求均 2，未新增实收。test_mysql_card_race.py::test_retry 通过，原任务 1d023e35 失败，重试子任务 e66bd653 关联原任务并成功，同号重放不再建，实收 3→5。
+- test_mysql_takeover.py::test_takeover[resume] 未通过。旧用例预期三条事件并把交接留待确认，现有章节重读为四条，含 8～22 林渡递眼镜给阿旧。保留原断言，未改章节行为。
+- 现行剧情事实契约 test_mysql_story_takeover.py::test_resume_edit[before] 通过。第二次响应后新 Worker 接管，第三次返回前旧进程恢复。原任务三次实收，操作和任务各结算 3 请求、2 工具、1 修正，输入 720、输出 225。
+- test_mysql_takeover.py::test_late_unconfirmed_request 首次及另库 --noconftest 单跑均失败于第 153 行。接管者终结时实收 1 尚未响应，放行后旧执行者退出码 82，提供方 HTTP 200。已发布结果及章节未变，但任务结果 usage.stages.initial.output_tokens 为 0，预期 75。未到达该例后续明确重试，交 S02g 核对旧执行者迟报和任务用量，不用 71 的在线迟报代签。
+
+72 保留部分。72.1 覆盖画布与工具断点，72.2 原任务恢复、关联和累计有分项证据，缺同一助手目标终结后仅补缺项并成功的完整证据。72.3 画布重复通知、独立 Worker 并发答复和重启接管分项通过，未在同一待答会话同时重启后台执行者和重放通知。未接入暂停的 S02f 后续编排。
