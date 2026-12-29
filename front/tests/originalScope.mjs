@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 
 export async function checkOriginalScope({ page, studio, read, list, fixture, controls, api, taskIds, tasks, canvas, query },
-  { send, receipt, canvasPath, made }) {
+  { originalSheet, send, receipt, canvasPath, made }) {
   const { document, revision } = await read(canvasPath)
   const [, mixed, complete] = receipt.added.map(row => document.cards.find(c => c.id === row.card_id))
   const upload = async color => {
@@ -33,6 +33,8 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
   mixed.production_positions.find(p => p.position_id === 'front').selection = {
     file_id: made.file, card_id: made.data.card_id, run_id: made.data.run_id, modality: 'video', position: 0,
   }
+  const sound = '对白,"别动"与雨声'
+  if (originalSheet) mixed.sound = { text: sound }
   await send(canvasPath, { document, expected_revision: revision, request_id: crypto.randomUUID() }, 'PUT')
   const saved = await read(canvasPath)
   const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 6000 })
@@ -73,20 +75,56 @@ export async function checkOriginalScope({ page, studio, read, list, fixture, co
   assert.equal(await review.getByText('重名', { exact: true }).count(), 3)
   assert.equal(await review.getByText('重复使用', { exact: true }).count(), 2)
   assert.deepEqual(grants, [])
+  const received = []
+  page.on('download', file => received.push(file.suggestedFilename()))
   const names = new Set()
   const expected = [one, { source: { file_id: made.file }, buffer: await readFile(fixture.path) }, two, one]
   const downloads = review.getByRole('button', { name: '下载原件' })
   assert.equal(await downloads.count(), expected.length)
-  for (const [i, { buffer, source }] of expected.entries()) {
-    const pending = page.waitForEvent('download', { timeout: 8000 })
-    await downloads.nth(i).click()
-    const file = await pending
-    names.add(file.suggestedFilename())
-    assert.deepEqual(await readFile(await file.path()), buffer)
-    assert.equal(grants.length, i + 1)
-    assert.deepEqual(grants[i], { file_ids: [source.file_id] })
+  const downloadAll = async () => {
+    const offset = grants.length
+    for (const [i, { buffer, source }] of expected.entries()) {
+      const pending = page.waitForEvent('download', { timeout: 8000 })
+      await downloads.nth(i).click()
+      const file = await pending
+      names.add(file.suggestedFilename())
+      assert.deepEqual(await readFile(await file.path()), buffer)
+      assert.equal(grants.length, offset + i + 1)
+      assert.deepEqual(grants[offset + i], { file_ids: [source.file_id] })
+    }
+    assert.equal(names.size, 4)
   }
-  assert.equal(names.size, 4)
+  await downloadAll()
+  if (originalSheet) {
+    assert.deepEqual(received, [...names])
+    await click('附制作说明')
+    const notes = review.getByRole('textbox', { name: '后期备注' })
+    const note = '保留,"前景"\n' + '调整光线'.repeat(500)
+    await notes.first().fill(note)
+    await notes.last().fill('=另作转场')
+    await downloadAll()
+    const desktop = page.viewportSize()
+    for (const viewport of [desktop, { width: 390, height: 844 }]) {
+      await page.setViewportSize(viewport)
+      await notes.first().scrollIntoViewIfNeeded()
+      assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1))
+    }
+    await page.setViewportSize(desktop)
+    const [file] = await Promise.all([page.waitForEvent('download'), click('下载制作说明 CSV')])
+    const csv = await readFile(await file.path(), 'utf8')
+    assert.deepEqual(received, [...names, ...names, '制作说明.csv'])
+    assert.equal(grants.length, 8)
+    const [red, video, green, again] = names
+    const expectedRows = [
+      ['镜号', '类别', '用途及顺序', '文件名', '预计使用秒数', '原件实长（秒）', '对白与声音', '交接', '后期备注', '状态', '场次'],
+      ['002', '正式', '独立图片 1', red, '', '', sound, '', note, '可用', '第 8 场'],
+      ['002', '正式', '视频片段 4', video, '2', '5', sound, '保持姿势', '', '可用', '第 8 场'],
+      ['002', '正式', '视频片段 5', '', '2', '', sound, '', '', '缺项', '第 8 场'],
+      ['003', '正式', '起始图 1', green, '', '', '', '', '', '可用', '第 9 场'],
+      ['003', '备选', '备选 1 · 独立图片 1', again, '', '', '', '', "'=另作转场", '可用', '第 9 场'],
+    ]
+    assert.equal(csv, '\uFEFF' + expectedRows.map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(',')).join('\r\n'))
+  }
   await click('返回选择')
   await click('原件交接')
   assert.deepEqual(await read(canvasPath), saved)
