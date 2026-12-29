@@ -14,7 +14,8 @@ const inflight = settled || process.argv.includes('--inflight')
 const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const resumeProduction = process.argv.includes('--resume-production')
+const limited = process.argv.includes('--assistant-limited')
+const resumeProduction = limited || process.argv.includes('--resume-production')
 const scriptCopy = resumeProduction || process.argv.includes('--script-copy')
 const latePrompt = process.argv.includes('--late-prompt')
 const originalSheet = process.argv.includes('--original-sheet')
@@ -23,7 +24,9 @@ const originalScope = originalClaim || originalSheet || process.argv.includes('-
 const shootMixed = originalScope || latePrompt || scriptCopy || process.argv.includes('--shoot-mixed')
 const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy, latePrompt, resumeProduction)
 const promptChoice = process.argv.includes('--prompt-choice')
-const assistant = latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
+const reply = '请在交付区核对当前可交范围。'
+const assistant = limited ? await (await import('./optimizeCheck.mjs')).fixture(27314, reply)
+  : latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
 const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
 const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
@@ -84,6 +87,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
   ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
   ...(resumeProduction && { prefix: 's10b73-', port: 27302, apiPort: 27303 }),
+  ...(limited && { prefix: 's11i81-', port: 27312, apiPort: 27313 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst || keepCamera ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
     ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
@@ -195,6 +199,44 @@ journey: try {
         : { variation: '衣摆与雨幕混在一起' }),
     } })
     if (copyPlan) await update({ direction: { art: { s3: { text: '仓库暖黄光' } } } })
+  }
+  const prepareLimited = async first => {
+    const scene = first ? 's10' : 'yard'
+    const originalPlan = await read(target)
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption(scene, { timeout: 5000 })
+    await click('打开方案助手')
+    if (!first) {
+      await page.getByLabel('给方案助手发消息').fill('请核对本场可交范围，保留受限项，不要生成。')
+      const post = page.waitForResponse(r => r.url().endsWith('/assistant') && r.request().method() === 'POST')
+      await click('发送消息')
+      const response = await post
+      assert.ok(response.ok(), await response.text())
+    }
+    await page.getByText(reply, { exact: true }).first().waitFor({ timeout: 15000 })
+    const turns = await read(target + '/assistant')
+    assert.equal(turns.length, 1)
+    assert.ok(turns[0].skills.some(s => s.id === 'shot-staging'))
+    assert.equal(assistant.discussionCalls.length, 2)
+    assert.equal(assistant.discussionCalls[1].at(-1).tool_call_id, 'skill')
+    await click('预览交付影响')
+    const impact = page.getByRole('region', { name: '交付影响' })
+    const scope = impact.getByLabel('预览范围')
+    await scope.selectOption('all', { timeout: 5000 })
+    const preview = await impact.innerText()
+    assert.match(preview, /受限，请先完成前场分镜/)
+    assert.match(preview, /镜头存在冲突/)
+    if (first) {
+      assert.ok(preview.includes(first.id))
+      assert.match(preview, /保留现有位置及选片/)
+      assert.match(preview, /可补交新镜卡/)
+      assert.deepEqual(await read(studio + '/generation-canvases/' + first.id + query), first)
+    } else assert.match(preview, /首次交付将新建配对画布/)
+    await scope.selectOption('scene')
+    await click(first ? '在交付区核对本场补交' : '在交付区核对本场首交')
+    assert.ok(await page.getByLabel(first ? '拟交付第 10 场' : '拟交付第 1 场', { exact: true }).isChecked())
+    assert.deepEqual(await read(target), originalPlan)
+    console.log('助手预选', scene, turns[0].command.request_id)
   }
   for (const n of [1, 3, 5, 8]) {
     const shot_id = crypto.randomUUID()
@@ -714,6 +756,7 @@ journey: try {
   const editor = () => page.waitForRequest(r => r.url().includes(batch.id + '/editor') && r.postDataJSON()?.action === 'open')
   const opening = editor()
   await click(base.name)
+  if (limited) await prepareLimited()
   for (const n of [1, 3, 5, 8]) await page.getByLabel('本次工作第 ' + n + ' 场', { exact: true }).check()
   for (const n of [1, 3]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
   await page.getByLabel('仅查阅第 2 场', { exact: true }).check()
@@ -827,7 +870,7 @@ journey: try {
           controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting }
         if (scriptCopy) {
           const { shootCopy } = await import('./shootCopy.mjs')
-          await shootCopy({ ...context, resumeProduction }, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
+          await shootCopy({ ...context, resumeProduction, prepareLimited: limited && prepareLimited }, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
         } else if (latePrompt) {
           const prompt = await assistant.exercise(context)
           await shootDelivered({ ...context, canvas: await read(canvasPath), prompt, gatePrompt: '院门近景' })
