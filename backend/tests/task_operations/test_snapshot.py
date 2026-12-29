@@ -154,3 +154,29 @@ def test_changed_defaults_refuse_snapshot_before_execution() -> None:
     with rejected(ValueError, match="snapshot_mismatch"):
         snapshot.invoke(changed)
     assert seen == []
+
+
+def test_nested_invalid_instance_is_rejected() -> None:
+    class Result(BaseModel):
+        item: Input
+
+    broken = Result(item=Input.model_construct(texts=[42]))
+    registry = OperationRegistry([OperationDefinition(
+        "extract", 1, Input, lambda _: broken, output_model=Result,
+    )])
+    with rejected(ValueError, match="invalid_output"):
+        registry.invoke("extract", 1, {"texts": []})
+
+
+def test_excluded_default_drift_refuses_execution() -> None:
+    class Changed(Position):
+        slot: int = Field(default=1, exclude=True)
+
+    seen: list[Position] = []
+    payload = {"externalOffset": 3}
+    registry = OperationRegistry([OperationDefinition("extract", 1, Position, seen.append)])
+    snapshot = capture_input(registry, SCOPE, REQUEST | {"payload": payload}, payload)
+    changed = OperationRegistry([OperationDefinition("extract", 1, Changed, seen.append)])
+    with rejected(ValueError, match="snapshot_mismatch"):
+        snapshot.invoke(changed)
+    assert seen == []

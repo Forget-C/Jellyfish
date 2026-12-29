@@ -13,6 +13,21 @@ from .remote import Action, ActionHandler, RemoteReceipt
 InputT = TypeVar("InputT", bound=BaseModel)
 
 
+def business_fields(value: object) -> Any:
+    """展开模型实际字段，保留不参与展示的参数，避免子模型实例跳过严格校验。"""
+    if isinstance(value, RootModel):
+        return business_fields(value.root)
+    if isinstance(value, BaseModel):
+        return business_fields(dict(value))
+    if isinstance(value, dict):
+        return {key: business_fields(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [business_fields(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(business_fields(item) for item in value)
+    return value
+
+
 class ExecutionFailure(ValueError):
     """执行器失败或结果无效，可按约定请求失败收尾。"""
 
@@ -115,7 +130,7 @@ class OperationDefinition(Generic[InputT]):
         """只向执行器传递符合本版约定的输入。"""
         data = self.validate_input(payload, target=target)
         if expected_parameters is not None:
-            actual_parameters = data.model_dump(mode="json")
+            actual_parameters = business_fields(data)
             if actual_parameters != expected_parameters:
                 raise ValueError("snapshot_mismatch")
         if self.feedback:
@@ -183,9 +198,9 @@ class OperationDefinition(Generic[InputT]):
         try:
             if isinstance(result, self.output_model):
                 # 实例可能被修改或跳过校验构造。核对实际字段，不能用重验后的转换值替换原成果。
-                fields = result.root if isinstance(result, RootModel) else dict(result)
+                fields = business_fields(result)
                 self.output_model.model_validate(fields, strict=True, extra="forbid", by_name=True)
                 return result
-            return self.output_model.model_validate(result, strict=True, extra="forbid")
+            return self.output_model.model_validate(business_fields(result), strict=True, extra="forbid")
         except ValidationError:
             raise ExecutionFailure("invalid_output") from None

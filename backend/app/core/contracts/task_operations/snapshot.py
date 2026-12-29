@@ -7,6 +7,7 @@ from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .definition import business_fields
 from .feedback import FeedbackBinding
 from .registry import OperationRegistry
 from .submission import Identifier, TrustedContext, validate_submission
@@ -89,7 +90,7 @@ def capture_input(
     intent = encode_intent(original.payload)
     operation.validate_input(dict(original.payload), target=context.target)
     model = operation.validate_input(dict(actual.payload), target=context.target)
-    fixed = validate_submission(context, {**request, "payload": model.model_dump(mode="json")})
+    fixed = validate_submission(context, {**request, "payload": business_fields(model)})
     references = tuple(FileInput.model_validate(item) for item in files)
     if len({(ref.position, ref.index) for ref in references}) != len(references):
         raise ValueError("duplicate_file_position")

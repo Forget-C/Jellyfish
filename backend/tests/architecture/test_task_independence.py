@@ -165,6 +165,12 @@ def business_dispatch(tree):
         )
 
     nodes = list(ast.walk(tree))
+    literals = {
+        target.id for node in nodes if isinstance(node, (ast.Assign, ast.AnnAssign))
+        and isinstance(node.value, ast.Constant) and node.value.value is not None
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name)
+    }
     helpers = {node.name: node.args for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     # 调用可能出现在定义之后，按传参和本地别名传播到集合稳定。
     size = 0
@@ -194,7 +200,7 @@ def business_dispatch(tree):
         if isinstance(node, ast.Compare) and uses_selector(node):
             if any(
                 isinstance(item, ast.Constant) and item.value is not None
-                or isinstance(item, ast.Name) and item.id.isupper()
+                or isinstance(item, ast.Name) and (item.id.isupper() or item.id in literals)
                 or isinstance(item, ast.Attribute) and item.attr.isupper()
                 for item in ast.walk(node)
             ):
@@ -267,5 +273,7 @@ def test_named_business_value_cannot_hide_dispatch():
 if request.target_type == SPECIAL: run()
 if request.kind == Kind.CHAPTER: run()
 if request.target == claim.target: verify()
+special = "chapter"
+if request.target_type == special: run()
 """)
-    assert [node.lineno for node in business_dispatch(tree)] == [2, 3]
+    assert [node.lineno for node in business_dispatch(tree)] == [2, 3, 6]

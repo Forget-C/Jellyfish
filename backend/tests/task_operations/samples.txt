@@ -153,3 +153,5 @@
 0 2 snapshot::test_bare_models_cannot_be_assembled
 0 1 snapshot::test_invalid_model_instance_is_not_delivered
 1 1 snapshot::test_changed_defaults_refuse_snapshot_before_execution
+0 1 snapshot::test_nested_invalid_instance_is_rejected
+1 1 snapshot::test_excluded_default_drift_refuses_execution
