@@ -46,3 +46,5 @@ python -m pytest -q tests/test_canvas_assistant_edit_api.py -k 'requires_approva
 ```
 
 [双线审查复验](../review-fixes.md#剩余票双线审查复验)　签发后投影中断可查回原决定。保留敏感操作禁用自动签发的回归。
+
+[二次审查复验](../review-fixes.md#二次审查复验)　按同版布局申请和组在登记外发前持锁复查，迟到的失败不得覆盖已签决定。

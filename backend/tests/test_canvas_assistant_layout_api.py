@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 
 import httpx
 import pytest
@@ -111,10 +112,15 @@ async def test_large_layout_summary_can_resume_and_reread_original_proposal(canv
 @pytest.mark.usefixtures('assistant_edit_model')
 @pytest.mark.parametrize(('canvas_client', 'delete_project', 'stop_outcome', 'interrupt'), [
     ('sqlite', project, outcome, False) for project in (False, True) for outcome in (None, 'applied', 'stale')
-] + [('sqlite', False, None, True), ('sqlite', False, 'before_claim', True), ('mysql', False, None, True)],
+] + [('sqlite', False, None, True), ('sqlite', False, 'before_claim', True), ('mysql', False, None, True),
+     ('mysql', False, 'concurrent_review', False)],
     indirect=['canvas_client'])
 async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
         canvas_client, monkeypatch, delete_project, stop_outcome, interrupt, request):
+    concurrent = stop_outcome == 'concurrent_review'
+    entered, release = threading.Event(), threading.Event()
+    if concurrent:
+        stop_outcome = None
     if delete_project:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '布局'})).json()['data']
         target = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -149,6 +155,9 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
         body = json.loads(request.content)
         if not body.get('tools'):
             reviews.append(json.loads(body['messages'][-1]['content']))
+            if concurrent and len(reviews) == 1:
+                entered.set()
+                assert await asyncio.to_thread(release.wait, 15)
             return httpx.Response(200, request=request, json={
                 'id': 'layout-review', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
                 'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant',
@@ -202,7 +211,17 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
         finally:
             event.remove(Session, 'before_flush', interrupt_projection)
     else:
-        approved = await canvas_client.post(decision, json={'action': 'automatic' if automatic else 'approve'})
+        if concurrent:
+            first = asyncio.create_task(canvas_client.post(decision, json={'action': 'automatic'}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 10)
+                duplicate = await canvas_client.post(decision, json={'action': 'automatic'})
+            finally:
+                release.set()
+                approved = await first
+            assert duplicate.status_code == 409, duplicate.text
+        else:
+            approved = await canvas_client.post(decision, json={'action': 'automatic' if automatic else 'approve'})
         assert approved.status_code == 200, approved.text
         assert approved.json()['data']['state'] == 'waiting'
     if automatic:

@@ -1,4 +1,6 @@
 {
+  "含结果引用，正文最多可输入 {{count}} 个字符。": "With result references, your message can contain up to {{count}} characters.",
+  "结果引用过长，请减少引用后继续。": "Result references exceed the message limit. Remove some references to continue.",
   "本机草稿": "Local draft",
   "草稿": "Draft",
   "请核对另一窗口的修改，处理修订冲突后再执行。": "Review the changes in the other window and resolve the revision conflict before continuing.",

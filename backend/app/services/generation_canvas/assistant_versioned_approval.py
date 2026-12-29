@@ -253,8 +253,11 @@ async def automatic_decisions(db, sessions, project_id, turn, request, groups):
     policy = _CanvasAutomaticPolicy(guard, source_id)
     access = canvas_operator_access(canvas_id, source='automatic')
 
+    duplicate_layout = False
+
     async def validate(current_db, evidence, *, lock=False):
         """每次实际外发前复查本组是否仍待决定，且没有新决定改变审看依据。"""
+        nonlocal duplicate_layout
         # 人工拒绝其他组不会改变画布修订。发送前先等画布与轮次锁，再读分组状态和决定。
         basis = await policy.load_basis(current_db, request, evidence.group_id, lock=lock)
         if not basis or basis.evidence != evidence.evidence:
@@ -265,6 +268,14 @@ async def automatic_decisions(db, sessions, project_id, turn, request, groups):
                 or current.group_states.get(evidence.group_id) != 'pending'
                 or await approvals.list_decisions(access, request.id) != evidence.previous_decisions):
             raise HTTPException(409, '审批状态已变化')
+        if lock and request.object_type == 'canvas-layout':
+            # load_basis 已锁定同一轮。另一请求已登记外发时，不能再复核或代它写入转人工。
+            current_turn = await current_db.get(CanvasAssistantTurn, (canvas_id, source_id))
+            calls = (current_turn.execution_progress or {}).get('requests', {})
+            if any(call.get('approval') == request.id and call.get('group') == evidence.group_id
+                   for call in calls.values()):
+                duplicate_layout = True
+                raise HTTPException(409, '此布局已发起复核')
         return basis.authority_revision
 
     reviewer = canvas_approval_reviewer(sessions, model_id, guard, validate)
@@ -272,6 +283,8 @@ async def automatic_decisions(db, sessions, project_id, turn, request, groups):
     for group in groups:
         tool_tracing.approval_group(group)
     returns = await service.approve(access, request.id, version=request.version, group_ids=groups)
+    if duplicate_layout:
+        raise HTTPException(409, '此布局已发起复核')
     for result in returns:
         tool_tracing.approval_group(result.group_id, results=result.status)
     # 复核器会把发送失败转为人工确认。失权时不得借这个兜底结果继续写入对话。

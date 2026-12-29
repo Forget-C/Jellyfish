@@ -150,6 +150,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const runOrigin = useRef<HTMLElement>()
   const inspectRun = (runId: string) => {
     runOrigin.current = window.document.activeElement as HTMLElement
+    if (preparing) pending.current = undefined
     panelOpen.current = false
     openRun(runId)
   }
@@ -321,8 +322,12 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const [choosingDestination, setChoosingDestination] = useState(false)
   const independentChapter = !document.fixed_source?.shooting_plan_id && !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
+  const results = pins.filter(pin => pin.file)
+  const resultSuffix = results.map(pin => '\n「' + pin.label + '」').join('')
+  const availableCharacters = 16000 - Array.from(resultSuffix).length
+  const tooLong = Array.from(draftText).length > availableCharacters
   const resumeQuestion = !!questionKey && /^(继续|continue)[。！!]?$/i.test(draftText)
-  const canSend = !!draftText && !!turns && !draftPromoting &&
+  const canSend = !!draftText && !tooLong && !!turns && !draftPromoting &&
     !stopping && !savingModel && !savingApproval && !uploadingReference && attachmentIds.length <= 4 && !referenceIsMissing &&
     (resumeQuestion || (!pendingQuestion && !lifecycle.busy)) && !sending
   const panelId = 'canvas-assistant-' + canvasId
@@ -566,6 +571,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   }
 
   const close = () => {
+    if (preparing) pending.current = undefined
     panelOpen.current = false
     setResetOpen(false)
     setOpen(false)
@@ -771,12 +777,12 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
         canvas_id, card_ids,
         groups: externalGroups[canvas_id]?.filter(group => group.card_ids.every(id => card_ids.includes(id))),
       }))
-    const results = pins.filter(pin => pin.file)
+    if (!resume && tooLong) return
     const requestBody: CanvasAssistantMessage = resume
       ? resume.confirmation_feedback ? resume : { ...resume, request_id: crypto.randomUUID() }
       : {
           // Preserve every visible identity; the attachment API accepts each file only once.
-          text: [text, ...results.map(pin => '「' + pin.label + '」')].join('\n'),
+          text: text + resultSuffix,
           request_id: crypto.randomUUID(),
           stream_reply: true,
           repairs: repairSource,
@@ -788,16 +794,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
     const consumeDraft = !resume || (!!(resume.submit_preview_id || resume.revises_card_id) && draft.trim() === text)
       || (replan && pending.current === resume && draft.trim() === text)
     pending.current = requestBody
-    if (consumeDraft) {
-      setRepairSource(undefined)
-      setDraft('')
-      setReferenceFiles([])
-      setCardReferences([])
-      setPins([])
-      setReferenceGroups([])
-      setExternalReferences({})
-      setExternalGroups({})
-    }
+    let consumed = false
     historyPosition.current = { top: history.current?.scrollTop ?? 0, follow: !requestBody.conflict_retry }
     sendingNow.current = true
     setSending(true)
@@ -817,7 +814,19 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
         const fresh = assistantReferences(document, data?.runs, uiText)
         if (results.some(pin => !fresh.some(option => option.value === pin.value))) throw new Error('RESULT_CHANGED')
       }
+      if (pending.current !== requestBody) return
       const bound = bindChatSession('canvas', canvasId, conversationGeneration)
+      consumed = consumeDraft
+      if (consumeDraft) {
+        setRepairSource(undefined)
+        setDraft('')
+        setReferenceFiles([])
+        setCardReferences([])
+        setPins([])
+        setReferenceGroups([])
+        setExternalReferences({})
+        setExternalGroups({})
+      }
       setSending(false)
       const result = await lifecycle.submit(canvasId, {
         turnId: requestBody.request_id,
@@ -846,13 +855,13 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
         }
       }
     } catch (error) {
-      if (!panelOpen.current || !isCurrentConversation()) return
+      if (!panelOpen.current || !isCurrentConversation() || (!consumed && pending.current !== requestBody)) return
       const detail = error instanceof ApiError ? error.body?.message ?? error.body?.detail : error instanceof Error ? error.message : undefined
       if (detail === 'CHAT_CONVERSATION_CHANGED') {
         await refresh()
         return
       }
-      if (consumeDraft && pending.current === requestBody) {
+      if (consumed && pending.current === requestBody) {
         setDraft(text)
         setRepairSource(requestBody.repairs ?? undefined)
         setReferenceFiles(referenceFiles)
@@ -1562,6 +1571,9 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
                 </details>
               })}
             </div>}
+            {tooLong && <Alert type="warning" message={availableCharacters > 0
+              ? uiText('含结果引用，正文最多可输入 {{count}} 个字符。', { count: availableCharacters })
+              : uiText('结果引用过长，请减少引用后继续。')} />}
             {attachmentIds.length > 4 && <Alert type="warning" message={uiText('最多引用 4 份素材')} />}
             {referenceIsMissing && <Alert type="warning" message={uiText('请移除失效引用或更新编组后继续。')} />}
             {browseReferences && <Select aria-label={uiText('选择引用')} placeholder={uiText('选择引用')} value={null}
@@ -1596,7 +1608,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
                   className="canvas-assistant-sender" suffix={false}
                   autoSize={{ minRows: 2, maxRows: 4 }} disabled={draftPromoting || (draftLocked && !questionKey)}
                   onChange={value => {
-                    updateDraft(value.slice(0, 16000))
+                    updateDraft(Array.from(value).slice(0, 16000).join(''))
                     if (value === '/' || suggestionsOpen) onTrigger(value === '/' ? undefined : false)
                     if (value.endsWith('@')) setBrowseReferences(true)
                   }}

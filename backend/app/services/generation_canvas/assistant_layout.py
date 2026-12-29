@@ -229,6 +229,9 @@ async def _automatic_layout(db, project_id, turn, request, generation):
     if not automatic_layout_allowed(turn, layout) or request.snapshot_ref != layout_basis(layout):
         raise expired_approval()
     decision, opinion = choices[0] if choices else (None, review)
+    # 转人工前持锁查回已签决定，避免迟到的复核失败覆盖另一端已签发的同版批准。
+    if not decision and await signed_layout_audit(db, turn, layout):
+        raise expired_approval()
     if decision:
         layout.state = 'waiting'
         turn.layout = layout.model_dump(mode='json')
