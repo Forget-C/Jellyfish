@@ -710,7 +710,8 @@ export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, ou
       const displayedApproval = (intent === 'displayed' || intent === 'single') && typedScope.current && typedScope.current === displayedScope()
       if (!batchPending && !submittingBatch && activeScope && !activeScope.disabled
         && (displayedApproval || intent === 'selected' || intent === 'revise')
-        && activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' || intent === 'single' ? text : undefined)) {
+        && (intent === 'displayed' ? 'approveDisplayed' in activeScope && activeScope.approveDisplayed?.(text)
+          : activeScope.choose?.(intent === 'revise' ? 'revise' : 'approve', intent === 'revise' || intent === 'single' ? text : undefined))) {
         setDraft('')
         setConfirmationHint(undefined)
         pending.current = undefined

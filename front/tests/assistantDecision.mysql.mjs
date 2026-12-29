@@ -8,7 +8,8 @@ assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const received = []
 const separation = process.argv.includes('--active-turn')
-const port = separation ? 48257 : 48220
+const batch = process.argv.includes('--batch')
+const port = batch ? 48222 : separation ? 48257 : 48220
 const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
 const provider = await startAssistant(async (messages, turn) => {
   received.push(messages)
@@ -25,6 +26,18 @@ const provider = await startAssistant(async (messages, turn) => {
   ] })
   if (!turn.some(item => item.tool_call_id === 'read_canvas')) return call('read_canvas', { view: 'detail' })
   const detail = turn.find(item => item.tool_call_id === 'read_canvas')
+  if (JSON.stringify(turn[0]).includes('新建连线')) {
+    if (turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return { role: 'assistant', content: '已预演。' }
+    return call('preview_canvas_changes', { groups: [
+      { title: '调整光照', changes: [{ kind: 'edit_field', change: { card_id: 'light', target: { kind: 'card_text' }, text: '柔和' } }] },
+      { title: '调整天气', changes: [{ kind: 'edit_field', change: { card_id: 'weather', target: { kind: 'card_text' }, text: '晴天' } }] },
+      { title: '镜头连线', changes: [
+        { kind: 'add_card', reference: 'script', card: { kind: 'add_text_card', text: '窗前' } },
+        { kind: 'add_card', reference: 'shot', card: { kind: 'add_model_card', modality: 'text', prompt: '近景' } },
+        { kind: 'connect_cards', source_card: 'script', source_port: 'text', target_card: 'shot', target_port: 'text' },
+      ] },
+    ] })
+  }
   if (detail.content.includes('夜雨')) {
     if (!turn.some(item => item.tool_call_id === 'preview_canvas_changes')) return call('preview_canvas_changes', {
       groups: [['light', '柔和'], ['weather', '晴天']].map(([card_id, text]) => ({
@@ -185,6 +198,54 @@ try {
   assert.equal(received.length, before)
   assert.deepEqual((await read(second.url)).document.cards.map(card => card.text), ['明亮', '夜雨'])
   console.log(second.id, answered.request_id)
+
+  if (batch) {
+    await speak('全部同意')
+    const result = await completed(second.id, 1)
+    assert.equal(result.text, '全部同意')
+    assert.deepEqual(result.confirmation_outcomes.map(item => item.card_ids), [['light']])
+    const saved = await read(studio + '/chat/sessions/canvas/' + second.id + '/snapshot')
+    assert.deepEqual(saved.history.turns[0].proposal.groups.map(group => group.state), ['applied', 'pending'])
+    assert.deepEqual((await read(second.url)).document.cards.map(card => card.text), ['柔和', '夜雨'])
+    console.log('仅当前卡', result.request_id)
+
+    const many = await create('整组核对', true)
+    await speak('光照改为柔和，天气改为晴天，再新建连线连接窗前与近景')
+    const source = await completed(many.id, 0)
+    assert.equal(source.proposal.groups.length, 3)
+    console.log(many.id, source.request_id)
+    await page.getByRole('button', { name: '集中核对' }).click({ timeout: 5000 })
+    await page.getByText('采用 3 组 · 5 项操作 · 影响 4 张卡').waitFor()
+    const confirm = page.getByRole('button', { name: '确认所选改动' })
+    assert.ok(await confirm.isDisabled())
+    await page.screenshot({ path: output + '/overview.png' })
+    assert.equal(await details.count(), 3)
+    for (const detail of await details.all()) {
+      assert.equal(await detail.getAttribute('title'), source.request_id)
+      await detail.click()
+    }
+    await page.getByText('建立候选连线', { exact: true }).waitFor()
+    await confirm.click({ trial: true, timeout: 3000 })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await composer.fill('全部同意')
+    await page.getByRole('checkbox', { name: '采用调整天气' }).uncheck()
+    await page.getByText('采用 2 组 · 4 项操作 · 影响 3 张卡').waitFor()
+    await composer.press('Enter')
+    await held.waitFor()
+    await page.screenshot({ path: output + '/excluded.png' })
+    assert.equal((await read(many.url)).document.cards.length, 2)
+    await speak('全部同意')
+    const combinedReceipt = await completed(many.id, 1)
+    const reloaded = await read(studio + '/chat/sessions/canvas/' + many.id + '/snapshot')
+    assert.deepEqual(reloaded.history.turns[0].proposal.groups.map(group => group.state), ['applied', 'rejected', 'applied'])
+    const doc = (await read(many.url)).document
+    assert.equal(doc.cards.find(card => card.id === 'light').text, '柔和')
+    assert.equal(doc.cards.find(card => card.id === 'weather').text, '夜雨')
+    assert.equal(doc.edges[0].source_card, doc.cards.find(card => card.text === '窗前').id)
+    assert.equal(doc.edges[0].target_card, doc.cards.find(card => card.prompt?.segments[0]?.text === '近景').id)
+    console.log('集中确认', combinedReceipt.request_id)
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
 
   const third = await create('已过期')
   await speak('光照改为柔和')
