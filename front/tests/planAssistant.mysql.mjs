@@ -43,7 +43,8 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
     : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
-const port = workspaceReturn ? 39158 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const references = process.argv.includes('--references')
+const port = workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -374,7 +375,7 @@ async function run() {
     const sameName = await reread(studio + '/chat/sessions/canvas/' + trial.id + '/snapshot')
     assert.equal(sameName.history.plan_turns, undefined)
     assert.deepEqual(sameName.history.turns, [])
-    if (partial) {
+    if (partial || references) {
       const card = paired.document.cards.find(c => c.type === 'direction.shot')
       await page.locator('[data-card-id="' + card.id + '"] > header').first().click()
       if (await page.locator('.generation-editor-mask').isVisible()) await page.keyboard.press('Escape')
@@ -394,12 +395,21 @@ async function run() {
       } finally { gate.release.resolve() }
     }
     await page.getByRole('textbox', { name: '给画布助手发消息' }).fill(partial ? '只讨论当前选区，沿用刚才的摄影建议如何处理' : '延续之前的构图吗')
+    if (references) {
+      const sender = page.getByRole('textbox', { name: '给画布助手发消息' })
+      await sender.fill('仅核对 @')
+      await page.getByLabel('选择引用', { exact: true }).first().fill('镜头 2 ·')
+      await page.locator('.ant-select-item-option').filter({ hasText: '镜头 2 ·' }).first().click({ timeout: 5000 })
+      await sender.fill('仅核对刚才引用的镜头')
+    }
     await whileReplying(() => click('发送消息'), () => peer.request.post(a + '/assistant', { data: {
       ...turn.command, request_id: crypto.randomUUID(), revision: current.revision,
     } }))
     await page.getByText('延续门框构图。').waitFor()
-    assert.match(received[2], /只讨论机位/)
-    assert.match(received[2], /建议贴近门框/)
+    if (!references) {
+      assert.match(received[2], /只讨论机位/)
+      assert.match(received[2], /建议贴近门框/)
+    }
     await page.reload()
     await click('打开画布助手')
     await page.getByText('延续门框构图。').waitFor()
@@ -411,6 +421,23 @@ async function run() {
     const snapshot = await reread(studio + '/chat/sessions/canvas/' + canvas_id + '/snapshot')
     assert.deepEqual(snapshot.history.plan_turns, [turn])
     assert.equal(snapshot.history.turns.length, 1)
+    if (references) {
+      const basis = Object.entries(paired.document.fixed_source.shot_basis)
+      const [first] = basis.find(([, value]) => value.scene.id === 's0')
+      const [second] = basis.find(([, value]) => value.scene.id === 's1')
+      assert.deepEqual(snapshot.history.turns[0].context.target_card_ids, [second])
+      assert.ok(received.at(-1).includes(second))
+      assert.ok(!received.at(-1).includes(first))
+      const sender = page.getByRole('textbox', { name: '给画布助手发消息' })
+      await sender.fill('仅核对 @')
+      await page.getByLabel('选择引用', { exact: true }).first().fill('第 2 场 ·')
+      await page.locator('.ant-select-item-option').filter({ hasText: '第 2 场 ·' }).first().click({ timeout: 5000 })
+      await sender.fill('仅核对这一场')
+      const post = page.waitForResponse(r => r.url().endsWith('/turns') && r.request().method() === 'POST')
+      await click('发送消息')
+      assert.deepEqual((await post).request().postDataJSON().context.card_ids, [second])
+      await page.getByText('延续门框构图。').nth(1).waitFor()
+    }
     if (partial) {
       assert.equal(snapshot.history.turns[0].context.scope, 'selection')
       assert.equal(snapshot.history.turns[0].context.cards.length, 1)
@@ -421,7 +448,7 @@ async function run() {
     await page.getByRole('link', { name: '继续完善拍摄方案' }).click()
     const plan = await returned
     await plan.getByRole('button', { name: '打开方案助手' }).click()
-    await plan.getByText('延续门框构图。').waitFor()
+    await plan.getByText('延续门框构图。').first().waitFor()
     const preview = plan.getByRole('region', { name: '交付影响' })
     const count = received.length
     const savedPlan = await reread(a)
@@ -467,7 +494,7 @@ async function run() {
     assert.equal(task.target_id, before.id)
     assert.equal((await reread(a)).direction?.camera?.s0, undefined)
     assert.deepEqual((await reread(controls)).media_calls, [])
-    assert.equal(received.length, partial ? 5 : 4)
+    if (!references) assert.equal(received.length, partial ? 5 : 4)
     if (partial) {
       const session = studio + '/chat/sessions/canvas/' + canvas_id
       const checkSelection = async text => {

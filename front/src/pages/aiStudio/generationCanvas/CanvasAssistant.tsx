@@ -1,3 +1,4 @@
+import { assistantReferences, type AssistantReference } from './assistantReferences'
 import { chapterLocation } from '../directing/chapterNavigation'
 import { DiscussionText, pairedConversation } from '../chapter/components/PairedConversation'
 import { ChapterDestination } from './ChapterDestination'
@@ -18,7 +19,7 @@ import { useChatCompaction } from '../../../services/chatCompaction'
 import { useChatTurnLifecycle } from '../../../services/chatTurnLifecycle'
 import { canvasAssistantLifecycle } from './canvasAssistantLifecycle'
 import { ApiError, LlmService, StudioGenerationCanvasesService as Canvases } from '../../../services/generated'
-import type { CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
+import type { CanvasSnapshot, CanvasDocument, CanvasAssistantConfirmationChoice, CanvasAssistantDraftContext, CanvasAssistantExchange, CanvasAssistantGroupReference, CanvasAssistantLayout, CanvasAssistantMessage, CanvasAssistantVersionConfirmationChoice, ModelRead } from '../../../services/generated'
 import { AssistantEditGroups, AssistantProposal, groupIsPending, type ApprovalBatchSelection, type CardReviewScope } from './AssistantProposal'
 import { AssistantMarkdown } from './AssistantMarkdownTable'
 import { AssistantProposalResult } from './AssistantProposalResult'
@@ -83,7 +84,8 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+  outputs?: CanvasSnapshot['current_outputs']
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
   writePrompt?: Ref<WritePrompt>
@@ -142,13 +144,18 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const [externalGroups, setExternalGroups] = useState<Record<string, CanvasAssistantGroupReference[]>>({})
   const [referenceGroups, setReferenceGroups] = useState<{ id: string; name: string; members: string[] }[]>([])
   const [browseReferences, setBrowseReferences] = useState(false)
-  const referenceIds = [...new Set([...cardReferences, ...referenceGroups.flatMap(group => group.members)])]
+  const options = useMemo(() => assistantReferences(document, outputs, uiText), [document, outputs, uiText])
+  const [pins, setPins] = useState<AssistantReference[]>([])
+  const referenceIds = [...new Set([...cardReferences, ...referenceGroups.flatMap(group => group.members),
+    ...pins.flatMap(pin => pin.members)])]
   const referenceIsMissing = referenceIds.some(id => !cards.some(card => card.id === id))
+    || pins.some(pin => !options.some(option => option.value === pin.value))
   const addCardReferences = (ids: string[]) => {
     setCardReferences(previous => [...new Set([...previous, ...ids])])
     pending.current = undefined
   }
   const [referenceFiles, setReferenceFiles] = useState<PendingReference[]>([])
+  const attachmentIds = [...new Set([...referenceFiles.map(file => file.id), ...pins.flatMap(pin => pin.file ? [pin.file] : [])])]
   const [uploadingReference, setUploadingReference] = useState(false)
   const [confirmationHint, setConfirmationHint] = useState<string>()
   const composer = useRef<HTMLFormElement>(null)
@@ -290,7 +297,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
   const independentChapter = !document.fixed_source?.shooting_plan_id && !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
   const canSend = !!draftText && !!turns && !draftPromoting &&
-    !stopping && !savingModel && !savingApproval && !uploadingReference && !referenceIsMissing &&
+    !stopping && !savingModel && !savingApproval && !uploadingReference && attachmentIds.length <= 4 && !referenceIsMissing &&
     !pendingQuestion && !lifecycle.busy && !sending
   const panelId = 'canvas-assistant-' + canvasId
 
@@ -336,6 +343,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     setRepairSource(undefined)
     setReferenceFiles([])
     setCardReferences([])
+    setPins([])
     setReferenceGroups([])
     setExternalReferences({})
     setExternalGroups({})
@@ -698,7 +706,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       } else holdTextConfirmation()
       return
     }
-    if (!resume && (pendingQuestion || referenceIsMissing)) return
+    if (!resume && (pendingQuestion || referenceIsMissing || attachmentIds.length > 4)) return
     if (!resume && independentChapter && !text.startsWith(uiText('当前画布') + ' · ')) {
       const plan = /(?:另建|新建|创建|另做|正式|拍摄).{0,8}方案|(?:new|separate|formal) shooting plan/i.test(text)
       const supplement = /(?:补|加|添|增).{0,12}(?:镜头|空镜)|补(?:一|几|两)?镜|add (?:a |another )?shot/i.test(text)
@@ -709,7 +717,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       }
     }
     const useCurrentSelection = /当前(?:选区|选择|选中)|只(?:改|修改|处理)选中的?卡|\bcurrent selection\b/i.test(text)
-    const explicitReferences = useCurrentSelection ? [] : referenceIds
+    const explicitReferences = referenceIds
     const crossCanvas = useCurrentSelection ? [] : Object.entries(externalReferences).filter(([, ids]) => ids.length)
       .map(([canvas_id, card_ids]) => ({
         canvas_id, card_ids,
@@ -722,10 +730,10 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
           request_id: crypto.randomUUID(),
           stream_reply: true,
           repairs: repairSource,
-          attachment_file_ids: referenceFiles.map(file => file.id),
+          attachment_file_ids: attachmentIds,
           review_attachment_file_ids: referenceFiles.filter(file => file.allowReview).map(file => file.id),
           canvas_references: crossCanvas,
-          context: { ...readDraft(), scope: 'auto', card_ids: explicitReferences.length ? explicitReferences : selectedCards },
+          context: { ...readDraft(), scope: explicitReferences.length ? 'selection' : 'auto', card_ids: explicitReferences.length ? explicitReferences : selectedCards },
         }
     const consumeDraft = !resume || (!!(resume.submit_preview_id || resume.revises_card_id) && draft.trim() === text)
       || (replan && pending.current === resume && draft.trim() === text)
@@ -735,6 +743,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       setDraft('')
       setReferenceFiles([])
       setCardReferences([])
+      setPins([])
       setReferenceGroups([])
       setExternalReferences({})
       setExternalGroups({})
@@ -784,6 +793,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
         setRepairSource(requestBody.repairs ?? undefined)
         setReferenceFiles(referenceFiles)
         setCardReferences(cardReferences)
+        setPins(pins)
         setReferenceGroups(referenceGroups)
         setExternalReferences(externalReferences)
         setExternalGroups(externalGroups)
@@ -1146,7 +1156,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
                 {issue.source_card && issue.target_card && <span> · {issue.source_card} → {issue.target_card}</span>}
               </li>)}</ul>
               <WorkbenchButton variant="quiet" disabled={!!runningId || sending || !!draftText ||
-                !!referenceFiles.length || !!cardReferences.length || !!Object.keys(externalReferences).length} onClick={() => {
+                !!referenceFiles.length || !!referenceIds.length || !!Object.keys(externalReferences).length} onClick={() => {
                 updateDraft(uiText('请修正未完成的画布操作。'))
                 setRepairSource(turn.request_id)
                 composer.current?.querySelector('textarea')?.focus()
@@ -1396,6 +1406,10 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
           {(add, attachments) => <>
             {attachments}
             {(!!referenceIds.length || Object.values(externalReferences).some(ids => ids.length)) && <div className="canvas-assistant-files" aria-label={uiText('引用卡片')}>
+              {pins.map(pin => <WorkbenchButton key={pin.value} variant="quiet" onClick={() => {
+                setPins(current => current.filter(item => item.value !== pin.value))
+                pending.current = undefined
+              }}>{pin.label} ×</WorkbenchButton>)}
               {cardReferences.map(id => {
                 const card = cards.find(item => item.id === id)
                 return <WorkbenchButton key={id} variant="quiet" onClick={() => {
@@ -1437,6 +1451,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
                 </details>
               })}
             </div>}
+            {attachmentIds.length > 4 && <Alert type="warning" message={uiText('最多引用 4 份素材')} />}
             {referenceIsMissing && <Alert type="warning" message={uiText('请移除失效引用或更新编组后继续。')} />}
             {browseReferences && <Select aria-label={uiText('选择引用')} placeholder={uiText('选择引用')} value={null}
               showSearch optionFilterProp="label" onChange={value => {
@@ -1446,13 +1461,21 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
                 if (kind === 'group' && group?.card_ids?.length && !referenceGroups.some(item => item.id === id)) {
                   setReferenceGroups(previous => [...previous, { id, name: group.name, members: group.card_ids ?? [] }])
                   pending.current = undefined
+                } else if (kind === 'pin') {
+                  const pin = options.find(option => option.value === value)
+                  if (pin && !pins.some(item => item.value === value)) setPins(previous => [...previous, pin])
+                  pending.current = undefined
                 } else if (kind === 'card') addCardReferences([id])
                 setBrowseReferences(false)
               }} options={[
+                ...options,
                 ...(document.groups ?? []).filter(group => group.kind !== 'stack' && group.card_ids?.length)
                   .map(group => ({ value: 'group:' + group.id, label: group.name })),
-                ...cards.map(card => ({ value: 'card:' + card.id,
-                  label: ('name' in card && card.name) || uiText(cardTitles[card.type ?? ''] ?? card.type ?? '卡片') + ' · ' + card.id.slice(0, 8) })),
+                ...(document.storyboard?.shots ?? []).map((shot, index) => ({
+                  value: 'card:' + shot.card_id, label: uiText('镜头') + ' ' + (index + 1) + ' · ' + shot.card_id,
+                })),
+                ...cards.filter(card => !document.storyboard?.shots.some(shot => shot.card_id === card.id)).map(card => ({ value: 'card:' + card.id,
+                  label: (document.display_titles?.['card:' + card.id] || ('name' in card && card.name) || uiText(cardTitles[card.type ?? ''] ?? card.type ?? '卡片')) + ' · ' + card.id })),
               ]} />}
             <Suggestion block items={() => starters.map(value => ({ label: uiText(value), value: uiText(value) }))}
               onSelect={fillSuggestion}>
