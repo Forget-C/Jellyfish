@@ -3236,6 +3236,13 @@ try {
       assert.equal(parameterRequests, sent)
       assert.equal((await (await fetch(canvasUrl)).json()).data.revision, revision)
       if (parameterMode === 'defer') {
+        const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
+        await composer.fill('直接改成 5 秒')
+        await composer.press('Enter')
+        assert.equal(await composer.inputValue(), '直接改成 5 秒')
+        await composer.fill('继续')
+        await composer.press('Enter')
+        assert.equal(await composer.inputValue(), '')
         await question.getByRole('button', { name: '暂缓这一项', exact: true }).click()
         await question.waitFor({ state: 'hidden', timeout: 5000 })
         const deferred = await readCanvasChat(canvas.id)
@@ -3244,8 +3251,7 @@ try {
         if (canvas.name === '模型') {
           await panel.getByRole('button', { name: '继续回答', exact: true }).click({ timeout: 5000 })
         } else {
-          const composer = panel.getByRole('textbox', { name: '给画布助手发消息' })
-          await composer.fill('继续', { timeout: 5000 })
+          await composer.fill('继续')
           await composer.press('Enter')
         }
         await question.getByText(parameterQuestion).waitFor({ timeout: 5000 })
