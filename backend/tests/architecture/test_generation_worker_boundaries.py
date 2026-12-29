@@ -117,10 +117,13 @@ def task_writes(path, source):
 
         def visit_Assign(self, node):
             kind = self.kind(node.value)
-            for target in node.targets:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
                 if isinstance(target, ast.Name) and kind in {"Task", "task-query", "task-row", "delete", "update", "insert", "setattr"}:
                     self.aliases[target.id] = kind
             self.generic_visit(node)
+
+        visit_AnnAssign = visit_Assign
 
         def visit_Attribute(self, node):
             if isinstance(node.ctx, (ast.Store, ast.Del)):
@@ -198,3 +201,13 @@ async def run(db):
     assert task_writes("services/run.py", source) == [
         "services/run.py:6 found.status", "services/run.py:7 revise",
     ]
+
+
+def test_typed_alias_cannot_hide_lifecycle_write():
+    source = """from app.models.task import Task
+def finish(task: Task):
+    row: Task = task
+    projection.status = row.status
+    row.status = 'done'
+"""
+    assert task_writes("services/run.py", source) == ["services/run.py:5 row.status"]

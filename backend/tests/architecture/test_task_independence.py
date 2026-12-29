@@ -60,10 +60,14 @@ def violations(path, source):
     if task:
         for site in business_dispatch(tree):
             errors.append(f"{path}:{site.lineno} business dispatch: {ast.unparse(site)}")
+    lookups = {"getattr"}
+    for stmt in ast.walk(tree):
+        if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Name) and stmt.value.id in lookups:
+            lookups.update(target.id for target in stmt.targets if isinstance(target, ast.Name))
     reflected = {
         target.id for stmt in ast.walk(tree)
         if isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Call)
-        and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id == "getattr"
+        and isinstance(stmt.value.func, ast.Name) and stmt.value.func.id in lookups
         for target in stmt.targets if isinstance(target, ast.Name)
     }
     for node in ast.walk(tree):
@@ -73,7 +77,7 @@ def violations(path, source):
             errors.append(f"{path}:{node.lineno} dynamic: {node.id}")
         # S02e 可读取计量字段，但不能直接执行反射得到的方法。
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Call):
-            if isinstance(node.func.func, ast.Name) and node.func.func.id == "getattr":
+            if isinstance(node.func.func, ast.Name) and node.func.func.id in lookups:
                 errors.append(f"{path}:{node.lineno} dynamic: {ast.unparse(node)}")
         if isinstance(node, ast.ImportFrom):
             if node.level:
@@ -144,7 +148,7 @@ def business_dispatch(tree):
         )
 
     nodes = list(ast.walk(tree))
-    helpers = {node.name: node.args.args for node in nodes if isinstance(node, ast.FunctionDef)}
+    helpers = {node.name: node.args for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     # 调用可能出现在定义之后，按传参和本地别名传播到集合稳定。
     size = 0
     while size != len(selectors):
@@ -157,8 +161,14 @@ def business_dispatch(tree):
             ):
                 selectors.update(target.id for target in node.targets if isinstance(target, ast.Name))
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                params = helpers.get(node.func.id, [])
-                for param, arg in zip(params, node.args):
+                params = helpers.get(node.func.id)
+                if params is None:
+                    continue
+                names = {param.arg for param in params.args + params.kwonlyargs}
+                for keyword in node.keywords:
+                    if keyword.arg in names and uses_selector(keyword.value):
+                        selectors.add(keyword.arg)
+                for param, arg in zip(params.posonlyargs + params.args, node.args):
                     if uses_selector(arg):
                         selectors.add(param.arg)
     for node in nodes:
@@ -174,3 +184,18 @@ def business_dispatch(tree):
             if node.func.attr == "get" and node.args and uses_selector(node.args[0]):
                 if not isinstance(node.args[0], (ast.Tuple, ast.Constant)):
                     yield node
+
+
+def test_keyword_forwarding_cannot_hide_dispatch():
+    source = """
+def choose(*, tag):
+    return run if tag == "special" else stop
+choose(tag=request.operation_key)
+"""
+    assert violations(TASK + "sample.py", source) == [
+        'core/contracts/task_operations/sample.py:3 business dispatch: tag == \'special\'',
+    ]
+
+
+def test_reflection_alias_cannot_hide_dynamic_execution():
+    assert violations(RULES + "sample.py", "lookup = getattr\nlookup(adapter, name)()")
