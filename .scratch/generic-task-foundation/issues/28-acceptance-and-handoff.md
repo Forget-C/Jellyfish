@@ -15,3 +15,65 @@
 - [ ] 错版执行、越权反馈、错误交付、禁止动作生效、未知请求重发、公共核心新增业务分支或扩展必须改核心均阻断验收。分开报告基线清点、V1 行为、静态检查与后续待验项。
 - [ ] 向 S02g.2 交接精简、画布远端视频、本地处理的对照及待采指标，还有字段读写点、可证版本映射、活动任务与历史保护风险。数据库切换、实际执行、并发、恢复和事务尚待验证。
 - [ ] 向 S02g.3～S02g.6 留下唯一主责、入口差异与退出条件。保留 S02e.7 与 S02f.2 的原始限定结论，不恢复原编排路线，不将本批通过视为部署授权。
+
+## Comments
+
+### H-04 证据索引，最终签收待验
+
+固定基线 `be7f84d9e`，检查对象为 `5aef2db7b` 加本票测试包标记。按各票 Blocked by 重新核对 28 个编号及 44 条不重复直接边，每条均指向已有较小编号，无环。逐票取故事与规格对照，并集为 1～64 和 A～H 各 01～04。下表是追溯关系，覆盖计数不能证明通过。
+
+票号链接到逐项记录，包括首败和限制。01、03～11 只确认源码和历史出处。英文样本组对应 backend/tests/task_operations/test_组名.py，按 26 的清单核对断言与拒绝。架构文件在 backend/tests/architecture 下。24、27 的静态检查不能排除任意运行期动态调用。
+
+| 票 | 直接依赖 | 故事 | 场景 | 证据入口 |
+| --- | --- | --- | --- | --- |
+| [01](01-operation-inventory.md) | 无 | 1、2、7 | A-01 | 逐键表 |
+| [02](02-first-operation-call.md) | 无 | 9、10、11、16、33、34、43、57、58 | B-01、E-01 | ordinary |
+| [03](03-protected-task-writes.md) | 无 | 49、52、53、54、59 | G-02 | task_write_sites.txt |
+| [04](04-asset-analysis-and-chat.md) | 01 | 3、4、14、51 | A-02、A-03 | 资产与会话 |
+| [05](05-media-cards-and-reports.md) | 01 | 3、4、6、13、45、51、61、62 | A-02、A-03 | 媒体及报告 |
+| [06](06-chapter-source-and-script.md) | 01 | 3、5、12、28、44、60 | A-02、A-03 | 章节及工具 |
+| [07](07-shooting-and-storyboard.md) | 01 | 3、5、8 | A-02、A-03 | 逐场和批次 |
+| [08](08-retired-operations-and-upgrade-reads.md) | 01 | 2、6、22、32、54 | A-01、A-03 | 退役及迁移 |
+| [09](09-recovery-usage-and-maintenance.md) | 01 | 5、6、7、32、39、50 | A-03 | 恢复与计量 |
+| [10](10-comparison-baselines.md) | 05、06 | 60、61、62、63 | H-03 | 三路对照 |
+| [11](11-baseline-evidence.md) | 04、07、08、09、10 | 1、2、3、4、5、6、7、8、59、63 | A-01、A-02、A-03、A-04 | 组合与历史出处 |
+| [12](12-optional-capabilities.md) | 02 | 9、14、15、16、38 | B-03、B-04 | capabilities |
+| [13](13-exact-version-resolution.md) | 02 | 18、20、21、22、23、32 | C-03、C-04 | versions |
+| [14](14-consistent-registration.md) | 12、13 | 17、18、19、24 | C-01、C-02 | assembly |
+| [15](15-trusted-submission.md) | 02 | 25、26、31、32、33、58 | D-01、D-02、E-01 | submission |
+| [16](16-intent-and-snapshot.md) | 15 | 27、28、29 | D-03 | snapshot |
+| [17](17-lookup-resume-retry-redo.md) | 13、16 | 21、27、30、32 | D-04 | recovery |
+| [18](18-scoped-feedback.md) | 12、15 | 31、35、37、39、55 | E-03、G-03 | feedback |
+| [19](19-public-output-and-failures.md) | 18 | 35、36、40、58 | E-02、E-04 | feedback |
+| [20](20-checkpoint-and-wait.md) | 18 | 37、39、41、48 | E-03、F-01 | feedback |
+| [21](21-remote-receipts.md) | 12 | 38、41、42、58 | F-01、F-02 | remote |
+| [22](22-target-outcomes.md) | 15 | 12、13、43、44、45、48 | B-02、F-03 | targets |
+| [23](23-first-valid-delivery.md) | 18、22 | 39、46、47、48 | F-04 | delivery |
+| [24](24-task-and-agent-independence.md) | 02 | 49、50、51、52、54 | G-01 | test_task_independence.py |
+| [25](25-ordinary-extension.md) | 14、18 | 49、51、55、56 | G-03、G-04 | assembly |
+| [26](26-independent-v1-replay.md) | 17、19、20、21、23、25 | 57、58 | H-01 | replay.py |
+| [27](27-architecture-delta.md) | 03、11、24、25 | 7、8、52、53、54、55、56、59 | H-02、G-01、G-02、G-03、G-04 | 架构差异 |
+| 28 | 26、27 | 57、58、59、60、61、62、63、64 | H-04 | 本节及最终复验 |
+
+### 后续责任与退出条件
+
+- 11 的逐键清单确认在用 23（含 17 OneShot），退役 3，另列旧名 canvas_auto_check。十类入口中，同键不同目标、审批、直接调用、自动处理分别保留。S02g.2 切换前按 10 固定同输入、负载、容差与判据，分采受理、完成和活跃时间、资源、数据库读写、锁等待、快照大小和实收次数。精简追原稿、判重、公开正文、候选及采用。画布视频追原请求查回、取消、迟到下载和文件交付。本地首尾帧及音频各验手动与现有自动入口的适用组合、文件引用、资源归还与零模型调用。
+- 字段切换按 03、08、09 同验 tasks.kind 读写、展示与筛选、活动任务接管和历史读取。17 项输出版本不能推出执行版本，逐键举证映射，未知版本禁止执行。真实升级、重入、恢复、并发领取与失权、交付事务回滚和防重均待验。
+- S02g.2 通过后，按 11 的唯一主责分给 .3 资产媒体交互 9 项（区分直接与后台、助手授权），.4 章节原文剧本 5 项（区分草稿、正式章、等待），.5 拍摄工作台分镜 9 项（区分逐场、批次与采用）。试点计入原批。逐入口同条件核对授权、实收、失败、恢复、历史读取及旧调用清零。.6 汇总三批、退役和新增变体，复核升级、旧机制退出、成本和同版全量回归。
+- 保留 11 记录的 S02e.7 原 84/86，U-01、J-04 与故事 146 部分通过，后续限定复验不外推。S02f.2 的 G-03、G-05、G-06 缺证，维护降本未证、性能超限和 F682 失败保留。编排继续暂停，本票不授权部署。
+
+### 联合集成待验
+
+用 git log、merge-base、diff 和 show 核对下列分支，和固定基线的共同祖先均为 2c26ec4b2。三者均未合入。合并后在同一提交重新清点 01、03～11，检查迁移头、契约、架构差异，重跑 26～28 与相关业务回归，逐项列明进入 .2 前的阻塞。
+
+- S11 83bbcb7e5，区分 plan_assistant.discuss 讨论、注册、开放、工具资格、审批、创建与真实执行。补 11 所列缺证。
+- S12b 48b933ab9，task_queries 同文件后继 retry_of_task_id 读取合法。可恢复输入、未知输出及引用释放与 S10b 的 remote_status 未知保护必须共存。
+- S10b de85ccc8e，核对确定未发出后重排继承 started_at、deadline_at，Worker 按剩余额度执行。验证未知回执不重发、取消前后文件保护、恢复和迟到结果。
+
+### 集成前检查
+
+- 首次 uv run --frozen pytest -q 收集时，standard_workflows 和 task_operations 的 test_assembly 同名冲突。新增 tests/task_operations/__init__.py 隔离模块名，未改断言或收集范围。
+- backend 独立环境运行 python -m tests.task_operations.replay all，135 通过。python -m pytest --noconftest -q tests/architecture，118 通过。uv run --frozen pylint app 10/10。
+- 错版执行、越权反馈、错误交付、禁止动作生效、未知请求重发、核心新增业务分支、普通扩展须改核心任一出现均阻断。待全部合入后双线审查、集中修复与同版复验。未执行真实服务、业务数据、隔离实验和迁移验证。
+- basedpyright --level error 未通过，11658 对固定基线 11613。新增 45 项包括公共包 3 个导入环、feedback 4 个未初始化字段、架构测试 4 项及无模型样本 34 项，交集中修复。保留基线失败。
+- 补包标记后 python -m pytest -q 已越过全量收集，运行中，最终结果待同版交接补录。不得将未完成、跳过或缺证计作通过。
