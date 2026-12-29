@@ -2522,7 +2522,21 @@ async def prepare():
 
 
 if __name__ == '__main__':
-    if os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
+    if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1':
+        from app.config import settings
+        import re
+
+        if not database_url or parsed.host != '127.0.0.1':
+            raise ValueError('Private browser storage requires isolated local MySQL')
+        bucket = 'jf20-' if parsed.port == 33220 else 'jf17-'
+        if (not ((parsed.port in (27401, 27411) and re.fullmatch(r'jellyfish_check_s10b74_\w+', parsed.database))
+                 or (parsed.port == 33220 and re.fullmatch(r'jellyfish_check_s12b20_\d+', parsed.database)))
+                or settings.s3_endpoint_url != f'http://127.0.0.1:{parsed.port + 4}'
+                or settings.s3_bucket_name != bucket + parsed.database.split('_')[-1].lower()
+                or settings.s3_orphan_cleanup_scope):
+            raise ValueError('Only a dedicated loopback casting fixture bucket is allowed')
+        Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE']).mkdir(parents=True, exist_ok=True)
+    elif os.environ.get('CANVAS_BROWSER_MEDIA_STORAGE'):
         from app.core import storage
         media_dir = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'])
         media_dir.mkdir(parents=True, exist_ok=True)
@@ -2581,6 +2595,15 @@ if __name__ == '__main__':
     # 同版本数据库的旧动态卡由旧版公开 API 制样，新进程只接管隔离库。
     if cutover != 'resume' and os.getenv('CANVAS_RESUME_HISTORY') != '1':
         asyncio.run(prepare())
+        if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1':
+            from app.core import storage
+            names = ['asset.png']
+            if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
+                names.extend(['costume.png', 'library.png'])
+            for filename in names:
+                data = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], filename).read_bytes()
+                asyncio.run(storage.upload_file(key='files/' + filename, data=data, content_type='image/png'))
+
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
     if os.getenv('CHAPTER_IDENTITY_TEST'):

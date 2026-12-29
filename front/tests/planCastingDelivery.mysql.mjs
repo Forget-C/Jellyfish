@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const librarySource = process.argv.includes('--library')
+const fileUses = process.argv.includes('--file-uses')
 const journey = process.argv.includes('--casting-journey')
 const windowTrial = journey || process.argv.includes('--window')
 const exitSource = process.argv.includes('--exit-source')
@@ -16,10 +17,11 @@ const undoLinked = process.argv.includes('--undo-linked')
 const linked = undoLinked || process.argv.includes('--linked')
 const produce = linked || withdraw || namesakes || process.argv.includes('--produce')
 assert.ok(exitSource ? librarySource && !namesakes : !withdraw || !(namesakes || librarySource), '逐级撤回使用候选建档')
+assert.ok(!fileUses || !(produce || windowTrial), '文件用途样本独立执行')
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  journey
+  journey || fileUses
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:274[01]1\/jellyfish_check_s10b74_\w+$/
     : undoLinked
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24301\/jellyfish_check_s10b43_\w+$/
@@ -41,7 +43,7 @@ assert.match(
 const trace = process.argv.includes('--trace')
 const movie = journey && process.env.TMPDIR + '/sample.mp4'
 if (movie) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264', movie])
-const port = journey ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = journey || fileUses ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -74,8 +76,9 @@ const {
 } = await chapterDeliveryRuntime({
   prefix: 'joint44-',
   port,
-  apiPort: windowTrial || produce ? port + 1 : port + 100,
+  apiPort: fileUses || windowTrial || produce ? port + 1 : port + 100,
   env: {
+    ...(fileUses && { CANVAS_BROWSER_PRIVATE_BUCKET: '1' }),
     ...(movie && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie }),
     PORTRAIT_BROWSER_FIXTURE: '1',
     CHAPTER_IDENTITY_TEST: '1',
@@ -304,6 +307,7 @@ async function run() {
       assert.equal(files.size, 4)
 
       actor = one
+      if (fileUses) imported = { project, original: await image(local), copy: await image(one) }
       if (exitSource) {
         await portrait.locator('rect').evaluate(rect => rect.setAttribute('fill', 'teal'))
         const costumeFace = await portrait.screenshot({ clip: { x: 0, y: 0, width: 180, height: 100 } })
@@ -372,6 +376,11 @@ async function run() {
       },
     ],
   }
+  if (fileUses) {
+    const mirror = script.scenes.pop()
+    script.scenes[0].participants.push(...mirror.participants)
+    script.scenes[0].items.push(...mirror.items)
+  }
   const adopted = await send(path, { structured_script: script }, 'PATCH')
   if (adopted.structured_script.identity_basis.status !== 'confirmed') {
     await send(
@@ -416,6 +425,7 @@ async function run() {
     }
     const look = await send(url + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
     if ((linked || withdraw) && name === '青衣' && !choices) choices = look.images
+    if (fileUses && name === '翻窗替身') return { ...look.images.find(image => !image.is_primary), character_id: id }
     const member = uncastPrimary || (linked && name === '青衣') ? look.images.find(i => !i.is_primary && i.actual_actor?.id === actor.id) : look.images[1]
     if (linked && name === '白衣') namesakePhoto = look.images.find(i => i.id !== member.id)
     return { ...member, character_id: id }
@@ -424,7 +434,7 @@ async function run() {
   await send(studio + '/entities/character', { id: youngRole, name: '青衣', project_id })
   let young
 
-  const stunt = journey && await prepare('翻窗替身', ['brown', 'yellow'], 'BACK')
+  const stunt = (journey || fileUses) && await prepare('翻窗替身', ['brown', 'yellow'], 'BACK')
   const old = await prepare('白衣', ['blue', 'white'], 'FRONT')
   await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id)
   await button('新建拍摄方案').click()
@@ -443,7 +453,7 @@ async function run() {
   }
   await save('保存方案')
   page.setDefaultTimeout(linked ? 18000 : 7000)
-  const place = (label) => '.*· ' + (!produce && label === '老年林渡' ? 2 : 1) + ' · #. ' + label
+  const place = (label) => '.*· ' + (fileUses && ['递表者', '接表者'].includes(label) ? 3 : !produce && label === '老年林渡' ? 2 : 1) + ' · #. ' + label
   const open = (label) => button(new RegExp('选用定妆照' + place(label))).click()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })
   const choose = async (label, role, angle, purpose, order, reuse) => {
@@ -591,7 +601,7 @@ async function run() {
         await page.getByLabel('起始秒').fill('1')
         await page.getByLabel('结束秒').fill('3')
         await page.getByLabel('片段替身').fill('阿武')
-        if (journey) {
+        if (journey || fileUses) {
           await button('指定片段图片').click()
           await button('选用 ' + (await read(studio + '/files/' + stunt.file_id)).name).click()
           await page.getByLabel('图片用途').last().fill('翻窗背影')
@@ -616,7 +626,7 @@ async function run() {
   }
 
   {
-    for (const n of [1, 2]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
+    for (const n of fileUses ? [1] : [1, 2]) await page.getByLabel('拟交付第 ' + n + ' 场', { exact: true }).check()
     console.log('PREVIEW', (await page.getByRole('region', { name: '交付准备预览' }).innerText()).replaceAll('\n', ' | '))
   }
 
@@ -775,11 +785,24 @@ async function run() {
     assert.deepEqual(before.document.display_titles, after.document.display_titles)
     assert.deepEqual(before.document.cards, after.document.cards)
     await check(after)
+    if (fileUses) {
+      const { fileCastingUses } = await import('./fileCastingUses.mjs')
+      await fileCastingUses({ read, device, studio, origin, current, after, young, old, stunt, right: affected.casting.photo, buffers })
+    }
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id)
     await page.getByRole('link', { name: current.name, exact: true }).click()
     await button('门左青年').waitFor()
     assert.deepEqual(await read(canvasUrl), after)
     assert.deepEqual(await read(target), current)
+    if (fileUses && imported) {
+      await send(controls, { subject: ['default', 'reader'], denied_projects: [imported.project.id] })
+      const source = studio + '/files/' + imported.original.file_id
+      assert.equal((await page.request.get(source)).status(), 404)
+      const copy = await read(studio + '/files/' + imported.copy.file_id)
+      assert.ok(!JSON.stringify(copy).includes(imported.project.id))
+      assert.ok(!JSON.stringify(copy).includes(imported.original.file_id))
+      await send(controls, { subject: ['default', 'admin'] })
+    }
     const calls = await send(controls)
     for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'calls'])
       assert.deepEqual(callsBefore[key], calls[key])
