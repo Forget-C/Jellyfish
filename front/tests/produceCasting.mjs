@@ -85,7 +85,7 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   assert.equal(check.input.text, prompt)
   assert.equal(check.model.id, 'story-image-model')
   assert.equal(check.revision, ready.revision)
-  assert.deepEqual(check.input.mapping.map(m => m.media_position), [1, 2])
+  assert.deepEqual(check.input.mapping.filter(m => m.source).map(m => m.media_position), members.map((_, i) => i + 1))
   const dialog = page.getByRole('dialog', { name: '运行预检' })
   await dialog.waitFor()
   assert.ok((await dialog.innerText()).includes(prompt), await dialog.innerText())
