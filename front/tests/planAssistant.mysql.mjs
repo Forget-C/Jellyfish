@@ -47,6 +47,7 @@ journey: try {
   assert.ok((await saved).ok())
   const scenes = ['第一场关灯', '第二场敲门'].map((text, i) => ({ id: 's' + i, location: '门外', items: [{ id: 'a' + i, kind: 'action', text }] }))
   const chapter = await send(path, { structured_script: { scenes } }, 'PATCH')
+  let candidate
   const create = async name => {
     const url = path + '/shooting-plans/' + crypto.randomUUID()
     const edit_token = crypto.randomUUID()
@@ -54,6 +55,24 @@ journey: try {
     if (deliver) for (const item of ['a0', 'a1']) {
       plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
         add_shot: { id: crypto.randomUUID(), item_ids: [item], intent: '门框', technique: '平视', picture: '门外', duration: 4 } }, 'PUT')
+    }
+    if (deliver && name === '门外长镜') {
+      const task = await send(url + '/direction-tasks', { edit_token, revision: plan.revision, camera: true,
+        target: 's0', request_id: crypto.randomUUID() })
+      const endpoint = api + '/api/v1/film/tasks/' + task.task_id + '/result'
+      for (let attempt = 0; attempt < 100; attempt++) {
+        const result = await reread(endpoint)
+        if (result.status === 'succeeded') {
+          candidate = { endpoint, result, id: task.task_id }
+          break
+        }
+        assert.notEqual(result.status, 'failed', result.error)
+        await page.waitForTimeout(150)
+      }
+      assert.ok(candidate)
+      assert.match(JSON.stringify(candidate.result), /中景从远端客观观察/)
+      assert.equal(candidate.result.metadata.design_targets.camera, 's0')
+      assert.equal(candidate.result.result.status, 'candidate')
     }
     await send(url + '/editor', { action: 'release', edit_token })
     return url
@@ -158,6 +177,10 @@ journey: try {
       assert.match(await log.innerText(), /只讨论机位.*延续门框构图.*第一场也可沿用/s)
       assert.deepEqual((await reread(canvas)).document, paired.document)
     }
+    assert.deepEqual(await reread(candidate.endpoint), candidate.result)
+    const task = (await reread(api + '/api/v1/film/tasks')).items.find(row => row.task_id === candidate.id)
+    assert.equal(task.target_id, before.id)
+    assert.equal((await reread(a)).direction?.camera?.s0, undefined)
     assert.deepEqual((await reread(controls)).media_calls, [])
     assert.equal(received.length, partial ? 5 : 4)
     break journey
