@@ -266,7 +266,7 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
       }
       const { manualHandoff } = await import('./manualHandoff.mjs')
       const originalPlan = (process.argv.includes('--optimize-check') || process.argv.includes('--redo-check')) && await read(detail)
-      await manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
+      await manualHandoff({ page, device, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
       if (originalPlan) assert.deepEqual(await read(detail), originalPlan)
       await verifyCalls(after, process.argv.includes('--five-versions') ? passive.filter(key => key !== 'check_calls') : passive)
