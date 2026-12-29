@@ -106,8 +106,9 @@ def group_check_reply(payload, blocks):
     pixels, audio, glasses = inspect_check_media(blocks)
     control['check_calls'].append({**payload, 'pixels': pixels, 'audio': audio})
     if 'left' in payload:
+        end = payload['left'].get('duration_ms', 3000)
         reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
-                 'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
+                 'left': {'description': '红色片尾', 'start_ms': end - 1000, 'end_ms': end},
                  'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
     else:
         evidence = [{'token': row['token'], 'description': row.get('text') or '画面可见',

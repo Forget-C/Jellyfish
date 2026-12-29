@@ -132,7 +132,7 @@ export async function verifyHistoryCheck({ corridor, page, versions, b, read, sa
   }
   if (process.argv.includes('--file-impacts')) {
     const { verifyFileImpacts } = await import('./fileImpacts.mjs')
-    return verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, alternate: versions[0].file_id })
+    return verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate: versions[0].file_id })
   }
   if (corridor) return report
   if (!process.argv.includes('--replace-check')) return
