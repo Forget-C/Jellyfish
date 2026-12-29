@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, alternate }) {
+export async function verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate }) {
   const id = copy.file_id
   const file = key => api + '/api/v1/studio/files/' + key
   const note = '保留第二版的光线'
@@ -37,6 +37,8 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   assert.equal((await read(file(alternate))).history_eligibility, 'retain')
   const ids = [await submit(alternate), await submit(alternate)].sort()
   assert.equal(new Set([...ids, ...selectedIds]).size, 4)
+  const deletion = process.argv.includes('--delete-report') && await import('./reportDeletion.mjs')
+  const joint = deletion && await deletion.prepareJointReport({ b, read, save, copy, submit, versions, reports, page })
   const draft = await read(b())
   const doc = draft.document
   doc.cards = doc.cards.filter(card => card.id !== copy.id)
@@ -44,6 +46,7 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   doc.input_order.check.check_basis = ['check-video']
   delete doc.display_titles['card:' + copy.id]
   doc.material_notes = { [id]: note }
+  if (joint) doc.material_notes[joint.third] = joint.note
   await save(b, draft)
   const before = await read(controls)
   const selected = await read(file(id))
@@ -75,6 +78,10 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
     await modal.getByText('仅核对当前文件，关闭详情后取消选择，不会删除原件。').waitFor({ timeout: 5000 })
     assert.equal(await include.isChecked(), true)
   }
+  if (joint) {
+    await deletion.verifyReportDeletion({ page, files, history, joint, read, reports, file, download, tasks })
+    return verifyNoCalls(await read(controls))
+  }
   await choose()
   const changed = await read(b())
   changed.document.material_notes[alternate] = '保留第一版的光线和动作'
@@ -98,8 +105,11 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   await identity({ subject: ['default', 'admin'] })
   await files.close()
   assert.equal((await page.request.delete(url)).status(), 409)
-  const after = await read(controls)
-  for (const key of ['media_calls', 'calls', 'check_calls', 'analysis_calls', 'direction_calls', 'video_posts']) {
-    assert.deepEqual(after[key], before[key])
+  verifyNoCalls(await read(controls))
+
+  function verifyNoCalls(after) {
+    for (const key of ['media_calls', 'calls', 'check_calls', 'analysis_calls', 'direction_calls', 'video_posts']) {
+      assert.deepEqual(after[key], before[key])
+    }
   }
 }

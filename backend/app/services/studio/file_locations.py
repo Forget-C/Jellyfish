@@ -276,30 +276,39 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
 
 async def _ordinary_history_output(db, detail, usages):
     """仅处理已与场次画布节点、任务输出序号核对过的原件。单有生成登记不足以放行。"""
-    notes_only = detail.history_eligibility == "extra_confirmation" and detail.material_notes and not detail.report_impacts
     return (
-        (detail.history_eligibility == "eligible" or notes_only)
+        detail.history_eligibility in {"eligible", "extra_confirmation"}
         and detail.task_locations
         and all(task.state == "history" for task in detail.task_locations)
         and any(task.role == "output" for task in detail.task_locations)
         and any(row.usage_kind == "canvas_history" for row in usages)
         and all(row.usage_kind == "canvas_history" or ordinary_ownership(row) for row in usages)
-        and await _only_processing_inputs(db, detail)
+        and await _verified_history_inputs(db, detail)
     )
 
 
-async def _only_processing_inputs(db, detail):
-    """画布派生任务的历史源视频只作追溯。其他历史输入仍须按各自来源核对。"""
+async def _verified_history_inputs(db, detail):
+    """只允许已核实的派生源视频和本次逐文件核对的报告输入。"""
     from app.models.task import Task
+    from app.services.generation_canvas.checks import CHECK_REPORT_TARGET
     from app.services.task_service import CANVAS_MEDIA_PROCESSING
 
     inputs = {task.task_id for task in detail.task_locations if task.role == "input"}
     if not inputs:
         return True
-    rows = await db.execute(select(TaskInput.task_id, TaskInput.role_path, TaskInput.ordinal).join(
-        Task, Task.id == TaskInput.task_id,
-    ).where(TaskInput.file_id == detail.id, Task.kind == CANVAS_MEDIA_PROCESSING))
-    return set(rows) == {(task_id, "source_video", 0) for task_id in inputs}
+    reports = {item.report_id for item in detail.report_impacts}
+    rows = await db.execute(select(
+        TaskInput.task_id, TaskInput.role_path, TaskInput.ordinal, Task.kind, Task.target_type, Task.target_id,
+    ).join(Task, Task.id == TaskInput.task_id).where(TaskInput.file_id == detail.id))
+    verified = set()
+    for task_id, role, ordinal, kind, target_type, target_id in rows:
+        processing = kind == CANVAS_MEDIA_PROCESSING and role == "source_video" and ordinal == 0
+        check = (kind == "canvas_check" and role == "check_product"
+                 and target_type == CHECK_REPORT_TARGET and target_id in reports)
+        if not (processing or check):
+            return False
+        verified.add(task_id)
+    return verified == inputs
 
 
 async def _ordinary_history_input(db, detail, usages):
@@ -330,6 +339,8 @@ async def _deletion_revision(db, file_id, usages, project_count, *, history=None
         scope = [db.access.principal.user.user_id, file_id, rows, tasks, receipt]
         if history.material_notes:
             scope.append(sorted(history.material_notes.items()))
+        if history.report_impacts:
+            scope.append(sorted((item.report_id, item.canvas_id, item.check_card_id) for item in history.report_impacts))
         return sha256(json.dumps(scope).encode()).hexdigest()
     # 仅未发生归属变动的单项目直传保留无版本确认。
     if project_count == 1 and receipt is None:
