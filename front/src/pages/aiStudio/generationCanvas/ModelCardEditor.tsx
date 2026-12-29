@@ -245,7 +245,7 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
   }
   const nextReview = reviewing && card.type === 'model.video' ? nextReviewCard(document, card.id) : undefined
   const writingBasis = (writing || reviewing) && linkedShot && card.type !== 'model.text'
-    ? positionBasis(document, card, videoCard?.config?.seconds) : undefined
+    ? positionBasis(document, card, videoCard?.config?.seconds, writing) : undefined
   const designDraft = designOpen && linkedShot && card.type !== 'model.text'
     ? positionDraft(document, card, videoCard?.config?.seconds) : undefined
   const designIssue = designDraft && ('issue' in designDraft ? uiText(designDraft.issue) :
