@@ -13,7 +13,8 @@ const lostRuns = process.argv.includes('--lost-runs')
 const restart = process.argv.includes('--worker-restart')
 const external = process.argv.includes('--external-unknown')
 const cancellation = process.argv.includes('--cancellation')
-const publication = process.argv.includes('--publication')
+const ownership = process.argv.includes('--ownership')
+const publication = ownership || process.argv.includes('--publication')
 const selection = publication || restart || cancellation || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
@@ -22,6 +23,7 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
   ...(publication && { prefix: 's10b37-', port: 23702, apiPort: 23703 }),
+  ...(ownership && { prefix: 's10b42-', port: 24202, apiPort: 24203 }),
   ...(restart && { prefix: 's10b29-', port: 22902, apiPort: 22903 }),
   ...(cancellation && { prefix: 's10b32-', port: 23202, apiPort: 23203 }),
   ...(external && { prefix: 's10b30-', port: 23002, apiPort: 23003 }),
@@ -182,7 +184,8 @@ async function run() {
     return verifyLighting({ page, list, click, base, target, plan, update, send, read, endpoint, save, calls, make, names, keys })
   }
   if (external || cancellation || publication) {
-    if (publication) console.log('图片和视频各三次，移动改名、改后恢复均发布，换料仅历史，不自动选片或续做')
+    if (ownership) console.log('天亮生成一次，固定下游首帧。三次重做时转移、解除、撤镜，均仅历史，禁止自动续做或改选')
+    else if (publication) console.log('图片和视频各三次，移动改名、改后恢复均发布，换料仅历史，不自动选片或续做')
     else if (cancellation) console.log('保留天亮原件和选片，重做取消后迟到，开门排队撤销，关门正常完成。另验确认和未知，不重发。')
     else console.log('交付零调用，天亮查回，开门未知，停止后仅明确授权再发一次，原请求保留')
     await page.goto(list)
@@ -192,7 +195,7 @@ async function run() {
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', movie])
     if (publication) {
       const { verifyPublication } = await import('./verifyPublication.mjs')
-      return verifyPublication({ page, device, first, b: endpoint(first.canvas_id), read, send, save, controls, reader, studio, movie, api })
+      return verifyPublication({ ownership, page, device, first, b: endpoint(first.canvas_id), read, send, save, controls, reader, studio, movie, api })
     }
     if (cancellation) {
       const { verifyCancellation } = await import('./verifyCancellation.mjs')

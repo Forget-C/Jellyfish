@@ -36,11 +36,16 @@ def _accepted_at(run: CanvasRun) -> datetime:
 def accepted_production(node: CanvasRunNode) -> CanvasRunProduction | None:
     """只投影受理快照中的直接制作关系，不从当前画布或上下游连线推导。"""
     document = (node.execution_snapshot or {}).get('document', {})
+    return document_production(document, node.card_id)
+
+
+def document_production(document: dict, card_id: str) -> CanvasRunProduction | None:
+    """从已保存的画布或受理快照解析同一张卡的制作位置，忽略布局和名称。"""
     for shot in document.get('cards', []):
         if shot.get('type') != 'direction.shot':
             continue
         for item in shot.get('productions', []):
-            if item['model_card_id'] != node.card_id:
+            if item['model_card_id'] != card_id:
                 continue
             position_id = item.get('position_id')
             arrangement = next((alt for alt in shot.get('alternatives', [])
