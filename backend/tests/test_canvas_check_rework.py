@@ -173,6 +173,10 @@ async def test_report_remains_independent_of_assistant_decisions(runtime, monkey
         assert finding['outcome'] == ('risk' if quality else 'nonconforming')
         issue = {'report_id': report['id'], 'item_id': finding['item_id']}
         current = await get(url)
+        if action == 'materials':
+            doc['cards'][0]['prompt']['segments'][0]['text'] = '已改为双手'
+            await save_canvas(client, url, doc, current['revision'])
+            current = await get(url)
         text = '修改所选生成卡以处理验收问题，核对原证据并提交可预览的修改建议。'
         context = {'draft': current['document'], 'revision': current['revision'], 'scope': 'selection',
                    'card_ids': [target_id], 'check_issue': issue}
@@ -181,9 +185,18 @@ async def test_report_remains_independent_of_assistant_decisions(runtime, monkey
                 'context': {**context, 'card_ids': [target_id, 'other']}})
             assert 'CHECK_ISSUE_UNAVAILABLE' in ambiguous.receipt.text, ambiguous.event
             assert not seen
+        if action == 'materials':
+            stale = await observe_canvas_turn(client, url, json={'request_id': 'stale', 'text': text,
+                'context': {**context, 'revision': current['revision'] - 1}})
+            assert 'CHECK_ISSUE_UNAVAILABLE' in stale.receipt.text, stale.event
+            assert not seen
         turn = await observe_canvas_turn(client, url, json={'request_id': 'repair', 'text': text, 'context': context})
         assert turn.detail.get('proposal'), turn.detail
         assert '中途换手' in seen[-1] and '换到左手' in seen[-1]
+        if action == 'materials':
+            assert '已改为双手' in seen[-1]
+            assert generated[0] in seen[-1], generated[0]
+            assert (await get(url))['document'] == current['document']
         assert '保持右手持伞' in str(turn.detail['proposal'])
         assert not (await get(checks + '/reports'))[0].get('repairs')
         if action == 'stop':

@@ -66,6 +66,7 @@ const repairGenerations = []
 const recoverHistory = process.env.CANVAS_ASSISTANT_RECOVER_HISTORY
 const stopVariants = recoverHistory || process.env.CANVAS_ASSISTANT_STOP_VARIANTS
 const variants = '请按当前配置生成三版'
+const multiReport = process.env.CANVAS_ASSISTANT_MULTI_REPORT
 const reconnect = process.env.CANVAS_ASSISTANT_REPAIR_ONLY === 'reconnect'
 if (reconnect) {
   const db = new URL(process.env.CANVAS_ASSISTANT_MYSQL_URL)
@@ -210,7 +211,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   if ((stopVariants || process.env.CANVAS_ASSISTANT_REPAIR_ONLY) && !tools && stream) {
     repairGenerations.push(feedbackText)
-    if (!stopVariants && repairGenerations.length === 2) await new Promise(resolve => replyGates.set(submitText, resolve))
+    if (!multiReport && !stopVariants && repairGenerations.length === 2) await new Promise(resolve => replyGates.set(submitText, resolve))
     if (repairGenerations.length === holdGeneration) await new Promise(resolve => replyGates.set(variants, resolve))
     const delta = { role: 'assistant', content: feedbackText }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
@@ -221,7 +222,9 @@ const provider = createHttpServer(async (request, response) => {
     const data = JSON.parse(feedbackText)
     reviewCalls.push(data)
     const content = JSON.stringify({ results: data.requirements.map(item => ({ item_id: item.item_id,
-      outcome: 'risk', submitted_excerpt: data.output_text || '左手持伞',
+      outcome: 'risk', ...(data.materials
+        ? { evidence: data.materials.map(row => ({ token: row.token, description: row.text })) }
+        : { submitted_excerpt: data.output_text || '左手持伞' }),
       ...item.text === '保留铜扣' ? { message: '铜扣缺失', suggestion: '补上铜扣' }
         : { message: '左手持伞需复核', suggestion: '核对换手时机' } })) })
     response.writeHead(200, { 'Content-Type': 'application/json' })
@@ -1617,6 +1620,96 @@ try {
         startWorker()
       },
     })
+  } else if (multiReport) {
+    const request = await prepareRepairCanvas()
+    const checks = '/checks/check'
+    const seed = await request('')
+    const doc = seed.document
+    doc.cards.push({ ...doc.cards[0], id: 'other',
+      prompt: { segments: [{ id: 'other', kind: 'text', text: '前段右手' }] } })
+    doc.edges.push({ ...doc.edges[0], id: 'other', source_card: 'other' })
+    doc.input_order.check.check_basis.push('other')
+    doc.cards[1].acceptance_requirements[1].document = { segments: [
+      ...['other', 'target'].map(id => ({ id, kind: 'reference',
+        source: { canvas_id: free.id, card_id: id, port_id: 'text', position: 0 } })),
+      { id: 'hand', kind: 'text', text: '右手持伞' },
+    ] }
+    await request('', { request_id: 'pair', expected_revision: seed.revision, document: doc }, 'PUT')
+    for (const card_id of ['target', 'other']) {
+      const plan = await request('/precheck', { card_id })
+      const run = await request('/runs', { request_id: card_id, preview_token: plan.preview_token })
+      for (let i = 0; i < 150; i++) {
+        if ((await request(checks + '/products')).some(product => product.run_id === run.run_id)) break
+        await delay(100)
+      }
+    }
+    const entries = await request(checks + '/batch?stage=post')
+    const selected = [entries.find(row => row.materials?.length), entries.find(row => row.product?.source.card_id === 'other')]
+    await request(checks + '/batch/runs', { request_id: 'both', stage: 'post', keys: selected.map(row => row.key), expected_calls: 2 })
+    const reports = () => request(checks + '/reports')
+    for (let i = 0; i < 200 && (await reports()).filter(row => row.results.length).length < 2; i++) await delay(100)
+    const original = await reports()
+    assert.equal(original.length, 2)
+    const saved = await request('')
+    saved.document.cards.find(row => row.id === 'target').prompt.segments[0].text = '已改为双手'
+    await request('', { request_id: 'manual', expected_revision: saved.revision, document: saved.document }, 'PUT')
+    const before = await request('')
+    await page.reload()
+    await openCanvasCard(page, 'check')
+    await page.getByRole('tab', { name: '检查记录' }).click()
+    const issues = page.getByRole('region', { name: '检查报告' }).getByRole('article')
+    await page.getByRole('combobox', { name: '选择检查报告' }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText(/生成后.*产物/).click()
+    await issues.filter({ hasText: '铜扣缺失' }).waitFor()
+    await page.getByRole('combobox', { name: '选择检查报告' }).click()
+    await page.locator('.ant-select-dropdown:visible').getByText(/多材料验收/).click()
+    const hand = issues.filter({ hasText: '左手持伞需复核' })
+    await hand.getByRole('button', { name: '请助手修改 · other' }).waitFor()
+    assert.equal(proposalRequests.length, 0)
+    await hand.getByRole('button', { name: '请助手修改 · target' }).click()
+    await activeDecision(approvalTitle).getByRole('button', { name: '同意', exact: true }).waitFor()
+    const received = JSON.stringify(proposalRequests)
+    assert.match(received, /核对换手时机/)
+    assert.ok(received.includes(original.find(row => row.materials?.length).id))
+    assert.ok(!received.includes(original.find(row => row.product).id))
+    assert.match(received, /已改为双手/)
+    assert.match(received, /original_prompts.{0,250}左手持伞/)
+    assert.doesNotMatch(received, /铜扣/)
+    assert.deepEqual((await request('')).document, before.document)
+    assert.deepEqual(await reports(), original)
+    assert.equal(reviewCalls.length, 2)
+    assert.deepEqual(repairGenerations, ['左手持伞', '前段右手'])
+    const calls = proposalRequests.length
+    const joint = original.find(row => row.materials?.length)
+    const invalid = async (canvas, card_ids, generation = 0) => {
+      const response = await page.request.post(canvasChatApi + '/' + canvas.id + '/turns', {
+        headers: { 'X-Conversation-Generation': String(generation) }, data: {
+          request_id: crypto.randomUUID(), text: '请核对换手问题',
+          context: { scope: 'selection', draft: canvas.document, revision: canvas.revision, card_ids,
+            check_issue: { report_id: joint.id, item_id: joint.results[0].item_id } },
+      } })
+      assert.match(await response.text(), /CHECK_ISSUE_UNAVAILABLE/)
+      assert.equal(proposalRequests.length, calls)
+    }
+    const second = (await (await page.request.post(canvasApi, { data: { name: '另一画布' } })).json()).data
+    const copy = await page.request.put(canvasApi + '/' + second.id, { data: {
+      request_id: 'same-card', expected_revision: second.revision,
+      document: { ...second.document, cards: before.document.cards.filter(row => row.id === 'target') },
+    } })
+    assert.ok(copy.ok(), await copy.text())
+    await invalid((await (await page.request.get(canvasApi + '/' + second.id)).json()).data, ['target'])
+    await activeDecision(approvalTitle).getByRole('button', { name: '拒绝', exact: true }).click()
+    await activeDecision(approvalTitle).waitFor({ state: 'hidden' })
+    await panel.getByRole('button', { name: '重置对话', exact: true }).click()
+    const reset = page.waitForResponse(reply => new URL(reply.url()).pathname.endsWith('/reset'))
+    await page.getByRole('dialog').getByRole('button', { name: '永久清除对话', exact: true }).click()
+    assert.ok((await reset).ok())
+    await invalid(before, ['other', 'target'], 1)
+    assert.deepEqual((await request('')).document, before.document)
+    assert.deepEqual(await reports(), original)
+    assert.equal(reviewCalls.length, 2)
+    assert.equal(repairGenerations.length, 2)
+    console.log({ canvas: free.id, second: second.id, reports: original.map(row => row.id), assistant: calls })
   } else if (process.env.CANVAS_ASSISTANT_REPAIR_ONLY) {
     const request = await prepareRepairCanvas()
     const checks = '/checks/check'
