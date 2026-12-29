@@ -137,6 +137,10 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
     assert.deepEqual(await readFile(await (await pending).path()), await download(choice.file_id))
     assert.deepEqual(await reports(), [report])
   }
+  if (process.argv.includes('--optimize-check')) {
+    const { verifyOptimization } = await import('./optimizeCheck.mjs')
+    await verifyOptimization({ page, b, read, reports, report, target: first.card_id })
+  }
   const calls = await read(controls)
   for (const key of ['video_posts', 'video_queries', 'video_downloads', 'media_calls']) assert.equal(calls[key].length, 7)
   for (const call of calls.media_calls.slice(2, 6)) assert.deepEqual(call, after.media_calls.at(-1))
