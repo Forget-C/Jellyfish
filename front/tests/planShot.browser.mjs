@@ -40,7 +40,8 @@ const effectiveSettings = process.argv.includes('--effective-settings')
 const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const archiveRecovery = process.argv.includes('--archive-recovery')
-const produceStill = !!saveFirst || produceStunt || process.argv.includes('--produce-still')
+const comparePosition = process.argv.includes('--compare-position')
+const produceStill = comparePosition || !!saveFirst || produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
@@ -140,8 +141,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
   ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
+  ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
-  env: { ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  env: { ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -2915,7 +2917,7 @@ async function run(layout, index) {
         return saveFirstTrial({ page, list, canvas, shot, studio, query, read, controls, image, api, baseline, other, uploadStill, mode: saveFirst })
       }
       const { produceStartImage } = await import('./produceStartImage.mjs')
-      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery, archiveRecovery })
+      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings: effectiveSettings || archiveRecovery || comparePosition, archiveRecovery, comparePosition })
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
         await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
