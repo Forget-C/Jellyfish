@@ -7,8 +7,19 @@ assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const received = []
-const provider = await startAssistant((messages, turn) => {
+const separation = process.argv.includes('--active-turn')
+const port = separation ? 48257 : 48220
+const gate = { entered: Promise.withResolvers(), release: Promise.withResolvers() }
+const provider = await startAssistant(async (messages, turn) => {
   received.push(messages)
+  if (separation && JSON.stringify(turn[0]).includes('只检查轮次停止')) {
+    gate.entered.resolve()
+    await gate.release.promise
+    return { role: 'assistant', content: '迟到的回复' }
+  }
+  if (separation && JSON.stringify(turn[0]).includes('单独核对另一画布')) {
+    return { role: 'assistant', content: '已收到。' }
+  }
   const call = (name, args, id = name) => ({ role: 'assistant', tool_calls: [
     { id, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } },
   ] })
@@ -41,7 +52,7 @@ const provider = await startAssistant((messages, turn) => {
   return { role: 'assistant', content: '已收到。' }
 })
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'assistant-decision-', port: 48220, apiPort: 47220, env: {
+  prefix: 'assistant-decision-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, CANVAS_ASSISTANT_FRAME: '1', CANVAS_DIRECT_CHECK: '1',
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_FREE_TRIAL_IMAGES: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1',
@@ -86,7 +97,8 @@ try {
   const speak = async text => {
     await composer.fill('')
     await composer.fill(text)
-    await composer.press('Enter')
+    if (separation) await page.getByRole('button', { name: '发送消息', exact: true }).click()
+    else await composer.press('Enter')
   }
   await speak('光照改为柔和')
   const proposal = await completed(canvas.id, 0)
@@ -114,8 +126,51 @@ try {
   assert.deepEqual(history[1].confirmation_outcomes[0].card_ids, ['light'])
   console.log(canvas.id, proposal.request_id, receipt.request_id)
 
+  if (separation) {
+    const active = await create('活动轮次')
+    await speak('只检查轮次停止')
+    await Promise.race([gate.entered.promise, page.waitForTimeout(10000).then(() => assert.fail('未收到提问'))])
+    const session = studio + '/chat/sessions/canvas/' + active.id
+    const calls = received.length
+    const extra = { request_id: crypto.randomUUID(), text: '插入普通消息' }
+    assert.equal((await reader.request.post(session + '/turns', { data: extra })).status(), 409)
+    await page.getByRole('button', { name: '停止回复' }).click()
+    const stopped = await completed(active.id, 0)
+    assert.ok(stopped.stopped && !stopped.reply)
+    gate.release.resolve()
+    assert.equal(received.length, calls)
+    assert.deepEqual((await read(session + '/snapshot')).history.turns, [stopped])
+    console.log('已停止', stopped.request_id)
+  }
   const second = await create('分项确认', true)
   await speak('光照改为柔和，天气改为晴天，再问我色调方向')
+  if (separation) {
+    const session = studio + '/chat/sessions/canvas/' + second.id
+    const snapshot = async () => (await read(session + '/snapshot')).history
+    await page.getByRole('form', { name: '创作问题' }).waitFor()
+    const original = await snapshot()
+    const queued = { request_id: crypto.randomUUID(), text: '下一轮单独讨论构图' }
+    const calls = received.length
+    assert.equal((await reader.request.post(session + '/turns', { data: queued })).status(), 409)
+    const item = await read(session + '/queue', queued)
+    assert.equal(item.state, 'queued')
+    assert.deepEqual(await read(session + '/queue', queued), item)
+    assert.deepEqual((await snapshot()).queue, [item])
+    assert.equal((await read(session + '/queue/' + queued.request_id, undefined, 'DELETE')).state, 'removed')
+    const after = await snapshot()
+    assert.deepEqual(after.queue, [])
+    assert.deepEqual(after.pending_question, original.pending_question)
+    assert.deepEqual(after.turns, [])
+    assert.equal(received.length, calls)
+    const other = await read(studio + '/generation-canvases', { name: '另一会话' })
+    const otherSession = studio + '/chat/sessions/canvas/' + other.id
+    await read(otherSession + '/turns', { request_id: crypto.randomUUID(), text: '单独核对另一画布' })
+    const independent = await completed(other.id, 0)
+    assert.equal(independent.text, '单独核对另一画布')
+    assert.equal(independent.reply, '已收到。')
+    assert.deepEqual((await snapshot()).pending_question, original.pending_question)
+    console.log('独立轮次', independent.request_id, queued.request_id)
+  }
   await page.getByRole('form', { name: '创作问题' }).getByRole('button', { name: '可以', exact: true }).click()
   await page.getByRole('form', { name: '创作问题' }).getByRole('button', { name: '雨景', exact: true }).click()
   const answered = await completed(second.id, 0)
@@ -158,6 +213,7 @@ try {
   assert.equal((await read(mixed.url)).document.cards[0].text, '明亮')
   console.log(mixed.id, combined.request_id)
 } finally {
+  gate.release.resolve()
   provider.close()
   await cleanup()
 }

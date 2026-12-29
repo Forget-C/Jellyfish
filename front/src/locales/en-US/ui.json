@@ -10001,6 +10001,7 @@
   "请先移除镜头参与者的图片参考": "Remove the shot participant’s image reference first",
   "请先解除镜头参与者的对象关联": "Unlink the shot participant’s object first",
   "画布已在其他窗口更新，请重新打开后预检": "The canvas was updated in another window. Reopen it before running precheck.",
+  "独立取帧": "Extracted frame",
   "原件交接": "Originals delivery",
   "核对原件": "Review originals",
   "重复使用": "Reused",
