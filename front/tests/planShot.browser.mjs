@@ -23,7 +23,8 @@ const distinct = videoOmissions || renameReferences || produceSubjects && proces
 const subjects = produceSubjects || process.argv.includes('--deliver-subjects')
 const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
-const protectSegments = process.argv.includes('--protect-segments')
+const resumeSegments = process.argv.includes('--resume-resegment')
+const protectSegments = resumeSegments || process.argv.includes('--protect-segments')
 const detachSegments = protectSegments || process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
 const undoDelivery = process.argv.includes('--undo-delivery')
@@ -190,6 +191,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
   ...(protectSegments && { prefix: 's10b61-', port: 26102, apiPort: 26103 }),
+  ...(resumeSegments && { prefix: 's10b75-', port: 27502, apiPort: 27503 }),
   ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
   ...(redoCheck && { prefix: 's10b60-', port: 26002, apiPort: 26003 }),
   ...(corridor && { prefix: 's10b72-', port: 27202, apiPort: 27203 }),
@@ -2426,10 +2428,14 @@ async function run(layout, index) {
         const deliveredCounts = await send(controls)
         const observed = ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts', 'video_queries', 'video_downloads']
         for (const key of observed) assert.deepEqual(deliveredCounts[key], prepared[key])
+        const journey = resumeSegments && (await import('./resumeSegments.mjs')).journey({
+          page, other, send, read, endpoint, controls, api, studio, list, fixture, canvasUrl, videoOwners, stuntFile,
+        })
+        if (journey) await send(controls, { media_cancel_reply: 'accepted' })
         const primary = videoOwners[0]
         const preview = await send(endpoint('/precheck'), { card_id: primary.model_card_id })
         assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
-        const { run_id } = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+        const { run_id } = await (journey ? journey.submit : send)(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
         let runtime
         for (let i = 0; i < 100; i++) {
           runtime = await read(endpoint('/runtime'))
@@ -2453,6 +2459,7 @@ async function run(layout, index) {
         if (protectSegments) {
           Object.assign(document.cards.at(-1), { check_model_id: 'view', enabled_categories: ['requirements'],
             acceptance_requirements: [{ id: 'light', content: '确认画面光线', stage: 'post' }] })
+          if (journey) document.cards.push({ id: 'note', type: 'content.text', text: '保留前段选片' })
           frame = await send(endpoint('/video-frames'), { source_card_id: primary.model_card_id, source_file_id: file_id,
             at_ms: 1000, result: { run_id, node_id: node.id, position: 0 }, request_id: crypto.randomUUID() })
           document.cards.push(frame, { ...document.cards.find(c => c.id === trial), id: 'follow',
@@ -2464,7 +2471,7 @@ async function run(layout, index) {
           const rear = videoOwners[1]
           const check = await send(endpoint('/precheck'), { card_id: rear.model_card_id })
           assert.ok(check.can_run, JSON.stringify(check.diagnostics))
-          const run = await send(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: check.preview_token })
+          const run = await (journey ? journey.submit : send)(endpoint('/runs'), { request_id: crypto.randomUUID(), preview_token: check.preview_token })
           for (let i = 0; i < 100; i++) {
             runtime = await read(endpoint('/runtime'))
             if (runtime.runs.find(r => r.id === run.run_id)?.lifecycle === 'finished') break
@@ -2498,6 +2505,7 @@ async function run(layout, index) {
           evidence = await reports()
           assert.equal(evidence[0].product.file_id, file_id)
           assert.deepEqual(evidence[0].results.map(r => r.outcome), ['risk'])
+          if (journey) await journey.interrupt()
           await page.goto(list)
           await page.getByRole('region', { name: '已有画布' }).getByRole('button', { name: '拍摄设计' }).click()
         }
@@ -2592,6 +2600,7 @@ async function run(layout, index) {
         assert.deepEqual((await read(fileUrl)).canvas_locations, locations)
         assert.deepEqual((await read(studio + '/files/' + file_id)).canvas_locations, usage.canvas_locations)
         if (protectSegments) {
+          if (journey) return journey.finish({ final, owner, frame, reports, evidence, counts, tasks, observed })
           assert.equal(counts.video_posts.length, 2)
           assert.equal(counts.check_calls.length, 1)
           console.log('运行与报告', runtime.runs.map(r => [r.id, r.production.position_id]), evidence[0].id,
