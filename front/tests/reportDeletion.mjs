@@ -78,6 +78,7 @@ export async function verifyReportDeletion({ page, files, history, joint, read, 
   await panel.getByText('接缝待核对').first().waitFor({ timeout: 6000 })
   await panel.getByText('红色片尾', { exact: false }).first().waitFor()
   await panel.getByText(joint.note).waitFor({ timeout: 5000 })
+  await panel.getByText("费用未知", { exact: true }).waitFor({ timeout: 5000 })
   await panel.getByText(/原件已删除/).waitFor()
   const video = id => panel.locator('video[data-preview-file-id="' + id + '"]')
   assert.equal(await video(joint.third).count(), 0)
