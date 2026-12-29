@@ -47,7 +47,7 @@ try {
   const file = studio + '/files/' + fileId
   const detail = await send(file)
   assert.deepEqual(detail.projects, {})
-  assert.equal(detail.usage_status, 'history')
+  assert.equal(detail.usage_status, 'in_use')
   assert.deepEqual(detail.asset_locations, [])
   const original = await page.request.get(file + '/download')
   assert.equal(original.status(), 200)
@@ -214,7 +214,7 @@ try {
     const adopted = await send(secondFile)
     if (!initiator) assert.deepEqual(adopted.task_locations, [])
     assert.equal(adopted.usage_status, 'in_use')
-    assert.equal(adopted.visible_usage_count, 1)
+    assert.equal(adopted.visible_usage_count, initiator ? 2 : 1)
     assert.deepEqual(adopted.asset_locations.map(m => [m.asset_id, m.image_id]), [[actor.id, members[0].id]])
     assert.deepEqual(await (await page.request.get(secondFile + '/download')).body(), secondBytes)
     for (const row of [profile, members, adopted, (await send(studio + '/files')).items]) {
@@ -223,7 +223,7 @@ try {
   }
   process.stdout.write(JSON.stringify({ member: (await send(asset + '/images')).items[0].id }) + '\n')
   await checkLibrary(true)
-  assert.equal((await send(secondFile)).usage_count, 1)
+  assert.equal((await send(secondFile)).usage_count, 2)
   assert.equal((await page.request.delete(secondFile)).status(), 409)
   assert.deepEqual((await send(actors + '?project_id=' + project.id)).items, [])
   assert.deepEqual((await send(studio + '/entities/character?project_id=' + project.id)).items, [])
@@ -265,7 +265,7 @@ try {
   }
   await send(controls, { subject: owner })
   await checkOriginal()
-  assert.equal((await send(file)).usage_status, 'history')
+  assert.equal((await send(file)).usage_status, 'in_use')
   assert.equal((await send(resultUrl)).outputs[0].file_id, fileId)
   assert.equal((await send(secondUrl)).outputs[0].file_id, secondId)
   const recorded = await send(controls)

@@ -650,3 +650,45 @@ async def test_file_detail_separates_read_access_from_active_uses(client):
             ("actor-1", "LEFT"), ("actor-2", "BACK"),
         ][:count]
         assert not detail["can_request_deletion"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("status", "remote", "error", "state"), [
+    ("failed", "succeeded", "archive_failed", "recoverable"),
+    ("failed", "failed", "provider_failed", "recoverable"),
+    ("failed", None, "execution_interrupted", "unknown"),
+    ("cancelled", "cancelled", None, "history"),
+])
+async def test_candidate_reference_waiting_for_archive_or_retry(client_db, status, remote, error, state):
+    """按可恢复的远端回执保留输入，不因任务终态将所有输入归入历史。"""
+    from app.models.task import Task, TaskInput
+
+    client, sessions = client_db
+    files = "/api/v1/studio/files"
+    uploaded = await client.post(files + "/upload", files={"file": ("reference.png", PNG, "image/png")})
+    file_id = uploaded.json()["data"]["id"]
+    async with sessions() as db:
+        db.add(Task(id="trial", initiator_user_id="admin", kind="image_generation", status=status,
+                    target_type="library_appearance_candidate", target_id="default", execution_mode="remote",
+                    provider_task_id="remote", remote_status=remote, error_code=error,
+                    input_snapshot={"candidate_view": {"angle": "FRONT"}, "operation_input": {"count": 1}}))
+        await db.flush()
+        db.add(TaskInput(task_id="trial", role_path="references", ordinal=0, file_id=file_id))
+        await db.commit()
+    detail = (await client.get(files + "/" + file_id)).json()["data"]
+    assert detail["task_locations"] == [{"task_id": "trial", "role": "input", "state": state}]
+    assert detail["can_request_deletion"] is False
+    assert detail["usage_status"] == ("history" if state == "history" else "in_use")
+    if state != "recoverable":
+        return
+    async with sessions() as db:
+        db.add(Task(id="retry", initiator_user_id="admin", kind="image_generation", retry_of_task_id="trial",
+                    target_type="library_appearance_candidate", target_id="default"))
+        await db.flush()
+        db.add(TaskInput(task_id="retry", role_path="references", ordinal=0, file_id=file_id))
+        await db.commit()
+    detail = (await client.get(files + "/" + file_id)).json()["data"]
+    assert detail["usage_count"] == 1
+    assert {item["task_id"]: item["state"] for item in detail["task_locations"]} == {
+        "trial": "history", "retry": "queued",
+    }

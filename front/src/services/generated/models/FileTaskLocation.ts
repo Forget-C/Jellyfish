@@ -8,5 +8,5 @@
 export type FileTaskLocation = {
     task_id: string;
     role: 'input' | 'output';
-    state: 'queued' | 'running' | 'pending' | 'unknown' | 'history';
+    state: 'queued' | 'running' | 'pending' | 'unknown' | 'recoverable' | 'history';
 };

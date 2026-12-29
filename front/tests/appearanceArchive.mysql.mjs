@@ -80,7 +80,7 @@ try {
     const file = studio + '/files/' + result.outputs[0].file_id
     const detail = await send(file)
     assert.deepEqual(detail.projects, { [project.id]: project.name })
-    assert.equal(detail.visible_usage_count, 0)
+    assert.equal(detail.visible_usage_count, 1)
     const bytes = await page.request.get(file + '/download')
     assert.equal(bytes.status(), 200)
     const digest = createHash('sha256').update(await bytes.body()).digest('hex')

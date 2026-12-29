@@ -83,7 +83,7 @@ try {
     assert.equal(result.outputs[0].delivery_status, delivered ? 'published' : 'conflicted')
     const file = result.outputs[0].file_id
     const detail = await send(studio + '/files/' + file)
-    assert.equal(detail.usage_count, delivered ? 1 : 0)
+    assert.equal(detail.usage_count, 1)
     const row = page.getByRole('status').filter({ hasText: task.id })
     await row.getByText('外部执行 · 已受理并生成').waitFor({ timeout: 4000 })
     await row.getByText('文件归档 · 已归档').waitFor({ timeout: 4000 })

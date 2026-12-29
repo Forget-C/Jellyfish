@@ -197,7 +197,7 @@ try {
   const candidateFile = studio + '/files/' + photo.file_id
   const detail = await read(candidateFile)
   assert.deepEqual(detail.asset_locations, [])
-  assert.equal(detail.usage_status, 'history')
+  assert.equal(detail.usage_status, 'in_use')
   const original = await tab.request.get(candidateFile + '/download')
   assert.ok(original.ok())
   assert.equal(createHash('sha256').update(await original.body()).digest('hex'), calls.find(c => c.download === '/' + trial.submit + '.png').digest)
@@ -231,7 +231,7 @@ try {
   assert.equal((await read(result(cancelled))).status, 'cancelled')
   await tab.goto(origin + '/projects/' + project.id + '?tab=files')
   await tab.locator('[data-file-id="' + photo.file_id + '"]').getByRole('button', { name: '预览' + detail.name }).click()
-  await tab.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
+  await tab.getByRole('dialog').getByText('候选保护', { exact: true }).waitFor()
   await tab.goto(entry)
   await tab.getByRole('button', { name: cancelFirst ? queued.name : late.name, exact: true }).first().click()
   await tab.getByRole('button', { name: '查看参数', exact: true }).click({ timeout: 5000 })

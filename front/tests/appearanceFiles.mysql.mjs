@@ -61,15 +61,15 @@ try {
   await page.getByRole('region', { name: '双图比较' }).waitFor({ state: 'hidden' })
   await status(spare.task).getByRole('button', { name: '选用这张图片' }).click()
   await button('取消选择').click()
-  const history = async () => {
+  const recoverable = async () => {
     const detail = await send(file(spare.file))
     assert.deepEqual(detail.projects, { [project.id]: project.name })
-    assert.equal(detail.usage_status, 'history')
-    assert.equal(detail.usage_count, 0)
-    assert.deepEqual(detail.task_locations, [{ task_id: spare.task, role: 'output', state: 'history' }])
+    assert.equal(detail.usage_status, 'in_use')
+    assert.equal(detail.usage_count, 1)
+    assert.deepEqual(detail.task_locations, [{ task_id: spare.task, role: 'output', state: 'recoverable' }])
     assert.deepEqual(await bytes(spare.file), unused)
   }
-  await history()
+  await recoverable()
   await send(controls, { pause_worker: true })
   const query = '?project_id=' + project.id
   const endpoint = studio + '/generation-tasks/projects/' + project.id + '/appearance-candidates'
@@ -145,7 +145,7 @@ try {
     const detail = await send(file(front.file))
     assert.equal(detail.usage_status, 'in_use')
     assert.deepEqual(detail.projects, { [project.id]: project.name })
-    assert.equal(detail.usage_count, people.length + Number(running))
+    assert.equal(detail.usage_count, people.length + 1 + Number(running))
     assert.deepEqual(detail.asset_locations.map(row => row.asset_id).sort(), people.map(person => person.actor).sort())
     assert.deepEqual(detail.task_locations.find(row => row.role === 'input'),
       { role: 'input', task_id: task_ids[0], state: running ? 'running' : 'history' })
@@ -202,11 +202,11 @@ try {
   assert.ok((await send(first.path)).items.every(row => !row.file_id))
   assert.deepEqual((await send(second.path)).items, [second.member])
   await check([second], false)
-  await history()
+  await recoverable()
   const spareDetail = await send(file(spare.file))
   await page.goto(origin + '/projects/' + project.id + '?tab=files')
   await page.locator('[data-file-id="' + spare.file + '"]').getByRole('button', { name: '预览' + spareDetail.name }).click()
-  await page.getByRole('dialog').getByText('仅历史使用', { exact: true }).waitFor()
+  await page.getByRole('dialog').getByText('候选保护', { exact: true }).waitFor()
   assert.deepEqual((await send(controls)).media_calls, calls)
   assert.deepEqual((await send(controls)).calls, [])
   process.stdout.write(JSON.stringify({ project: project.id, first: first.actor, second: second.actor, task_ids, calls: calls.length }) + '\n')

@@ -101,7 +101,7 @@ try {
     assert.equal(item.outputs.length, 1)
     assert.equal(item.outputs[0].ordinal, 0)
     const output = item.outputs[0].file_id
-    assert.equal((await send(studio + '/files/' + output)).usage_status, 'history')
+    assert.equal((await send(studio + '/files/' + output)).usage_status, 'in_use')
     media.push({ path: '/v1/images/edits', body: {
       model: 'gpt-image-1', prompt, n: 1, images: [{ image_url: 'data:image/png;base64,' + buffer.toString('base64') }],
     } })
