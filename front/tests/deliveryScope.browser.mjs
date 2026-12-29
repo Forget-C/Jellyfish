@@ -25,7 +25,14 @@ const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVi
 const promptChoice = process.argv.includes('--prompt-choice')
 const assistant = latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
 const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
-const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
+const crossFiles = process.argv.includes('--cross-files')
+if (crossFiles) {
+  assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:39364')
+  assert.match(process.env.S3_BUCKET_NAME ?? '', /^jf64-[0-9]+$/)
+  assert.equal(process.env.CANVAS_BROWSER_PRIVATE_BUCKET, '1')
+  assert.match(process.env.CANVAS_BROWSER_DATABASE_URL ?? '', /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33264\/jellyfish_check_s12b64_\d+$/)
+}
+const mixedFirst = crossFiles || prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
 const pendingWork = taskFocus || mixedFirst || process.argv.includes('--pending-work')
 const dynamic = process.argv.includes('--dynamic')
@@ -89,6 +96,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
   ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
   ...(resumeProduction && { prefix: 's10b73-', port: 27302, apiPort: 27303 }),
+  ...(crossFiles && { prefix: 's12b64-', port: 37464, apiPort: 37564 }),
   ...(fileExit && { prefix: 's12b19-', port: 37419, apiPort: 37519 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst || keepCamera ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     ...(assistant && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url }),
@@ -779,6 +787,16 @@ journey: try {
     if (!mixedFirst) assert.doesNotMatch(JSON.stringify(canvas.document), /留存8/)
     if (mixedFirst) {
       const [design, mixed, complete] = receipt.added.map(row => cards.find(c => c.id === row.card_id))
+      if (crossFiles) {
+        await send(controls, { report_mode: '' })
+        await until(running, 'succeeded')
+        await send(api + '/api/v1/film/tasks/' + waiting + '/cancel', {})
+        await until(waiting, 'cancelled')
+        before = await read(controls)
+        const { crossProjectUses } = await import('./crossProjectUses.mjs')
+        await crossProjectUses({ page, origin, studio, send, read, verifyTraffic, controls, canvasPath, canvas, mixed, target })
+        break journey
+      }
       assert.deepEqual(design.productions ?? [], [])
       assert.equal(mixed.productions.length, 3)
       assert.equal(complete.productions.length, 1)
