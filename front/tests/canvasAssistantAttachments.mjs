@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 
 export async function checkPendingAttachments({ page, canvas, api, browserBase, png, observed, libraryId, delivery }) {
@@ -159,8 +160,30 @@ export async function checkPendingAttachments({ page, canvas, api, browserBase, 
       const remaining = await send('仅查看剩余的文件库参考', [png])
       assert.deepEqual(remaining.attachments.map(item => item.file_id), [libraryId])
       assert.ok(!JSON.stringify(observed.at(-1)).includes(localId))
-      await checkAdoption(page, documentUrl, current, libraryId)
       assert.equal(observed.length, 3)
+      const duplicate = new FormData()
+      duplicate.append('file', new Blob([localPng], { type: 'image/png' }), '文件库参考.png')
+      if (project) duplicate.append('project_id', project)
+      const other = await fetch(studio + '/files/upload', { method: 'POST', body: duplicate })
+      assert.ok(other.ok)
+      const otherId = (await other.json()).data.id
+      assert.equal(new Set([libraryId, localId, otherId]).size, 3)
+      current.document = await checkAdoption(page, documentUrl, current, libraryId, otherId)
+      assert.equal(observed.length, 3)
+      await open()
+      await showMenu()
+      await page.getByRole('menuitem', { name: '选择参考素材' }).click()
+      await picker.getByRole('button', { name: '本地参考', exact: true }).click()
+      await local.waitFor()
+      await panel.getByRole('button', { name: '重置对话', exact: true }).click()
+      const confirmation = page.getByRole('dialog', { name: /永久清除对话/ })
+      await confirmation.getByRole('button', { name: '永久清除对话', exact: true }).click()
+      await confirmation.waitFor({ state: 'hidden' })
+      await local.waitFor({ state: 'hidden' })
+      await history.getByRole('link', { name: '文件库参考' }).first().waitFor({ state: 'hidden' })
+      observed.length = 0
+      await send('仅核对重置后的文字，不再使用旧素材', [])
+      assert.equal(observed.length, 1)
       continue
     }
     await local.click()
@@ -175,31 +198,41 @@ export async function checkPendingAttachments({ page, canvas, api, browserBase, 
   }
 }
 
-// 用相同的公开保存入口分别提交上画布与明确采用，重开后复核实际绑定。
-async function checkAdoption(page, documentUrl, current, libraryId) {
+// 公开保存只建立候选，实际采用在视频卡详情内完成。
+async function checkAdoption(page, documentUrl, current, libraryId, otherId) {
   const read = async () => (await (await fetch(documentUrl)).json()).data
-  const save = async (request_id, update) => {
-    const { revision, document } = await read()
-    update(document)
-    const result = await fetch(documentUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ request_id, expected_revision: revision, document }) })
-    assert.ok(result.ok, await result.clone().text())
-    await page.reload()
-    await page.locator('[data-card-id="consumer"]').waitFor()
-    return (await read()).document
-  }
-  const consumer = document => document.cards.find(card => card.id === 'consumer')
-  const added = await save('add-reference', document => {
-    document.cards.push({ id: 'reference', type: 'content.image', file_id: libraryId })
-    document.edges.push({ id: 'candidate', source_card: 'reference', source_port: 'image',
+  const { revision, document } = await read()
+  document.cards.push({ id: 'other', type: 'content.image', file_id: otherId },
+    { id: 'reference', type: 'content.image', file_id: libraryId },
+    { id: 'untouched', type: 'model.video', model_id: 'original-video-generator' })
+  for (const source_card of ['other', 'reference']) {
+    document.edges.push({ id: source_card, source_card, source_port: 'image',
       target_card: 'consumer', target_port: 'reference_image' })
-    document.input_order.consumer = { reference_image: ['candidate'] }
-  })
+  }
+  document.input_order.consumer = { reference_image: ['other', 'reference'] }
+  const result = await fetch(documentUrl, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ request_id: 'add-reference', expected_revision: revision, document }) })
+  assert.ok(result.ok, await result.clone().text())
+  await page.reload()
+  await page.locator('[data-card-id="untouched"] > header').first().click()
+  const detail = await openCanvasCard(page, 'consumer')
+  const inputs = detail.getByRole('region', { name: '视频实际输入' })
+  const adopt = inputs.getByRole('button', { name: '采用 @图片2 为首帧', exact: true })
+  await adopt.waitFor()
+  const added = (await read()).document
+  const consumer = doc => doc.cards.find(card => card.id === 'consumer')
   assert.deepEqual(consumer(added), consumer(current.document))
+  const save = page.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes(current.id))
+  await adopt.click()
+  assert.ok((await save).ok())
+  await page.reload()
+  await page.locator('[data-card-id="consumer"]').waitFor()
+  const adopted = (await read()).document
   const source = { canvas_id: current.id, card_id: 'reference', port_id: 'image', position: 0 }
-  const adopted = await save('adopt-reference', document => {
-    consumer(document).input_bindings.push({ id: 'chosen', input_port: 'reference_image', source, prompt_owned: false })
-  })
-  assert.deepEqual(consumer(adopted).input_bindings.map(binding => binding.source), [source])
+  assert.deepEqual(consumer(adopted).input_bindings.map(b => [b.input_port, b.source]), [['first_frame', source]])
+  assert.deepEqual(adopted.cards.filter(card => card.id !== 'consumer'), added.cards.filter(card => card.id !== 'consumer'))
   assert.equal(adopted.cards.find(card => card.id === 'reference').file_id, libraryId)
+  assert.deepEqual(adopted.input_order, added.input_order)
+  console.log(current.id, libraryId, otherId, consumer(adopted).input_bindings)
+  return adopted
 }
