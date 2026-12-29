@@ -30,3 +30,5 @@ node front/tests/planAssistant.mysql.mjs
 S01b 沿用助手轮次、技能工具和摄影 Worker 公开回执核对，Trace 待独立复核。这里只覆盖明确询问开头场次的中文句式、已保存的摄影依据与原专业区单项授权。未接入聊天代提交、长期计划或后续流程。受控回复不证明真实模型质量及计费，未验其他语言和多专业联合规划。
 
 最终合成样本的讨论轮次前缀 67e3456d、摄影任务前缀 95144602。核对提供方实收一份已采用摄影和两处专业设计缺项，超范围请求被拦截。业务证据与对话文本分别判断。
+
+41bbfa55c 核验结果：上述两条浏览器命令均通过，Vite 有既有 CSS 嵌套、动态导入和 Node 弃用提示。pnpm --dir front run typecheck 与 git diff --check 通过。本机找不到 uv，改在 backend 用项目现有虚拟环境解释器运行 python -m pytest -q tests/test_canvas_assistant_api.py（107 通过）和 python -m pylint app（10.00/10）。专属容器、临时服务及五次浏览器临时目录均已清理。
