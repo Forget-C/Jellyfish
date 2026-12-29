@@ -23,7 +23,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
   const red = await upload('red')
   const blue = await upload('blue')
   const ids = []
-  await save(b, doc => {
+  const prepared = await save(b, doc => {
     for (const [i, row] of first.added.entries()) {
       const target = doc.cards.find(c => c.id === row.card_id).productions[0].model_card_id
       ids.push(target)
@@ -110,8 +110,8 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
     assert.equal(detail.usage_count, state === 'unknown' ? null : detail.visible_usage_count)
     assert.equal(detail.usage_status, state === 'history' ? 'history' : 'in_use')
     if (archiveFile) assert.equal(detail.history_eligibility, state === 'history' ? 'eligible' : 'retain')
-    assert.equal(detail.can_request_deletion, false)
-    assert.equal(detail.deletion_project_id, null)
+    assert.equal(detail.can_request_deletion, state === 'history')
+    assert.equal(detail.deletion_project_id, state === 'history' ? project_id : null)
     const remove = files + red.id + '/projects/' + project_id + '?request_id=' + crypto.randomUUID()
     for (const url of [remove, files + red.id + '?project_id=' + project_id]) {
       assert.equal((await reader.request.delete(url)).status(), 409)
@@ -197,7 +197,7 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
       assert.deepEqual(detail.canvas_locations, [])
       assert.equal(detail.usage_status, state === 'pending' ? 'in_use' : 'history')
       assert.equal(detail.history_eligibility, state === 'pending' ? 'retain' : 'eligible')
-      assert.equal(detail.can_request_deletion, false)
+      assert.equal(detail.can_request_deletion, state === 'history')
       assert.equal((await reader.request.delete(files + file + '?project_id=' + project_id)).status(), 409)
       assert.deepEqual(await (await reader.request.get(files + file + '/download')).body(), await readFile(movie))
     }
@@ -348,4 +348,8 @@ export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, ca
   }
   assert.deepEqual(await read(a()), original)
   assert.deepEqual((await read(a('/runtime'))).runs, history.runs)
+  if (process.argv.includes('--delete-input')) {
+    const { verifyInputDeletion } = await import('./inputDeletion.mjs')
+    await verifyInputDeletion({ page, b, read, save, send, api, files, red, blue, ids, queued, prepared, controls, wait, runs, command })
+  }
 }

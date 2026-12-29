@@ -151,6 +151,38 @@ export async function verifyOutputDeletion({ page, b, read, runtime, download, c
   assert.equal((await runtime()).runs.find(run => run.id === target.run_id).nodes[0].output_deletions[id], 'pending')
   await files.reload()
   await files.getByText('正在删除', { exact: true }).first().waitFor({ timeout: 5000 })
+  const pending = await verifyFileCleanup({ page, read, url, id, response })
+  assert.deepEqual(await read(idleURL), plain)
+  assert.deepEqual(await download(idle), original)
+  console.log('同字节闲置', idle, '受理', pending.requested, '已清理', pending.keys)
+  assert.deepEqual(await download(selected.file_id), other)
+  assert.deepEqual(await tasks(), originals)
+  node.output_deletions = { [id]: 'deleted' }
+  node.outputs[0].available = false
+  assert.deepEqual((await runtime()).runs, initial.runs)
+  await page.reload()
+  await toggleRunHistory(page)
+  const history = page.getByRole('region', { name: '画布运行历史', exact: true })
+  const record = await openRunHistoryRecord(history, { cardId: target.card_id, runId: target.run_id })
+  await record.getByText(/原件已删除/).waitFor({ timeout: 5000 })
+  if (note) {
+    assert.equal((await read(b())).document.material_notes[id], note)
+    await record.getByText(note, { exact: true }).waitFor({ timeout: 5000 })
+  }
+  assert.equal(await record.getByRole('button', { name: /播放视频|另存为视频内容卡/ }).count(), 0)
+  await page.reload()
+  await page.getByRole('button', { name: '画布成果', exact: true }).click()
+  await page.getByRole('button', { name: '镜头选片', exact: true }).click()
+  await page.getByRole('button', { name: '试看 · ' + selected.file_id.slice(0, 8) }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '试看 · ' + id.slice(0, 8) }).count(), 0)
+  console.log('已删除', id, '保留', selected.file_id)
+  const end = await read(controls)
+  for (const key of ['media_calls', 'video_posts', 'check_calls', 'analysis_calls']) assert.deepEqual(end[key], calls[key])
+  await files.close()
+}
+
+export async function verifyFileCleanup({ page, read, url, id, response }) {
+  const env = process.env
   const inventory = () => JSON.parse(execFileSync(env.CANVAS_TEST_PYTHON, ['-c', `
 import boto3, json, os, pymysql, sys
 from urllib.parse import urlsplit, unquote
@@ -183,33 +215,7 @@ print(json.dumps(dict(keys=sorted({key, thumb} - {None, ""}), requested=requeste
   assert.equal((await page.request.delete(response.url())).status(), 200)
   assert.deepEqual(await read(url), after)
   assert.deepEqual(inventory(), { ...pending, objects: pending.objects.filter(key => !pending.keys.includes(key)) })
-  assert.deepEqual(await read(idleURL), plain)
-  assert.deepEqual(await download(idle), original)
-  console.log('同字节闲置', idle, '受理', pending.requested, '已清理', pending.keys)
-  assert.deepEqual(await download(selected.file_id), other)
-  assert.deepEqual(await tasks(), originals)
-  node.output_deletions = { [id]: 'deleted' }
-  node.outputs[0].available = false
-  assert.deepEqual((await runtime()).runs, initial.runs)
-  await page.reload()
-  await toggleRunHistory(page)
-  const history = page.getByRole('region', { name: '画布运行历史', exact: true })
-  const record = await openRunHistoryRecord(history, { cardId: target.card_id, runId: target.run_id })
-  await record.getByText(/原件已删除/).waitFor({ timeout: 5000 })
-  if (note) {
-    assert.equal((await read(b())).document.material_notes[id], note)
-    await record.getByText(note, { exact: true }).waitFor({ timeout: 5000 })
-  }
-  assert.equal(await record.getByRole('button', { name: /播放视频|另存为视频内容卡/ }).count(), 0)
-  await page.reload()
-  await page.getByRole('button', { name: '画布成果', exact: true }).click()
-  await page.getByRole('button', { name: '镜头选片', exact: true }).click()
-  await page.getByRole('button', { name: '试看 · ' + selected.file_id.slice(0, 8) }).waitFor()
-  assert.equal(await page.getByRole('button', { name: '试看 · ' + id.slice(0, 8) }).count(), 0)
-  console.log('已删除', id, '保留', selected.file_id)
-  const end = await read(controls)
-  for (const key of ['media_calls', 'video_posts', 'check_calls', 'analysis_calls']) assert.deepEqual(end[key], calls[key])
-  await files.close()
+  return pending
 }
 
 // 用另一份仅备注旧版制样。先记录旧确认，再真实送验、解除内容卡占用，单独核对新增报告。
