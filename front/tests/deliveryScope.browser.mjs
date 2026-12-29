@@ -15,10 +15,11 @@ const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
 const scriptCopy = process.argv.includes('--script-copy')
-const shootMixed = scriptCopy || process.argv.includes('--shoot-mixed')
-const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy)
+const latePrompt = process.argv.includes('--late-prompt')
+const shootMixed = latePrompt || scriptCopy || process.argv.includes('--shoot-mixed')
+const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy, latePrompt)
 const promptChoice = process.argv.includes('--prompt-choice')
-const assistant = promptChoice && await (await import('./promptChoice.mjs')).provider()
+const assistant = latePrompt ? await (await import('./latePrompt.mjs')).provider() : promptChoice && await (await import('./promptChoice.mjs')).provider()
 const prepareMixed = promptChoice || shootMixed || process.argv.includes('--prepare-mixed')
 const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
@@ -58,6 +59,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(mixedFirst ? { prefix: 's09b28-', port: prepareMixed ? 20301 : 39728, apiPort: prepareMixed ? 20302 : 39828 } : {}),
   ...(promptChoice ? { prefix: 's10b15-', port: 21502, apiPort: 21503 } : {}),
   ...(shootMixed ? { prefix: 's10b05-', port: 20502, apiPort: 20503 } : {}),
+  ...(latePrompt && { prefix: 's10b16-', port: 21602, apiPort: 21603 }),
   ...(progress ? { prefix: 's09b09-', port: 39709, apiPort: 39809 } : {}),
   ...(dynamic ? { prefix: 's09b41-', port: 39741, apiPort: 39841 } : shared ? { prefix: 's09b15-', port: 39715, apiPort: 39815 } : {}),
   ...(restore ? { prefix: 's09b47-', port: 39747, apiPort: 39847 } : {}),
@@ -801,6 +803,10 @@ journey: try {
         if (scriptCopy) {
           const { shootCopy } = await import('./shootCopy.mjs')
           await shootCopy(context, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
+        } else if (latePrompt) {
+          const prompt = await assistant.exercise(context)
+          await shootDelivered({ ...context, canvas: await read(canvasPath), prompt, gatePrompt: '院门近景' })
+          assistant.verify()
         } else await shootDelivered(context)
       } else {
         const { prepareDelivered } = await import('./prepareDelivered.mjs')
