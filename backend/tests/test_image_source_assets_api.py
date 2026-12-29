@@ -630,6 +630,35 @@ def test_public_contract_retires_person_slot_writes_and_profile_choice():
 
 
 @pytest.mark.asyncio
+async def test_global_deletion_requires_all_confirmed_projects(client):
+    """单件跨项目删除只接受完整的当前归属，禁止按旧确认扩大范围。"""
+    from uuid import uuid4
+
+    files = "/api/v1/studio/files"
+    for project in ("first", "second", "third"):
+        created = await client.post("/api/v1/studio/projects", json={"id": project, "name": project, "style": "真人都市"})
+        assert created.is_success, created.text
+    uploaded = await client.post(f"{files}/upload", files={"file": ("shared.png", PNG, "image/png")},
+                                 data={"project_id": "first"})
+    path = f"{files}/{uploaded.json()['data']['id']}"
+    joined = await client.put(f"{path}/projects/second", params={"request_id": str(uuid4())})
+    assert joined.is_success, joined.text
+    detail = (await client.get(path)).json()["data"]
+    assert detail["can_request_deletion"] and detail["deletion_project_id"] is None
+    ids = ["first", "second"]
+    for params in ({}, {"project_id": "first"}, {"confirmed_project_ids": ids[:1]},
+                   {"confirmed_project_ids": ids * 2}, {"project_id": "second", "confirmed_project_ids": ids}):
+        assert (await client.delete(path, params=params)).status_code == 409
+    assert (await client.put(f"{path}/projects/third", params={"request_id": str(uuid4())})).is_success
+    assert (await client.delete(path, params={"confirmed_project_ids": ids})).status_code == 409
+    assert set((await client.get(path)).json()["data"]["projects"]) == {"first", "second", "third"}
+    for _ in range(2):
+        accepted = await client.delete(path, params={"confirmed_project_ids": ["third", *ids]})
+        assert accepted.is_success, accepted.text
+    assert (await client.get(path)).json()["data"]["deletion_status"] == "pending"
+
+
+@pytest.mark.asyncio
 async def test_file_detail_separates_read_access_from_active_uses(client):
     files = "/api/v1/studio/files"
     upload = await client.post(files + "/upload", files={"file": ("actor.png", PNG, "image/png")})
