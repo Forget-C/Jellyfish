@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.schemas.plan_assistant import PlanExchange
 from app.schemas.canvas_checks import CanvasCheckIssue
 from app.schemas.canvas_assistant_edit import (
     CanvasAssistantApprovalAudit, CanvasAssistantConfirmationIssue, CanvasAssistantConfirmationOutcome,
@@ -392,6 +393,10 @@ class CanvasAssistantHistory(InteractionSnapshot):
     """Persisted exchanges for the selected canvas."""
 
     capabilities: tuple[InteractionCapability, ...]
+    plan_canvas_sequences: list[int] = Field(default_factory=list, exclude_if=lambda value: not value,
+                                               description="本人可在原方案回看的画布轮次")
+    plan_turns: list[PlanExchange] | None = Field(default=None, exclude_if=lambda value: value is None,
+                                                   description="经首交双向核对的本人方案讨论，仅供查阅")
     turns: list[CanvasAssistantExchange]
     pending_request: CanvasAssistantPendingRequest | None = None
     pending_question: CanvasAssistantQuestion | None = None

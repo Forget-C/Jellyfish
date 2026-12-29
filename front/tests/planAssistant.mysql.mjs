@@ -7,21 +7,29 @@ const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+const partial = process.argv.includes('--partial')
+const deliver = partial || process.argv.includes('--full')
 const received = []
 const provider = await startAssistant(messages => {
   received.push(JSON.stringify(messages))
+  if (deliver && received.at(-1).includes('第一场呢')) return { role: 'assistant', content: '第一场也可沿用。' }
+  if (deliver && received.length > 2 && !messages.some(m => m.tool_call_id === 'read_canvas')) {
+    return { role: 'assistant', tool_calls: [{ id: 'read_canvas', index: 0, type: 'function',
+      function: { name: 'read_canvas', arguments: '{}' } }] }
+  }
+  if (deliver && received.length > 2) return { role: 'assistant', content: '延续门框构图。' }
   return messages.some(m => m.tool_call_id === 'skill')
     ? { role: 'assistant', content: '建议贴近门框。' }
     : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'plan-assistant-', port: 39101, apiPort: 38101, env: {
+  prefix: 'plan-assistant-', port: deliver ? 39105 : 39101, apiPort: deliver ? 38105 : 38101, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }),
   },
 }).catch(error => { provider.close(); throw error })
-try {
+journey: try {
   console.log(output)
   const page = await device()
   const controls = api + '/test/runtime-controls'
@@ -42,7 +50,11 @@ try {
   const create = async name => {
     const url = path + '/shooting-plans/' + crypto.randomUUID()
     const edit_token = crypto.randomUUID()
-    await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: 0 }, 'PUT')
+    let plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: 0 }, 'PUT')
+    if (deliver) for (const item of ['a0', 'a1']) {
+      plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
+        add_shot: { id: crypto.randomUUID(), item_ids: [item], intent: '门框', technique: '平视', picture: '门外', duration: 4 } }, 'PUT')
+    }
     await send(url + '/editor', { action: 'release', edit_token })
     return url
   }
@@ -81,6 +93,56 @@ try {
   }
   assert.equal(received.length, 2)
   await click('返回画布列表')
+  if (deliver) {
+    await open('门外长镜')
+    for (const i of partial ? [2] : [1, 2]) await page.getByLabel('拟交付第 ' + i + ' 场', { exact: true }).check()
+    const submitted = page.waitForResponse(r => r.url().includes('/first-delivery?'))
+    await click('交付并打开新画布')
+    const result = await submitted
+    assert.ok(result.ok(), await result.text())
+    const { canvas_id } = (await result.json()).data
+    await page.waitForURL('**/canvases/' + canvas_id)
+    const canvas = studio + '/generation-canvases/' + canvas_id + '?project_id=canvas-project'
+    const paired = await reread(canvas)
+    assert.equal(paired.document.fixed_source.shooting_plan_id, before.id)
+    assert.equal((await reread(a)).first_delivery.added.length, partial ? 1 : 2)
+    assert.equal((await reread(a)).first_delivery.canvas_id, canvas_id)
+    const tasks = await reread(api + '/api/v1/film/tasks')
+    await click('打开画布助手')
+    await page.getByText('只讨论机位', { exact: true }).waitFor({ timeout: 5000 })
+    await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('延续之前的构图吗')
+    await click('发送消息')
+    await page.getByText('延续门框构图。').waitFor()
+    assert.match(received[2], /只讨论机位/)
+    assert.match(received[2], /建议贴近门框/)
+    await page.reload()
+    await click('打开画布助手')
+    await page.getByText('延续门框构图。').waitFor()
+    await page.getByText('只讨论机位', { exact: true }).waitFor()
+    assert.deepEqual(await reread(a + '/assistant'), [turn])
+    assert.deepEqual(await reread(b + '/assistant'), [])
+    assert.deepEqual(await reread(api + '/api/v1/film/tasks'), tasks)
+    assert.deepEqual((await reread(canvas)).document, paired.document)
+    const snapshot = await reread(studio + '/chat/sessions/canvas/' + canvas_id + '/snapshot')
+    assert.deepEqual(snapshot.history.plan_turns, [turn])
+    assert.equal(snapshot.history.turns.length, 1)
+    assert.ok(snapshot.history.turns[0].tool_calls.some(tool => tool.name === 'read_canvas' && tool.state === 'completed'))
+    assert.equal(snapshot.history.turns[0].reply, '延续门框构图。')
+    const returned = page.waitForEvent('popup')
+    await page.getByRole('link', { name: '继续完善拍摄方案' }).click()
+    const plan = await returned
+    await plan.getByRole('button', { name: '打开方案助手' }).click()
+    await plan.getByText('延续门框构图。').waitFor()
+    if (partial) {
+      await plan.getByLabel('摄影场次').selectOption('s0')
+      await plan.getByLabel('给方案助手发消息').fill('第一场呢')
+      await plan.getByRole('button', { name: '发送消息' }).click()
+      await plan.getByText('第一场也可沿用。').waitFor()
+      assert.match(received.at(-1), /延续门框构图/)
+      assert.equal((await reread(a + '/assistant')).at(-1).command.scene_id, 's0')
+    }
+    break journey
+  }
   await open('独立讨论')
   await click('编辑摄影方向')
   await click('打开方案助手')
