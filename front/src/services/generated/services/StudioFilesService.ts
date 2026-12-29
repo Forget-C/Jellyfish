@@ -9,6 +9,7 @@ import type { ApiResponse_FileDetailRead_ } from '../models/ApiResponse_FileDeta
 import type { ApiResponse_FilePositions_ } from '../models/ApiResponse_FilePositions_';
 import type { ApiResponse_FileProjectResult_ } from '../models/ApiResponse_FileProjectResult_';
 import type { ApiResponse_FileRead_ } from '../models/ApiResponse_FileRead_';
+import type { ApiResponse_list_str__ } from '../models/ApiResponse_list_str__';
 import type { ApiResponse_NoneType_ } from '../models/ApiResponse_NoneType_';
 import type { ApiResponse_PaginatedData_FileRead__ } from '../models/ApiResponse_PaginatedData_FileRead__';
 import type { Body_upload_file_api_api_v1_studio_files_upload_post } from '../models/Body_upload_file_api_api_v1_studio_files_upload_post';
@@ -19,11 +20,12 @@ import { OpenAPI } from '../core/OpenAPI';
 import { request as __request } from '../core/request';
 export class StudioFilesService {
     /**
-     * 文件列表（分页）
-     * @returns ApiResponse_PaginatedData_FileRead__ Successful Response
+     * File Selection
+     * 固定当前筛选命中的可见文件身份，不授予删除或下载资格。
+     * @returns ApiResponse_list_str__ Successful Response
      * @throws ApiError
      */
-    public static listFilesApiApiV1StudioFilesGet({
+    public static fileSelection({
         sharedOnly = false,
         generatedFrom,
         generatedUntil,
@@ -34,10 +36,6 @@ export class StudioFilesService {
         q,
         search,
         tag,
-        order,
-        isDesc = false,
-        page = 1,
-        pageSize = 10,
         projectId,
         fileType,
         chapterId,
@@ -85,12 +83,124 @@ export class StudioFilesService {
          */
         tag?: (string | null),
         /**
+         * 按 file_usages 限定项目；提供后仅返回该项目下有关联记录的文件
+         */
+        projectId?: (string | null),
+        /**
+         * 按文件类型筛选
+         */
+        fileType?: (FileType | null),
+        /**
+         * 按章节身份筛选
+         */
+        chapterId?: (string | null),
+        /**
+         * 按画布身份筛选当前卡片与画布成果
+         */
+        canvasId?: (string | null),
+        /**
+         * 章节标题（精确匹配，与 project_id 联用）
+         */
+        chapterTitle?: (string | null),
+    }): CancelablePromise<ApiResponse_list_str__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/files/selection',
+            query: {
+                'shared_only': sharedOnly,
+                'generated_from': generatedFrom,
+                'generated_until': generatedUntil,
+                'min_size_bytes': minSizeBytes,
+                'max_size_bytes': maxSizeBytes,
+                'shortcut': shortcut,
+                'usage_status': usageStatus,
+                'q': q,
+                'search': search,
+                'tag': tag,
+                'project_id': projectId,
+                'file_type': fileType,
+                'chapter_id': chapterId,
+                'canvas_id': canvasId,
+                'chapter_title': chapterTitle,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * 文件列表（分页）
+     * @returns ApiResponse_PaginatedData_FileRead__ Successful Response
+     * @throws ApiError
+     */
+    public static listFilesApiApiV1StudioFilesGet({
+        order,
+        isDesc = false,
+        page = 1,
+        pageSize = 10,
+        sharedOnly = false,
+        generatedFrom,
+        generatedUntil,
+        minSizeBytes,
+        maxSizeBytes,
+        shortcut,
+        usageStatus,
+        q,
+        search,
+        tag,
+        projectId,
+        fileType,
+        chapterId,
+        canvasId,
+        chapterTitle,
+    }: {
+        /**
          * name、created_at、updated_at、generated_at 或 size_bytes，生成时间和大小未知值置尾
          */
         order?: (string | null),
         isDesc?: boolean,
         page?: number,
         pageSize?: number,
+        /**
+         * 仅列出无项目专属归属的原件
+         */
+        sharedOnly?: boolean,
+        /**
+         * 生成输出登记时间下限，含端点，须带时区
+         */
+        generatedFrom?: (string | null),
+        /**
+         * 生成输出登记时间上限，含端点，须带时区
+         */
+        generatedUntil?: (string | null),
+        /**
+         * 最小字节数，含端点
+         */
+        minSizeBytes?: (number | null),
+        /**
+         * 最大字节数，含端点
+         */
+        maxSizeBytes?: (number | null),
+        /**
+         * 未选用历史成果或来源卡已删除
+         */
+        shortcut?: ('unselected' | 'deleted_card' | null),
+        /**
+         * 未使用包含已核清的仅历史项
+         */
+        usageStatus?: ('unused' | 'history' | 'in_use' | null),
+        /**
+         * 关键字，过滤 name
+         */
+        q?: (string | null),
+        /**
+         * 显示名称或单个标签包含文本，忽略大小写
+         */
+        search?: (string | null),
+        /**
+         * 精确匹配单个标签
+         */
+        tag?: (string | null),
         /**
          * 按 file_usages 限定项目；提供后仅返回该项目下有关联记录的文件
          */
@@ -116,6 +226,10 @@ export class StudioFilesService {
             method: 'GET',
             url: '/api/v1/studio/files',
             query: {
+                'order': order,
+                'is_desc': isDesc,
+                'page': page,
+                'page_size': pageSize,
                 'shared_only': sharedOnly,
                 'generated_from': generatedFrom,
                 'generated_until': generatedUntil,
@@ -126,10 +240,6 @@ export class StudioFilesService {
                 'q': q,
                 'search': search,
                 'tag': tag,
-                'order': order,
-                'is_desc': isDesc,
-                'page': page,
-                'page_size': pageSize,
                 'project_id': projectId,
                 'file_type': fileType,
                 'chapter_id': chapterId,

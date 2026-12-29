@@ -168,15 +168,15 @@ async def _measurement_page(service, query, measurements):
     return sorted(items, key=lambda item: rank[item.id]), len(ids)
 
 
-async def list_file_usage(db, status, query, ranges):
-    """有状态条件时先筛选后计数、排序和分页。无条件只计算当页的使用状态。"""
-    service = build_file_service(db)
+async def _matching_files(db, status, query, ranges, *, all_ids=False):
+    """目录分页与跨页选择共用可见范围。全选只取身份，不按页重放条件。"""
     if status in {"unused", "history"} and not db.access.principal.membership.is_tenant_admin:
-        return [], 0
+        return replace(query, position_ids=set()), {}, {}
     timed = ranges.start or ranges.end or ranges.shortcut == "unselected"
     by_measurement = query.order in {"generated_at", "size_bytes"}
     needs_metadata = status or timed or by_measurement
-    if any((ranges.search, ranges.tag, ranges.shared_only, needs_metadata,
+    states = measurements = None
+    if all_ids or any((ranges.search, ranges.tag, ranges.shared_only, needs_metadata,
             ranges.minimum is not None, ranges.maximum is not None)):
         matches = await _candidates(db, query, ranges)
         if needs_metadata:
@@ -190,11 +190,25 @@ async def list_file_usage(db, status, query, ranges):
                     status == "unused" and states[key] == "history"
                 )}
         query = replace(query, position_ids=matches)
+    return query, states, measurements
+
+
+async def matching_file_ids(db, status, query, ranges) -> list[str]:
+    """单次查询范围内去重，排序变化不改变选择。"""
+    matched, _, _ = await _matching_files(db, status, query, ranges, all_ids=True)
+    return sorted(matched.position_ids)
+
+
+async def list_file_usage(db, status, query, ranges):
+    """有状态条件时先筛选后计数、排序和分页。无条件只计算当页的使用状态。"""
+    service = build_file_service(db)
+    query, states, measurements = await _matching_files(db, status, query, ranges)
+    by_measurement = query.order in {"generated_at", "size_bytes"}
     if by_measurement:
         items, total = await _measurement_page(service, query, measurements)
     else:
         items, total = await service.list_files(query)
-    if not needs_metadata:
+    if states is None:
         states, measurements = await _directory_metadata(db, {item.id for item in items})
     return [
         FileRead.model_validate(item).model_copy(update={"usage_status": states[item.id], **measurements[item.id]})

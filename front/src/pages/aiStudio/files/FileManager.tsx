@@ -86,8 +86,6 @@ export default function FileManager() {
   const uploadInput = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadFailed, setUploadFailed] = useState(false)
-  const [batchMode, setBatchMode] = useState(false)
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [preview, setPreview] = useState<FileEntry | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
   const [focusedId, setFocusedId] = useState<string>()
@@ -95,9 +93,10 @@ export default function FileManager() {
   const root = useRef<HTMLDivElement>(null)
   const sentinel = useRef<HTMLDivElement>(null)
   const data = useManagedFiles(filters, restore => {
-    setSelectedIds([]); setBatchMode(false); setFocusedId(undefined); setHintUsed(false)
+    setFocusedId(undefined); setHintUsed(false)
     if (!restore && root.current) root.current.scrollTop = 0
   })
+  const { batchMode, setBatchMode, selectedIds, setSelectedIds, selecting } = data
   const { files: visible, tags: allTags, busy, filtered, error, more, load } = data
   const fileReturn = useFileReturn(root, () => void data.load(true, true))
   // A project can link to a shared file beyond the first global page. Verify access before previewing.
@@ -150,7 +149,6 @@ export default function FileManager() {
     observer.observe(sentinel.current)
     return () => observer.disconnect()
   }, [filtered, busy, error, more, load])
-  const selected = new Set(selectedIds)
   const [failureRefresh, setFailureRefresh] = useState(0)
   const refresh = () => { void data.load(true); setFailureRefresh(value => value + 1) }
   const uploadPersonalFile = async (file: File) => {
@@ -170,7 +168,6 @@ export default function FileManager() {
   }
   const previewUrl = preview ? buildFileDownloadUrl(preview.id) : undefined
   const toggleBatchMode = () => {
-    if (batchMode) setSelectedIds([])
     setBatchMode(!batchMode)
   }
 
@@ -206,8 +203,10 @@ export default function FileManager() {
       {uploadFailed && <Alert type="error" showIcon message={uiText("上传失败")} />}
       {batchMode && (
         <div className="file-batch-actions management-surface">
-          <span role="status">{uiText("已选")} {selected.size} {uiText("项")}</span>
-          <Button size="small" disabled={busy || !!error} onClick={() => setSelectedIds(visible.map(file => file.id))}>{uiText("选择已加载文件")}</Button>
+          <span role="status">{uiText("已选")} {selectedIds.size} {uiText("项")}</span>
+          <Button size="small" disabled={busy || selecting || !!error} onClick={() => setSelectedIds(new Set(visible.map(file => file.id)))}>{uiText("选择已加载文件")}</Button>
+          {!DEMO_MODE && <Button size="small" loading={selecting} disabled={busy || !!error} onClick={data.selectAll}>{uiText("全选筛选结果")}</Button>}
+          {data.selectionFailed && <span role="alert">{uiText("全选失败，请重试")}</span>}
           <Button size="small" disabled>{uiText("批量标记（暂未接入）")}</Button>
           <Button size="small" disabled>{uiText("批量导出（暂未接入）")}</Button>
         </div>
@@ -240,7 +239,7 @@ export default function FileManager() {
               inView={inView}
               key={file.id}
               file={file}
-              selected={selected.has(file.id)}
+              selected={selectedIds.has(file.id)}
               onPreview={!error && !DEMO_MODE && !file.deleted && ['image', 'video', 'audio'].includes(file.type) ? () => {
                 pendingGlobal.current?.cancel()
                 pendingGlobal.current = undefined
@@ -249,9 +248,12 @@ export default function FileManager() {
                 setPreviewFailed(false)
                 setPreview(file)
               } : undefined}
-              onSelect={!error && batchMode ? checked => setSelectedIds(ids => checked
-                ? [...new Set([...ids, file.id])]
-                : ids.filter(id => id !== file.id)) : undefined}
+              onSelect={!error && !selecting && batchMode ? checked => setSelectedIds(ids => {
+                const next = new Set(ids)
+                if (checked) next.add(file.id)
+                else next.delete(file.id)
+                return next
+              }) : undefined}
             />}
           </FileVirtualGrid>
         )}

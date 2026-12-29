@@ -7312,6 +7312,8 @@
   "选择图片模型并输入提示词，开始一轮图片实验": "Select an image model and enter a prompt to start an image experiment",
   "选择场次": "Choose scene",
   "选择多个": "Select multiple",
+  "全选筛选结果": "Select all results",
+  "全选失败，请重试": "Could not select all results. Try again.",
   "选择已加载文件": "Select loaded files",
   "选择已有卡": "Select existing card",
   "选择已连线图片": "Select connected image",
