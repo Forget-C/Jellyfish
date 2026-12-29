@@ -1918,6 +1918,25 @@ async def lifespan(_app):
         import httpx
 
         async def media_provider(request):
+            if os.getenv('CANVAS_EXTERNAL_UNKNOWN') and request.url.host == 'video.test':
+                calls = control['media_calls']
+                if request.method == 'POST':
+                    control['video_posts'].append(request.url.path)
+                    body = json.loads(request.content)
+                    calls.append(body)
+                    if len(calls) <= 2:
+                        raise httpx.ReadError('accepted before disconnect')
+                    return httpx.Response(200, json={'data': {'id': 'remote-3'}})
+                params = dict(request.url.params)
+                control.setdefault('video_queries', []).append(params)
+                rows = []
+                for i, body in enumerate(calls, 1):
+                    key = body['options']['external_task_id']
+                    remote = f'remote-{i}'
+                    if i != 2 and params in ({'external_task_ids': key}, {'task_ids': remote}):
+                        rows.append({'id': remote, 'external_id': key, 'status': 'succeeded',
+                                     'outputs': [{'type': 'video', 'url': f'https://media.test/{remote}.mp4'}]})
+                return httpx.Response(200, json={'data': rows})
             if request.method == "POST" and request.url.host == "video.test":
                 control["video_posts"].append(request.url.path)
             if os.getenv('CANVAS_DIRECT_CHECK') and request.url.path.endswith('/chat/completions'):
@@ -2375,9 +2394,10 @@ async def prepare():
         if ((storyboard_video_fixture and not storyboard_planning_fixture) or storyboard_design_stacks
                 or os.environ.get('CANVAS_BROWSER_STORYBOARD_REEXTRACT') == '1'
                 or os.environ.get('CANVAS_TEST_CONTEXT') == '0'):
-            db.add(Provider(tenant_id="default", id='story-video-provider', provider_key='vidu', name='vidu', api_key='test', base_url='https://video.test'))
+            video_key = 'kling' if os.getenv('CANVAS_EXTERNAL_UNKNOWN') else 'vidu'
+            db.add(Provider(tenant_id="default", id='story-video-provider', provider_key=video_key, name=video_key, api_key='test', base_url='https://video.test'))
             await db.flush()
-            db.add(Model(id='story-video-model', name='viduq2', category='video', provider_id='story-video-provider'))
+            db.add(Model(id='story-video-model', name='kling-4.0' if video_key == 'kling' else 'viduq2', category='video', provider_id='story-video-provider'))
         if storyboard_planning_fixture:
             db.add(Provider(tenant_id="default", id='planning-video-provider', provider_key='vidu', name='video', api_key='test',
                             base_url='https://video.test'))
