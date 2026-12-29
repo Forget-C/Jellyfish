@@ -1,5 +1,5 @@
 import { uiText } from '../../../uiText'
-import type { InputBinding, OutputIdentity, PromptDocument, PromptInstruction, PromptReference, MissingPromptRequirement, PromptText } from '../../../services/generated'
+import type { CanvasDocument, InputBinding, OutputIdentity, PromptDocument, PromptInstruction, PromptReference, MissingPromptRequirement, PromptText } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
 
 /** 编辑表面可显示来源，但保存的来源权威只在输入绑定中。 */
@@ -24,6 +24,13 @@ export function promptInputPort(card: GenerationCard, source: OutputIdentity, co
   return port
 }
 
+
+/** 整份对比时展开本画布文字，并保留引用代号与实际来源供核对。 */
+export function promptReferenceLabel(document: CanvasDocument, binding?: InputBinding) {
+  if (!binding || binding.source.canvas_id !== document.id || binding.input_port !== 'text' || binding.source.port_id !== 'text') return
+  const source = document.cards?.find(item => item.id === binding.source.card_id)
+  if (source?.type === 'content.text' && 'text' in source) return '〔' + binding.id + ' · ' + source.id + ' · ' + source.text + '〕'
+}
 
 export function editorPrompt(card: GenerationCard): EditorPromptDocument {
   if (!('prompt' in card)) return { segments: [] }

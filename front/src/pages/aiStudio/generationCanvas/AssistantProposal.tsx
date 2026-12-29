@@ -1,3 +1,4 @@
+import { promptReferenceLabel } from './inputBindings'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { readConfirmationDraft, writeConfirmationDraft } from './assistantConfirmationDraft'
 import { buildFileDownloadUrl } from '../assets/utils'
@@ -59,10 +60,8 @@ function referencedDraft(edit: CanvasAssistantChange, document: CanvasDocument) 
       after += part.id === target.segment_id ? edit.after : part.text ?? ''
     } else if (part.kind === 'reference') {
       const binding = card.input_bindings?.find(item => item.id === part.binding_id)
-      if (!binding || binding.source.canvas_id !== document.id || binding.input_port !== 'text') return
-      const source = document.cards?.find(item => item.id === binding.source.card_id)
-      if (!source || source.type !== 'content.text' || !('text' in source)) return
-      const label = '〔' + source.id + ' · ' + source.text + '〕'
+      const label = promptReferenceLabel(document, binding)
+      if (!label) return
       before += label
       after += label
     } else return
