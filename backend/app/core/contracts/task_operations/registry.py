@@ -7,18 +7,43 @@ from typing import Any
 from .definition import OperationDefinition
 
 
+def _check_version(key: str, version: int) -> None:
+    # Python 中 True、1.0 与 1 可命中同一个字典键。
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        raise ValueError(f"invalid_version: {key}")
+
+
 class OperationRegistry:
     """装配时固定映射，调用方只提供操作引用与业务输入。"""
 
     def __init__(self, definitions: Iterable[OperationDefinition[Any]]) -> None:
-        self._definitions = MappingProxyType({
-            (item.operation_key, item.operation_version): item for item in definitions
-        })
+        entries: dict[tuple[str, int], OperationDefinition[Any]] = {}
+        for item in definitions:
+            _check_version(item.operation_key, item.operation_version)
+            ref = item.operation_key, item.operation_version
+            if ref in entries:
+                raise ValueError(f"duplicate_operation: {item.operation_key}@{item.operation_version}")
+            entries[ref] = item
+        self._definitions = MappingProxyType(entries)
 
-    def lookup(self, operation_key: str, operation_version: int) -> OperationDefinition[Any]:
-        """按受理时的键和版本取得业务约定。"""
-        return self._definitions[operation_key, operation_version]
+        self._keys = frozenset(key for key, _ in entries)
 
-    def invoke(self, operation_key: str, operation_version: int, payload: dict[str, object]) -> object:
+    def lookup(
+        self, operation_key: str, operation_version: int | None = None
+    ) -> OperationDefinition[Any]:
+        """只接受已登记的明确版本，旧记录缺少版本时不可恢复执行。"""
+        if operation_key not in self._keys:
+            raise ValueError(f"unknown_operation: {operation_key}")
+        if operation_version is None:
+            raise ValueError(f"missing_version: {operation_key}")
+        _check_version(operation_key, operation_version)
+        definition = self._definitions.get((operation_key, operation_version))
+        if definition is None:
+            raise ValueError(f"unsupported_version: {operation_key}@{operation_version}")
+        return definition
+
+    def invoke(
+        self, operation_key: str, operation_version: int | None, payload: dict[str, object]
+    ) -> object:
         """执行一次并直接返回本次输出。"""
-        return self.lookup(operation_key, operation_version).invoke(payload)
+        return self.lookup(operation_key, operation_version).run_validated(payload)
