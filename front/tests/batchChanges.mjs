@@ -21,6 +21,7 @@ export async function verifyBatchChanges({ files, page, b, read, file, save, ver
   await files.getByText('已选 0 项').waitFor()
   await files.getByText('全选筛选结果', { exact: true }).click()
   await click('删除文件')
+  await click('查看明细')
   assert.ok(await check(selected).isDisabled())
   await check(report).check()
   await check(note).check()

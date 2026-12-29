@@ -76,10 +76,19 @@ function FileCard({ file, inView, selected, onSelect, onPreview }: {
 }
 
 export default function FileManager() {
+  const [params] = useSearchParams()
+  const uiText = useUiText()
+  if (params.getAll('review').some(id => !/^[a-zA-Z0-9_-]{1,64}$/.test(id))) {
+    return <Alert type="warning" message={uiText('无法打开清单，请返回助手逐件核对。')} />
+  }
+  return <ManagedFiles />
+}
+
+function ManagedFiles() {
   const uiText = useUiText()
   const [params, setParams] = useSearchParams()
   // 助手只传原件定位。与手选清单隔离，重新读取权限和使用情况。
-  const review = useMemo(() => new Set(params.getAll('review').filter(id => /^[a-zA-Z0-9_-]+$/.test(id))), [params])
+  const review = useMemo(() => new Set(params.getAll('review')), [params])
   const [filters, setFilters] = useState<FileFiltersValue>(() => params.get('canvas') ? {
     canvasId: params.get('canvas')!,
     chapterId: params.get('chapter') || undefined,

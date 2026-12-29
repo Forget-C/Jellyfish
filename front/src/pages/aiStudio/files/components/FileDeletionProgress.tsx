@@ -4,6 +4,30 @@ import { useEffect, useState } from 'react'
 import { StudioFilesService, type FileDetailRead, type PaginatedData_FileRead_ } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
+/** 丢响应时只按本人原申请查回，其他人的删除进度不能证明本单已受理。 */
+export function FileRequestProgress({ fileId, projectId, batchId }: {
+  fileId: string; projectId?: string; batchId: string
+}) {
+  const uiText = useUiText()
+  const [state, setState] = useState<string>()
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    const request = StudioFilesService.readFileBatch({ batchId, projectId })
+    void request.then(({ data }) => {
+      if (!request.isCancelled) setState(data?.batch_id === batchId ? data.results[fileId] ?? 'unknown' : 'unknown')
+    }).catch(() => { if (!request.isCancelled) setState('unknown') })
+    return () => request.cancel()
+  }, [batchId, fileId, projectId, refresh])
+  return <Space wrap>
+    <span role="status">{uiText(state === 'accepted' ? '已受理' : state === 'rejected' ? '未受理' : '待核实')}</span>
+    {state === 'accepted' ? <FileDeletionProgress fileId={fileId} /> : state !== 'rejected' &&
+      <Button size="small" loading={!state} onClick={() => {
+        setState(undefined)
+        setRefresh(value => value + 1)
+      }}>{uiText('核对原申请')}</Button>}
+  </Space>
+}
+
 /** 只凭仍获准读取的详情确认清理完成。 */
 export function FileDeletionProgress({ fileId }: { fileId: string }) {
   const uiText = useUiText()

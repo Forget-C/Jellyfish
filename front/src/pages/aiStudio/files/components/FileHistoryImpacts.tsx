@@ -51,8 +51,10 @@ export function FileHistoryImpacts({ detail, onRecheck, deletion }: {
   }
   const eligible = detail.history_eligibility === 'eligible'
   const extra = detail.history_eligibility === 'extra_confirmation'
-  if (!eligible && !extra && !notes.length && !reports.length) return null
+  const retained = detail.usage_status === 'history' && !eligible && !extra
+  if (!eligible && !extra && !retained && !notes.length && !reports.length) return null
   return <section style={{ overflowWrap: 'anywhere' }}>
+    {retained && <p>{uiText('历史来源或归属处理权限未核清，请保留原件。')}</p>}
     {eligible && <strong>{uiText('可删除，仅预览，仍需本人确认。')}</strong>}
     {(eligible || extra) && <p>{uiText('原件删除后无法恢复，不能再播放、下载或选用。任务记录和原结论保留。')}</p>}
     {!!notes.length && <>

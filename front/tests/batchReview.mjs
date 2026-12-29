@@ -87,6 +87,7 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
   await files.getByText('已选 0 项').waitFor({ timeout: 5000 })
   await files.getByText('全选筛选结果', { exact: true }).click({ timeout: 5000 })
   await click('删除文件')
+  await click('查看明细')
   const dialog = files.getByRole('dialog')
   const item = id => dialog.locator('[data-review-id="' + id + '"]')
   const check = id => item(id).getByRole('checkbox')
@@ -138,6 +139,7 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
   await files.getByText('已选 0 项').waitFor({ timeout: 5000 })
   await files.getByText('全选筛选结果', { exact: true }).click({ timeout: 5000 })
   await click('删除文件')
+  await click('查看明细')
   await item(note).waitFor({ timeout: 12000 })
   assert.equal(await check(note).isChecked(), true)
   assert.equal(await check(report).isChecked(), false)
@@ -212,6 +214,7 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
   const identity = async data => assert.ok((await page.request.post(controls, { data })).ok())
   await identity({ subject: ['default', 'library-manager'], denied_projects: [draft.document.project_id] })
   await click('删除文件')
+  await click('查看明细')
   await item(report).waitFor({ timeout: 12000 })
   assert.ok(await check(report).isDisabled())
   assert.equal(await item(report).getByText(/查看验收报告/).count(), 0)
@@ -235,6 +238,7 @@ with pymysql.connect(host=url.hostname, port=url.port, user=url.username, passwo
     assert.equal((await read(file(plainHistory))).history_eligibility, 'eligible')
   }
   await click('删除文件')
+  await click('查看明细')
   await item(note).waitFor({ timeout: 12000 })
   assert.ok(await check(note).isDisabled())
   if (estimate) {

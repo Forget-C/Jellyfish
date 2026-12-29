@@ -75,7 +75,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   if (detail.deleted) return <FileDeletionProgress key={fileId} fileId={fileId} />
   const deletion = (onCancel?: () => void) =>
     onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
-    <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail}
+    <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} entryProjectId={projectId}
       projectId={projectId ?? detail.deletion_project_id ?? undefined} onAccepted={onRemoved} onCancel={onCancel} />
   const count = detail.visible_usage_count ?? 0
   const summary = detail.usage_count === 0
