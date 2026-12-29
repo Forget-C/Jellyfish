@@ -264,6 +264,9 @@ function ProgressRows({ choose, adoptDraft, plan, work, directionTask, disabled,
               {[shot.intent, shot.picture, shot.sound, shot.technique, shot.duration + 's'].filter(Boolean).join(' · ')}</p>)}
         </article> : <p key={part + ':' + target}>
         <b>{labels[part]} · {state}</b> {positions.get(target)} · {text}{' '}
+        {part === 'camera' && task && <small>
+          {t('任务')} · {task.task_id} · {t('发起人')} · {task.initiator_user_id || t('未知')}{' '}
+        </small>}
         <Button size="small" disabled={disabled} onClick={() => locate({ part, target })}>{t('定位{{part}}', { part: labels[part] })}</Button>
         {task?.result?.parts && task !== selected && items.findIndex(row => row.task === task) === i &&
           <Button size="small" disabled={disabled || !review} onClick={() => review?.(task)}>{t('核对这次协作')}</Button>}

@@ -34,6 +34,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   const [target, setTarget] = useState('')
   const [place, setPlace] = useState('')
   const [text, setText] = useState('')
+  const [assistantTask, setAssistantTask] = useState('')
   const [notice, setNotice] = useState('')
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const [running, setRunning] = useState(false)
@@ -80,6 +81,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     setReview(undefined)
     setBlocked(undefined)
     if (!key) advice.reset()
+    setAssistantTask('')
     setTarget(key)
     setNotice('')
     setPlace(camera || acting ? '' : art[key]?.place_id ?? '')
@@ -89,7 +91,8 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
   const needPlaces = artOnly && (!!target || Object.values(art).some(row => row.place_id))
   const places = useProjectPlaces(projectId, needPlaces, setNotice)
   const selected = places.find(row => row.id === place)
-  const generate = async (coordinateFrom?: string, revealCheck = false) => {
+  const generate = async (coordinateFrom?: string, revealCheck = false, fromAssistant = false) => {
+    setAssistantTask('')
     setRunning(true)
     setReveal(undefined)
     if (!coordinateFrom) {
@@ -99,6 +102,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
     try {
       const job = await start(target, requestId, !!current, { ...(acting ? { performance: true } : camera ? { camera: true, coordinateFrom, revealCheck } : { artPlace: place }), suggestion: advice.text })
       if (!job) throw new Error((acting ? t('启动表演任务失败') : camera ? t('启动摄影任务失败') : t('启动美术任务失败')))
+      if (fromAssistant) setAssistantTask(job.taskId)
       advice.remember()
       const data = await waitForTask(job.taskId)
       if (!data) return
@@ -135,6 +139,7 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       setReview(undefined)
       setBlocked(undefined)
       advice.reset()
+      setAssistantTask('')
       setTarget('')
       setText('')
       setPlace('')
@@ -149,6 +154,16 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       {!target && <Button disabled={busy || !first} onClick={() => first && choose(first.id)}>{acting ? t('编辑人物表演') : camera ? t('编辑摄影方向') : t('编辑美术与环境')}</Button>}
     </Space>
     {!acting && plan && <PlanAssistant projectId={projectId} key={plan.id} plan={plan}
+      cameraAction={camera && active && <section aria-label={t('助手单场摄影')}>
+        {assistantTask && <p role="status">{t('已受理本场摄影')} · {assistantTask}</p>}
+        {!current && !dirty && !candidate && !review && !reveal && <>
+          <p>{active.label} · {t('复用本场已采用剧本、导演决定、画幅与摄影要求、风格、对象、美术、走位与共享空间文字。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')}</p>
+          {advice.text && <p>{t('本次生成建议')} · {advice.text}</p>}
+          <Button disabled={busy || changed} onClick={() => void generate(undefined, false, true)}>
+            {t('授权助手补本场摄影')}
+          </Button>
+        </>}
+      </section>}
       department={camera ? 'camera' : 'art'} target={target} choose={choose} order={order} />}
     {acting && <CueSummary plan={plan} />}
     {targets.map(({ id, label, scene }) => Object.prototype.hasOwnProperty.call(rows, id) && <div key={id}>
