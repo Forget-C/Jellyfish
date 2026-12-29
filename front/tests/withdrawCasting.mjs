@@ -16,8 +16,9 @@ async function openCastingCard(page, id) {
   return detail
 }
 
-export async function withdrawCasting({ imported, page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
-  callsBefore, tasksBefore, young, actor, buffers, choices, button, save, open, prepare, list }) {
+export async function withdrawCasting(context) {
+  const { imported, page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
+    callsBefore, tasksBefore, young, actor, choices, button, save, open, prepare, list } = context
   await page.setViewportSize({ width: 1920, height: 1200 })
   const endpoint = path => canvasUrl.replace('?', path + '?')
   const plan = await read(target)
@@ -36,7 +37,7 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
   const text = imported ? '青年林渡门左递表，遮脸不揭示身份' : '青年林渡门左递表'
   if (imported) {
     assert.ok(JSON.stringify(document.fixed_source.shot_basis[shot.id]).includes(text))
-    buffers.set(imported.copy.id, imported.buffer)
+    context.buffers.set(imported.copy.id, imported.buffer)
   }
   model.model_id = 'story-image-model'
   model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text })
@@ -59,7 +60,12 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
     await input.press('ArrowDown')
     const option = page.getByRole('option').filter({ hasText: id })
     await option.waitFor({ timeout: 4000 })
-    await option.click()
+    const active = page.locator('.ant-select-item-option-active:visible')
+    const count = await page.getByRole('option').count()
+    for (let i = 0; i < count && !(await active.textContent({ timeout: 3000 })).includes(id); i++)
+      await input.press('ArrowDown')
+    assert.ok((await active.textContent()).includes(id))
+    await input.press('Enter')
   }
   async function take(name, member) {
     await page.goto(list)
@@ -133,7 +139,7 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
       assert.deepEqual(blocked.input.media, [])
       await allowText(true)
     }
-    const result = await runCasting({ openWithKeyboard: openCastingCard, page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+    const result = await runCasting(context, { openWithKeyboard: openCastingCard, model, shot, position, ready,
       members: member ? [member] : [], prompt: text, media, previous, beforeRun: async () => {
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
       } })
@@ -257,16 +263,24 @@ export async function withdrawCasting({ imported, page, read, send, studio, cont
   await take('采用视角默认图', choices[2])
   await take('采用唯一形象', unique)
   assert.equal(media.length, callsBefore.media_calls.length + 8)
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.reload()
-  const mobile = await openCastingCard(page, model.id)
-  await mobile.getByText('按出镜位置选图', { exact: true }).press('Enter')
-  const defaults = mobile.getByRole('group', { name: /青年林渡.*门左.*递表/ }).getByRole('button', { name: '核对默认参考', disabled: false })
-  await defaults.press('Enter')
-  await chooseLook(mobile.getByRole('combobox', { name: '选择定妆套别' }), young.look_id)
-  const primary = mobile.getByRole('button', { name: '采用主图', exact: true })
-  await primary.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: tmpdir() + '/reference-mobile.png' })
+  for (const width of [1440, 390]) for (const theme of ['dark', 'mist', 'solid']) {
+    await page.setViewportSize({ width, height: 844 })
+    await page.evaluate(value => localStorage.setItem('jellyfish_canvas_appearance', value), theme)
+    await page.reload()
+    const detail = await openCastingCard(page, model.id)
+    await detail.getByText('按出镜位置选图', { exact: true }).press('Enter')
+    const defaults = detail.getByRole('group', { name: /青年林渡.*门左.*递表/ }).getByRole('button', { name: '核对默认参考', disabled: false })
+    await defaults.press('Enter')
+    const selector = detail.getByRole('combobox', { name: '选择定妆套别' })
+    await chooseLook(selector, young.look_id)
+    assert.equal(await selector.evaluate(el => getComputedStyle(el).colorScheme), theme === 'dark' ? 'dark' : 'light')
+    const primary = detail.getByRole('button', { name: '采用主图', exact: true })
+    await primary.scrollIntoViewIfNeeded({ timeout: 5000 })
+    const box = await primary.boundingBox()
+    assert.ok(box.x >= 0 && box.x + box.width <= width)
+    await page.screenshot({ path: tmpdir() + '/reference-' + width + '-' + theme + '.png' })
+    console.log('定妆套别键盘选择', width, theme)
+  }
   const after = await read(controls)
   assert.deepEqual(after.media_calls, media)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])

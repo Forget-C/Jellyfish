@@ -99,7 +99,7 @@ export async function produceCasting(context) {
       await page.waitForTimeout(150)
     }
     assert.deepEqual(modelOf(ready).input_bindings.map(b => b.source.card_id), [selected])
-    const result = await runCasting({ ...context, endpoint, shot, model, position, ready, previous, media,
+    const result = await runCasting(context, { shot, model, position, ready, previous, media,
       members: [unique ? young : old], prompt: text + 'image 1\n人物·林渡 = image 1（' + (unique ? '门左' : '门右') + '）',
       beforeRun: async () => {
         await passive()

@@ -7,6 +7,7 @@ export async function pairedUpdates({ page, b, read, shot, made, trial, player, 
   const old = await readFile(fixture + '/sample.mp4')
   const paused = await device()
   const compare = await device()
+  await compare.clock.install()
   const handoff = await device()
   const button = (tab, name) => tab.getByRole('button', { name, exact: true }).first()
   const click = async (tab, name) => button(tab, name).click({ timeout: 8000 })
@@ -89,6 +90,18 @@ export async function pairedUpdates({ page, b, read, shot, made, trial, player, 
   assert.deepEqual(await readFile(await file.path()), old)
   await click(handoff, '附制作说明')
   const note = handoff.getByRole('textbox', { name: '后期备注' }).first()
+  // 暂停本窗口计时，避免一秒自动保存与撤销竞争。其他会话与服务端仍按实时时间工作。
+  await compare.clock.pauseAt(new Date(Date.now() + 1000))
+  try {
+    const material = compare.getByRole('textbox', { name: /素材备注/ }).first()
+    const reload = button(compare, '返回最新正式选片')
+    await material.fill('本地修改尚未提交')
+    await compare.getByText('请先保存并确认画布更改', { exact: true }).waitFor({ timeout: 4000 })
+    assert.ok(await reload.isDisabled())
+    await button(compare, '撤销操作').press('Enter')
+    assert.equal(await material.inputValue(), '')
+    assert.ok(await reload.isEnabled())
+  } finally { await compare.clock.resume() }
   await compare.getByText('实际连续性', { exact: true }).first().click()
   const observation = compare.getByRole('textbox', { name: /实际观察/ }).first()
   for (const [tab, input, reason] of [[handoff, note, '后期备注'], [compare, observation, '未确认手记']]) {

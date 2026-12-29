@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { runCasting } from './produceCasting.mjs'
+import { bindAppearance, runCasting } from './produceCasting.mjs'
 
 // 显式绑定出镜图，检查后只撤下手工输入，交付撤销另行执行。
-export function windowShoot({ page, read, send, studio, canvasUrl, controls, api, list, young, buffers, callsBefore, librarySource, actor, target }) {
+export function windowShoot(context) {
+  const { page, read, send, studio, buffers, canvasUrl, controls, api, list, young, callsBefore, librarySource, actor, target } = context
   const endpoint = path => canvasUrl.replace('?', path + '?')
   const tasksUrl = api + '/api/v1/film/tasks'
   let history
@@ -42,22 +43,14 @@ export function windowShoot({ page, read, send, studio, canvasUrl, controls, api
         [member.id, member.file_id, purpose, order.length + 1])
       assert.equal(row.reference_file_id, member.file_id)
       console.log('位置', JSON.stringify(row))
-      const image = { id: crypto.randomUUID(), type: 'content.image', file_id: row.reference_file_id }
-      document.cards.push(image)
-      const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
-      document.edges.push(edge)
-      order.push(edge.id)
-      const source = { canvas_id: cv.id, card_id: image.id, port_id: 'image', position: 0 }
-      model.input_bindings.push({ id, input_port: 'image', source, prompt_owned: true })
-      model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text: name + place + purpose },
-        { id: crypto.randomUUID(), kind: 'reference', binding_id: id, source })
+      bindAppearance(document, model, order, id, row.reference_file_id, name + place + purpose)
     }
     document.input_order[model.id] = { image: order }
     await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: cv.revision, document }, 'PUT')
     const ready = await read(canvasUrl)
     assert.equal(callsBefore.analysis_calls.length, 1)
     assert.equal(callsBefore.media_calls.length, librarySource ? 0 : 1)
-    const result = await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+    const result = await runCasting(context, { model, shot, position, ready,
       members: [young, right], prompt: '递表者窗左手势image 1接表者窗右表情image 2',
       media: history?.media ?? callsBefore.media_calls, previous: history?.runs, previewOnly,
       beforeRun: async () => assert.deepEqual(await read(tasksUrl), tasks) })

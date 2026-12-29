@@ -1,3 +1,4 @@
+import { batchJourney } from './productionJourneys.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm, readFile } from 'node:fs/promises'
@@ -6,35 +7,12 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-const usage = process.argv.includes('--usage')
-const subset = process.argv.includes('--subset')
-const targetExit = process.argv.includes('--target-exit')
-const queueFile = targetExit || process.argv.includes('--queue-file')
-const queue = queueFile || process.argv.includes('--queue')
-const lostRuns = process.argv.includes('--lost-runs')
-const restart = process.argv.includes('--worker-restart')
-const external = process.argv.includes('--external-unknown')
-const cancellation = process.argv.includes('--cancellation')
-const ownership = process.argv.includes('--ownership')
-const publication = ownership || process.argv.includes('--publication')
-const selection = publication || restart || cancellation || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
-const dynamic = process.argv.includes('--dynamic')
+const { server, usage, subset, targetExit, queueFile, queue, lostRuns, restart, external, cancellation,
+  ownership, publication, selection, dynamic } = batchJourney(process.argv.slice(2))
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
-  prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
-  ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
-  ...(publication && { prefix: 's10b37-', port: 23702, apiPort: 23703 }),
-  ...(ownership && { prefix: 's10b42-', port: 24202, apiPort: 24203 }),
-  ...(restart && { prefix: 's10b29-', port: 22902, apiPort: 22903 }),
-  ...(cancellation && { prefix: 's10b32-', port: 23202, apiPort: 23203 }),
-  ...(external && { prefix: 's10b30-', port: 23002, apiPort: 23003 }),
-  ...(lostRuns && { prefix: 's10b28-', port: 22802, apiPort: 22803 }),
-  ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
-  ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
-  ...(queue && { prefix: 's10b26-', port: 22602, apiPort: 22603 }),
-  ...(queueFile && { prefix: 's10b67-', port: 26702, apiPort: 26703 }),
-  ...(targetExit && { prefix: 's10b68-', port: 26802, apiPort: 26803 }),
+  ...server,
   env: { ...(external && { CANVAS_EXTERNAL_UNKNOWN: '1' }),
     ...(publication && { RECORD_IMAGE_DIGEST: '1' }),
     ...((publication || subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',

@@ -2,10 +2,23 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { assertControlReachable, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
+// 只构造画布输入，调用方独立核对交付依据、提示词及每一件实收原图。
+export function bindAppearance(document, model, order, id, file, text) {
+  const image = { id: crypto.randomUUID(), type: 'content.image', file_id: file }
+  document.cards.push(image)
+  const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
+  document.edges.push(edge)
+  order.push(edge.id)
+  const source = { canvas_id: document.id, card_id: image.id, port_id: 'image', position: 0 }
+  model.input_bindings.push({ id, input_port: 'image', source, prompt_owned: true })
+  model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text },
+    { id: crypto.randomUUID(), kind: 'reference', binding_id: id, source })
+}
+
 // 从首交的出镜依据明确选用原件，不改变镜头、制作位置或演员。
-export async function produceCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec, librarySource,
-  callsBefore, tasksBefore, young, old, actor, buffers, list }) {
-  const endpoint = path => canvasUrl.replace('?', path + '?')
+export async function produceCasting(context) {
+  const { page, read, send, controls, api, canvasUrl, target, cv, rec, librarySource,
+    callsBefore, tasksBefore, young, old, actor } = context
   const plan = await read(target)
   assert.equal(rec.canvas_revision, cv.revision)
   assert.equal(rec.basis_version, plan.basis_version)
@@ -42,22 +55,14 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
       [member.id, member.file_id, purpose, order.length + 1])
     assert.equal(row.reference_file_id, member.file_id)
     console.log('位置', JSON.stringify(row))
-    const image = { id: crypto.randomUUID(), type: 'content.image', file_id: row.reference_file_id }
-    document.cards.push(image)
-    const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
-    document.edges.push(edge)
-    order.push(edge.id)
-    const source = { canvas_id: cv.id, card_id: image.id, port_id: 'image', position: 0 }
-    model.input_bindings.push({ id, input_port: 'image', source, prompt_owned: true })
-    model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text: name + place + purpose },
-      { id: crypto.randomUUID(), kind: 'reference', binding_id: id, source })
+    bindAppearance(document, model, order, id, row.reference_file_id, name + place + purpose)
   }
   document.input_order[model.id] = { image: order }
   await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: cv.revision, document }, 'PUT')
   const ready = await read(canvasUrl)
   assert.equal(callsBefore.analysis_calls.length, 1)
   assert.equal(callsBefore.media_calls.length, librarySource ? 0 : 1)
-  const { file, media } = await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+  const { file, media } = await runCasting(context, { model, shot, position, ready,
     members: [young, old], prompt: '青年林渡门左递表image 1老年林渡门右接表image 2',
     media: callsBefore.media_calls, beforeRun: async () => {
       assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasksBefore)
@@ -70,11 +75,12 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
     assert.deepEqual(reopened[key], callsBefore[key])
 }
 
-export async function runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+export async function runCasting({ page, read, studio, list, canvasUrl, controls, buffers }, { model, shot, position, ready,
   members, prompt, media, beforeRun, previous = [], previewOnly = false, openWithKeyboard }) {
+  const endpoint = path => canvasUrl.replace('?', path + '?')
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
-  await page.waitForURL('**/canvases/' + cv.id)
+  await page.waitForURL('**/canvases/' + ready.id)
   const open = openWithKeyboard || openCanvasCard
   const detail = await open(page, model.id)
   const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
@@ -106,7 +112,7 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   console.log('运行', JSON.stringify(receipt))
   assert.equal(receipt.request_id, command.request_id)
   assert.equal(receipt.card_id, model.id)
-  assert.equal(receipt.canvas_id, cv.id)
+  assert.equal(receipt.canvas_id, ready.id)
   assert.equal(receipt.production.shot_card_id, shot.id)
   assert.equal(receipt.production.position_id, position.position_id)
   let state

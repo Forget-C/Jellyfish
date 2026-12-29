@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { runCasting } from './produceCasting.mjs'
+import { bindAppearance, runCasting } from './produceCasting.mjs'
 
-export async function linkedCasting({ undoLinked, page, read, send, studio, controls, api, canvasUrl, target, cv, rec, button,
-  callsBefore, tasksBefore, young, old, namesakePhoto, replacement, actor, buffers, photo, list }) {
+export async function linkedCasting(context) {
+  const { undoLinked, page, read, send, studio, controls, api, canvasUrl, target, rec, button,
+    callsBefore, tasksBefore, young, old, namesakePhoto, replacement, actor, photo, list } = context
+  let { cv } = context
   await page.goto(list)
   const openPlan = async () => {
     const pending = page.waitForResponse(r => r.url().endsWith('/editor') && r.request().postDataJSON()?.action === 'open')
@@ -16,6 +18,44 @@ export async function linkedCasting({ undoLinked, page, read, send, studio, cont
     const { revision, basis_version, name } = plan
     plan = await send(target, { edit_token, revision, basis_version, name, ...change }, 'PUT')
   }
+  const [gate, pass, say, jump, land, other] = plan.shots
+  const card = shot => rec.added.find(r => r.shot_id === shot.id).card_id
+  const endpoint = target + '/apply-design?project_id=canvas-project'
+  const apply = (selected, revision = cv.revision) => send(endpoint, { revision: plan.revision, basis_version: plan.basis_version, edit_token, canvas_revision: revision,
+    request_id: crypto.randomUUID(), selected })
+  const panel = page.getByRole('region', { name: '设计差异' })
+  if (!undoLinked) {
+    // 窗左的传递、说话和落地继承本场，翻窗单独指定动作替身。
+    const keys = [pass, say, land].map(card)
+    const all = Object.fromEntries(keys.map(key => [key, ['continuity']]))
+    const left = key => cv.document.fixed_source.shot_basis[key].appearances.find(row => row.participant_id === 'left').casting
+    const local = left(keys[0])
+    assert.equal(local.actor_name, '林雨')
+    for (const inherit of [true, false]) {
+      await put({ local_cast: { scope: 'scene', scene_id: 'mirror', participant_id: 'left', item_id: 'pass',
+        character_id: young.character_id, inherit, actor_id: inherit ? null : local.actor_id } })
+      await send(target + '/editor', { edit_token, action: 'release' })
+      await page.goto(list)
+      edit_token = await openPlan()
+      await button('查看设计差异').click()
+      const related = panel.locator('article').filter({ hasText: '镜头 2、镜头 3、镜头 5' })
+      await related.getByRole('checkbox', { name: '一起采用配套声画' }).waitFor()
+      assert.equal(await related.locator(':scope > details').count(), 3)
+      await assert.rejects(apply({ [keys[0]]: ['continuity'] }), /409.*一起采用关联镜头/)
+      assert.deepEqual(await read(canvasUrl), cv)
+      const before = cv.document.fixed_source.shot_basis
+      const receipt = await apply(all)
+      assert.deepEqual(receipt.applied, all)
+      cv = await read(canvasUrl)
+      assert.equal(cv.revision, receipt.canvas_revision)
+      for (const [key, shot] of Object.entries(before)) {
+        if (!keys.includes(key)) assert.deepEqual(cv.document.fixed_source.shot_basis[key], shot)
+        else assert.deepEqual([left(key).scope, left(key).actor_id], inherit ? ['plan', actor.id] : ['scene', local.actor_id])
+      }
+      assert.equal(left(card(jump)).actor_name, '阿武')
+      console.log('本场选角', inherit ? '撤销' : '新增', JSON.stringify(receipt))
+    }
+  }
   await put({ plan_cast: { scene_id: 'gate', item_id: 'give', participant_id: 'young', character_id: young.character_id,
     actor_id: replacement, expected_actor_id: actor.id, expected_default_actor_id: null } })
   for (const participant_id of ['young', 'right']) {
@@ -23,18 +63,12 @@ export async function linkedCasting({ undoLinked, page, read, send, studio, cont
     await put({ look_photo: { scene_id: use.scene_id, item_id: use.item_id, participant_id,
       photo: { ...use.look_photo, look_image_id: photo.id, file_id: photo.file_id } } })
   }
-  const [gate, pass, , jump, land, other] = plan.shots
-  const card = shot => rec.added.find(r => r.shot_id === shot.id).card_id
   const [a, b] = [gate, pass].map(card)
   const namesake = cv.document.fixed_source.shot_basis[card(other)].appearances.find(r => r.participant_id === 'other')
   assert.equal(namesake.name, '青年林渡')
   assert.equal(namesake.reference_file_id, namesakePhoto.file_id)
   assert.ok(![young.file_id, old.file_id, photo.file_id].includes(namesake.reference_file_id))
   const group = { [a]: ['continuity'], [b]: ['continuity'] }
-  const endpoint = target + '/apply-design?project_id=canvas-project'
-  const apply = (selected, revision = cv.revision) => send(endpoint, { revision: plan.revision, basis_version: plan.basis_version, edit_token, canvas_revision: revision,
-    request_id: crypto.randomUUID(), selected })
-  const panel = page.getByRole('region', { name: '设计差异' })
   const pair = panel.locator('article').filter({ hasText: '夏河' }).filter({ hasText: '镜头 1、镜头 2' })
   const box = pair.getByRole('checkbox', { name: '一起采用配套声画' })
   const compare = async () => {
@@ -113,16 +147,8 @@ export async function linkedCasting({ undoLinked, page, read, send, studio, cont
         [performer, member.id, member.file_id, purpose, order.length + 1])
       if (performer === '夏河') assert.deepEqual([casting.actor_id, casting.photo_actor_id], [replacement, replacement])
       console.log('出镜', key, row.name, casting.actor_name, member.file_id)
-      const image = { id: crypto.randomUUID(), type: 'content.image', file_id: row.reference_file_id }
-      document.cards.push(image)
-      const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
-      document.edges.push(edge)
-      order.push(edge.id)
-      const source = { canvas_id: cv.id, card_id: image.id, port_id: 'image', position: 0 }
-      model.input_bindings.push({ id, input_port: 'image', source, prompt_owned: true })
       const text = row.name + row.position + purpose
-      model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text },
-        { id: crypto.randomUUID(), kind: 'reference', binding_id: id, source })
+      bindAppearance(document, model, order, id, row.reference_file_id, text)
       prompt += text + 'image ' + order.length
     }
     document.input_order[model.id] = { image: order }
@@ -136,7 +162,7 @@ export async function linkedCasting({ undoLinked, page, read, send, studio, cont
   const runtime = path => canvasUrl.replace('?', path + '?')
   let previous = [], media = callsBefore.media_calls, tasks = tasksBefore
   for (const job of jobs) {
-    const result = await runCasting({ page, read, studio, list, cv, ...job, ready, endpoint: runtime, controls, buffers, media, previous,
+    const result = await runCasting(context, { ...job, ready, media, previous,
       beforeRun: async () => assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks) })
     previous = result.runs
     media = result.media
@@ -178,7 +204,7 @@ export async function linkedCasting({ undoLinked, page, read, send, studio, cont
     await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: original.revision, document: manual }, 'PUT')
     const rebound = await read(canvasUrl)
     for (const job of jobs) {
-      await runCasting({ page, read, studio, list, cv, ...job, ready: rebound, endpoint: runtime, controls, buffers,
+      await runCasting(context, { ...job, ready: rebound,
         media, previous, previewOnly: true, beforeRun: async () => assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks) })
     }
     await page.goto(list)

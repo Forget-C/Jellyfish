@@ -1,3 +1,4 @@
+import { prepareShotJourney } from './productionJourneys.mjs'
 import { moveCanvasCard, openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { deliveryLayout } from './deliveryLayout.mjs'
 import { replay, verifyReplay } from './planReplay.mjs'
@@ -8,10 +9,11 @@ import { mkdtemp, readFile, rm, rename } from 'node:fs/promises'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
+const production = await prepareShotJourney(process.argv.slice(2))
+const { compactProduction, corridor, fiveVersions, frameVersions, manualSeven, continuity } = production
 const basisCheck = process.argv.includes('--shot-basis')
 const sources = process.argv.includes('--deliver-sources')
 const matrixCases = process.argv.find(arg => arg.startsWith('--delivery-layout='))?.split('=')[1].split(';')
-const compactProduction = process.argv.includes('--narrow-production')
 const touch = !!matrixCases && process.argv.includes('--touch')
 const lane = (process.argv.includes('--second-lane') ? 100 : 0) + Number(touch)
 const navigation = !!matrixCases || process.argv.includes('--navigation')
@@ -42,8 +44,6 @@ const impact = process.argv.includes('--input-impact')
 const raceCard = process.argv.includes('--race-card')
 const compareEntries = raceCard || process.argv.includes('--compare-entries')
 const effectiveSettings = process.argv.includes('--effective-settings')
-const desktop = process.argv.includes('--desktop-production')
-const corridor = compactProduction || desktop || process.argv.includes('--corridor-first')
 const joint = corridor ? '第三声已落，尚未转身，保持姿态，不多敲或提前转身' : '第三声已落，尚未转身'
 const produceStunt = corridor || effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
@@ -54,25 +54,6 @@ const produceStill = originalRace || comparePosition || !!saveFirst || produceSt
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
-const fiveVersions = corridor || process.argv.includes('--five-versions')
-const historyCheck = process.argv.includes('--history-check')
-const replaceCheck = process.argv.includes('--replace-check')
-if (replaceCheck && !historyCheck) throw new Error('--replace-check 需配合 --history-check 使用')
-if (historyCheck && !fiveVersions) throw new Error('--history-check 需配合 --five-versions 使用')
-const optimize = (corridor || process.argv.includes('--optimize-check')) && await (await import('./optimizeCheck.mjs')).fixture(compactProduction ? 27104 : desktop ? 27004 : corridor ? 27204 : undefined)
-const redoCheck = process.argv.includes('--redo-check')
-if (redoCheck && !process.argv.includes('--judgment-check')) throw new Error('--redo-check 需配合 --judgment-check 使用')
-const judgmentCheck = !!optimize || process.argv.includes('--judgment-check')
-if (judgmentCheck && !fiveVersions) throw new Error('--judgment-check 需配合 --five-versions 使用')
-const segmentCheck = process.argv.includes('--segment-check')
-if (segmentCheck && !fiveVersions) throw new Error('--segment-check 需配合 --five-versions 使用')
-const syncSelection = process.argv.includes('--sync-selection')
-const frameVersions = syncSelection || fiveVersions || process.argv.includes('--frame-versions')
-const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
-const replaceFrame = process.argv.includes('--replace-frame')
-const originalBytes = process.argv.includes('--original-bytes')
-const reopen = process.argv.includes('--reopen-production')
-const manualSeven = reopen || originalBytes || !!continuity || replaceFrame || (!corridor && frameVersions) || process.argv.includes('--manual-seven')
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
@@ -155,51 +136,9 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
-  ...(retryConflict && { prefix: 's10b63-', port: 26302, apiPort: 26303 }),
-  ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
-  ...(playback && { prefix: 's10b48-', port: 24802, apiPort: 24803 }),
-  ...(updates && { prefix: 's10b54-', port: 25402, apiPort: 25403 }),
-  ...(manualSeven && { prefix: 's10b33-', port: 23302, apiPort: 23303 }),
-  ...(originalBytes && { prefix: 's10b51-', port: 25102, apiPort: 25103 }),
-  ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
-  ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
-  ...(renameReferences && { prefix: 's10b18-', port: 21802, apiPort: 21803 }),
-  ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
-  ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
-  ...(originalRace && { prefix: 's10b66-', port: 26602, apiPort: 26603 }),
-  ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
-  ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
-  ...(raceCard && { prefix: 's10b27-', port: 22702, apiPort: 22703 }),
-  ...(process.argv.includes('--after-access') && { prefix: 's10b65-', port: 26502, apiPort: 26503 }),
-  ...(process.argv.includes('--access-check') && { prefix: 's10b64-', port: 26402, apiPort: 26403 }),
-  ...(checkBridge && { prefix: 's10b20-bridge-', port: 22005, apiPort: 22006 }),
-  ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
-  ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
-  ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
-  ...(replaceFrame && { prefix: 's10b36-', port: 23602, apiPort: 23603 }),
-  ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
-  ...(official && { prefix: 's10b47-', port: pairRange ? 24702 : 24712, apiPort: pairRange ? 24703 : 24713 }),
-  ...(syncSelection && { prefix: 's10b46-', port: 24602, apiPort: 24603 }),
-  ...(fiveVersions && { prefix: 's10b45-', port: 24502, apiPort: 24503 }),
-  ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
-  ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
-  ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
-  ...(reopen && { prefix: 's10b69-', port: 26902, apiPort: 26903 }),
-  ...(continuity && { prefix: 's10b38-', port: 23802, apiPort: 23803 }),
-  ...(process.argv.includes('--review-media') && { prefix: 's10b49-', port: 24902, apiPort: 24903 }),
-  ...(historyCheck && { prefix: 's10b55-', port: 25502, apiPort: 25503 }),
-  ...(replaceCheck && { prefix: 's10b56-', port: 25602, apiPort: 25603 }),
-  ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
-  ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
-  ...(protectSegments && { prefix: 's10b61-', port: 26102, apiPort: 26103 }),
-  ...(resumeSegments && { prefix: 's10b75-', port: 27502, apiPort: 27503 }),
-  ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
-  ...(redoCheck && { prefix: 's10b60-', port: 26002, apiPort: 26003 }),
-  ...(corridor && { prefix: 's10b72-', port: 27202, apiPort: 27203 }),
-  ...(desktop && { prefix: 's10b70-', port: 27002, apiPort: 27003 }),
-  ...((compactProduction || process.argv.includes('--narrow-delivery')) && { prefix: 's10b71-', port: 27102, apiPort: 27103 }),
-  env: { ...(redoCheck && { CANVAS_REDO_CHECK: '1' }), ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...production.server,
+  env: { ...production.env, ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions || protectSegments) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -209,8 +148,7 @@ try {
   for (const [index, entry] of (matrixCases ?? [undefined]).entries()) await run(entry, index)
 } finally {
   await cleanup()
-  if (optimize) optimize.close()
-  if (continuity) continuity.close()
+  production.close()
   if (impact && !process.env.JELLYFISH_BROWSER_OUTPUT) await rm(output + '/vite-cache', { recursive: true, force: true })
   if (fixture) await rm(fixture, { recursive: true })
 }
