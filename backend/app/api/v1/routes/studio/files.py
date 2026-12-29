@@ -50,7 +50,7 @@ async def list_files_api(
     q: str | None = Query(None, description="关键字，过滤 name"),
     search: str | None = Query(None, description="显示名称或单个标签包含文本，忽略大小写"),
     tag: str | None = Query(None, description="精确匹配单个标签"),
-    order: str | None = Query(None),
+    order: str | None = Query(None, description="name、created_at、updated_at、generated_at 或 size_bytes，生成时间和大小未知值置尾"),
     is_desc: bool = Query(False),
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),

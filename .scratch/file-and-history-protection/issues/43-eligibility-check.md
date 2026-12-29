@@ -25,3 +25,4 @@
 - eArORVGr 退出 0。任务 040b8938 仅排队输入保留，下载、保存中红图及发布前结果 7f6c96b2 保留。重试后转入历史，输入和输出均 eligible。正式成果 0754bb33 仍保留。制样视频 3 次、查询 4 次、下载 3 次，文件管理新增生成零。未开放历史受理或释放，使用优先的真实竞争沿用 37、38，不能据此推定旧确认可重放。
 - 另建 z2vJIvPE（33293/39393）运行 tests.isolated_mysql migrate 及 pytest -q tests/test_file_access_api.py tests/test_file_deletion_api.py tests/test_files_catalog_api.py tests/test_studio_files_service.py，27 通过。前端 typecheck、旅程配置 3/3、语法和差异检查通过，定向 ESLint 仅 15 条日志警告。保留 Vite 和 Node 提示。uv run pylint app 改独立缓存后评分 10/10、退出 8，既有 file_listing.py:157 R0916 属 857c2a042，已告知 51。
 - S01b 18 无智能采用、阻止或恢复变化，不读 Trace。S02g.2 无新引用、查询类型、任务字段或迁移。直接从本树 FastAPI 导出 OpenAPI 并运行 pnpm --dir front run openapi:gen，比对仅 FileDetailRead 新字段。任务表切换后同版重跑上述两旅程，核实任务输入输出、保存与发布、选片、报告、撤权及只读预览。
+- 同步 2dc396e21 和 522b02093。51 已重构上述 file_listing.py 条件且记录 Pylint 通过。OpenAPI 单行冲突从合并后应用重新导出，移除本票新增字段后与 522b02093 逐值一致。两次同步后 typecheck 和旅程配置 3/3 均通过；未重复执行相同详情判定的浏览器和全量后端测试。

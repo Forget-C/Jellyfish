@@ -50,7 +50,7 @@ export function useManagedFiles({ query, tag, fileType, projectId: chosenProject
       // On return replay only the pages already requested, including explicit search rounds.
       const limit = restore ? cursor.current.page : demo && filtered ? 4 : 1
       for (let round = 0; round < limit && next.more; round++) {
-        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, ...ranges, canvasId, fileType, search: query, tag, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true })
+        const pending = demo ? undefined : StudioFilesService.listFilesApiApiV1StudioFilesGet({ projectId, chapterTitle, chapterId, ...usage, canvasId, fileType, search: query, tag, page: next.page + 1, pageSize: 24, order: 'updated_at', isDesc: true, ...ranges })
         request.current = pending
         const data = demo ? { items: demo.slice(next.page * 24, (next.page + 1) * 24), pagination: { total: demo.length } } : (await pending)?.data
         if (generation !== epoch.current) return

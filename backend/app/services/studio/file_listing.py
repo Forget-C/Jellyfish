@@ -148,15 +148,38 @@ async def _directory_metadata(db, ids):
     return states, measurements
 
 
+async def _measurement_page(service, query, measurements):
+    """只按可见值排序。两种方向都把未知值置尾，同值按文件身份稳定分页。"""
+    ids = sorted(query.position_ids)
+    known, unknown = [], []
+    for key in ids:
+        value = measurements[key][query.order]
+        if value is None:
+            unknown.append(key)
+        else:
+            known.append((key, value))
+    known.sort(key=lambda pair: pair[1], reverse=query.is_desc)
+    start = (query.page - 1) * query.page_size
+    page = ([key for key, _ in known] + unknown)[start:start + query.page_size]
+    if not page:
+        return [], len(ids)
+    items, _ = await service.list_files(replace(query, position_ids=set(page), order=None, page=1))
+    rank = {key: index for index, key in enumerate(page)}
+    return sorted(items, key=lambda item: rank[item.id]), len(ids)
+
+
 async def list_file_usage(db, status, query, ranges):
     """有状态条件时先筛选后计数、排序和分页。无条件只计算当页的使用状态。"""
     service = build_file_service(db)
     if status in {"unused", "history"} and not db.access.principal.membership.is_tenant_admin:
         return [], 0
     timed = ranges.start or ranges.end or ranges.shortcut == "unselected"
-    if ranges.search or ranges.tag or ranges.shared_only or status or timed or ranges.minimum is not None or ranges.maximum is not None:
+    by_measurement = query.order in {"generated_at", "size_bytes"}
+    needs_metadata = status or timed or by_measurement
+    if any((ranges.search, ranges.tag, ranges.shared_only, needs_metadata,
+            ranges.minimum is not None, ranges.maximum is not None)):
         matches = await _candidates(db, query, ranges)
-        if status or timed:
+        if needs_metadata:
             states, measurements = await _directory_metadata(db, matches)
             if timed:
                 matches = {key for key in matches if measurements[key]["generated_at"] is not None}
@@ -167,8 +190,11 @@ async def list_file_usage(db, status, query, ranges):
                     status == "unused" and states[key] == "history"
                 )}
         query = replace(query, position_ids=matches)
-    items, total = await service.list_files(query)
-    if not (status or timed):
+    if by_measurement:
+        items, total = await _measurement_page(service, query, measurements)
+    else:
+        items, total = await service.list_files(query)
+    if not needs_metadata:
         states, measurements = await _directory_metadata(db, {item.id for item in items})
     return [
         FileRead.model_validate(item).model_copy(update={"usage_status": states[item.id], **measurements[item.id]})
