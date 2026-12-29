@@ -1,15 +1,19 @@
+import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 export async function verifyVersions({ page, versions, path, ffmpeg, pixel, generate, b, read, save, runtime, precheck, rear,
   download, controls, after, image, check, position, api }) {
+  const judgment = process.argv.includes('--judgment-check')
   const history = process.argv.includes('--history-check')
   const segments = process.argv.includes('--segment-check')
   const [first, second, third] = versions
   const draft = await read(b())
   const { cards, input_order, edges } = draft.document
   cards.push({ id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
-    acceptance_requirements: [{ id: 'light', ...(segments || history ? { content: '确认画面光线' } : { content: '确认黄色画面', scope: '首帧' }), stage: 'post' }] })
+    acceptance_requirements: judgment ? [
+      '第三次落手前保持背身', '遮脸时核对面部表情', '第三声敲击结束前不得转身', '核对两帧之间的眨眼', '递出眼镜能否证明所有权及人物认知',
+    ].map((content, index) => ({ id: 'judgment-' + index, content, stage: 'post' })) : [{ id: 'light', ...(segments || history ? { content: '确认画面光线' } : { content: '确认黄色画面', scope: '首帧' }), stage: 'post' }] })
   edges.push({ id: 'check-video', source_card: first.card_id, source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
   input_order.check = { check_basis: ['check-video'] }
   await save(b, draft)
@@ -32,12 +36,33 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   for (let i = 0; i < 100 && !(await reports())[0]?.results.length; i++) await page.waitForTimeout(150)
   const [report] = await reports()
   console.log('验收', report?.id, report?.product, report?.executions, report?.omitted)
-  assert.deepEqual(report.results.map(r => r.outcome), ['risk'])
-  assert.deepEqual(report.omitted, [])
+  if (judgment) {
+    const [turn, face, blink, glasses] = report.results
+    assert.deepEqual(report.results.map(r => r.outcome), ['nonconforming', ...Array(3).fill('indeterminate')])
+    assert.equal(report.omitted.length, 1)
+    assert.equal(report.omitted[0].item_id, report.items.find(i => i.field_id === 'judgment-2').id)
+    assert.equal(report.omitted[0].status, 'unavailable')
+    assert.match(report.omitted[0].reason, /音轨未核验/)
+    assert.deepEqual(report.repairs ?? [], [])
+    assert.match(turn.message, /落手前已经转身/)
+    assert.match(turn.suggestion, /^可能原因.*转身提示/)
+    assert.deepEqual(turn.observed_media[0].evidence_range, { start_ms: 1000, end_ms: 3000 })
+    assert.match(face.message, /遮挡，无法判断/)
+    assert.match(blink.message, /未取得.*多个采样时刻/)
+    assert.equal(blink.observed_media[0].evidence_range ?? null, null)
+    assert.match(glasses.observed_media[0].description, /递出眼镜/)
+    assert.match(glasses.message, /无法判断归属和认知/)
+    assert.match(glasses.boundary, /不能证明物品所有权或人物内心信念/)
+    for (const result of report.results) assert.equal(result.observed_media[0].file_id, versions[3].file_id)
+  } else {
+    assert.deepEqual(report.results.map(r => r.outcome), ['risk'])
+    assert.deepEqual(report.omitted, [])
+  }
   const received = (await read(controls)).check_calls
   console.log('验收实收', received.map(call => call.pixels))
   assert.equal(received.length, 1)
-  if (segments) {
+  if (judgment) assert.deepEqual(received[0].requirements.map(r => r.field_id), ['judgment-0', 'judgment-1', 'judgment-3', 'judgment-4'])
+  if (segments || judgment) {
     assert.deepEqual(received[0].audio, [false])
     assert.equal(received[0].duration_ms, 8000)
     assert.deepEqual(report.results[0].observed_media[0].video_range, { start_ms: 0, end_ms: 8000, sampling_fps: 2 })
@@ -49,6 +74,7 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   const markers = ['100', '000', '010', '110', '101']
   const drawer = page.getByRole('complementary', { name: '画布成果' })
   const preview = item => drawer.getByRole('button', { name: '试看 · ' + item.file_id.slice(0, 8), exact: true })
+  const choice = judgment ? versions[3] : second
   const inspect = async select => {
     await page.reload()
     await page.getByRole('button', { name: '画布成果', exact: true }).click()
@@ -60,12 +86,21 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
       assert.equal(Array.from(rgb, level => level > 230 ? '1' : level < 20 ? '0' : '?').join(''), markers[index])
     }
     if (select) {
-      await preview(second).locator('xpath=..').getByRole('button', { name: /^选用 / }).click()
+      await preview(choice).locator('xpath=..').getByRole('button', { name: /^选用 / }).click()
       await page.getByRole('status', { name: '画布保存状态' }).filter({ hasText: '已保存' }).waitFor()
     }
     await preview(versions[3]).click()
     await drawer.getByText('原输入与依据', { exact: true }).click()
-    await drawer.locator('[data-report-id="' + report.id + '"]').waitFor()
+    const details = drawer.locator('[data-report-id="' + report.id + '"]')
+    await details.waitFor()
+    if (judgment) {
+      const text = await details.innerText()
+      for (const result of report.results) assert.ok(text.includes(result.message))
+      assert.ok(text.includes(report.results[0].suggestion))
+      assert.match(text, /1000–3000 毫秒/)
+      assert.match(text, /不能证明物品所有权或人物内心信念/)
+      assert.match(text, /第三声敲击结束前不得转身.*音轨未核验/)
+    }
     await preview(first).click()
     const video = drawer.locator('video[data-preview-file-id="' + first.file_id + '"]')
     await video.evaluate(v => v.play())
@@ -76,20 +111,32 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
     const { document } = await read(b())
     const shot = document.cards.find(c => c.productions?.some(p => p.model_card_id === first.card_id))
     const front = shot.productions.find(p => p.model_card_id === first.card_id)
-    assert.deepEqual(shot.production_positions.find(p => p.position_id === front.position_id).selection, second)
+    assert.deepEqual(shot.production_positions.find(p => p.position_id === front.position_id).selection, choice)
     const fixed = check.input.video_media.frames.first.file_id
     assert.equal(document.cards.find(c => c.file_id === fixed).frame_origin.source_file_id, third.file_id)
     assert.equal((await precheck()).input.video_media.frames.first.file_id, fixed)
     assert.deepEqual(await download(fixed), image)
     assert.equal((await runtime()).current_outputs[first.card_id][0].file_id, versions.at(-1).file_id)
     assert.deepEqual(await reports(), [report])
-    console.log('重读', versions.map(v => v.file_id), '选用', second.file_id, '固定', fixed)
+    console.log('重读', versions.map(v => v.file_id), '选用', choice.file_id, '固定', fixed)
   }
   await inspect(true)
   await publish('magenta')
   await inspect(false)
   await publish('white', rear)
   await inspect(false)
+  if (judgment) {
+    await page.reload()
+    const click = name => page.getByRole('button', { name, exact: true }).click({ timeout: 6000 })
+    await click('画布成果')
+    await click('原件交接')
+    await click('核对原件')
+    const review = page.getByRole('region', { name: '核对原件' })
+    const pending = page.waitForEvent('download', { timeout: 8000 })
+    await review.getByRole('button', { name: '下载原件' }).click()
+    assert.deepEqual(await readFile(await (await pending).path()), await download(choice.file_id))
+    assert.deepEqual(await reports(), [report])
+  }
   const calls = await read(controls)
   for (const key of ['video_posts', 'video_queries', 'video_downloads', 'media_calls']) assert.equal(calls[key].length, 7)
   for (const call of calls.media_calls.slice(2, 6)) assert.deepEqual(call, after.media_calls.at(-1))
@@ -103,6 +150,10 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   assert.deepEqual(calls.check_calls, received)
 
   const tasks = (await read(api + '/api/v1/film/tasks')).items
+  if (judgment) {
+    assert.equal(tasks.length, 9) // 准备 1、试拍 1、正式制作 6、验收 1
+    assert.ok(tasks.every(task => task.status === 'succeeded'))
+  }
   console.log('任务', tasks.map(t => [t.task_id, t.status]))
   assert.equal((await runtime()).runs.length, 6)
   if (segments) {
