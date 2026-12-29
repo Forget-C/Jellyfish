@@ -32,6 +32,8 @@ export class StudioFilesService {
         shortcut,
         usageStatus,
         q,
+        search,
+        tag,
         order,
         isDesc = false,
         page = 1,
@@ -74,6 +76,14 @@ export class StudioFilesService {
          * 关键字，过滤 name
          */
         q?: (string | null),
+        /**
+         * 显示名称或单个标签包含文本，忽略大小写
+         */
+        search?: (string | null),
+        /**
+         * 精确匹配单个标签
+         */
+        tag?: (string | null),
         order?: (string | null),
         isDesc?: boolean,
         page?: number,
@@ -111,6 +121,8 @@ export class StudioFilesService {
                 'shortcut': shortcut,
                 'usage_status': usageStatus,
                 'q': q,
+                'search': search,
+                'tag': tag,
                 'order': order,
                 'is_desc': isDesc,
                 'page': page,
