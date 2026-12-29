@@ -30,7 +30,7 @@ export async function verifySelection({ page, first, b, list, save, read, click,
       doc.input_order = { ...doc.input_order, [id]: { first_frame: [id + '-edge'] } }
       doc.edges.push({ id: id + '-edge', source_card: 'sun', source_port: 'image', target_card: id, target_port: 'first_frame' })
     }
-    doc.display_titles = { ...doc.display_titles, 'card:sun': '日光' }
+    doc.display_titles = { ...doc.display_titles, 'card:sun': '日光', 'card:cloud': '云层备选', 'card:late': '外部另试' }
   })
   const video = document.cards.find(c => c.id === first.added[0].card_id).productions[0].model_card_id
   const ids = [video, 'sun'].sort()
@@ -80,14 +80,24 @@ export async function verifySelection({ page, first, b, list, save, read, click,
   assert.deepEqual(writes, [])
   assert.deepEqual((await read(b('/runtime'))).runs, [])
   await calls()
+  await expand('镜头 2')
+  await check('选择云层备选').check()
+  await filter.selectOption({ label: '视频' })
+  await expand('镜头 3')
+  await check('选择外部另试').check()
+  await count(4, 2)
   await click('核对本次生成')
+  await check('本次提交 云层备选').uncheck()
+  await check('本次提交 外部另试').uncheck()
+  assert.match(await panel.innerText(), /全部安排 · 3 镜头 · 4 位置 · 4 张卡/)
+  assert.match(await panel.innerText(), /可提交 · 1 镜头 · 2 位置 · 2 张卡/)
   const pending = page.waitForResponse(r => r.url().includes('/run-selection?'))
   await click('确认生成就绪项')
   const receipts = (await (await pending).json()).data
   console.log(receipts)
   assert.deepEqual(receipts.map(item => item.status), ['accepted', 'accepted'])
   assert.deepEqual(writes, [ids])
-  assert.deepEqual(checks.sort(), [...ids, ...ids].sort())
+  assert.deepEqual(checks.sort(), [...ids, ...ids, 'cloud', 'late'].sort())
   for (let i = 0; i < 120; i++) {
     const { runs } = await read(b('/runtime'))
     if (runs.length === 2 && runs.every(r => r.lifecycle === 'finished')) {
