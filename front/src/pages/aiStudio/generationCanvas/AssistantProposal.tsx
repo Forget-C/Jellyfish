@@ -43,6 +43,33 @@ function wholePrompt(edit: CanvasAssistantChange, document: CanvasDocument) {
   return { text: part.text || '', editable: true }
 }
 
+/** 逐段显示原文和候选，保留文字引用的来源。含引用的候选不能作为纯文本编辑。 */
+function referencedDraft(edit: CanvasAssistantChange, document: CanvasDocument) {
+  const target = edit.target
+  if (target.kind !== 'model_prompt_segment' || !('basis_ids' in target) || !target.basis_ids ||
+      target.exclude || target.text_source_id || target.match_text || target.requirement_id) return
+  const card = document.cards?.find(item => item.id === edit.card_id)
+  if (!card || !('prompt' in card) || !('input_bindings' in card)) return
+  const parts = card.prompt?.segments ?? []
+  if (!parts.some(part => part.kind === 'reference')) return
+  let before = '', after = ''
+  for (const part of parts) {
+    if (part.kind === 'text') {
+      before += part.text ?? ''
+      after += part.id === target.segment_id ? edit.after : part.text ?? ''
+    } else if (part.kind === 'reference') {
+      const binding = card.input_bindings?.find(item => item.id === part.binding_id)
+      if (!binding || binding.source.canvas_id !== document.id || binding.input_port !== 'text') return
+      const source = document.cards?.find(item => item.id === binding.source.card_id)
+      if (!source || source.type !== 'content.text' || !('text' in source)) return
+      const label = '〔' + source.id + ' · ' + source.text + '〕'
+      before += label
+      after += label
+    } else return
+  }
+  if (parts.some(part => part.kind === 'text' && part.id === target.segment_id)) return { before, after }
+}
+
 function DraftPreview({ edit, document, changes = [], candidate }: {
   candidate?: string
   edit: CanvasAssistantChange; document: CanvasDocument; changes?: CanvasAssistantChange[]
@@ -68,12 +95,13 @@ function DraftPreview({ edit, document, changes = [], candidate }: {
   }
   if (!['model_prompt_segment', 'video_prompt_segment'].includes(target.kind) || !('segment_id' in target)) return null
   const whole = wholePrompt(edit, document)
+  const comparison = whole ? { before: whole.text, after: candidate ?? edit.after } : referencedDraft(edit, document)
   return <>
     {preview?.shot_card_id && <p>{sourceName(preview.shot_card_id)}{preview.segment_index && ' · ' + uiText('第 {{index}} / {{total}} 段', {
       index: preview.segment_index, total: preview.segment_count,
     })}</p>}
-    {whole ? <TextComparison navigate title={uiText('正文差异')} beforeLabel={uiText('当前正文')}
-      afterLabel={uiText('候选正文')} state={{ before: whole.text, after: candidate ?? edit.after }} />
+    {comparison ? <TextComparison navigate title={uiText('正文差异')} beforeLabel={uiText('当前正文')}
+      afterLabel={uiText('候选正文')} state={comparison} />
       : edit.before && <p>{edit.before} → {'exclude' in target && target.exclude ? uiText('仅本段排除') : edit.after}
       {'text_source_id' in target && target.text_source_id && ' · ' + uiText('动态引用 {{source}}', { source: sourceName(target.text_source_id) })}</p>}
     {preview && candidate === undefined && <details>

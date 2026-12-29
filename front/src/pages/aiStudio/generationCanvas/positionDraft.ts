@@ -10,7 +10,7 @@ export function positionDraft(document: CanvasDocument, card: ImageModelCard | V
 }
 
 /** 两种编写方式共用取材规则。智能编写另由助手读取现稿，候选仍须用户采用。 */
-export function positionBasis(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null) {
+export function positionBasis(document: CanvasDocument, card: ImageModelCard | VideoModelCard, seconds?: number | null, writing = false) {
   const matches = document.cards?.flatMap(shot => shot.type === 'direction.shot' && 'productions' in shot
     ? (shot.productions ?? []).filter(item => item.model_card_id === card.id).map(item => ({ shot, item })) : [])
   if (matches?.length !== 1 || !matches[0].item.position_id) return { issue: '请在镜头卡中指定唯一制作位置' }
@@ -21,7 +21,12 @@ export function positionBasis(document: CanvasDocument, card: ImageModelCard | V
   const sound = video && shot.sound
   const camera = shot.design_requirements?.cinematography
   const scoped = position.alternative || position.purpose === 'segment'
-  if (card.input_bindings?.length || card.prompt_basis?.length || shot.input_bindings?.length ||
+  // 智能编写由助手按绑定读取现稿，只允许正文已明确引用的本画布文字。
+  const unresolved = card.input_bindings?.some(binding => !writing ||
+    binding.source.canvas_id !== document.id || binding.input_port !== 'text' || binding.source.port_id !== 'text' ||
+    !document.cards?.some(source => source.id === binding.source.card_id && source.type === 'content.text') ||
+    !card.prompt?.segments?.some(part => part.kind === 'reference' && part.binding_id === binding.id))
+  if (unresolved || card.prompt_basis?.length || shot.input_bindings?.length ||
       ('design_media_uses' in card && card.design_media_uses?.length) || position.external_sources?.length ||
       (sound && sound.document?.segments?.length)) return { issue: '请核对参与者身份与素材引用' }
   if (Object.keys(document.design_requirements ?? {}).length || Object.keys(shot.design_exceptions ?? {}).length ||
