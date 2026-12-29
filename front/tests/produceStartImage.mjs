@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline }) {
+export async function produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries }) {
   const still = canvas.document.cards.find(c => c.type === 'model.image')
   const card_id = still.id
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
@@ -14,6 +14,14 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   assert.equal(blocked.input.text, '晨光落在厂房[media:1]')
   const before = await read(controls)
   assert.deepEqual(before.media_calls, [])
+  if (compareEntries) {
+    const document = structuredClone(canvas.document)
+    const other = document.cards.find(c => c.type === 'content.image' && c.file_id !== image)
+    document.edges.push({ id: 'unused', source_card: other.id, source_port: 'image', target_card: card_id, target_port: 'image' })
+    document.input_order[card_id].image.unshift('unused')
+    await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: canvas.revision, document }, 'PUT')
+    console.log('未采用的前置候选', other.file_id)
+  }
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + canvas.id)
@@ -119,5 +127,12 @@ export async function produceStartImage({ page, list, canvas, shot, studio, quer
   for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'video_posts']) {
     assert.deepEqual(after[key], before[key])
     console.log(key, after[key]?.length)
+  }
+  if (compareEntries) {
+    const { compareControl } = await import('./compareControl.mjs')
+    const ready = await read(endpoint(''))
+    assert.ok(ready.document.edges.some(edge => edge.id === 'unused'))
+    await compareControl({ page, read, endpoint, studio, controls, shot, canvas: ready, single: receipt,
+      command, preview: fresh, before: after })
   }
 }
