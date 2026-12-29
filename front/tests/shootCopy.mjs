@@ -1,3 +1,4 @@
+import { verifySelectedOriginal } from './selectedOriginal.mjs'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { analyzeChapter } from './chapter-entry.mjs'
@@ -138,6 +139,7 @@ export async function shootCopy(context, { path, send, click, batch, file, targe
   const second = await select(other, current, '新稿近景')
   for (const [saved, run] of [[first, previous], [second, current]]) {
     const url = endpoint(saved.id)
+    await verifySelectedOriginal(context, saved.id, run.file)
     assert.deepEqual(await read(url + query), saved)
     assert.deepEqual((await read(url + '/runtime' + query)).runs, run.runs)
     assert.deepEqual(await read(url + '/run-receipt' + query, run.submitted), run.data)

@@ -1,3 +1,4 @@
+import { verifySelectedOriginal } from './selectedOriginal.mjs'
 import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -91,6 +92,8 @@ export function journey({ page, other, send, read, endpoint, controls, api, stud
       console.log('请求、运行、任务、位置、结果、文件、选片', receipt.request_id, run.id, node.task_id,
         target.position_id, node.result_set_id, file, picks.map(p => p.source_ref))
       assert.equal(picks.length, i === 2 ? 0 : 1)
+      if (i < 2) await verifySelectedOriginal({ page: other, read, studio }, final.id, file)
+      else assert.ok(!detail.canvas_locations.some(row => row.kind === 'selection'))
       const download = await other.request.get(url + '/download')
       assert.ok(download.ok())
       assert.deepEqual(await download.body(), bytes)

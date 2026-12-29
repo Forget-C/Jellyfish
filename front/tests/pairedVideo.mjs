@@ -1,3 +1,4 @@
+import { verifySelectedOriginal } from './selectedOriginal.mjs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -290,6 +291,9 @@ export async function prepareTrial({ corridor, page, device, updates, studio, pa
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
       if (originalPlan) assert.deepEqual(await read(detail), originalPlan)
       await verifyCalls(after, process.argv.includes('--five-versions') ? passive.filter(key => key !== 'check_calls') : passive)
+      if (process.argv.includes('--delete-report')) {
+        await verifySelectedOriginal({ page, read, studio }, id, selected.file_id)
+      }
       await verifyTrial()
     }
     if (process.argv.includes('--review-media')) {

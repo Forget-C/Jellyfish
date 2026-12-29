@@ -137,7 +137,25 @@ export async function verifyHistoryCheck({ publish, corridor, page, versions, b,
       await publish('purple')
     }
     const { verifyFileImpacts } = await import('./fileImpacts.mjs')
-    return verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate: versions[0].file_id })
+    const release = process.argv.includes('--delete-report')
+    const frame = check.input.video_media.frames.first.file_id
+    const bytes = release && await download(frame)
+    await verifyFileImpacts({ page, b, read, save, controls, api, copy, reports, report, versions, tasks, download, alternate: versions[0].file_id })
+    if (release) {
+      const document = (await read(b())).document
+      assert.deepEqual(selection(document), second)
+      assert.deepEqual(await download(second.file_id), original)
+      for (const version of [versions[0], versions[2]]) {
+        const node = current.runs.find(run => run.id === version.run_id).nodes[0]
+        node.output_deletions = { [version.file_id]: 'deleted' }
+        node.outputs[0].available = false
+      }
+      assert.deepEqual((await runtime()).runs, current.runs)
+      assert.equal(document.cards.find(card => card.file_id === frame).frame_origin.source_file_id, versions[2].file_id)
+      assert.equal((await precheck()).input.video_media.frames.first.file_id, frame)
+      assert.deepEqual(await download(frame), bytes)
+    }
+    return
   }
   if (corridor) return report
   if (!process.argv.includes('--replace-check')) return
