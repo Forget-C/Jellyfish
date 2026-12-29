@@ -106,6 +106,9 @@ export async function verifyQueueFile({ targetExit, page, first, b, list, save, 
       assert.equal((await reader.request.delete(url)).status(), 409)
     }
     assert.deepEqual(await (await reader.request.get(files + red.id + '/download')).body(), red.buffer)
+    const retained = await read(files + red.id)
+    assert.deepEqual(Object.keys(retained.projects), [project_id])
+    assert.equal(retained.deletion_status, null)
     const unused = await read(files + blue.id)
     assert.equal(unused.usage_count, 0)
     assert.equal(unused.usage_status, 'unused')
@@ -113,6 +116,10 @@ export async function verifyQueueFile({ targetExit, page, first, b, list, save, 
     assert.deepEqual(unused.task_locations, [])
     assert.equal(unused.deletion_project_id, project_id)
   }
+  // 撤卡后独立重读交付目标，排除首帧仍被保存或选片持有的情况。
+  const target = (await read(b())).document
+  assert.deepEqual(target, document)
+  for (const file of [red, blue]) assert.ok(!JSON.stringify(target).includes(file.id))
   await inspect('queued')
   assert.deepEqual((await read(controls)).media_calls.map(c => c.body.prompt), ['雨夜', '天亮'])
   if (targetExit) {
