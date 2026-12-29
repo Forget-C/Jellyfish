@@ -84,6 +84,9 @@ export class StudioFilesService {
          * 精确匹配单个标签
          */
         tag?: (string | null),
+        /**
+         * name、created_at、updated_at、generated_at 或 size_bytes，生成时间和大小未知值置尾
+         */
         order?: (string | null),
         isDesc?: boolean,
         page?: number,
