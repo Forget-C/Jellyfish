@@ -14,8 +14,9 @@ const inflight = settled || process.argv.includes('--inflight')
 const withdraw = inflight || process.argv.includes('--withdraw')
 const shrink = withdraw || process.argv.includes('--shrink')
 const restore = shrink || recover || retry || process.argv.includes('--restore')
-const shootMixed = process.argv.includes('--shoot-mixed')
-const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo()
+const scriptCopy = process.argv.includes('--script-copy')
+const shootMixed = scriptCopy || process.argv.includes('--shoot-mixed')
+const fixture = shootMixed && await (await import('./shootMixed.mjs')).prepareVideo(scriptCopy)
 const prepareMixed = shootMixed || process.argv.includes('--prepare-mixed')
 const mixedFirst = prepareMixed || process.argv.includes('--mixed-first')
 const taskFocus = process.argv.includes('--task-focus')
@@ -67,7 +68,11 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(separate ? { prefix: 's09b12-', port: 39712, apiPort: 39812 } : {}),
   ...(resolveDesign ? { prefix: 's09b34-', port: 39734, apiPort: 39834 } : updateDesign ? { prefix: 's09b33-', port: 39733, apiPort: 39833 } : compare ? { prefix: 's09b32-', port: 39732, apiPort: 39832 } : {}),
   ...(inflight ? { prefix: 's09b64-', port: 39764, apiPort: 39864 } : {}),
+  ...(scriptCopy && { prefix: 's10b07-', port: 20702, apiPort: 20703 }),
   env: { ...(shootMixed && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture.path }), ...(rollback ? { CANVAS_BROWSER_DELIVERY_FAILURE: '1' } : {}), ...(inflight ? { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: '1' } : {}), ...(mixedFirst ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(pairDelete || protectCopy ? { CANVAS_BROWSER_ROLLBACK_PLAN: '1' } : {}), ...(separate || shrink ? { CANVAS_BROWSER_TRIAL_TEXT: '1' } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
+    ...(scriptCopy && { CANVAS_BROWSER_EXPECT_SOURCE: '黑场。', CANVAS_BROWSER_REVISION: JSON.stringify({
+      text: '夜幕降临。终场。', edited: { ANALYSIS: { identities: [], empty: [{ unit: 1, excerpt: '夜幕降临。终场。', reason: '没有具体人物' }] } },
+    }) }),
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
 journey: try {
@@ -787,8 +792,12 @@ journey: try {
       assert.equal(cards.filter(card => card.type.startsWith('model.')).length, 4)
       if (shootMixed) {
         const { shootDelivered } = await import('./shootMixed.mjs')
-        await shootDelivered({ page, list: url + '&canvases=' + id, canvas, read, studio, query, fixture,
-          controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting })
+        const context = { page, list: url + '&canvases=' + id, canvas, read, studio, query, fixture,
+          controls, verifyTraffic, taskIds, tasks, api, candidate, correction, waiting }
+        if (scriptCopy) {
+          const { shootCopy } = await import('./shootCopy.mjs')
+          await shootCopy(context, { path, send, click, batch, file, target, receipt, trial, image, url, id, before })
+        } else await shootDelivered(context)
       } else {
         const { prepareDelivered } = await import('./prepareDelivered.mjs')
         await prepareDelivered(page, url + '&canvases=' + id, canvas, () => read(canvasPath))
@@ -796,7 +805,7 @@ journey: try {
         assert.deepEqual(taskIds(await read(api + '/api/v1/film/tasks')), taskIds(tasks))
         assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
       }
-      assert.deepEqual(await read(trialUrl), original)
+      assert.deepEqual(await read(trialUrl), scriptCopy ? { ...original, source_changed: true } : original)
       assert.deepEqual(await read(target), { ...batch, first_delivery: receipt })
       for (const previous of [draft, pendingChoice, wait, held]) {
         const current = await result(previous.task_id)
