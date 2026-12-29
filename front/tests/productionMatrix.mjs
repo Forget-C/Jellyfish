@@ -6,7 +6,7 @@ import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 const english = JSON.parse(readFileSync(new URL('../src/locales/en-US/ui.json', import.meta.url)))
 const body = '北向南递表。保持门框构图，第三声落下再转身。'.repeat(18) + '走廊末尾'
 
-async function prepare({ api, send, read, save, b, front, fixed }) {
+async function prepare({ compact, api, send, read, save, b, front, fixed }) {
   const draft = await read(b())
   const { cards, edges, input_order, display_titles } = draft.document
   await send(api + '/api/v1/llm/models', {
@@ -15,6 +15,7 @@ async function prepare({ api, send, read, save, b, front, fixed }) {
       reference_kinds: ['image'], max_references: 2, duration_by_resolution: { '720p': [8] } } } },
   })
   const sources = [cards.find(c => c.file_id === fixed), cards.find(c => c.type === 'model.image')]
+  if (compact) for (const source of sources) display_titles['card:' + source.id] = '走廊同名图'
   const input_bindings = sources.map(({ id }, index) => ({
     id: 'ref-' + index, input_port: 'subject_image', subject_name: ['北', '南'][index],
     source: { card_id: id, canvas_id: draft.id, port_id: 'image', position: 0 },
@@ -29,17 +30,23 @@ async function prepare({ api, send, read, save, b, front, fixed }) {
     { position_id: 'test', purpose: 'segment' }, { position_id: 'gap', purpose: 'key_frame' },
   ], productions: [{ position_id: 'test', role: 'segment', model_card_id: 'pair' },
     { position_id: 'gap', role: 'image', model_card_id: 'missing' }] })
-  display_titles['card:pair'] = '南北'
+  display_titles['card:pair'] = compact ? '南北' + '走廊窗口转身长标题'.repeat(6) + '末尾' : '南北'
   display_titles['card:missing'] = '缺项'
   await save(b, draft)
 }
 
 // 先复建 72 的公开交付和实际制作，再仅为切镜和受阻反例补充第二镜。
 export async function matrix(context, sizes = [[1440, 900], [1024, 440], [1920, 1080], [1366, 768], [1024, 768]]) {
+  const { compact, controls, send } = context
   await prepare(context)
   const { page, list, receipt, read, b, versions, fixed, picks } = context
   const saved = await read(b())
   const still = saved.document.cards.find(c => c.type === 'model.image')
+  if (compact) {
+    const pair = saved.document.cards.find(card => card.id === 'pair')
+    assert.deepEqual(pair.input_bindings.map(binding => saved.document.display_titles['card:' + binding.source.card_id]),
+      ['走廊同名图', '走廊同名图'])
+  }
   const image = (await read(b('/runtime'))).current_outputs[still.id][0].file_id
   page.setDefaultTimeout(12000)
   for (const [width, height] of sizes) for (const theme of ['mist', 'solid']) for (const language of ['zh-CN', 'en-US']) {
@@ -53,7 +60,8 @@ export async function matrix(context, sizes = [[1440, 900], [1024, 440], [1920, 
     const en = language === 'en-US'
     const t = name => en ? english[name] ?? name : name
     const button = name => page.getByRole('button', { name: t(name), exact: true })
-    const click = name => button(name).click()
+    const activate = target => compact ? target.tap() : target.click()
+    const click = name => activate(button(name))
     const reopen = async () => {
       await page.goto(list)
       await page.locator('a.chapter-canvas-open[href$="/canvases/' + receipt.canvas_id + '"]').click()
@@ -75,6 +83,7 @@ export async function matrix(context, sizes = [[1440, 900], [1024, 440], [1920, 
     await rear.getByText(/7\.000/).waitFor()
     await rear.getByRole('checkbox').check()
     await expandShot('补镜')
+    if (compact) await panel.getByText(/南北.*长标题末尾/).first().waitFor()
     for (const name of ['南北', '缺项']) await panel.locator('article').filter({ hasText: name }).getByRole('checkbox').check()
     await page.getByLabel(t('筛选生成卡')).selectOption({ label: t('图片') })
     await panel.getByText(en ? '3 selected, 2 outside the filter' : '已选 3 张，筛选外 2 张').waitFor()
@@ -121,11 +130,25 @@ export async function matrix(context, sizes = [[1440, 900], [1024, 440], [1920, 
     await player.locator('strong').filter({ hasText: t('未选片') }).waitFor()
     await click('下一段')
     await show(picks[0])
+    if (compact) {
+      const video = player.locator('video')
+      await click('继续连播')
+      await page.waitForFunction(() => document.querySelector('.shot-playback video')?.currentTime > 0)
+      await click('暂停连播')
+      assert.ok(await video.evaluate(el => el.paused))
+      await click('全屏')
+      await click('退出全屏')
+      await page.waitForFunction(() => !document.fullscreenElement)
+      assert.ok(await player.evaluate(el => document.activeElement === el))
+      await show(picks[0])
+    }
     await click('下一段')
     await show(picks[1])
-    await click('下一镜')
+    if (width === 768) await player.press('Shift+ArrowRight')
+    else await click('下一镜')
     await player.locator('strong').filter({ hasText: '补镜' }).waitFor()
-    await click('上一镜')
+    if (width === 768) await player.press('Shift+ArrowLeft')
+    else await click('上一镜')
     await click('下一段')
     await show(picks[0])
     await click(t('试看') + ' · ' + versions[4].file_id.slice(0, 8))
@@ -134,8 +157,20 @@ export async function matrix(context, sizes = [[1440, 900], [1024, 440], [1920, 
     await show(picks[0])
     await page.reload()
     await openCanvasCard(page, 'current')
+    if (width === 768) {
+      await page.getByRole('tab', { name: t('验收要求') }).click()
+      const text = page.getByRole('textbox', { name: t('要求内容 {{index}}').replace('{{index}}', 1), exact: true })
+      await text.press('Shift+ArrowRight')
+      assert.ok(await text.evaluate(el => document.activeElement === el))
+    }
     await page.getByRole('tab', { name: t('检查记录') }).click()
-    await page.getByRole('region', { name: t('检查报告') }).getByText(/转身提示/).first().waitFor()
+    const report = page.getByRole('region', { name: t('检查报告') })
+    await report.getByText(/转身提示/).first().waitFor()
+    if (width === 375) {
+      const limit = report.getByText(t('此结论仅适用于固定历史产物')).first()
+      await limit.scrollIntoViewIfNeeded()
+      assert.ok(await limit.isVisible())
+    }
     await page.reload()
     await click('画布成果')
     await click('原件交接')
@@ -145,6 +180,17 @@ export async function matrix(context, sizes = [[1440, 900], [1024, 440], [1920, 
     for (const [index, pick] of picks.entries()) {
       const [file] = await Promise.all([page.waitForEvent('download'), button('下载原件').nth(index).click()])
       assert.deepEqual(await readFile(await file.path()), context.originals.get(pick.file_id))
+    }
+    if (width === 375) {
+      await page.route(url => url.pathname.includes('/files/export/'), async route => {
+        await send(controls, { subject: ['default', 'admin'], denied_projects: ['canvas-project'] })
+        const denied = await route.fetch()
+        await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
+        assert.equal(denied.status(), 403)
+        await route.fulfill({ response: denied })
+      }, { times: 1 })
+      await button('下载原件').first().tap()
+      await page.getByText(t('无权下载，请恢复权限后返回选择并重新核对。')).waitFor()
     }
     await reopen()
     assert.deepEqual(await read(b()), saved)

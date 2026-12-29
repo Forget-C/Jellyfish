@@ -71,10 +71,14 @@ export async function manualHandoff({ corridor, page, device, frameVersions, sen
     assert.equal(pending.input.text, '转身翻窗')
   } else assert.equal((await precheck()).can_run, false)
   const pick = async (ms, channel) => {
-    await button('生成控制').click()
-    const expand = page.getByRole('complementary', { name: '生成控制' }).getByRole('button', { name: shotName, exact: true })
-    if (await expand.getAttribute('aria-expanded') !== 'true') await expand.click()
-    await button('从前段成果选帧').click()
+    const touch = process.argv.includes('--narrow-production')
+    const viewport = page.viewportSize()
+    if (touch) await page.setViewportSize({ width: 390, height: 844 })
+    const activate = target => touch ? target.tap() : target.click()
+    await activate(button('生成控制'))
+    const expand = page.locator('.generation-control').getByRole('button', { name: shotName, exact: true })
+    if (await expand.getAttribute('aria-expanded') !== 'true') await activate(expand)
+    await activate(button('从前段成果选帧'))
     const slider = page.getByRole('slider', { name: '视频时间位置' })
     await wait(async () => await slider.getAttribute('max') === '7999')
     assert.equal(await slider.inputValue(), '7000')
@@ -86,7 +90,8 @@ export async function manualHandoff({ corridor, page, device, frameVersions, sen
     assert.equal(await versions.inputValue(), made.file_id)
     if (ms !== 7000) await slider.fill(String(ms))
     assert.equal(await slider.inputValue(), String(ms))
-    await button('固定为后段首帧').click()
+    await activate(button('固定为后段首帧'))
+    if (touch) await page.setViewportSize(viewport)
     const frame = await wait(async () => {
       const { cards } = (await read(b())).document
       const binding = cards.find(c => c.id === rear).input_bindings.find(i => i.input_port === 'first_frame')
