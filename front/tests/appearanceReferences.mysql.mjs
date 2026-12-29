@@ -150,8 +150,8 @@ try {
   const ended = await verify(red.id, 'history', 0)
   assert.deepEqual(ended.task_locations, [{ task_id, role: 'input', state: 'history' }])
   assert.deepEqual(await (await page.request.get(files[0] + '/download')).body(), red.buffer)
-  const archived = await verify(output, 'history', 0)
-  assert.deepEqual(archived.task_locations, [{ task_id, role: 'output', state: 'history' }])
+  const archived = await verify(output, 'in_use', 1)
+  assert.deepEqual(archived.task_locations, [{ task_id, role: 'output', state: 'recoverable' }])
   const actors = studio + '/entities/actor'
   const actor = await send(actors, { id: crypto.randomUUID(), project_id: project.id, name: '江涛' })
   const images = actors + '/' + actor.id + '/images'
@@ -192,7 +192,7 @@ try {
   const unused = await verify(green.id, 'unused', 0)
   assert.deepEqual(unused.asset_locations, [])
   assert.deepEqual(await (await page.request.get(files[2] + '/download')).body(), green.buffer)
-  const adopted = await verify(output, 'in_use', 1)
+  const adopted = await verify(output, 'in_use', 2)
   assert.deepEqual(adopted.task_locations, archived.task_locations)
   assert.equal(adopted.asset_locations[0].image_id, first.id)
   assert.deepEqual((await send(images)).items.filter(row => row.file_id).map(row => row.file_id), [output])

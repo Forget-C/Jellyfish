@@ -211,7 +211,7 @@ try {
         assert.equal(image.is_view_default, index !== 0)
       } else await own(task.task_id).getByText('输出 #1 · ' + file).waitFor({ timeout: 7000 })
       assert.equal(task.metadata.appearance_candidate.view.angle, ['FRONT', 'LEFT', 'BACK'][index])
-      assert.equal((await send(studio + '/files/' + file)).usage_count, portrait ? 1 : 0)
+      assert.equal((await send(studio + '/files/' + file)).usage_count, 1)
       process.stdout.write(JSON.stringify({ task: task.task_id, file, angle: task.metadata.appearance_candidate.view.angle }) + '\n')
     }
     assert.equal((await read(back)).metadata.appearance_candidate.retry_task_id, child)

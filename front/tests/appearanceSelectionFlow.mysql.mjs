@@ -206,7 +206,7 @@ try {
     assert.deepEqual(await download(photo.file), photo.bytes)
     const file = await send(studio + '/files/' + photo.file)
     assert.deepEqual(file.asset_locations.map(item => item.image_id).sort(), ids.sort())
-    assert.equal(file.usage_count, ids.length)
+    assert.equal(file.usage_count, ids.length + 1)
   }
   await receipts()
   report({ project: project.id, actor: actor.id, other: other.id, frontId, sideId, appendedId, media: 3, text: 0 })

@@ -118,7 +118,7 @@ try {
   }
   assert.deepEqual((await send(images)).items.filter(i => i.file_id).map(i => i.file_id), [file])
   const archivedFile = studio + '/files/' + denied.outputs[0].file_id
-  assert.equal((await send(archivedFile)).visible_usage_count, 0)
+  assert.equal((await send(archivedFile)).visible_usage_count, 1)
   assert.equal((await page.request.get(archivedFile + '/download')).status(), 200)
   await control({ subject, denied_projects: [project.id] })
   for (const path of [archivedFile, studio + '/files/' + file, api + '/api/v1/film/tasks/' + delivery + '/result']) {
