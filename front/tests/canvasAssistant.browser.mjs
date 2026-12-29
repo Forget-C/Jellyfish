@@ -472,6 +472,11 @@ const provider = createHttpServer(async (request, response) => {
     const result = messages.find(message => message.role === 'tool' && message.tool_call_id === 'context')
     const draft = result && JSON.parse(result.content)
     const draftText = Array.isArray(turns.at(-1)) ? turns.at(-1)[0]?.text : turns.at(-1)
+    if (groupsOnly && draftText?.includes('重新拟定名称但不要修改正文')) {
+      response.writeHead(400, { 'Content-Type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: '受控修订失败', type: 'invalid_request_error' } }))
+      return
+    }
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
     const requestEdit = [unchangedRequest, batchRequest, durationRequest, namedEdit, '改成极慢推近', '把所有视频卡的推近放慢',
       '把这张卡的推近放慢', '把整张画布中这张卡的推近放慢', '把当前选中卡片的推近放慢'].includes(draftText)
@@ -598,7 +603,7 @@ const provider = createHttpServer(async (request, response) => {
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (draftText?.includes('独立字段组审批验收')) {
       const changes = [{ title: '正文独立组', changes: [
-        editChange({ card_id: 'shared-field-review', target: { kind: 'card_text' }, text: '批次批准的正文' }),
+        editChange({ card_id: 'shared-field-review', target: { kind: 'card_text' }, text: draftText.includes('再次') ? '再次批准的正文' : '批次批准的正文' }),
       ] }, { title: '名称独立组', changes: [
         editChange({ card_id: 'shared-field-review', target: { kind: 'card_display_title' }, text: '批次拒绝的卡名' }),
       ] }]
@@ -2099,20 +2104,7 @@ try {
       await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(text)
       await panel.getByRole('button', { name: '发送消息' }).click()
     }
-    const seed = await read()
-    const left = () => page.locator('[data-card-id="layout-left"]').evaluate(el => Number.parseFloat(el.style.left))
-    const x = await left()
-    await send('把布局卡分组并向右移，位置增加 70，对象是 layout-left 与 layout-right')
-    const layout = panel.getByRole('region', { name: '布局建议' }).last()
-    await layout.getByText('分组 片头').waitFor()
-    assert.equal(await layout.locator('li').filter({ hasText: /layout-.*→/ }).count(), 2)
-    assert.deepEqual((await read()).document, seed.document)
-    await layout.getByRole('button', { name: '确认布局' }).click()
-    await layout.getByText('布局已执行').waitFor()
     const before = await read()
-    assert.deepEqual(before.document.groups[0].card_ids, ['layout-left', 'layout-right'])
-    assert.deepEqual(before.document.edges, seed.document.edges)
-    assert.equal(await left(), x + 70)
     const request = '关联卡审批验收 本卡修订：新建孙悟空角色参考和图片卡，连线，再独立加两张笔记。'
     await send(request)
     const review = activeDecision(approvalTitle)
@@ -2154,7 +2146,7 @@ try {
     await page.reload()
     await open()
     const turns = await history()
-    console.log('linked groups', preview.request_id, seed.revision, before.revision)
+    console.log('linked groups', preview.request_id, before.revision)
     assert.deepEqual(turns.find(t => t.confirmation_submission).confirmation_outcomes.map(row => row.status),
       ['applied', 'applied', 'rejected'])
     await result.locator('summary').click()
@@ -2165,6 +2157,20 @@ try {
     assert.ok(saved.document.cards.some(card => card.text === '独立笔记已写入'))
     assert.deepEqual(saved.document.edges.map(e => [e.source_card, e.target_card]), [[edge.source_card, edge.target_card]])
     assert.match(await result.innerText(), /已批准 2 组[\s\S]*已写入 3 张/)
+    const seed = await read()
+    const left = () => page.locator('[data-card-id="layout-left"]').evaluate(el => Number.parseFloat(el.style.left))
+    const x = await left()
+    await send('把布局卡分组并向右移，位置增加 70，对象是 layout-left 与 layout-right')
+    const layout = panel.getByRole('region', { name: '布局建议' }).last()
+    await layout.getByText('分组 片头').waitFor()
+    assert.equal(await layout.locator('li').filter({ hasText: /layout-.*→/ }).count(), 2)
+    assert.deepEqual((await read()).document, seed.document)
+    await layout.getByRole('button', { name: '确认布局' }).click()
+    await layout.getByText('布局已执行').waitFor()
+    const arranged = await read()
+    assert.deepEqual(arranged.document.groups[0].card_ids, ['layout-left', 'layout-right'])
+    assert.deepEqual(arranged.document.edges, seed.document.edges)
+    assert.equal(await left(), x + 70)
     await send('独立字段组审批验收：分别修改 shared-field-review 的正文和名称')
     await review.getByText('共 2 组改动', { exact: false }).waitFor()
     await page.setViewportSize({ width: 390, height: 960 })
@@ -2179,10 +2185,33 @@ try {
     const edited = await read()
     assert.equal(edited.document.cards.find(card => card.id === 'shared-field-review').text, '批次批准的正文')
     assert.equal(edited.document.display_titles['card:shared-field-review'], '原有卡名')
-    assert.equal(edited.revision, saved.revision + 1)
+    assert.equal(edited.revision, arranged.revision + 1)
     assert.equal(videoRequests.length, 0)
     assert.equal(proposalRequests.length, 9)
-    console.log('Verified linked and independent groups', saved.revision, edited.revision)
+    await send('再次独立字段组审批验收：分别修改 shared-field-review 的正文和名称')
+    await review.getByText('共 2 组改动', { exact: false }).waitFor()
+    const source = (await history()).at(-1)
+    const [body, title] = source.proposal.groups
+    const submitted = await page.request.post(session + '/proposals/' + source.request_id, { data: {
+      action: 'approve', expected_revision: edited.revision, decision_id: 'mixed-result',
+      group_ids: [body.id, title.id], confirmation_text: '同意正文，重新拟定名称',
+      confirmation_choices: [{ group_id: body.id, action: 'approve' }, { group_id: title.id,
+        action: 'revise', card_id: 'shared-field-review', feedback: '重新拟定名称但不要修改正文' }],
+    } })
+    assert.ok(submitted.ok(), await submitted.text())
+    await page.reload()
+    await open()
+    const mixed = panel.getByRole('status', { name: '画布执行结果' }).filter({ hasText: '1 张执行失败' })
+    await mixed.waitFor()
+    assert.match(await mixed.innerText(), /已批准 1 组[\s\S]*已写入 1 张/)
+    const final = await read()
+    const batch = (await history()).find(t => t.confirmation_outcomes?.some(row => row.source_id === source.request_id))
+    assert.deepEqual(batch.confirmation_outcomes.map(row => row.status), ['applied', 'failed'])
+    assert.equal(final.revision, edited.revision + 1)
+    assert.equal(final.document.cards.find(card => card.id === 'shared-field-review').text, '再次批准的正文')
+    assert.deepEqual(final.document.display_titles, edited.document.display_titles)
+    assert.equal(videoRequests.length, 0)
+    console.log('Verified linked and independent groups', saved.revision, edited.revision, source.request_id, final.revision)
     await observer.close()
   } else if (process.env.CANVAS_ASSISTANT_CARD_REVISION_ONLY || process.env.CANVAS_ASSISTANT_TEXT_APPROVAL_ONLY) {
     const textApproval = !!process.env.CANVAS_ASSISTANT_TEXT_APPROVAL_ONLY

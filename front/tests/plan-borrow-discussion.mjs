@@ -48,12 +48,13 @@ export async function checkBorrowDiscussion({ page, button, send, read, studio, 
   await ask('讨论本场')
   assert.equal(received.length, 2)
   for (const message of received.splice(0)) assert.doesNotMatch(message, /试拍雨声|未选轰鸣|问答蓝伞|护士回头|同名备选|夜班交接/)
-  const turn = await ask('参考文字', { kind: 'card', chapter_id: baseline.chapter_id,
+  const turn = await ask('如何让前两场更紧凑', { kind: 'card', chapter_id: baseline.chapter_id,
     canvas_id: canvas.id, revision: snapshot.revision, card_id: 'trial' })
   assert.equal(received.length, 2)
   for (const message of received.splice(0)) {
     assert.match(message, /试拍雨声/)
-    assert.doesNotMatch(message, /未选轰鸣/)
+    assert.match(message, /诊室/)
+    assert.doesNotMatch(message, /未选轰鸣|护士回头/)
   }
   assert.deepEqual(await read(endpoint), snapshot)
   const scene = plan => ({ kind: 'scene', chapter_id: plan.chapter_id, plan_id: plan.id, revision: plan.revision, scene_id: 's2' })
@@ -96,7 +97,7 @@ export async function checkBorrowDiscussion({ page, button, send, read, studio, 
   assert.equal((await page.request.get(endpoint)).status(), 404)
   await ask('继续本场')
   assert.equal(received.length, 2)
-  for (const message of received.splice(0)) assert.doesNotMatch(message, /试拍雨声|未选轰鸣|同名替代|问答蓝伞|护士回头|同名备选|夜班交接|参考文字|受限问答摘要/)
+  for (const message of received.splice(0)) assert.doesNotMatch(message, /试拍雨声|未选轰鸣|同名替代|问答蓝伞|护士回头|同名备选|夜班交接|如何让前两场更紧凑|受限问答摘要/)
   for (const row of [same, other]) assert.deepEqual(await read(row.endpoint), row.plan)
   assert.deepEqual(await read(same.endpoint + '/assistant'), [history])
   assert.deepEqual(await read(target), baseline)

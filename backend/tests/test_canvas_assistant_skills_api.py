@@ -152,3 +152,16 @@ async def test_skill_preload_and_active_example_reads_share_turn_budget(canvas_c
         assert len(received) == 3
     assert (await canvas_client.get(url)).json()['data']['document'] == canvas['document']
     assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []
+
+
+@pytest.mark.parametrize(('text', 'expected'), [
+    ('不要只讨论，把这张卡的推近放慢', None),
+    ('别先列计划，直接修改', None),
+    ('把「只讨论」改成「先列计划」', None),
+    ('只讨论，把这张卡的推近放慢好吗', 'discussion'),
+    ('不要执行，先列计划', 'plan'),
+    ('不要只讨论，先列计划', 'plan'),
+])
+def test_read_only_instruction_excludes_negations_and_quotations(text, expected):
+    from app.services.generation_canvas.assistant_skills import conversation_mode
+    assert conversation_mode(text) == expected
