@@ -1,7 +1,19 @@
 import { selectImage } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
-import { openCastingCard, runCasting } from './produceCasting.mjs'
+import { runCasting } from './produceCasting.mjs'
+
+// 通过键盘逐层展开详情，避免正式输出出现后管理区滚出可点击范围。
+async function openCastingCard(page, id) {
+  await page.locator(`[data-card-id="${id}"]`).press('Enter')
+  const detail = page.locator('.wb-details:visible')
+  for (const summary of [detail.getByLabel('管理候选与采用', { exact: true }),
+    detail.locator('summary').filter({ hasText: '运行状态与正式输出' })]) {
+    await summary.waitFor()
+    if (await summary.locator('..').getAttribute('open') === null) await summary.press('Enter')
+  }
+  return detail
+}
 
 export async function withdrawCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
   callsBefore, tasksBefore, young, actor, buffers, choices, button, save, open, prepare, list }) {
@@ -42,16 +54,20 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
     if (name) {
       await detail.getByText('按出镜位置选图', { exact: true }).press('Enter')
       const group = detail.getByRole('group', { name: /青年林渡.*门左.*递表/ })
-      if (name === '采用主图' || name === '采用视角默认图') await group.getByRole('button', { name: '核对默认参考' }).press('Enter')
+      if (name === '采用主图' || name === '采用视角默认图') await group.getByRole('button', { name: '核对默认参考', disabled: false }).press('Enter')
       if (name === '采用视角默认图') {
         const look = group.getByRole('combobox', { name: '选择定妆套别' })
         await look.waitFor()
         assert.equal(await group.getByRole('button', { name }).count(), 0)
         await look.selectOption(young.look_id)
       }
-      const select = group.getByRole('button', { name, exact: true })
+      const select = group.getByRole('button', { name, exact: true, disabled: false })
       await select.waitFor()
       assert.ok(await select.isEnabled())
+      if (name === '采用视角默认图') {
+        await select.scrollIntoViewIfNeeded()
+        await page.screenshot({ path: process.env.TMPDIR + '/reference-desktop.png' })
+      }
       await select.press('Enter')
       await closeCanvasDetails(page)
       await button('保存画布').click()
@@ -76,7 +92,7 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
       assert.deepEqual(blocked.input.media, [])
       await allowText(true)
     }
-    const result = await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+    const result = await runCasting({ keyboard: openCastingCard, page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
       members: member ? [member] : [], prompt: text, media, previous, beforeRun: async () => {
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
       } })
@@ -126,7 +142,18 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
   await prepare('青衣', ['cyan', 'pink'], 'FRONT', young.character_id)
   await take('采用视角默认图', choices[2])
   assert.equal(media.length, callsBefore.media_calls.length + 7)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.reload()
+  const mobile = await openCastingCard(page, model.id)
+  await mobile.getByText('按出镜位置选图', { exact: true }).press('Enter')
+  const defaults = mobile.getByRole('group', { name: /青年林渡.*门左.*递表/ }).getByRole('button', { name: '核对默认参考', disabled: false })
+  await defaults.press('Enter')
+  await mobile.getByRole('combobox', { name: '选择定妆套别' }).selectOption(young.look_id)
+  const primary = mobile.getByRole('button', { name: '采用主图', exact: true })
+  await primary.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: process.env.TMPDIR + '/reference-mobile.png' })
   const after = await read(controls)
+  assert.deepEqual(after.media_calls, media)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
     assert.deepEqual(after[key], callsBefore[key])
 }
