@@ -100,3 +100,101 @@ def test_api_and_worker_agree_on_feedback():
     worker = OperationDefinition("copy", 1, Input, lambda data, _: data, feedback=frozenset({"stage"}))
     with pytest.raises(ValueError, match="capability_mismatch: copy@1 feedback"):
         OperationRegistry.assemble_pair([api], [worker])
+
+
+def test_progress_and_body_are_separate_and_invalid_updates_are_not_received():
+    from app.core.contracts.task_operations.feedback import Progress
+
+    events = []
+    actions = frozenset({"stage", "progress", "body"})
+    claim = replace(CLAIM, allowed=actions)
+
+    def execute(data, feedback):
+        feedback.stage("running")
+        feedback.progress(0)
+        feedback.body(data.text)
+        for value in (-1, 101, True, "50", {"private": "secret"}):
+            with pytest.raises(ValueError, match="invalid_progress"):
+                feedback.progress(value)
+        with pytest.raises(ValueError, match="invalid_body"):
+            feedback.body({"private": "secret"})
+        assert events[-2:] == [(claim, Progress(0)), (claim, "hello")]
+        feedback.stage("saving")
+        feedback.progress(100)
+        return "done"
+
+    binding = FeedbackBinding(claim, lambda: claim, lambda c, e: events.append((c, e)),
+                              receive_body=lambda c, text: events.append((c, text)))
+    definition = OperationDefinition("copy", 1, Input, execute, feedback=actions)
+    assert invoke_submission(OperationRegistry([definition]), CONTEXT, REQUEST, feedback=binding) == "done"
+    assert events == [(claim, Stage("running")), (claim, Progress(0)), (claim, "hello"),
+                      (claim, Stage("saving")), (claim, Progress(100))]
+
+
+@pytest.mark.parametrize("case,reason", [
+    ("input", "invalid_input"),
+    ("reported", "reported_failure"),
+    ("exception", "execution_exception"),
+    ("output", "invalid_output"),
+    ("success", None),
+])
+def test_failure_boundary_keeps_only_accepted_fragments(case, reason):
+    from app.core.contracts.task_operations.definition import ReportedFailure
+
+    events = []
+    claim = replace(CLAIM, allowed=frozenset({"body"}))
+
+    def execute(data, feedback):
+        events.append("called")
+        feedback.body(data.text)
+        if case == "reported":
+            return ReportedFailure()
+        if case == "exception":
+            raise ValueError("private")
+        if case == "output":
+            return {"text": "done", "private": "secret"}
+        return {"text": "done"}
+
+    definition = OperationDefinition("copy", 1, Input, execute, feedback=claim.allowed,
+                                     output_model=Input)
+    binding = FeedbackBinding(claim, lambda: claim, lambda *_: pytest.fail(),
+                              receive_body=lambda _, text: events.append(text))
+    request = dict(REQUEST, payload={} if case == "input" else REQUEST["payload"])
+
+    def deliver():
+        result = invoke_submission(OperationRegistry([definition]), CONTEXT, request, feedback=binding)
+        events.append(result)
+
+    if reason:
+        with pytest.raises(ValueError, match=reason) as error:
+            deliver()
+        assert "private" not in str(error.value)
+        assert events == ([] if case == "input" else ["called", "hello"])
+    else:
+        deliver()
+        assert events == ["called", "hello", Input(text="done")]
+
+
+def test_body_permission_does_not_allow_progress_or_late_publication():
+    claim = replace(CLAIM, allowed=frozenset({"body", "progress"}))
+    current = claim
+    received = []
+
+    def execute(data, feedback):
+        nonlocal current
+        assert not hasattr(feedback, "progress")
+        current = None
+        feedback.body(data.text)
+
+    binding = FeedbackBinding(claim, lambda: current, lambda *_: pytest.fail(),
+                              receive_body=lambda _, text: received.append(text))
+    definition = OperationDefinition("copy", 1, Input, execute, feedback=frozenset({"body"}))
+    with pytest.raises(ValueError, match="feedback_denied"):
+        invoke_submission(OperationRegistry([definition]), CONTEXT, REQUEST, feedback=binding)
+    assert received == []
+
+
+def test_api_and_worker_agree_on_output_validation():
+    definition = OperationDefinition("copy", 1, Input, lambda data: data)
+    with pytest.raises(ValueError, match="capability_mismatch: copy@1 output_model"):
+        OperationRegistry.assemble_pair([definition], [replace(definition, output_model=Input)])
