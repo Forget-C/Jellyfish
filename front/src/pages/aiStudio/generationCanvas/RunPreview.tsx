@@ -182,6 +182,7 @@ export function RunPreview({ preview, canvas, catalog, onLocate, includeImpacts 
   if (type === 'model.video') {
     if (typeof params.seconds === 'number') specs.push(uiText("{{value}} 秒", { value: params.seconds }))
     specs.push(uiText(params.audio === true ? "音轨开启" : params.audio === false ? "音轨关闭" : "音轨未指定"))
+    specs.push(uiText("费用未知"))
   }
   if (type === 'model.image' && typeof params.count === 'number' && params.count > 0) {
     specs.push(uiText("{{value}} 份产物", { value: params.count }))

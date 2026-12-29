@@ -155,6 +155,18 @@ export async function prepareTrial({ corridor, page, device, updates, studio, pa
     await open()
     await page.goto(list)
     await existing.getByRole('link', { name: '打开画布', exact: true }).click()
+    if (process.argv.includes('--assistant-handoff')) {
+      await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      await page.getByRole('button', { name: '生成控制', exact: true }).click()
+      const drawer = page.getByRole('complementary', { name: '生成控制' })
+      await drawer.getByRole('checkbox', { name: '选择未生成项' }).check()
+      await drawer.getByRole('button', { name: '核对本次生成' }).click()
+      await drawer.getByText('费用未知', { exact: true }).waitFor()
+      assert.match(await drawer.innerText(), /全部安排.*2 个视频.*13 秒/)
+      assert.match(await drawer.innerText(), /可提交.*1 个视频.*8 秒/)
+      await verifyIdle()
+      await page.reload()
+    }
     const editor = await open()
     const preview = compareEntries && page.waitForResponse(r => r.url().includes('/precheck?')).then(r => r.json())
     await editor.getByRole('button', { name: '预检运行', exact: true }).click()
