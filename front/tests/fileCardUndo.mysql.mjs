@@ -8,6 +8,7 @@ import { openCanvasCard, openSummaryMenu } from './generationCanvasWorkbench.bro
 const { web, baseURL } = isolatedFileEnvironment()
 const studio = '/api/v1/studio'
 const files = studio + '/files/'
+const paired = process.argv.includes('--paired')
 const run = randomUUID()
 const admin = await request.newContext({ baseURL })
 const browser = await chromium.launch()
@@ -34,9 +35,16 @@ try {
   const endpoint = canvases + '/' + canvas.id
   const read = () => admin.get(endpoint).then(data)
   const note = { id: 'note', type: 'content.text', text: '保留文字' }
+  const source = { canvas_id: canvas.id, card_id: 'pic', port_id: 'image', position: 0 }
+  const pair = paired ? {
+    edges: [{ id: 'link', source_card: 'pic', source_port: 'image', target_card: 'ref', target_port: 'image_source' }],
+    input_order: { ref: { image_source: ['link'] } },
+  } : {}
+  const cards = [note, { id: 'pic', type: 'content.image', file_id: original.id }]
+  if (paired) cards.push({ id: 'ref', type: 'reference.character', name: '林渡', image_binding: { file_id: original.id, source } })
   await data(await admin.put(endpoint, { data: {
     expected_revision: canvas.revision, request_id: randomUUID(),
-    document: { ...canvas.document, cards: [note, { id: 'pic', type: 'content.image', file_id: original.id }] },
+    document: { ...canvas.document, cards, ...pair },
   } }))
   await page.goto(url)
   const card = page.locator('[data-card-id="pic"]')
@@ -50,7 +58,13 @@ try {
     return document.cards.find(c => c.id === 'pic')
   }
   await openSummaryMenu(card)
-  await card.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
+  const ref = page.locator('[data-card-id="ref"]')
+  if (paired) {
+    await card.getByRole('button', { name: '选择多个' }).press('Enter')
+    await ref.press('Enter')
+    await page.getByText('2 张卡片', { exact: true }).waitFor()
+    await ref.press('Delete')
+  } else await card.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await card.waitFor({ state: 'detached' })
   assert.equal(await save(), undefined)
@@ -63,28 +77,67 @@ try {
   await remote.getByText(/删除申请已受理/).waitFor()
   const replacement = await upload(run)
   console.log(canvas.id, original.id, replacement.id)
-  const undo = async (checkMissing = false) => {
+  if (paired) {
+    // 先在另一条编辑记录上撤销，保留一条可重做的独立操作。
+    const textCard = page.locator('[data-card-id="note"]')
+    const redoButton = page.getByRole('button', { name: '重做操作', exact: true })
+    await openSummaryMenu(textCard)
+    await textCard.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
+    await page.getByRole('button', { name: '确认删除', exact: true }).click()
+    await textCard.waitFor({ state: 'detached' })
     await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+    await textCard.waitFor()
+    assert.ok(await redoButton.isEnabled())
+    const saved = await read()
+    const writes = []
+    page.on('request', r => {
+      if (r.url().includes(endpoint) && r.method() === 'PUT') writes.push(r.url())
+    })
+    const undoButton = page.getByRole('button', { name: '撤销操作', exact: true })
+    await undoButton.click()
+    await page.getByText(/林渡.*原件.*整组/).first().waitFor()
+    assert.equal(await card.count(), 0)
+    assert.equal(await ref.count(), 0)
+    assert.ok(await undoButton.isEnabled())
+    assert.deepEqual(writes, [])
+    await redoButton.click()
+    await textCard.waitFor({ state: 'detached' })
+    await undoButton.click()
+    await textCard.waitFor()
+    await page.reload()
+    await page.locator('[data-card-id="note"]').waitFor()
+    assert.equal(await card.count(), 0)
+    assert.equal(await ref.count(), 0)
+    const reopened = await read()
+    assert.equal(reopened.revision, saved.revision)
+    assert.deepEqual(reopened.document.cards.map(c => c.id), ['note'])
+    assert.deepEqual(reopened.document.edges, [])
+    assert.ok(!JSON.stringify(reopened.document).includes(original.id))
+  } else {
+    const undo = async (checkMissing = false) => {
+      await page.getByRole('button', { name: '撤销操作', exact: true }).click()
+      await card.waitFor()
+      if (checkMissing) await page.getByText(/原件.*重新选择/).first().waitFor()
+      assert.equal((await save()).file_id ?? null, null)
+    }
+    await undo(true)
+    await page.getByRole('button', { name: '重做操作', exact: true }).click()
+    await card.waitFor({ state: 'detached' })
+    assert.equal(await save(), undefined)
+    await undo()
+    await page.reload()
+    const editor = await openCanvasCard(page, 'pic')
+    const uploaded = page.waitForResponse(r => r.url().includes(files + 'upload') && r.request().method() === 'POST')
+    await editor.getByLabel('上传媒体文件').setInputFiles({ name: run + '.png', mimeType: 'image/png', buffer })
+    const chosen = await data(await uploaded)
+    const selected = await save()
+    assert.equal(selected.file_id, chosen.id)
+    assert.ok(selected.file_id && selected.file_id !== replacement.id)
+    await page.reload()
     await card.waitFor()
-    if (checkMissing) await page.getByText(/原件.*重新选择/).first().waitFor()
-    assert.equal((await save()).file_id ?? null, null)
+    assert.equal((await read()).document.cards.find(c => c.id === 'pic').file_id, selected.file_id)
+    assert.equal((await data(await admin.get(files + selected.file_id))).usage_status, 'in_use')
   }
-  await undo(true)
-  await page.getByRole('button', { name: '重做操作', exact: true }).click()
-  await card.waitFor({ state: 'detached' })
-  assert.equal(await save(), undefined)
-  await undo()
-  await page.reload()
-  const editor = await openCanvasCard(page, 'pic')
-  const uploaded = page.waitForResponse(r => r.url().includes(files + 'upload') && r.request().method() === 'POST')
-  await editor.getByLabel('上传媒体文件').setInputFiles({ name: run + '.png', mimeType: 'image/png', buffer })
-  const chosen = await data(await uploaded)
-  const selected = await save()
-  assert.equal(selected.file_id, chosen.id)
-  assert.ok(selected.file_id && selected.file_id !== replacement.id)
-  await page.reload()
-  await card.waitFor()
-  assert.equal((await read()).document.cards.find(c => c.id === 'pic').file_id, selected.file_id)
   const path = files + original.id
   for (let attempt = 0; attempt < 90; attempt++) {
     const detail = await data(await admin.get(path))
@@ -95,9 +148,8 @@ try {
   assert.equal((await data(await admin.get(path))).deletion_status, 'deleted')
   assert.equal((await admin.get(path + '/download')).status(), 410)
   assert.equal((await admin.get(path, { headers: { 'X-Synth-User': 'reader' } })).status(), 404)
-  assert.equal((await data(await admin.get(files + selected.file_id))).usage_status, 'in_use')
   assert.deepEqual(provider.calls, [])
-  console.log(selected.file_id, 'deleted, provider calls', provider.calls.length)
+  console.log(paired, 'deleted, provider calls', provider.calls.length)
 } finally {
   await browser.close()
   provider?.close()

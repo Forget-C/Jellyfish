@@ -249,11 +249,13 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
     // 只核对这一步重新带回的媒体。核对完成前不移动历史指针，也不写入草稿。
     if ('document' in next && !checked) {
       const before = s.document
-      const active = new Set(before.cards?.map(card => 'file_id' in card && card.file_id))
+      const mediaId = (card: NonNullable<CanvasDocument['cards']>[number]) =>
+        'file_id' in card ? card.file_id : 'image_binding' in card ? card.image_binding?.file_id : null
+      const active = new Set(before.cards?.map(mediaId))
       const ids = new Set<string>()
       for (const card of next.document.cards ?? []) {
-        if (['content.image', 'content.audio', 'content.video'].includes(card.type ?? '') &&
-            'file_id' in card && card.file_id && !active.has(card.file_id)) ids.add(card.file_id)
+        const id = mediaId(card)
+        if (id && !active.has(id)) ids.add(id)
       }
       if (ids.size) {
         const unchanged = () => s === state.current && h === history.current && s.document === before &&
@@ -271,6 +273,14 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
             return
           }
           if (!unchanged()) return
+          // 参考卡固定采用具体原件，即使已解除来源连线，也不能随空卡一起恢复。
+          const required = next.document.cards?.flatMap(card =>
+            'image_binding' in card && card.image_binding && missing.has(card.image_binding.file_id)
+              ? [card.name || card.id] : [])
+          if (required?.length) {
+            setUndoFeedback({ scope: key, message: uiText("参考卡「{{names}}」需要的图片原件正在删除或已删除，无法恢复整组编辑", { names: required.join('、') }) })
+            return
+          }
           const cards = next.document.cards?.map(card => 'file_id' in card && card.file_id && missing.has(card.file_id)
             ? { id: card.id, type: card.type, type_version: card.type_version, file_id: null, uploading: false }
             : card)

@@ -5220,6 +5220,7 @@
   "撤销操作": "Undo action",
   "撤销本批交付": "Undo delivery batch",
   "确认配置和选中正文": "Confirm settings and selected prompts",
+  "参考卡「{{names}}」需要的图片原件正在删除或已删除，无法恢复整组编辑": "The original image required by reference cards “{{names}}” is being deleted or has been deleted. The group of edits cannot be restored.",
   "无法核对原件，未恢复编辑，请重试": "Could not verify the original files. No edits were restored. Try again.",
   "原件已进入删除流程，已恢复空卡，请重新选择素材": "The original file is being deleted or has been deleted. An empty card was restored. Choose new media.",
   "已撤销交付": "Delivery undone",
