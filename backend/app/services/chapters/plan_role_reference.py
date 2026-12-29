@@ -69,7 +69,8 @@ async def role_basis(db, chapter, plan, view, command):
         summary["选图"] = {"定妆套": use.look_photo_name, "套编号": photo.look_id,
                          "图片编号": photo.look_image_id, "角度": use.look_angle,
                          "实际演员": use.look_actor.name if use.look_actor else "未记录",
-                         "用途": photo.purpose, "借用": photo.borrowed, "保留差异": use.look_retained}
+                         "用途": photo.purpose, "顺序": photo.order,
+                         "借用": photo.borrowed, "保留差异": use.look_retained}
     else:
         summary["选图"] = "明确不用定妆照" if use.no_look_photo else "未指定定妆照"
     return summary

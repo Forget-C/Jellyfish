@@ -578,7 +578,10 @@ class CanvasAssistantEditDraft:
             edge.id == target.edge_id and edge.source_card in self.saved_cards for edge in self.visible_document.edges
         ):
             raise ToolException('Choose one existing connection whose endpoints are within the locked scope')
-        impact = removal_impact(self.visible_document, card_id, target)
+        fixed = self.visible_document.fixed_source
+        if isinstance(target, DeleteCardEdit) and fixed and card_id in fixed.shot_basis:
+            raise ToolException('已交付镜卡请回配对方案核对撤下影响，确认制作位置、引用与运行后再撤下。')
+        impact = removal_impact(self.visible_document, card_id, target, visible_ids=set(self.saved_cards))
         if impact is None:
             raise ToolException('The removal has no valid target or would remove protected adopted content')
         card = self.saved_cards[card_id]

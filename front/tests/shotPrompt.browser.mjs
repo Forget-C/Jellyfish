@@ -7,6 +7,10 @@ const mixed = process.argv.includes('--mixed')
 const alternatives = mixed || multi || process.argv.includes('--alternatives')
 const stalled = process.argv.includes('--stalled')
 const once = process.argv.includes('--once')
+const rebind = process.argv.includes('--rebind')
+const unsupported = process.argv.includes('--bound-frame')
+const rejectDraft = process.argv.includes('--reject-draft')
+const writingReference = rejectDraft || rebind || process.argv.includes('--writing-reference')
 const reference = process.argv.includes('--reference')
 const correct = stalled || once || reference || process.argv.includes('--correct')
 const adjacent = correct || process.argv.includes('--adjacent')
@@ -22,7 +26,12 @@ const started = Promise.withResolvers()
 const release = Promise.withResolvers()
 const assistant = await startAssistant(async (messages, turn) => {
   requests.push(JSON.stringify(messages))
-  const tools = turn.filter(m => m.role === 'tool')
+  const results = turn.filter(m => m.role === 'tool')
+  if (writingReference && results.length === 1) return { role: 'assistant', tool_calls: [{
+    id: 'skill', type: 'function', index: 0,
+    function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'video-generation' }) },
+  }] }
+  const tools = results.filter(m => m.tool_call_id !== 'skill')
   if (rollover && requests.length === 1) await new Promise(resolve => setTimeout(resolve, 2500))
   if (correct) {
     const json = value => ({ role: 'assistant', content: JSON.stringify(value) })
@@ -48,7 +57,7 @@ const assistant = await startAssistant(async (messages, turn) => {
       arguments: JSON.stringify({ question: requests.length > 2 ? '还需核对吗？' : '继续核对敲门声吗？', continue_for: rollover ? 300 : 1 }) },
   }] }
   if (review && tools.length) return { role: 'assistant', content: report }
-  if (late && tools.length >= 2) {
+  if ((late || rebind) && tools.length >= 2) {
     started.resolve()
     await release.promise
   }
@@ -101,7 +110,20 @@ async function exercise() {
   const draft = { ...clip, id: 'draft', prompt: { segments: [{ id: 'body', kind: 'text', text: '手写雨夜' }] } }
   const next = { ...clip, id: 'next', prompt: { segments: [{ id: 'body', kind: 'text', text: '门铃骤响' }] } }
   if (mixed) draft.config = { seconds: 8 }
-  if (reference) {
+  if (unsupported) {
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: project, usage_kind: 'generation_upload', file: { name: 'frame.png', mimeType: 'image/png',
+        buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwCFgAAAHUASELh2rEAAAAAElFTkSuQmCC', 'base64') },
+    } })
+    assert.ok(upload.ok(), await upload.text())
+    const frame = { id: 'frame', type: 'content.image', file_id: (await upload.json()).data.id }
+    const binding = { id: 'start', input_port: 'first_frame', source: { canvas_id: id, card_id: 'frame', port_id: 'image', position: 0 } }
+    document.cards.push(frame)
+    draft.input_bindings = [binding]
+    document.edges = [{ id: 'start', source_card: 'frame', source_port: 'image', target_card: 'draft', target_port: 'first_frame' }]
+    document.input_order = { draft: { first_frame: ['start'] } }
+  }
+  if (reference || writingReference) {
     document.cards.push({ id: 'noise', type: 'content.text', text: '敲门声' })
     document.edges = [{ id: 'foley', source_card: 'noise', source_port: 'text', target_card: 'draft', target_port: 'text' }]
     document.input_order = { draft: { text: ['foley'] } }
@@ -114,6 +136,14 @@ async function exercise() {
   }
   await send(path, { request_id: crypto.randomUUID(), expected_revision: 0, document: { ...document, cards: [...document.cards, shot, clip, draft, ...(review || multi ? [next] : [])] } }, 'PUT')
   await page.goto(origin + '/projects/canvas-project/chapters/retained/canvases/' + id)
+  if (rejectDraft) {
+    await page.getByRole('button', { name: '打开画布助手' }).click()
+    const assistantPanel = page.getByRole('complementary', { name: '画布助手' })
+    await assistantPanel.getByRole('combobox', { name: '审批模式' }).click()
+    await page.locator('.ant-select-item-option').getByText('自动审批明确请求', { exact: true }).click()
+    await assistantPanel.locator('.ant-select-content').filter({ hasText: '自动审批' }).waitFor()
+    await assistantPanel.getByRole('button', { name: '关闭画布助手' }).click()
+  }
   if (multi) {
     await page.getByRole('button', { name: '打开画布助手', exact: true }).click()
     const assistantPanel = page.getByRole('complementary', { name: '画布助手' })
@@ -279,12 +309,55 @@ async function exercise() {
   }
   await page.getByRole('menuitem', { name: '智能编写' }).click({ timeout: 5000 })
   await page.getByRole('textbox', { name: '本次生成建议' }).fill('采用雨夜')
+  if (unsupported) {
+    assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').input_bindings[0].source.card_id, 'frame')
+    await page.getByRole('dialog', { name: '智能编写' }).getByText('请核对参与者身份与素材引用').waitFor()
+    assert.ok(await button('开始编写').isDisabled())
+    assert.equal(requests.length, 0)
+    assert.equal((await send(path)).revision, 1)
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
+    console.log('Bound frame protected', id)
+    return
+  }
+  assert.ok(await button('开始编写').isEnabled(), '智能编写应支持正文已引用的文字')
   await button('开始编写').click()
   const panel = page.getByRole('complementary', { name: '画布助手' })
   const approve = panel.getByRole('button', { name: '同意', exact: true })
   const editor = page.getByRole('textbox', { name: '模型正文', exact: true })
+  if (rebind) {
+    await Promise.race([started.promise, page.waitForTimeout(20000).then(() => { throw new Error('预演未返回') })])
+    const current = await send(path)
+    const doc = current.document
+    doc.cards.push({ id: 'newNoise', type: 'content.text', text: '未授权雷鸣' })
+    doc.cards.find(card => card.id === 'draft').input_bindings[0].source.card_id = 'newNoise'
+    doc.edges[0].source_card = 'newNoise'
+    await send(path, { request_id: crypto.randomUUID(), expected_revision: current.revision, document: doc }, 'PUT')
+    const latest = await send(path)
+    release.resolve()
+    await panel.getByText('已准备雨夜初稿', { exact: true }).waitFor()
+    await page.reload()
+    await button('打开画布助手').click()
+    await panel.getByText('已准备雨夜初稿', { exact: true }).waitFor()
+    assert.equal(await approve.count(), 0)
+    const session = studio + '/chat/sessions/canvas/' + id
+    const turn = (await send(session + '/snapshot')).history.turns.find(item => item.proposal)
+    assert.equal(turn.proposal.state, 'superseded')
+    const refused = await page.request.post(session + '/proposals/' + turn.request_id + query, {
+      data: { action: 'approve', expected_revision: latest.revision, decision_id: crypto.randomUUID(),
+        group_ids: [turn.proposal.groups[0].id] },
+    })
+    assert.equal(refused.status(), 409, await refused.text())
+    assert.match(requests.join(''), /敲门声/)
+    assert.doesNotMatch(requests.join(''), /未授权雷鸣/)
+    assert.deepEqual(await send(path), latest)
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
+    console.log('Rebound prompt protected', id)
+    return
+  }
   if (late) {
-    await started.promise
+    await Promise.race([started.promise, page.waitForTimeout(20000).then(() => { throw new Error('预演未返回') })])
     await button('提示词操作').click()
     await page.getByRole('menuitem', { name: '编辑提示词', exact: true }).click()
     await button('继续编辑').click()
@@ -317,13 +390,20 @@ async function exercise() {
     assert.equal(refused.status(), 409, await refused.text())
     assert.equal((await send(path)).revision, latest.revision)
     assert.equal(requests.length, 3)
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
     console.log('Late prompt protected', id)
     return
   }
   await approve.waitFor()
-  assert.equal(await editor.textContent(), '手写雨夜')
-  assert.equal(requests.length, 3)
+  if (writingReference) assert.match(await editor.textContent(), /手写雨夜/)
+  else assert.equal(await editor.textContent(), '手写雨夜')
+  assert.equal(requests.length, writingReference ? 4 : 3)
   const received = requests.join('')
+  if (writingReference) {
+    assert.match(received, /敲门声/)
+    assert.match(received, /先写主体初始姿态/)
+  }
   for (const value of ['采用雨夜', '手写雨夜', '门闭', '敲三次后转身', '背向门', '等待上镜画面', 'story-video-model'])
     assert.ok(received.includes(value), value)
   assert.doesNotMatch(received, /原版敲一次|月下雨停|未选卡私有正文/)
@@ -353,9 +433,30 @@ async function exercise() {
     }
   }
   await comparison.first().waitFor({ timeout: 5000 })
+  if (writingReference) assert.match(await comparison.first().textContent(), /@文本1.*foley.*noise.*敲门声/)
   assert.match(await comparison.first().textContent(), /手写雨夜/)
   assert.match(await comparison.first().textContent(), /雨夜的街道/)
   await comparison.first().getByRole('button', { name: '下一处' }).click()
+  if (rejectDraft) {
+    assert.equal((await send(path)).revision, 1)
+    await panel.getByRole('button', { name: '拒绝', exact: true }).click()
+    await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
+    await page.reload()
+    await button('打开画布助手').click()
+    await panel.getByText('已准备雨夜初稿', { exact: true }).waitFor()
+    const snapshot = await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')
+    assert.equal(snapshot.history.turns.find(item => item.proposal).proposal.state, 'rejected')
+    assert.equal(await approve.count(), 0)
+    const saved = await send(path)
+    assert.equal(saved.revision, 1)
+    const unchanged = saved.document.cards.find(card => card.id === 'draft')
+    assert.equal(unchanged.prompt.segments[0].text, '手写雨夜')
+    assert.equal(unchanged.input_bindings[0].source.card_id, 'noise')
+    const receipts = await send(controls)
+    assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
+    console.log('Rejected prompt preserved', id)
+    return
+  }
   const revoke = process.argv.includes('--revoke')
   const conflict = process.argv.includes('--manual-conflict')
   const manual = conflict || revoke || process.argv.includes('--edit')
@@ -391,7 +492,7 @@ async function exercise() {
       await page.locator('article[data-card-id="draft"]').click()
       await editor.filter({ hasText: '并发保存的手写稿' }).waitFor({ timeout: 5000 })
       assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '并发保存的手写稿')
-      assert.equal(requests.length, 3)
+      assert.equal(requests.length, writingReference ? 4 : 3)
       console.log('Manual draft conflict protected', id)
       return
     }
@@ -405,7 +506,7 @@ async function exercise() {
       await page.locator('article[data-card-id="draft"]').click()
       await editor.filter({ hasText: '手写雨夜' }).waitFor()
       assert.equal((await send(path)).document.cards.find(card => card.id === 'draft').prompt.segments[0].text, '手写雨夜')
-      assert.equal(requests.length, 3)
+      assert.equal(requests.length, writingReference ? 4 : 3)
       console.log('Revoked manual prompt protected', id)
       return
     }
@@ -420,6 +521,11 @@ async function exercise() {
   const saved = await send(path)
   assert.equal(saved.document.cards.find(card => card.id === 'draft').prompt.segments[0].text, accepted)
   assert.equal(saved.document.cards.find(card => card.id === 'clip').prompt.segments[0].text, '未选卡私有正文')
+  if (writingReference) {
+    const target = saved.document.cards.find(card => card.id === 'draft')
+    assert.equal(target.prompt.segments[1].binding_id, 'foley')
+    assert.equal(target.input_bindings[0].source.card_id, 'noise')
+  }
   if (mixed) assert.equal(saved.document.cards.find(card => card.id === 'draft').config.seconds, process.argv.includes('--duration') ? 5 : 8)
   await panel.getByRole('button', { name: '关闭画布助手' }).click()
   for (const [action, expected] of [['撤销操作', '手写雨夜'], ['重做操作', accepted]]) {
@@ -430,7 +536,7 @@ async function exercise() {
   await page.reload()
   await page.locator('article[data-card-id="draft"]').click()
   await editor.filter({ hasText: accepted }).waitFor()
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, writingReference ? 4 : 3)
   await send(controls, { subject: ['default', 'reader'] })
   const other = await device({ viewport: { width: 390, height: 844 } })
   const reread = await storyboardRequests(other, controls).send(path)
@@ -438,9 +544,9 @@ async function exercise() {
   await other.goto(page.url())
   await other.locator('article[data-card-id="draft"]').press('Enter')
   await other.getByRole('textbox', { name: '模型正文' }).filter({ hasText: accepted }).waitFor()
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, writingReference ? 4 : 3)
   const receipts = await send(controls)
-  assert.deepEqual([receipts.check_calls, receipts.media_calls], [[], []])
+  assert.deepEqual([receipts.calls, receipts.check_calls, receipts.media_calls], [[], [], []])
   console.log('Shot prompt passed', id)
 }
 try { await exercise() } finally { release.resolve(); assistant.close(); await cleanup() }

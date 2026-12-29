@@ -1,7 +1,8 @@
+import { TextComparison } from '../../../components/TextComparison'
 import { CastingInputs } from './CastingInputs'
 import { departments } from './CanvasDesign'
 import type { VideoCard } from './videoCardOptions'
-import { nextReviewCard, positionBasis, positionDraft } from './positionDraft'
+import { nextReviewCard, positionBasis, replacementDraft } from './positionDraft'
 import { PromptBasisEditor } from './PromptBasisEditor'
 import { useUiText } from '../../../uiText'
 import { CanvasAssociations, type AssociationEntry, type AssociationDetailContext } from './CanvasAssociations'
@@ -20,7 +21,7 @@ import { ModelMaterialCandidateDetails } from './ModelMaterialCandidateDetails'
 import { VideoMaterialCandidateDetails } from './VideoMaterialCandidateDetails'
 import { PromptEditor, type PromptEditorHandle } from './PromptEditor'
 import type { EditorPromptDocument } from './inputBindings'
-import { WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
+import { WorkbenchDialogActions, WorkbenchModal } from '../../../components/workbench/WorkbenchModal'
 import { bindingReferences, editorPrompt, promptInputPort, withEditorPrompt, withoutInputBinding } from './inputBindings'
 import { useCardCandidates } from './useCardCandidates'
 import { MediaPreview } from './MediaContentEditor'
@@ -245,9 +246,9 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
   }
   const nextReview = reviewing && card.type === 'model.video' ? nextReviewCard(document, card.id) : undefined
   const writingBasis = (writing || reviewing) && linkedShot && card.type !== 'model.text'
-    ? positionBasis(document, card, videoCard?.config?.seconds) : undefined
+    ? positionBasis(document, card, videoCard?.config?.seconds, writing) : undefined
   const designDraft = designOpen && linkedShot && card.type !== 'model.text'
-    ? positionDraft(document, card, videoCard?.config?.seconds) : undefined
+    ? replacementDraft(document, card, videoCard?.config?.seconds) : undefined
   const designIssue = designDraft && ('issue' in designDraft ? uiText(designDraft.issue) :
     diagnostics[0] || (!capability || capability.model_id !== card.model_id || durationPending || generated ||
       (videoCard ? !capability.video_modes?.[videoMode]?.supported : !imageMode?.supported)
@@ -518,13 +519,21 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
         </>}
       </Space.Compact>
       {designDraft && <WorkbenchModal title={uiText('按设计编写')} open={designOpen} onCancel={() => setDesignOpen(false)}
-        footer={'text' in designDraft && !designIssue ? <WorkbenchButton variant="primary" disabled={disabled || busy}
-          onClick={() => {
-            if (onChange(withEditorPrompt(card, { segments: [{ id: crypto.randomUUID(), kind: 'text', text: designDraft.text }] })) !== false) setDesignOpen(false)
-          }}>{uiText('填入正文')}</WorkbenchButton> : null}>
+        footer={'text' in designDraft && !designIssue ? <WorkbenchDialogActions
+          secondary={hasBody && <WorkbenchButton variant="quiet" onClick={() => setDesignOpen(false)}>{uiText('保留原稿')}</WorkbenchButton>}>
+          <WorkbenchButton variant="primary" disabled={disabled || busy || documentPending} onClick={() => {
+            const references = (editorPrompt(card).segments ?? []).filter(part => part.kind === 'reference')
+            const prompt = withEditorPrompt(card, { segments: [
+              { id: crypto.randomUUID(), kind: 'text', text: designDraft.text }, ...references,
+            ] })
+            if (onChange(prompt) !== false) setDesignOpen(false)
+          }}>{uiText(hasBody ? '采用整份提示词' : '填入正文')}</WorkbenchButton>
+        </WorkbenchDialogActions> : null}>
         {designIssue ? <Alert type="warning" message={designIssue} /> : 'text' in designDraft && <>
           <p>{uiText('仅按当前制作位置与明确适用的设计编写，请核对整镜意图和素材。')}</p>
-          <CanvasTextPreview text={designDraft.text} label={uiText('按设计编写')} />
+          {hasBody ? <TextComparison navigate title={uiText('正文差异')} beforeLabel={uiText('当前正文')}
+            afterLabel={uiText('候选正文')} state={designDraft.comparison} />
+            : <CanvasTextPreview text={designDraft.text} label={uiText('按设计编写')} />}
         </>}
       </WorkbenchModal>}
       <WorkbenchModal title={uiText('审查提示词')} open={reviewing} okText={uiText('开始审查')}

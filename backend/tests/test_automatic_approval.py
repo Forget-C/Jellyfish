@@ -158,40 +158,36 @@ async def test_late_independent_review_cannot_authorize_changed_scope(tmp_path, 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('kind', 'instruction', 'argument', 'approved'), [
-    ('delete_card', '删除 video', None, True),
-    ('delete_card', '不要删除 video', None, False),
-    ('delete_card', '删除 other', None, False),
-    ('release_binding', '解除首帧引用', 'first', True),
-    ('release_binding', '解除首帧引用', 'other', False),
-    ('generate', '请生成一版', 1, True),
-    ('generate', '请生成一版', 2, False),
-    ('generate', '可以生成一版吗？', 1, False),
+@pytest.mark.parametrize(('kind', 'argument', 'explicit'), [
+    ('delete_card', None, 'video'),
+    ('delete_card', None, None),
+    ('delete_card', None, 'other'),
+    ('release_binding', 'first', 'first'),
+    ('release_binding', 'other', 'first'),
+    ('generate', 1, 1),
+    ('generate', 2, 1),
+    ('generate', 1, None),
 ])
-async def test_sensitive_canvas_effects_require_matching_user_words(tmp_path, kind, instruction, argument, approved):
-    from app.schemas.generation_canvas import CanvasDocument
+async def test_sensitive_effects_require_matching_explicit_authority(tmp_path, kind, argument, explicit):
     from app.services.automatic_approval import (
         ApprovalEffect, AutomaticApprovalBasis, AutomaticApprovalService, AutomaticReviewVerdict,
     )
-    from app.services.generation_canvas.assistant_approval import explicit_canvas_effects
 
     submitter, _, automatic = authorities()
     effect = ApprovalEffect(kind=kind, target_id='video',
                             binding_id=argument if kind == 'release_binding' else None,
                             count=argument if kind == 'generate' else None)
-    document = CanvasDocument.model_validate({'id': 'canvas-1', 'name': '镜头', 'cards': [
-        {'type': 'model.video', 'id': 'video'},
-    ]})
-    selection = {'scope': 'selection', 'target_card_ids': ['video'], 'cards': [
-        {'id': 'video', 'name': '当前镜头', 'input_bindings': [{'id': 'first', 'input_port': 'first_frame'}]},
-    ]}
+    grant = ApprovalEffect(kind=kind, target_id=explicit if kind == 'delete_card' else 'video',
+                           binding_id=explicit if kind == 'release_binding' else None,
+                           count=explicit if kind == 'generate' else None) if explicit else None
+    approved = explicit is not None and explicit == ('video' if kind == 'delete_card' else argument)
 
     class Policy:
         async def load_basis(self, db, request, group_id, *, lock):
             return AutomaticApprovalBasis(
-                authority_revision='grant-1', actor_id='user', user_request=instruction, effects=(effect,),
+                authority_revision='grant-1', actor_id='user', user_request='核对本次操作', effects=(effect,),
                 allowed_effects=frozenset({effect}),
-                explicit_effects=explicit_canvas_effects(instruction, selection, document, (effect,)),
+                explicit_effects=frozenset({grant}) if grant else frozenset(),
             )
 
     async def review(_evidence):

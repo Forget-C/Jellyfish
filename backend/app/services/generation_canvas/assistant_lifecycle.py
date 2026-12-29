@@ -49,9 +49,15 @@ async def require_assistant_idle(db: AsyncSession, canvas_id: str, *, action: st
     if await db.scalar(queued_variants) or await db.scalar(approved_generation):
         raise diagnostic('CANVAS_APPROVED_GENERATION_PENDING', '画布仍有已批准的生成版本待处理，请等待处理结束',
                          {'canvas_id': canvas_id}, status=409, blocks=[action])
+    # A signed automatic layout can still be proposed if projection was interrupted.
+    signed = select(ApprovalDecision.id).where(
+        ApprovalDecision.request_id == CanvasAssistantTurn.approval_requests['layout'].as_string(),
+        ApprovalDecision.action == 'approve',
+    ).exists()
+    state = CanvasAssistantTurn.layout['state'].as_string()
     approved_layout = await db.scalar(select(CanvasAssistantTurn.request_id).where(
         CanvasAssistantTurn.canvas_id == canvas_id,
-        CanvasAssistantTurn.layout['state'].as_string().in_(('waiting', 'executing'))).limit(1))
+        state.in_(('waiting', 'executing')) | ((state == 'proposed') & signed)).limit(1))
     if approved_layout:
         raise diagnostic('CANVAS_APPROVED_EDIT_PENDING', '画布仍有已批准的布局待执行，请等待处理结束',
                          {'canvas_id': canvas_id}, status=409, blocks=[action])

@@ -1,3 +1,5 @@
+import { AssistantDeliveryImpact } from './AssistantDeliveryImpact'
+import { deliveryItems } from './deliveryItems'
 import { BorrowMaterial } from './BorrowMaterial'
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
 import { chapterLocation } from '../../directing/chapterNavigation'
@@ -5,7 +7,8 @@ import { lookCast } from './lookCast'
 import { TextComparison } from '../../../../components/TextComparison'
 import { bindChatSession } from '../../../../services/chatSession'
 import { DiscussionText, pairedConversation } from './PairedConversation'
-import { useState } from 'react'
+import { DesignLocation } from './designFocus'
+import { useContext, useState } from 'react'
 import { StudioChaptersService, type CanvasAssistantExchange, type ChapterRead, type ScriptScene_Output, type PlanDiscussion, type PlanExchange, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
@@ -15,15 +18,18 @@ function sceneText(scene: ScriptScene_Output) {
 }
 
 /** 沿用专业区的场次选择。只有未选场次时，打开讨论才恢复该专业上次的位置。 */
-export function PlanAssistant({ plan, department, target, choose, order }: {
+export function PlanAssistant({ projectId, plan, department, target, choose, order, designAction }: {
+  projectId: string
   plan: PlanRead
   department: PlanDiscussion['department']
   target: string
   choose: (id: string) => Promise<void>
   order: string[]
+  designAction?: (canPrepare: boolean) => React.ReactNode
 }) {
   const t = useUiText()
   const [canvas, setCanvas] = useState<CanvasAssistantExchange[]>([])
+  const [decisions, setDecisions] = useState<PlanRead>()
   const [history, setHistory] = useState<PlanExchange[]>()
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
@@ -35,6 +41,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const [compare, setCompare] = useState(false)
   const [borrow, setBorrow] = useState<PlanDiscussion['borrow']>()
   const [page, setPage] = useState(0)
+  const prepareStoryboard = useContext(DesignLocation)?.prepareStoryboard
   const scope = { chapterId: plan.chapter_id, planId: plan.id }
   const scenes = plan.structured_script.scenes
   const topic = focus || department + ':' + target
@@ -91,7 +98,11 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     try {
       const { data } = await StudioChaptersService.planAssistantHistory(scope)
       const turns = data ?? []
+      setDecisions(undefined)
       if (plan.first_delivery) {
+        // 仅保留画布的决定不会提升方案修订，重开原讨论时单独查回。
+        const latest = (await StudioChaptersService.getShootingPlan(scope)).data
+        if (latest?.first_delivery?.canvas_id === plan.first_delivery.canvas_id) setDecisions(latest)
         const { data } = await bindChatSession('canvas', plan.first_delivery.canvas_id).snapshot()
         if (data?.kind === 'canvas' && 'turns' in data.history) {
           const sequences = new Set(data.history.plan_canvas_sequences)
@@ -128,6 +139,21 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
+  const designScope = available && !position && !source && borrow === undefined
+  const canPrepare = designScope && !busy && !text.trim()
+  const sceneShots = plan.shots?.filter(shot => scene?.items.some(item => shot.item_ids.includes(item.id)))
+  const structureOptions = canPrepare && prepareStoryboard ? (plan.shots ?? []).flatMap((shot, i, shots) => {
+    const inScene = (row: typeof shot) => row.item_ids.every(id => scene?.items.some(item => item.id === id))
+    if (!inScene(shot)) return []
+    const next = shots[i + 1]
+    const label = t('第 {{count}} 镜', { count: i + 1 })
+    return [
+      ...(!shot.beats?.length && !shot.staging && shot.duration > 0
+        ? [{ part: 'split-shot' as const, id: shot.id, label: t('拆镜') + ' · ' + label }] : []),
+      ...(next && inScene(next) && shot.technique === next.technique
+        ? [{ part: 'merge-shots' as const, id: shot.id, label: t('合并相邻镜头') + ' · ' + label + ' + ' + t('第 {{count}} 镜', { count: i + 2 }) }] : []),
+    ]
+  }) : []
   const role = selectedDepartment === 'camera' ? t('摄影') : t('美术')
   return <>
     <Button disabled={busy} onClick={() => history ? setHistory(undefined) : void open()}>
@@ -138,6 +164,11 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       <div role="log" style={{ maxHeight: '35vh', overflowY: 'auto', whiteSpace: 'pre-wrap' }}>
         {pairedConversation(history, canvas).map(item =>
           <DiscussionText key={'command' in item ? 'plan:' + item.command.request_id : item.request_id} item={item} />)}
+        {decisions?.first_delivery && [decisions.first_delivery, ...(decisions.additions ?? [])].flatMap(deliveryItems).map(row => {
+          const camera = decisions.kept_designs?.[row.card_id]?.camera
+          if (!camera || !history.some(({ command }) => command.scene_id === row.scene_id && command.department === 'camera')) return null
+          return <p key={row.card_id}>{t('摄影取舍记录')} · {row.shot_id} · {t('已保留画布')} · {camera.actual}</p>
+        })}
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
       <label>@{t('专业与场次')} <select aria-label={"@" + t('专业与场次')} value={topic} disabled={busy}
@@ -148,6 +179,26 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
             {key === 'camera' ? t('摄影') : t('美术')} · {t('第 {{count}} 场', { count: i + 1 })} {row.location}
           </option>))}
       </select></label>
+      {canPrepare && prepareStoryboard && (!sceneShots?.length
+        ? <Button onClick={() => prepareStoryboard('draft', sceneId)}>{t('核对本场分镜生成范围')}</Button>
+        : <label>{t('在此镜后补镜')} <select value="" onChange={event => {
+          if (event.target.value) prepareStoryboard('add-shot', event.target.value)
+        }}>
+          <option value="">{t('选择单条目镜头，核对后授权')}</option>
+          {sceneShots.filter(shot => shot.item_ids.length === 1).map(shot => <option key={shot.id} value={shot.id}>
+            {t('第 {{count}} 镜', { count: (plan.shots ?? []).indexOf(shot) + 1 })} · {shot.picture || shot.sound}
+          </option>)}
+        </select></label>)}
+      {prepareStoryboard && !!structureOptions.length && <label>{t('拆镜或合并相邻镜头')}
+        <select value="" onChange={event => {
+          const option = structureOptions[event.target.selectedIndex - 1]
+          if (option) prepareStoryboard(option.part, option.id)
+        }}>
+          <option value="">{t('请选择镜头')}</option>
+          {structureOptions.map(({ part, id, label }) => <option key={part + id} value={part + id}>{label}</option>)}
+        </select>
+      </label>}
+      {available && <AssistantDeliveryImpact key={JSON.stringify([topic, plan.revision])} projectId={projectId} plan={plan} sceneId={sceneId} />}
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label={"@" + t('角色与造型')} style={{ maxWidth: '100%' }}
           value={position} disabled={busy || !!source} onChange={event => {
@@ -199,10 +250,12 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
         </section>}
       </>}
       {!position && !source && <BorrowMaterial key={topic + history.length} chapterId={plan.chapter_id} busy={busy} choose={setBorrow} />}
-      <span>{t('只讨论已保存内容，不修改设计、不交付或生成媒体。')}</span>
+      <span>{t('只讨论已保存内容，不修改设计。多步要求仅作讨论，不会连续受理。分镜须经审查，加入画布需另行确认，不会自动生成视频。')}</span>
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
+        placeholder={!position && !source && borrow === undefined ? t('输入“核对本场多专业设计”可一起查阅本场各专业决定') : undefined}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
       <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
+      {designScope && selectedDepartment === department && sceneId === target && designAction?.(canPrepare)}
     </Space>}
   </>
 }

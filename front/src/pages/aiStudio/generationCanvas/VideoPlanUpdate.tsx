@@ -97,7 +97,7 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
   document: CanvasDocument; shot: ShotDesignCard; onChange: ApplyArrangement; close: () => void
 }) {
   const t = useUiText()
-  const [choices, choose] = useState<Record<string, 'keep' | 'apply'>>({})
+  const [choices, choose] = useState<Record<string, 'keep' | 'apply' | 'defer'>>({})
   const [targets, setTargets] = useState<Record<string, string>>({})
   let kept = 0
   const productions = [...(shot.productions || [])]
@@ -133,6 +133,8 @@ export function VideoPlanUpdate({ document, shot, onChange, close }: {
         <WorkbenchButton aria-pressed={choice === 'apply'} variant={choice === 'apply' ? 'secondary' : 'quiet'}
           disabled={!candidate || typeof candidate === 'string'}
           onClick={() => choose({ ...choices, [key]: 'apply' })}>{t('采用整组')}</WorkbenchButton>
+        <WorkbenchButton aria-pressed={choice === 'defer'} variant={choice === 'defer' ? 'secondary' : 'quiet'}
+          onClick={() => choose({ ...choices, [key]: 'defer' })}>{t('暂缓')}</WorkbenchButton>
         {typeof candidate === 'string' && result !== candidate && t(candidate)}
       </Flex>}
     </Flex>

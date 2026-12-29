@@ -41,6 +41,14 @@ export function candidates(doc: CanvasDocument, shot: ShotDesignCard, item: Posi
   return choices
 }
 
+export function selectPosition(doc: CanvasDocument, shot: ShotDesignCard, item: Position, selection?: ShotSelection) {
+  const update = (p: CanvasProductionPosition) => p.position_id === item.position_id ? { ...p, selection } : p
+  return { ...doc, cards: doc.cards?.map(card => card.id !== shot.id ? card : {
+    ...shot, production_positions: shot.production_positions?.map(update),
+    alternatives: shot.alternatives?.map(plan => ({ ...plan, production_positions: plan.production_positions?.map(update) })),
+  }) }
+}
+
 function OfficialArrangement({ shot, apply }: { shot: ShotDesignCard; apply?: (shot: ShotDesignCard) => void }) {
   const t = useUiText()
   const [review, setReview] = useState<{ id: string; original: ShotDesignCard }>()
@@ -112,13 +120,7 @@ export function ShotSelections({ revision, catalog, canvas, shots, runs, outputs
               {t('对比')} · {choice.file_id.slice(0, 8)}
             </Button>}
         </>
-        const select = (doc: CanvasDocument, selection?: ShotSelection) => {
-          const update = (p: CanvasProductionPosition) => p.position_id === item.position_id ? { ...p, selection } : p
-          return { ...doc, cards: doc.cards?.map(card => card.id !== shot.id ? card : {
-            ...shot, production_positions: shot.production_positions?.map(update),
-            alternatives: shot.alternatives?.map(plan => ({ ...plan, production_positions: plan.production_positions?.map(update) })),
-          }) }
-        }
+        const select = (doc: CanvasDocument, selection?: ShotSelection) => selectPosition(doc, shot, item, selection)
         const choose = (selection?: ShotSelection) => {
           if (active) setPreview(undefined)
           onChange?.(select(canvas, selection))

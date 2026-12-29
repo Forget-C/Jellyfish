@@ -4,33 +4,47 @@ import { once } from 'node:events'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const calls = []
+const discussionCalls = []
+
+export function verifyDiscussion() {
+  assert.equal(discussionCalls.length, 2)
+  assert.match(JSON.stringify(discussionCalls[0]), /摄影机全程跟拍/)
+  assert.equal(discussionCalls[1].at(-1).tool_call_id, 'skill')
+}
 const manual = '手改保留雨夜和门框'
 const revised = manual + '，第三次落手后再转身'
 let targetId, segmentId
 
-export async function fixture(port = 25904) {
+export async function fixture(port = 25904, planReply) {
   const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const { messages, stream, model } = JSON.parse(Buffer.concat(chunks))
-    calls.push(messages)
-    console.log('助手实收', calls.length, messages.at(-1).role, messages.at(-1).role === 'tool' ? messages.at(-1).tool_call_id : model)
+    const planning = planReply || process.argv.includes('--assistant-corridor') && !targetId
+    const received = planning ? discussionCalls : calls
+    received.push(messages)
+    console.log(planning ? '方案讨论实收' : '助手实收', received.length, messages.at(-1).role, messages.at(-1).role === 'tool' ? messages.at(-1).tool_call_id : model)
     const stage = calls.length
     const change = { card_id: targetId, target: { kind: 'model_prompt_segment', segment_id: segmentId, basis_ids: [] }, text: revised }
     const args = stage === 1 ? { view: 'detail', card_ids: [targetId] }
       : { groups: [{ title: '调整转身时机', changes: [{ kind: 'edit_field', change }] }] }
-    const message = stage < 3 ? { role: 'assistant', tool_calls: [{ index: 0, id: stage === 1 ? 'context' : 'proposal', type: 'function',
+    const message = planning
+      ? messages.some(m => m.tool_call_id === 'skill')
+        ? { role: 'assistant', content: planReply || '保留全程跟拍，走廊第三声后再转身。' }
+        : { role: 'assistant', tool_calls: [{ index: 0, id: 'skill', type: 'function',
+            function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
+      : stage < 3 ? { role: 'assistant', tool_calls: [{ index: 0, id: stage === 1 ? 'context' : 'proposal', type: 'function',
       function: { name: stage === 1 ? 'read_canvas' : 'preview_canvas_changes', arguments: JSON.stringify(args) } }] }
       : { role: 'assistant', content: '请核对转身时机' }
     const payload = JSON.stringify({ id: 'optimize', model, object: 'chat.completion', created: 1,
-      choices: [{ index: 0, [stream ? 'delta' : 'message']: message, finish_reason: stage < 3 ? 'tool_calls' : 'stop' }] })
+      choices: [{ index: 0, [stream ? 'delta' : 'message']: message, finish_reason: message.tool_calls ? 'tool_calls' : 'stop' }] })
     response.writeHead(200, { 'Content-Type': stream ? 'text/event-stream' : 'application/json' })
     response.end(stream ? 'data: ' + payload + '\n\ndata: [DONE]\n\n' : payload)
   })
   server.listen(port, '127.0.0.1')
   await once(server, 'listening')
   server.unref()
-  return { url: `http://127.0.0.1:${port}/v1`, close: () => server.close() }
+  return { discussionCalls, url: `http://127.0.0.1:${port}/v1`, close: () => server.close() }
 }
 
 export async function verifyOptimization({ page, b, read, reports, report, target, checkId = 'check' }) {
@@ -97,4 +111,5 @@ export async function verifyOptimization({ page, b, read, reports, report, targe
   await check(expected)
   assert.deepEqual(await reports(), [report])
   assert.equal(calls.length, 3)
+  if (process.argv.includes('--assistant-corridor')) verifyDiscussion()
 }

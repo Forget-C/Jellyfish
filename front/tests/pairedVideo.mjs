@@ -53,6 +53,27 @@ export async function prepareTrial({ corridor, page, device, updates, studio, pa
   const candidate = await read(a())
   candidate.document.cards.find(c => c.id === 'trial-shot').production_positions[0].selection = selected
   await save(a, candidate)
+  const trialView = async zoom => {
+    const popup = page.waitForEvent('popup')
+    await page.evaluate(() => { window.open('about:blank') })
+    const tab = await popup
+    try {
+      await tab.goto(list)
+      await tab.locator('a.chapter-canvas-open[href$="/canvases/' + id + '"]').click()
+      await tab.locator('[data-card-id="rain"]').waitFor()
+      const world = tab.locator('.generation-world')
+      const transform = () => world.evaluate(element => element.style.transform)
+      if (zoom) {
+        const before = await transform()
+        await tab.getByRole('button', { name: '缩小', exact: true }).click()
+        await tab.waitForFunction(value => document.querySelector('.generation-world').style.transform !== value, before)
+      }
+      return await transform()
+    } finally {
+      await tab.close()
+    }
+  }
+  const viewport = process.argv.includes('--assistant-corridor') && await trialView(true)
   const original = await read(a())
   assert.deepEqual(original.document.cards.find(c => c.id === 'trial-shot').production_positions[0].selection, selected)
   const trialRuns = (await read(a('/runtime'))).runs
@@ -75,6 +96,7 @@ export async function prepareTrial({ corridor, page, device, updates, studio, pa
       for (const key of keys) assert.deepEqual(now[key], before[key], key)
     }
     const verifyTrial = async () => {
+      if (viewport) assert.equal(await trialView(false), viewport)
       assert.deepEqual(await read(a()), original)
       assert.deepEqual((await read(a('/runtime'))).runs, trialRuns)
       assert.deepEqual((await read(studio + '/files/' + selected.file_id)).canvas_locations, usage.canvas_locations)
@@ -155,6 +177,18 @@ export async function prepareTrial({ corridor, page, device, updates, studio, pa
     await open()
     await page.goto(list)
     await existing.getByRole('link', { name: '打开画布', exact: true }).click()
+    if (process.argv.includes('--assistant-handoff')) {
+      await page.waitForURL('**/canvases/' + receipt.canvas_id)
+      await page.getByRole('button', { name: '生成控制', exact: true }).click()
+      const drawer = page.getByRole('complementary', { name: '生成控制' })
+      await drawer.getByRole('checkbox', { name: '选择未生成项' }).check()
+      await drawer.getByRole('button', { name: '核对本次生成' }).click()
+      await drawer.getByText('费用未知', { exact: true }).waitFor()
+      assert.match(await drawer.innerText(), /全部安排.*2 个视频.*13 秒/)
+      assert.match(await drawer.innerText(), /可提交.*1 个视频.*8 秒/)
+      await verifyIdle()
+      await page.reload()
+    }
     const editor = await open()
     const preview = compareEntries && page.waitForResponse(r => r.url().includes('/precheck?')).then(r => r.json())
     await editor.getByRole('button', { name: '预检运行', exact: true }).click()

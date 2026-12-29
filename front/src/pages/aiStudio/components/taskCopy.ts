@@ -176,3 +176,10 @@ export function resolveTaskSourceLabel(
   if (!relationEntityId) return label
   return uiText("{{type}}：{{name}}", { type: label, name: relationEntityId })
 }
+
+/** 专业设计任务只报告执行事实，候选是否采用由方案决定。 */
+export function directionTaskLabel(task: { taskKind?: string | null; stage?: string; status: string }) {
+  if (task.taskKind !== 'shooting_direction') return
+  if (task.status === 'succeeded') return uiText('执行完成')
+  if (task.status === 'queued' && task.stage === 'waiting_plan_storyboard') return uiText('等待前场正式分镜')
+}

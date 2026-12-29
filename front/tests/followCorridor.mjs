@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { manualHandoff } from './manualHandoff.mjs'
 import { verifyHistoryCheck } from './historyCheck.mjs'
 import { verifyOptimization } from './optimizeCheck.mjs'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const selection = run => ({
   card_id: run.nodes[0].card_id, run_id: run.id, file_id: run.nodes[0].outputs[0].file_id, modality: 'video', position: 0,
@@ -105,6 +105,19 @@ async function optimizeAndExport(context) {
     originals.set(item.file_id, await download(item.file_id))
   }
   assert.equal(originals.size, 8)
+  if (process.argv.includes('--assistant-corridor')) {
+    await openCanvasCard(page, rear)
+    await closeCanvasDetails(page)
+    await button('打开画布助手').click()
+    const assistant = page.getByRole('complementary', { name: '画布助手' })
+    const record = assistant.getByRole('button', { name: '查看选中卡运行 · ' + joined.run_id }).locator('..')
+    await record.filter({ hasText: joined.file_id }).waitFor()
+    const task = state.runs.find(run => run.id === joined.run_id).nodes[0].task_id
+    assert.ok((await record.innerText()).includes(task))
+    assert.ok(baseline.items.some(item => item.task_id === task))
+    console.log('助手查回后段', joined.run_id, task, joined.file_id)
+    await assistant.getByRole('button', { name: '关闭画布助手' }).click()
+  }
   await verifyOptimization({ page, b, read, reports, report, target: front, checkId: 'current' })
   await page.reload()
   await button('画布成果').click()

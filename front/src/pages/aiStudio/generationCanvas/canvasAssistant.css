@@ -1,6 +1,10 @@
-.generation-stage, .wb-details[data-drawer] { --canvas-drawer-width: clamp(420px, 38vw, 560px); }
+.generation-workbench, .generation-stage, .wb-details[data-drawer] { --canvas-drawer-width: clamp(420px, 38vw, 560px); }
 
 @media (min-width: 801px) {
+  .generation-workbench:has(.canvas-assistant-dock[data-open="true"]) > .generation-feedback {
+    inset-inline-end: calc(var(--canvas-drawer-width) + 16px);
+  }
+
   .generation-stage:has(> .canvas-assistant-dock[data-open="true"]) > .generation-graph {
     width: calc(100% - var(--canvas-drawer-width) - 16px);
   }
@@ -427,3 +431,18 @@
 .canvas-assistant-conflict-scope ul { padding-inline-start: 16px; }
 .canvas-assistant-conflict-feedback { display: grid; gap: 6px; margin-block-start: 6px; }
 .canvas-assistant-conflict-feedback > .wb-action { justify-self: end; }
+
+.canvas-assistant-draft-notice {
+  max-height: 8rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.canvas-assistant-runs {
+  max-block-size: 25%;
+  overflow: auto;
+  padding-inline: 14px;
+  font-size: 12px;
+  color: var(--wb-muted);
+}

@@ -6,7 +6,8 @@ export async function resumeProduction(context, { first, previous, send, click }
   await click('收起设计进度')
   const { page, list, read, studio, query } = context
   await page.getByLabel('本次工作第 10 场', { exact: true }).check()
-  await page.getByLabel('拟交付第 10 场', { exact: true }).check()
+  if (context.prepareLimited) await context.prepareLimited(first)
+  else await page.getByLabel('拟交付第 10 场', { exact: true }).check()
   const adding = page.waitForResponse(r => r.url().includes('/add-shots?'))
   await click('加入原画布')
   const response = await adding

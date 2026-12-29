@@ -19,7 +19,7 @@ import {
 } from './taskUiStore'
 import { useResolvedTaskCenterTasks } from './taskCenterMeta'
 import { formatElapsedMs, formatStartedAt } from './taskTime'
-import { TASK_KIND_TITLE_MAP } from './taskCopy'
+import { directionTaskLabel, TASK_KIND_TITLE_MAP } from './taskCopy'
 import { StoryboardTaskDialogue } from './StoryboardTaskDialogue'
 import { TaskHistory } from './TaskHistory'
 
@@ -41,8 +41,10 @@ function taskTone(task: TaskUiItem): { color: string; label: string } {
   }
   if (task.status === 'cancelled') return { color: 'orange', label: uiText("已取消") }
   if (task.status === 'failed') return { color: 'red', label: uiText("失败") }
-  if (task.status === 'succeeded') return { color: 'green', label: uiText("已完成") }
+  if (task.status === 'succeeded') return { color: 'green', label: directionTaskLabel(task) ?? uiText('已完成') }
   if (task.cancelRequested) return { color: 'orange', label: uiText("取消中") }
+  const waiting = directionTaskLabel(task)
+  if (waiting) return { color: 'orange', label: waiting }
   if (task.stage === 'checking_access') return { color: 'orange', label: uiText("正在核实执行资格") }
   if (task.stage === 'awaiting_storyboard_answer') return { color: 'orange', label: uiText("待你确认") }
   if (task.status === 'running') return { color: 'blue', label: uiText("运行中") }
@@ -106,7 +108,9 @@ export function TaskCenter({ workbench = false, onCanvasHistory }: { workbench?:
       if (source?.kind === 'shooting_direction' && source.project_id && task.onNavigate &&
         ['succeeded', 'failed'].includes(task.status) && !shown.current.has(task.taskId)) {
         shown.current.add(task.taskId)
-        if (location.pathname !== '/projects/' + encodeURIComponent(source.project_id) ||
+        // 抽屉或同号助手回执已就地更新，避免浮层重复提醒、遮挡操作。
+        if (open || document.querySelector(`[data-design-receipt="${CSS.escape(task.taskId)}"]`) ||
+          location.pathname !== '/projects/' + encodeURIComponent(source.project_id) ||
           task.finishedAtTs && task.finishedAtTs * 1000 < performance.timeOrigin ||
           new URLSearchParams(location.search).get('directionTask') === task.taskId) continue
         // 同套方案连续返回的结果共用一个提醒，历史和进度保留逐项回执。
@@ -134,7 +138,7 @@ export function TaskCenter({ workbench = false, onCanvasHistory }: { workbench?:
         </Button>,
       })
     }
-  }, [resolvedTasks, notices, location.pathname, location.search, setOpen])
+  }, [resolvedTasks, notices, location.pathname, location.search, open, setOpen])
   const taskKindOptions = Array.from(new Set(resolvedTasks.map(task => task.taskKind || task.title).filter((kind): kind is string => !!kind)))
     .map(value => ({ value, label: TASK_KIND_TITLE_MAP[value] ? uiText(TASK_KIND_TITLE_MAP[value]) : value }))
   const summaryCounts = useMemo(
@@ -248,6 +252,8 @@ export function TaskCenter({ workbench = false, onCanvasHistory }: { workbench?:
                       return (
                         <div
                           key={task.taskId}
+                          role={task.taskKind === 'shooting_direction' ? 'group' : undefined}
+                          aria-label={task.taskKind === 'shooting_direction' ? task.taskId : undefined}
                           className={`app-task-card rounded-lg border px-3 py-2 ${
                             workbench ? (highlighted ? 'is-current' : '') : highlighted ? 'border-blue-300 bg-blue-50' : 'border-gray-200 bg-white'
                           }`}
@@ -258,6 +264,7 @@ export function TaskCenter({ workbench = false, onCanvasHistory }: { workbench?:
                               {task.sourceLabel ? <div className="mt-1 text-xs text-gray-500 truncate">{task.sourceLabel}</div> : null}
                               <div className="mt-1 flex flex-wrap gap-2 text-xs text-gray-500">
                                 {highlighted ? <Tag color="blue">{uiText("当前页面")}</Tag> : null}
+                                {task.taskKind === 'shooting_direction' && <span title={task.taskId}>{task.taskId.slice(0, 8)}</span>}
                                 <Tag color={tone.color}>{tone.label}</Tag>
                                 {task.progress === null || task.progress === undefined ? null : <span>{uiText("进度")} {Math.max(0, Math.min(100, Math.round(task.progress)))}%</span>}
                                 {elapsed ? <span>{uiText("耗时")} {elapsed}</span> : null}

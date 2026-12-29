@@ -109,6 +109,15 @@ def group_check_reply(payload, blocks):
         reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
                  'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
                  'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
+        if os.getenv('CANVAS_JOINT_HISTORY'):
+            # 用实际收件决定描述，再逐侧缺失时点，核对业务是否拒绝完整结论。
+            for (side, suffix), pixel in zip((('left', '片尾'), ('right', '片头')), pixels, strict=True):
+                reply[side]['description'] = ('红色' if pixel[0] > 240 else '蓝色') + suffix
+            attempt = sum('left' in call for call in control['check_calls'])
+            if attempt == 3:
+                del reply['left']['end_ms']
+            elif attempt == 4:
+                del reply['right']['start_ms']
     else:
         evidence = [{'token': row['token'], 'description': row.get('text') or '画面可见',
                      **({'start_ms': 0, 'end_ms': 1000} if row['modality'] == 'video' else {})}
@@ -217,6 +226,8 @@ class ControlledModel:
                 return AIMessage(content=json.dumps(dict(findings=[], resolved=True)))
             finding = dict(target='dawn', position=1, severity='risk', basis='清晨空厂', reason='未明确无人',
                            impact='可能出现人物', next_step='注明空镜')
+            if control.get('report_mode') == 'missing-empty-shot':
+                finding.update(severity='error', basis='工厂空无一人', impact='漏掉必须明确的空镜要求')
             return AIMessage(content=json.dumps(dict(findings=[finding])))
         detailing = messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":') and '"positions":' in messages[-1].content
         if detailing or 'read_direction_scope' in control.get('classification_tools', []):
@@ -267,6 +278,15 @@ class ControlledModel:
                         reply.update(control['writing_faults'].pop(0))
                     return AIMessage(content=json.dumps(reply))
                 if scope['storyboard'].get('structure'):
+                    if scope['storyboard']['structure']['action'] == 'merge':
+                        first, second = scope['storyboard']['shots']
+                        return AIMessage(content=json.dumps(dict(shot_id=first['id'], second=second['id'], reason='还原节奏')))
+                    if scope['storyboard']['structure']['action'] == 'split':
+                        key = scope['storyboard']['shots'][0]['id']
+                        return AIMessage(content=json.dumps(dict(shot_id=key, seconds=1, reason='衔接留白')))
+                    if scope['storyboard']['structure']['action'] == 'add':
+                        key = scope['storyboard']['shots'][0]['id']
+                        return AIMessage(content=json.dumps(dict(shot_id=key, picture='补空厂远景', seconds=1, reason='衔接留白')))
                     if scope['storyboard']['structure']['action'] == 'handoff':
                         key = scope['storyboard']['shots'][0]['id']
                         if scope['storyboard']['structure'].get('cut_ids'):
@@ -2343,7 +2363,8 @@ async def lifespan(_app):
                 if not control.get("pause_worker"):
                     await worker.tick()
             await asyncio.sleep(.05)
-    runner = asyncio.create_task(tick())
+    # 生成后准备验收依赖完整 Worker 循环，单独 tick 不调度审看。
+    runner = asyncio.create_task(worker.run() if os.getenv('CANVAS_BROWSER_ASSISTANT_REVIEW') else tick())
     def report_worker_failure(future):
         if not future.cancelled() and future.exception():
             import traceback

@@ -1,9 +1,15 @@
 """Verify an approved layout stays pending until the current editor reports its outcome."""
 
+import asyncio
 import json
+import threading
 
 import httpx
 import pytest
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+
+from app.models.canvas_assistant import CanvasAssistantTurn
 
 from app.models.llm import Model
 from tests.test_canvas_assistant_edit_api import assistant_edit_model  # pylint: disable=unused-import
@@ -104,10 +110,17 @@ async def test_large_layout_summary_can_resume_and_reread_original_proposal(canv
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('canvas_client', ['sqlite'], indirect=True)
-@pytest.mark.parametrize('delete_project', [False, True])
-@pytest.mark.parametrize('stop_outcome', [None, 'applied', 'stale'])
-async def test_layout_approval_survives_reload_and_records_one_editor_receipt(canvas_client, monkeypatch, delete_project, stop_outcome):
+@pytest.mark.parametrize(('canvas_client', 'delete_project', 'stop_outcome', 'interrupt'), [
+    ('sqlite', project, outcome, False) for project in (False, True) for outcome in (None, 'applied', 'stale')
+] + [('sqlite', False, None, True), ('sqlite', False, 'before_claim', True), ('mysql', False, None, True),
+     ('mysql', False, 'concurrent_review', False)],
+    indirect=['canvas_client'])
+async def test_layout_approval_survives_reload_and_records_one_editor_receipt(
+        canvas_client, monkeypatch, delete_project, stop_outcome, interrupt, request):
+    concurrent = stop_outcome == 'concurrent_review'
+    entered, release = threading.Event(), threading.Event()
+    if concurrent:
+        stop_outcome = None
     if delete_project:
         canvas = (await seed_scene_canvas(canvas_client, '/canvases/p', json={'name': '布局'})).json()['data']
         target = canvas_url(f"/canvases/p/{canvas['id']}")
@@ -140,6 +153,16 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
         if request.url.host != 'example.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
+        if not body.get('tools'):
+            reviews.append(json.loads(body['messages'][-1]['content']))
+            if concurrent and len(reviews) == 1:
+                entered.set()
+                assert await asyncio.to_thread(release.wait, 15)
+            return httpx.Response(200, request=request, json={
+                'id': 'layout-review', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+                'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant',
+                    'content': '{"decision":"approve","reason":"移动与原话一致"}'}}],
+            })
         results = [item['tool_call_id'] for item in body['messages'] if item['role'] == 'tool']
         actions = [('read_canvas', {}), ('preview_canvas_layout', {
             'card_ids': ['left', 'right'], 'group_name': '片头',
@@ -162,6 +185,11 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     source = {'request_id': 'layout', 'text': '把这两张卡分组并向右移动',
               'context': {'draft': draft, 'revision': revision, 'scope': 'selection', 'card_ids': ['left', 'right'],
                           'layout_positions': {'left': {'x': 100, 'y': 100}, 'right': {'x': 310, 'y': 100}}}}
+    reviews = []
+    automatic = interrupt or (not delete_project and stop_outcome is None)
+    if automatic:
+        assert (await canvas_client.patch(assistant + '/approval', json={'approval_mode': 'automatic'})).is_success
+        source['text'] = '把这两张卡分组为片头并向右移动210'
     response = await observe_canvas_turn(canvas_client, assistant, json=source)
     assert response.receipt.status_code == 202, response.receipt.text
     proposal = response.detail['layout']
@@ -169,8 +197,38 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     session = canvas_chat_url(assistant)
     decision = canvas_chat_action_url(assistant, '/layout/layout')
     assert (await canvas_client.post(decision, json={'action': 'applied'})).status_code == 409
-    approved = await canvas_client.post(decision, json={'action': 'approve'})
-    assert approved.json()['data']['state'] == 'waiting'
+    assert response.detail['automatic_approval'] == automatic
+    if automatic and interrupt:
+        # Simulate an interrupted projection after the independent signing transaction.
+        def interrupt_projection(db, *_):
+            if any(isinstance(row, CanvasAssistantTurn) and row.layout['state'] == 'waiting' for row in db.dirty):
+                raise RuntimeError('projection interrupted')
+
+        event.listen(Session, 'before_flush', interrupt_projection)
+        try:
+            with pytest.raises(RuntimeError, match='projection interrupted'):
+                await canvas_client.post(decision, json={'action': 'automatic'})
+        finally:
+            event.remove(Session, 'before_flush', interrupt_projection)
+    else:
+        if concurrent:
+            first = asyncio.create_task(canvas_client.post(decision, json={'action': 'automatic'}))
+            try:
+                assert await asyncio.to_thread(entered.wait, 10)
+                duplicate = await canvas_client.post(decision, json={'action': 'automatic'})
+            finally:
+                release.set()
+                approved = await first
+            assert duplicate.status_code == 409, duplicate.text
+        else:
+            approved = await canvas_client.post(decision, json={'action': 'automatic' if automatic else 'approve'})
+        assert approved.status_code == 200, approved.text
+        assert approved.json()['data']['state'] == 'waiting'
+    if automatic:
+        review, = reviews
+        assert review['user_request'] == source['text']
+        assert review['evidence']['diff']['before']['left']['x'] == 100
+        assert review['evidence']['diff']['placement']['positions']['left']['x'] == 310
     await assert_layout_blocks_deletion()
     history = await read_canvas_chat_snapshot(canvas_client, assistant)
     assert history.json()['data']['history']['turns'][0]['layout']['state'] == 'waiting'
@@ -183,7 +241,20 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     stopped = await canvas_client.post(canvas_chat_action_url(assistant, '/turns/stopped-layout/stop/snapshot'))
     assert stopped.status_code == 200, stopped.text
     assert (await canvas_client.post(stopped_layout, json={'action': 'claim'})).status_code == 409
-    claimed = await canvas_client.post(decision, json={'action': 'claim'})
+    if stop_outcome == 'before_claim':
+        stopped = await canvas_client.post(canvas_chat_action_url(assistant, '/turns/layout/stop/snapshot'))
+        assert stopped.is_success, stopped.text
+        assert (await canvas_client.post(decision, json={'action': 'claim'})).status_code == 409
+        assert len(reviews) == 1
+        assert (await delete_target(revision)).is_success
+        return
+    if request.node.callspec.params['canvas_client'] == 'mysql':
+        replies = await asyncio.gather(*(canvas_client.post(decision, json={'action': 'claim'}) for _ in range(2)))
+        assert all(reply.is_success for reply in replies)
+        assert sorted(reply.json()['meta']['claimed'] for reply in replies) == [False, True]
+        claimed = next(reply for reply in replies if reply.json()['meta']['claimed'])
+    else:
+        claimed = await canvas_client.post(decision, json={'action': 'claim'})
     assert claimed.json()['data']['state'] == 'executing'
     assert claimed.json()['meta'] == {'claimed': True}
     replay = {**claimed.json(), 'meta': {'claimed': False}}
@@ -212,6 +283,12 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     acknowledged = await canvas_client.post(decision, json={'action': action})
     assert acknowledged.is_success, acknowledged.text
     assert acknowledged.json()['data']['state'] == action
+    if automatic:
+        latest = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
+        assert len(reviews) == 1
+        entry, = latest['approval_audit']
+        assert entry['decision_id'] == history.json()['data']['history']['turns'][0]['approval_audit'][0]['decision_id']
+        assert (entry['executor'], entry['outcome']) == ('canvas-editor', 'applied')
     assert (await canvas_client.post(decision, json={'action': action})).json() == acknowledged.json()
     other = 'stale' if action == 'applied' else 'applied'
     assert (await canvas_client.post(decision, json={'action': other})).status_code == 409

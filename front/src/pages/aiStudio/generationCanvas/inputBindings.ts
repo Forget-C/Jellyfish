@@ -1,5 +1,5 @@
 import { uiText } from '../../../uiText'
-import type { InputBinding, OutputIdentity, PromptDocument, PromptInstruction, PromptReference, MissingPromptRequirement, PromptText } from '../../../services/generated'
+import type { CanvasDocument, InputBinding, OutputIdentity, PromptDocument, PromptInstruction, PromptReference, MissingPromptRequirement, PromptText } from '../../../services/generated'
 import type { GenerationCard } from './graphRules'
 
 /** 编辑表面可显示来源，但保存的来源权威只在输入绑定中。 */
@@ -24,6 +24,29 @@ export function promptInputPort(card: GenerationCard, source: OutputIdentity, co
   return port
 }
 
+
+/** 整份对比时展开本画布文字，并保留引用代号与实际来源供核对。 */
+export function promptSegmentLabel(document: CanvasDocument, card: { id: string; input_bindings?: InputBinding[] }, part: PromptReference) {
+  return promptReferenceLabel(document, card.id, card.input_bindings?.find(binding => binding.id === part.binding_id))
+}
+
+export function promptReferenceLabel(document: CanvasDocument, receiver: string, binding?: InputBinding) {
+  if (!binding || binding.source.canvas_id !== document.id || binding.input_port !== 'text' || binding.source.port_id !== 'text') return
+  const source = document.cards?.find(item => item.id === binding.source.card_id)
+  if (source?.type !== 'content.text' || !('text' in source) || !source.text) return
+  // 仅静态单输出文字可按接收端顺序确定编号。多结果或重排连线不猜编号。
+  const ids = new Set<string>()
+  for (const id of document.input_order?.[receiver]?.text ?? []) {
+    const edge = document.edges?.find(item => item.id === id)
+    if (!edge || edge.order_anchor || edge.result_scope || edge.source_port !== 'text') break
+    const card = document.cards?.find(item => item.id === edge.source_card)
+    if (card?.type !== 'content.text' || !('text' in card) || !card.text) break
+    ids.add(card.id)
+    if (card.id === source.id) break
+  }
+  const token = ids.has(source.id) ? '@文本' + ids.size + ' · ' : ''
+  return '〔' + token + binding.id + ' · ' + source.id + ' · ' + source.text + '〕'
+}
 
 export function editorPrompt(card: GenerationCard): EditorPromptDocument {
   if (!('prompt' in card)) return { segments: [] }

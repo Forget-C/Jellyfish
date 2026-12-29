@@ -11,6 +11,7 @@ assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const fixture = join(process.env.JELLYFISH_BROWSER_OUTPUT, 'sample.mp4')
 execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:d=5', '-c:v', 'libx264', fixture])
+const trialCheck = process.argv.includes('--trial-check')
 const borrowSelection = process.argv.includes('--borrow-selection')
 const discussion = []
 const received = []
@@ -35,8 +36,8 @@ const provider = await startAssistant(messages => {
 })
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
-  prefix: 'destination-paired-', port: 37506, apiPort: 38506,
-  env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
+  prefix: 'destination-paired-', port: trialCheck ? 37584 : 37506, apiPort: trialCheck ? 38584 : 38506,
+  env: { ...(trialCheck && { CANVAS_DIRECT_CHECK: '1' }), CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture,
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
 }).catch(error => { provider.close(); throw error })
@@ -289,6 +290,67 @@ try {
   assert.deepEqual((await history()).runs, recorded.runs)
   assert.equal(received.length, 4)
   assert.equal((await read(controls)).media_calls.length, 1)
+  if (trialCheck) {
+    // 旧选片为蓝色，新镜头改用红色，按实收像素区分送验材料。
+    execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=red:s=128x128:d=5', '-c:v', 'libx264', fixture])
+    const plans = await Promise.all(targets.map(t => read(path + '/shooting-plans/' + t.document.fixed_source.shooting_plan_id)))
+    const current = await read(source + query)
+    const doc = current.document
+    const added = doc.cards.find(c => c.id === addedId)
+    const prompt = added.visible_result.text
+    added.production_positions = shot.production_positions
+    added.productions = [{ ...shot.productions[0], model_card_id: 'light' }]
+    doc.cards.push({ ...video, id: 'light', prompt: { segments: [{ kind: 'text', id: 'light-text', text: prompt }] } },
+      { id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
+        acceptance_requirements: [{ id: 'sky', stage: 'post', content: '检查微光远景' }] })
+    doc.edges.push({ id: 'sky-edge', source_card: 'light', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
+    doc.input_order.check = { check_basis: ['sky-edge'] }
+    await saveA(current)
+    const ready = await read(source + query)
+    const preview = await read(source + '/precheck' + query, { card_id: 'light' })
+    assert.ok(preview.preview_token, JSON.stringify(preview.diagnostics))
+    const made = await send(source + '/runs' + query, { request_id: crypto.randomUUID(), preview_token: preview.preview_token })
+    const check = suffix => source + '/checks/check' + suffix + query
+    for (let i = 0; i < 120 && !(await read(check('/products'))).length; i++) await page.waitForTimeout(250)
+    const products = await read(check('/products'))
+    assert.deepEqual(products.map(p => p.run_id), [made.run_id])
+    const product = products[0]
+    const runs = (await history()).runs
+    assert.deepEqual(runs.find(r => r.id === run.run_id), recorded.runs[0])
+    assert.equal(runs.find(r => r.id === made.run_id).nodes[0].outputs[0].file_id, product.file_id)
+    const route = '/products/' + [product.run_id, product.node_id, product.position].join('/')
+    const basis = await read(check(route))
+    assert.equal(basis.estimated_calls, 1)
+    assert.deepEqual((await read(controls)).check_calls, [])
+    const receipt = await send(check(route + '/runs'), { request_id: crypto.randomUUID(), basis_hash: basis.basis.basis_hash,
+      expected_calls: 1, check_model_id: 'view', expected_revision: ready.revision })
+    const reports = () => read(check('/reports'))
+    for (let i = 0; i < 120 && !(await reports())[0]?.results.length; i++) await page.waitForTimeout(250)
+    const [report] = await reports()
+    assert.equal(report.id, receipt.id)
+    assert.ok(report.results.length)
+    await page.reload()
+    await page.locator('article[data-card-id="check"]').waitFor()
+    assert.deepEqual(await reports(), [report])
+    assert.deepEqual((await history()).runs, runs)
+    assert.deepEqual(await read(source + query), ready)
+    assert.deepEqual((await snapshot(trial.id)).history.turns, session.history.turns)
+    for (const [i, target] of targets.entries()) {
+      assert.deepEqual(await read(canvas(target.id) + query), target)
+      assert.deepEqual(await read(path + '/shooting-plans/' + plans[i].id), plans[i])
+      assert.deepEqual((await read(canvas(target.id) + '/runtime' + query)).runs, [])
+      assert.deepEqual((await snapshot(target.id)).history.turns, [])
+    }
+    const calls = await read(controls)
+    console.log('试拍', trial.id, addedId, made.run_id, product.file_id, report.id, calls.media_calls, calls.check_calls)
+    assert.equal(calls.media_calls.length, 2)
+    assert.ok(JSON.stringify(calls.media_calls[1]).includes(prompt))
+    assert.equal(calls.check_calls.length, 1)
+    assert.equal(calls.check_calls[0].pixels.length, 1)
+    const [[red, green, blue]] = calls.check_calls[0].pixels
+    assert.ok(red >= 250 && green <= 5 && blue <= 5)
+    assert.equal(received.length, 4)
+  }
   if (borrowSelection) {
     const target = targets[1]
     const endpoint = path + '/shooting-plans/' + target.document.fixed_source.shooting_plan_id + '/assistant'

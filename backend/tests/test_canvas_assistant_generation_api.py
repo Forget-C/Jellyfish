@@ -420,7 +420,7 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
     })
     assert sent.receipt.status_code == 202, sent.receipt.text
     assert sent.detail['proposal']['state'] == 'pending'
-    assert sent.detail['automatic_approval'] is (scenario in ('automatic', 'named_match', 'edit_only'))
+    assert sent.detail['automatic_approval'] is False
     generation = sent.detail['generation']
     if scenario == 'ambiguous':
         assert '请选择一张生成卡' in sent.detail['reply']
@@ -446,7 +446,10 @@ async def test_generation_waits_for_a_separately_approved_edit(runtime, monkeypa
             action = 'reject' if scenario == 'reject' else 'approve'
             choice = {'action': action, 'expected_revision': current['revision']}
             if scenario in ('automatic', 'named_match', 'edit_only'):
-                choice['approval_mode'] = 'automatic'
+                refused = await runtime.client.post(decision, json={**choice, 'approval_mode': 'automatic'})
+                assert refused.status_code == 409, refused.text
+                assert (await runtime.client.get(runs)).json()['data']['runs'] == []
+                assert (await runtime.client.get(runtime.url)).json()['data']['revision'] == current['revision']
             if scenario in ('partial_group', 'named_plain'):
                 choice['group_ids'] = ['1']
             if scenario == 'approve':

@@ -367,6 +367,9 @@ def _group_from_candidate(before: CanvasDocument, after: CanvasDocument, group_i
         if isinstance(edit.target, AcceptanceRequirementEdit):
             sources.update(source.card_id for source in edit.target.sources)
         if isinstance(edit.target, ModelPromptSegmentEdit):
+            # 编写候选取材于发起时的整张生成卡。来源卡未改也可能已换绑或新增绑定。
+            if edit.target.basis_ids is not None:
+                sources.add(edit.card_id)
             sources.update(edit.target.basis_ids or ())
             if edit.target.text_source_id and edit.target.text_source_id != edit.card_id:
                 sources.add(edit.target.text_source_id)

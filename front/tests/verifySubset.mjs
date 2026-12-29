@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function verifySubset({ page, first, b, list, save, read, send, click, calls, controls, a, original, history }) {
+export async function verifySubset({ readyBeforeConfirm, page, first, b, list, save, read, send, click, calls, controls, a, original, history }) {
   console.log('独立雨夜保留。B 先单发前置图，缺稿、未建卡、等待首帧、占用均不发，确认只发天亮一次，前置完成不补发。')
   await calls()
   const initial = await read(controls)
@@ -58,6 +58,13 @@ export async function verifySubset({ page, first, b, list, save, read, send, cli
   assert.deepEqual(writes, [])
   assert.deepEqual((await read(b('/runtime'))).runs.map(run => run.id), [upstream.run_id])
   assert.deepEqual((await read(controls)).media_calls.map(item => item.body.prompt), ['雨夜', '晴空'])
+  if (readyBeforeConfirm) {
+    await send(controls, { media_hold: false })
+    await panel.getByText('已产出，勾选将重做，可能再次计费').waitFor({ timeout: 15000 })
+    assert.match(await panel.innerText(), /可提交.*1 次.*1 个视频.*8 秒/)
+    assert.equal(await panel.getByRole('checkbox', { name: '本次提交 日光' }).isDisabled(), true)
+    assert.equal(await panel.getByRole('checkbox', { name: '本次提交 关门' }).isDisabled(), true)
+  }
   const pending = page.waitForResponse(response => response.url().includes('/run-selection?'))
   await click('确认生成就绪项')
   const receipts = (await (await pending).json()).data
@@ -67,13 +74,15 @@ export async function verifySubset({ page, first, b, list, save, read, send, cli
   const accepted = receipts[0].receipt
   assert.equal(accepted.production.shot_card_id, first.added[0].card_id)
   assert.equal(accepted.production.position_id, 'segment0')
-  await page.reload()
-  await expand()
-  assert.match(await row('天亮').innerText(), /排队中/)
-  assert.match(await row('关门').innerText(), /等待素材/)
-  await row('关门').getByRole('button', { name: '定位前置' }).click()
-  await page.locator('[data-card-id="sun"]:focus').waitFor({ timeout: 4000 })
-  await send(controls, { media_hold: false })
+  if (!readyBeforeConfirm) {
+    await page.reload()
+    await expand()
+    assert.match(await row('天亮').innerText(), /排队中/)
+    assert.match(await row('关门').innerText(), /等待素材/)
+    await row('关门').getByRole('button', { name: '定位前置' }).click()
+    await page.locator('[data-card-id="sun"]:focus').waitFor({ timeout: 4000 })
+    await send(controls, { media_hold: false })
+  }
   for (let i = 0; i < 120; i++) {
     const { runs } = await read(b('/runtime'))
     assert.deepEqual(runs.map(run => run.id).sort(), [upstream.run_id, accepted.run_id].sort())

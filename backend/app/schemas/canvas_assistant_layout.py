@@ -57,4 +57,4 @@ class CanvasAssistantLayout(BaseModel):
 class CanvasAssistantLayoutDecision(BaseModel):
     """Approve or decline a proposal, or return an editor execution result."""
 
-    action: Literal['approve', 'reject', 'claim', 'applied', 'stale']
+    action: Literal['approve', 'automatic', 'reject', 'claim', 'applied', 'stale']

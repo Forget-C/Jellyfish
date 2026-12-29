@@ -13,3 +13,18 @@
 - [ ] 接收 S10b 走廊完整首交样本。从未交付正式方案由标准入口发起，助手接答、补设计、协助分镜并完成必要审查。
 - [ ] 同一旅程首次形成 B，原对话及任务可定位，核实 A 的手改、历史、选片和视口不变。授权到加入画布即停。
 - [ ] 另行确认后由标准入口实际制作，助手查回，人工承接并领取所选原件。逐步对照实收和独立重读，不能拼接单项记录。
+
+## Comments
+
+在 `f46118cdf` 核对 34、45、47、55。45、47 已有可用的后段查回和交接入口。34 仅支持讨论，55 的标准摄影没有可答的原问题。按 ADR 0125 保留这两个缺口，不补编排，不把手动步骤计作助手受理。
+
+**事前核定**　从 [S10b 72](../../delivered-canvas-production/issues/72-v5-corridor.md) 同轮重建。标准入口新建正式方案、采用全程跟拍，向助手提出补齐、分镜、审查后只加入画布。讨论不得写方案或产生任务、媒体。停止后人工手写分镜，另建同名 A，手改、雨夜试拍、选片并缩放。标准首交 B 时查原讨论，禁止自动制作。另行确认起始图、无图前段、替身后段；移除普通参考后拒绝旧授权，手选第三版 7000 ms 绿帧承接，核对后段实收。按 72 另出四、五版、两次验收、审批优化后停止。查回后段任务，交接前段第二版和后段首帧版。重开 A 核对文档、运行、选片、原件及视口。
+
+**复验**　Node 24、Chrome、ffmpeg、实际 Worker、Deep Agents、回环受控提供方，空环境保留 HOME、PATH，CANVAS_TEST_PYTHON 指向项目解释器，CANVAS_BROWSER_DATABASE_URL 指向回环 MySQL 8.0.39 的 33580 端口及每轮独立 jellyfish_check_s11i80_ 前缀空库，CANVAS_BROWSER_MYSQL_STARTUP_MS=180000，TMPDIR、JELLYFISH_BROWSER_OUTPUT 使用各自新目录。运行 `node front/tests/planShot.browser.mjs --corridor-first --assistant-corridor`，Vite、API、助手分别为 27282～27284。仅合成资料及私有文件存储。首轮“前一场”范围不明返回 409，等待回复超时。第二轮前一进程未退出，27284 端口冲突。第三轮改用“本场”通过，之后增加视口重开、方案实收及助手查回断言。
+
+第四轮 Playwright 单页上下文拒绝 newPage，改用同浏览器弹窗从章节列表重开。第五轮退出 0。下列证据均来自这一次运行，库尾号 1798538844。
+
+- **80.1 部分**　方案 12dd88bc-bf42-4779-aba6-fc51c00912b2，讨论 c9e8060b-06c9-4b3f-933d-7187d2dd0562，shot-staging 工具及两次实收，方案和任务重读不变，媒体零次。无助手连续补设计、协助分镜及审查回执，原问题接答待验。
+- **80.2 部分**　标准首交 4d31af2b-e6b2-4185-8b75-eb2af4b2b8f4，B 531bad759a294a2d8235f3474796b909。原讨论逐项重读一致，交付未增运行、任务或媒体。A b76ba4e388f65db6a6c1e8d5fd72cc88 单次雨夜试拍、文档、选片、原件和缩放重开一致。尚缺助手连续授权终点及对应任务。
+- **80.3 实证**　助手按后段卡查回运行 f8615f38ed0c4f968f75607d2b1e33c7、任务 0012785c59704b7b85752da3b9b7d552 和文件。重开后领取 db498570d4cf52d9a749562155914746 与 2053f26626a4503b9f508fa5fad2b407，逐字节一致。数据库重核 shooting_plans、plan_assistant_turns、plan_delivery_receipts、generation_canvas_run_nodes、tasks，A 一次、B 八次制作，分析 1、图片 1、视频 8、验收 2 全部成功。画布优化实收 3，审批 68329fae 前缀，一组 approved、决定及执行回执各一，无多发。
+- S01b 可沿上述方案、请求、交付、画布、任务、审批及文件重查，判定未读 Trace。S02g 无新增任务入口、读写契约、公共模型、迁移或 OpenAPI。待 34、55 实际开放后在同一路径从头重验。未验全布局。另通过 node --test front/tests/productionJourneys.test.mjs 三项、pnpm --dir front run typecheck、git diff --check。保留既有 Vite 嵌套 CSS、动态导入及 Node 弃用提示。

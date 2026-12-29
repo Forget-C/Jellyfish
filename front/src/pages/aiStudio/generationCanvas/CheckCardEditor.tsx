@@ -332,6 +332,7 @@ export function CheckCardEditor({ onAskRepair }: { onAskRepair?: () => void }) {
           value={state.checkModelId} placeholder={state.preview?.check_model_id ? state.modelName(state.preview.check_model_id) : uiText("沿用默认验收模型")}
           onChange={value => onChange({ ...card, check_model_id: value ?? null })} />
         </label>
+        {tab === 'post' && <p>{uiText("费用未知")}</p>}
       </div>}
       <div ref={setFooter}>
         {!selecting && (tab === 'pre' || (tab === 'post' && !state.joint && contentTarget)) && action}

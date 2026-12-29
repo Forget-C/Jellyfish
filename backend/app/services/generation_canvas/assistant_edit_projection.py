@@ -73,11 +73,11 @@ def _state(proposal):
             else 'superseded' if 'superseded' in states else 'rejected')
 
 
-def _audit(turn, decision, outcome, *, groups=None, review=None, conflicts=None):
+def _audit(turn, decision, outcome, *, groups=None, review=None, conflicts=None, executor=None):
     entry = CanvasAssistantApprovalAudit(
         source_id=turn.request_id, mode='automatic' if decision.source == 'automatic' else 'manual',
         action=decision.action, outcome=outcome, group_ids=list(groups or decision.group_ids),
-        review=review, decision_id=decision.id, conflicts=conflicts,
+        review=review, decision_id=decision.id, conflicts=conflicts, executor=executor,
     )
     turn.approval_audit = [*(turn.approval_audit or []), entry.model_dump(mode='json')]
 
@@ -215,7 +215,7 @@ async def publish_assistant_edit_execution(
     turn.approval_audit = signed_groups
     result = assistant_edit_result(turn, decision, (receipt,))
     _audit(turn, decision, 'applied' if success else receipt.state, groups=(outcome.id,),
-           review=review, conflicts=result.conflicts or None)
+           review=review, conflicts=result.conflicts or None, executor='canvas-edit-worker')
     await advance_waiting_assistant_generation(db, project_id, turn.canvas_id, turn.request_id, result, [outcome.id])
     exchange = CanvasAssistantExchange.model_validate(turn)
     exchange.generation = await read_generation(db, turn.canvas_id, turn.request_id)

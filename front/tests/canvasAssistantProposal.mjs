@@ -339,8 +339,11 @@ export async function verifyApproval({ page, panel, open, admission, canvas, req
         page.waitForResponse(response => response.url().includes('/proposals/' + id) && response.request().method() === 'POST'),
         language ? agree() : button.click(),
       ])
-    } else if (language && index === 0) await agree()
-    else await button.click()
+    } else if (language && index === 0) {
+      // 「确认」记录逐卡选择，「全部同意」会独立提交已经展开的首卡。
+      await composer.fill('确认')
+      await composer.press('Enter')
+    } else await button.click()
   }
   assert.equal(submitted.status(), 200)
   assert.deepEqual(submitted.request().postDataJSON().confirmation_choices.map(choice => [choice.group_id, choice.action]),

@@ -418,8 +418,12 @@ try {
   invalidBasis.cards[0].productions.find(p => p.applied_video).applied_video.first_frame = { card_id: 'photo', file_id: '' }
   assert.equal((await page.request.put(endpoint, { data: update(invalidBasis, changed.revision) })).status(), 422)
   await send(endpoint, update(doc, changed.revision), 'PUT')
-  const refresh = async () => {
+  const refresh = async theme => {
     await page.reload()
+    if (theme) {
+      await button('画布配色').press('Enter')
+      await page.getByRole('menuitemradio', { name: theme, exact: true }).click()
+    }
     await page.locator('article[data-card-id="door"]').press('Enter')
     await button('更多制作操作').click()
     await page.getByRole('menuitem', { name: '更新配置', exact: true }).click({ timeout: 5000 })
@@ -467,9 +471,24 @@ try {
   basis(invalidKeep, 'edited').kept_video = ''
   assert.equal((await page.request.put(endpoint, { data: update(invalidKeep, review.revision) })).status(), 422)
   await send(endpoint, update(review.document, review.revision), 'PUT')
-  await refresh()
   const reviewRow = pos => page.getByRole('group', { name: target(review.document, pos).id, exact: true })
-  await reviewRow('edited').getByText(/本次提案/).waitFor({ timeout: 4000 })
+  for (const theme of ['经典深色', '雾蓝纯色', '雾蓝微渐变']) {
+    await refresh(theme)
+    await reviewRow('edited').getByText(/本次提案/).waitFor({ timeout: 4000 })
+    const defer = reviewRow('edited').getByRole('button', { name: '暂缓', exact: true })
+    await reviewRow('edited').getByRole('button', { name: '采用整组' }).click()
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 844 })
+      await defer.click({ timeout: 4000 })
+      assert.equal(await defer.getAttribute('aria-pressed'), 'true')
+      const bounds = await defer.boundingBox()
+      assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= width, theme)
+      if (process.env.JELLYFISH_BROWSER_OUTPUT) await page.screenshot({
+        path: process.env.JELLYFISH_BROWSER_OUTPUT + '/defer-' + theme + '-' + width + '.png',
+      })
+    }
+    assert.ok(await button('确认更新 0 张').isDisabled())
+  }
   await reviewRow('edited').getByRole('button', { name: '保留手改' }).click()
   // 缺少上次应用依据且同位置有多张尝试，不按显示顺序默认覆盖。
   assert.equal(await reviewRow('gap-1').count(), 0)
@@ -488,6 +507,10 @@ try {
   await button('重做操作').click()
   await save()
   const accepted = await read()
+  const connections = doc => doc.cards[0].productions.map(link => [link.position_id, link.model_card_id, link.role])
+  assert.deepEqual(connections(accepted.document), connections(staged.document).concat([['gap-1', 'linked', 'segment']]))
+  assert.deepEqual(accepted.document.cards.map(card => card.id), staged.document.cards.map(card => card.id))
+  assert.equal(accepted.document.cards[0].production_positions.find(pos => pos.position_id === 'gap-0').manual_rebuild, true)
   assert.equal(target(accepted.document, 'gap-1').config.seconds, 8)
   assert.deepEqual(target(accepted.document, 'gap-1').prompt, target(review.document, 'gap-1').prompt)
   assert.deepEqual(target(accepted.document, 'edited'), target(review.document, 'edited'))

@@ -40,6 +40,12 @@ export async function verifyCancellation({ page, first, b, read, send, save, cli
     await panel.getByLabel('取消任务 ' + id).check()
     await click('取消所选任务（1）')
     await wait(async () => (await status(id)).cancel_requested)
+    // 从任务入口重复申请，只查回同一意图。最终提供方取消次数单独核对。
+    const firstRequest = await status(id)
+    assert.ok(firstRequest.cancel_requested_at_ts)
+    const repeated = await send(api + '/api/v1/film/tasks/' + id + '/cancel', {})
+    assert.equal(repeated.task_id, id)
+    assert.equal(repeated.cancel_requested_at_ts, firstRequest.cancel_requested_at_ts)
   }
   const original = await submit(0)
   await wait(async () => (await node(original)).status === 'succeeded')

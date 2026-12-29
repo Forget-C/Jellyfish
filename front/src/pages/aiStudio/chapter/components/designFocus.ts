@@ -1,7 +1,12 @@
 import { type MutableRefObject, createContext, useContext, useLayoutEffect, useRef } from 'react'
 
 export type DesignFocus = { part: string; target: string; promptId?: string }
-export const DesignLocation = createContext<{ location?: DesignFocus; last: MutableRefObject<DesignFocus | undefined> } | undefined>(undefined)
+export const DesignLocation = createContext<{
+  location?: DesignFocus
+  prepareDelivery?: (sceneId: string) => void
+  prepareStoryboard?: (part: 'draft' | 'add-shot' | 'split-shot' | 'merge-shots', target: string) => void
+  last: MutableRefObject<DesignFocus | undefined>
+} | undefined>(undefined)
 
 /** 只响应一次明确的定位操作，切换仍走编辑器原来的草稿保护。 */
 export function useDesignFocus(part: string, choose: (target: string, promptId?: string) => void, busy: boolean, target: string) {

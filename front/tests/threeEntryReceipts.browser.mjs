@@ -11,6 +11,7 @@ import { addParticipantSources } from './participantSources.browser-helpers.mjs'
 const fixture = join(await browserOutput('s10a44-clip-'), 'clip.mp4')
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=1280x720:d=5',
   '-c:v', 'libx264', '-y', fixture])
+const prepareCheck = process.argv.includes('--prepare-check')
 const messages = []
 const assistant = await startAssistant(async (_, turn) => {
   messages.push(turn)
@@ -18,13 +19,17 @@ const assistant = await startAssistant(async (_, turn) => {
   return { role: 'assistant', tool_calls: [{ id: 'read', type: 'function', index: 0,
     function: { name: 'read_canvas', arguments: '{}' } }] }
 })
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a44-receipts-', port: 19344, apiPort: 18344, env: {
-    CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture, CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url,
+    ...(prepareCheck && { CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_ASSISTANT_REVIEW: '1' }), CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture, CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url,
   },
 }).catch(error => { assistant.close(); throw error })
-try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+journey: try {
+  const viewport = { width: 1440, height: 900 }
+  const context = await browser.newContext({ viewport })
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = 'canvas-project'
@@ -55,6 +60,12 @@ try {
   document.input_order.video = { subject_image: ['blue', 'red'].map(c => 'for-' + c) }
   for (const source_card of ['blue', 'red']) document.edges.push({ id: 'for-' + source_card, source_card, source_port: 'image',
     target_card: 'video', target_port: 'subject_image' })
+  if (prepareCheck) {
+    document.cards.push({ id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
+      acceptance_requirements: [{ id: 'turn', content: '确认背影转身', stage: 'post' }] })
+    document.edges.push({ id: 'basis', source_card: 'video', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
+    document.input_order.check = { check_basis: ['basis'] }
+  }
   const ambiguous = structuredClone(document)
   ambiguous.cards.find(c => c.id === 'shot').participants[1].look = '青年'
   await send(endpoint(''), { expected_revision: 0, request_id: crypto.randomUUID(), document: ambiguous }, 'PUT')
@@ -114,6 +125,7 @@ try {
     assert.equal(run.nodes[0].outputs[0].source.position, 0)
     const download = await page.request.get(studio + '/files/' + run.nodes[0].outputs[0].file_id + '/download')
     assert.deepEqual(await download.body(), await readFile(fixture))
+    if (takeover) return run
     await page.reload()
     await card.waitFor()
     const reopened = await send(endpoint(''))
@@ -135,9 +147,87 @@ try {
     assert.equal(result.input.text, preview.input.text)
   }
   await comparePreview(singlePreview)
+  const request = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/runs?'))
+  const takeover = process.argv.find(arg => arg.startsWith('--takeover='))?.split('=')[1]
+  if (takeover) await send(controls, { hold_first_poll: true })
   const single = responseFor('runs')
   await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()
-  await verify(await single)
+  const original = await single
+  const command = (await request).postDataJSON()
+  if (takeover) {
+    const wait = async predicate => {
+      for (let i = 0; i < 150; i++) {
+        if (predicate(await send(controls))) return
+        await delay(100)
+      }
+      assert.fail('等待 Worker 接管超时')
+    }
+    await wait(state => state.held_video)
+    const other = await page.context().newPage()
+    const { send: edit } = storyboardRequests(other, controls)
+    await other.goto(page.url())
+    await other.getByRole('button', { name: '取得编辑权' }).click()
+    await button('取得编辑权').waitFor()
+    assert.ok(await button('保存画布').isDisabled())
+    await send(controls, { restart_worker: 'takeover', pause_worker: true })
+    await wait(state => state.restarts === 1)
+    const { revision, document: updated } = await edit(endpoint(''))
+    if (takeover === 'layout') {
+      const video = other.locator('article[data-card-id="video"]')
+      const left = () => video.evaluate(el => el.style.left)
+      const before = await left()
+      await video.press('ArrowRight')
+      await delay(150)
+      assert.notEqual(await left(), before)
+    } else if (takeover === 'image') {
+      const replacement = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=green:s=300x150',
+        '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
+      const upload = await other.request.post(studio + '/files/upload', { multipart: {
+        project_id: project, usage_kind: 'generation_upload',
+        file: { name: 'green.png', mimeType: 'image/png', buffer: replacement },
+      } })
+      assert.ok(upload.ok())
+      const { data } = await upload.json()
+      updated.cards.find(c => c.id === 'red-image').file_id = data.id
+      updated.cards.find(c => c.id === 'red').image_binding.file_id = data.id
+      updated.cards.find(c => c.id === 'shot').participants[0].references[0].file_id = data.id
+    } else {
+      assert.equal(takeover, 'text')
+      updated.cards.find(c => c.id === 'video').prompt.segments[0].text = '新的正文'
+    }
+    if (takeover !== 'layout') {
+      await edit(endpoint(''), { expected_revision: revision, request_id: crypto.randomUUID(), document: updated }, 'PUT')
+    }
+    await send(controls, { pause_worker: false })
+    const finished = await verify(original)
+    await send(controls, { hold_first_poll: false })
+    await wait(state => state.late_worker_done)
+    await other.reload()
+    await other.locator('article[data-card-id="video"]').waitFor()
+    assert.deepEqual((await edit(endpoint(''))).document, updated)
+    const runtime = await edit(endpoint('/runtime'))
+    assert.deepEqual(runtime.runs, [finished])
+    const state = await send(controls)
+    assert.equal(state.media_calls.length, 1)
+    assert.deepEqual(state.video_queries, Array(2).fill('/ent/v2/tasks/storyboard-video/creations'))
+    assert.deepEqual(state.video_downloads, ['/storyboard.mp4'])
+    assert.deepEqual(state.check_calls, [])
+    assert.equal(messages.length, 0)
+    const node = runtime.runs[0].nodes[0]
+    assert.equal(node.task_id, original.task_ids[0])
+    assert.equal(node.basis.input.text, preview.input.text)
+    assert.deepEqual(await edit(endpoint('/run-receipt'), command), original)
+    assert.equal(node.outputs.length, 1)
+    assert.equal(runtime.current_outputs.video?.[0]?.result_set_id, takeover === 'layout' ? node.result_set_id : undefined)
+    console.log(id, original.run_id, node.task_id, node.result_set_id)
+    break journey
+  }
+  await verify(original)
+  assert.deepEqual(await send(endpoint('/runs'), command), original)
+  const [repeated] = await send(endpoint('/run-selection'), [{ card_id: 'video', ...command }])
+  assert.equal(repeated.status, 'accepted')
+  assert.deepEqual(repeated.receipt, original)
+  assert.equal((await send(controls)).media_calls.length, 1)
   await button('生成控制').click()
   const drawer = page.getByRole('complementary', { name: '生成控制' })
   await drawer.getByText('双影', { exact: true }).click()
@@ -155,17 +245,37 @@ try {
   await page.locator('article[data-card-id="video"][data-selected="true"]').waitFor()
   await button('打开画布助手').click()
   const panel = page.getByRole('complementary', { name: '画布助手' })
-  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('生成一版')
+  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(prepareCheck ? '生成一版并验收' : '生成一版')
+  const accepted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/' + id + '/turns'))
   await button('发送消息').click()
   await panel.getByText('已核对当前视频卡', { exact: false }).first().waitFor()
   assert.equal(messages.length, 2)
   const read = messages[1].find(m => m.tool_call_id === 'read')
   assert.deepEqual(JSON.parse(read.content).target_card_ids, ['video'])
+  if (prepareCheck) await panel.getByText(/预计调用 3 次/).waitFor({ timeout: 30000 })
   await panel.getByText('已授权生成版本数 1 · 已生成', { exact: true }).waitFor()
   const { history } = await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')
   const { generation } = history.turns.at(-1)
   assert.equal(generation.versions.length, 1)
+  const response = await accepted
+  const retry = await send(response.url(), response.request().postDataJSON())
+  assert.equal(retry.turn_id, (await response.json()).data.turn_id)
+  assert.equal(messages.length, 2)
   await verify(generation.versions[0])
+  await card.press('Enter')
+  await openModelInspection(page)
+  await page.getByRole('region', { name: '本次运行' }).and(page.locator('[data-run-id="' + ids[2] + '"]')).waitFor()
+  const runtime = await send(endpoint('/runtime'))
+  if (prepareCheck) {
+    const [result] = generation.review.results
+    assert.equal(result.run_id, ids[2])
+    const product = runtime.runs.find(run => run.id === ids[2]).nodes[0].outputs[0]
+    assert.ok(result.reply.includes(product.file_id), result.reply)
+    assert.match(result.reply, /验收卡 check.*确认背影转身.*blue.*red.*qwen3-vl-plus.*预计调用 3 次.*确认后才会提交/)
+    assert.deepEqual(await send(endpoint('/checks/check/reports')), [])
+  }
+  assert.equal(new Set(runtime.runs.map(run => run.nodes[0].task_id)).size, 3)
+  assert.ok(!(await send(endpoint(''))).document.cards.find(c => c.id === 'shot').production_positions[0].selection)
   const controlsAfter = await send(controls)
   assert.deepEqual(controlsAfter.calls, [])
   assert.deepEqual(controlsAfter.check_calls, [])

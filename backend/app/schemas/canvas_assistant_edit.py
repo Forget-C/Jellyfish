@@ -60,6 +60,7 @@ class CanvasAssistantApprovalAudit(BaseModel):
 
     source_id: str
     mode: Literal['manual', 'automatic']
+    executor: Literal['canvas-edit-worker', 'canvas-editor'] | None = Field(default=None, exclude_if=lambda value: value is None)
     action: Literal['approve', 'reject']
     outcome: Literal['approved', 'applied', 'rejected', 'partial', 'conflict', 'failed', 'blocked', 'manual_required']
     conflicts: list['CanvasAssistantEditConflict'] | None = Field(default=None, exclude_if=lambda value: value is None)

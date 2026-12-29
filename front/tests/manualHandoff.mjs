@@ -242,6 +242,43 @@ export async function manualHandoff({ corridor, page, device, frameVersions, sen
     console.log('任务', tasks.map(t => [t.task_id, t.status]))
     assert.equal(tasks.length, 10)
     for (const out of [before, latest]) assert.ok(tasks.some(t => t.task_id === out.processing_task_id))
+    if (process.argv.includes('--assistant-handoff')) {
+      const { openCanvasCard, closeCanvasDetails } = await import('./generationCanvasWorkbench.browser-helpers.mjs')
+      await openCanvasCard(page, rear)
+      await closeCanvasDetails(page)
+      await button('打开画布助手').click()
+      const assistant = page.getByRole('complementary', { name: '画布助手' })
+      const pending = suffix => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(suffix))
+      const [response] = await Promise.all([pending('/precheck'), assistant.getByRole('button', { name: '预检选中卡' }).click()])
+      const preview = (await response.json()).data
+      assert.equal(preview.input.video_media.frames.first.file_id, check.input.video_media.frames.first.file_id)
+      const dialog = page.getByRole('dialog', { name: '运行预检' })
+      const summary = await dialog.innerText()
+      for (const label of ['保持跟拍，转身', '5 秒', '费用未知']) assert.ok(summary.includes(label), summary)
+      assert.deepEqual((await read(controls)).media_calls, calls.media_calls)
+      ffmpeg('-y', '-f', 'lavfi', '-i', 'color=white:s=128x128:r=10:d=5', '-c:v', 'libx264', path)
+      const [submission] = await Promise.all([pending('/runs'), dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()])
+      const receipt = (await submission.json()).data
+      assert.deepEqual(await read(b('/run-receipt'), submission.request().postDataJSON()), receipt)
+      const run = await wait(async () => (await runtime()).runs.find(r => r.id === receipt.run_id && r.lifecycle === 'finished'))
+      const [output] = run.nodes
+      assert.equal(output.status, 'succeeded')
+      assert.equal(output.card_id, rear)
+      assert.deepEqual(receipt.task_ids, [output.task_id])
+      assert.deepEqual(await download(output.outputs[0].file_id), await readFile(path))
+      const now = await read(controls)
+      assert.equal(now.media_calls.length, 8)
+      const body = now.media_calls.at(-1).body
+      assert.equal(body.duration, 5)
+      assert.equal(body.prompt, '保持跟拍，转身')
+      assert.equal(body.images.length, 1)
+      assert.deepEqual(Buffer.from(body.images[0].split(',')[1], 'base64'), image)
+      assert.deepEqual((await read(b())).document, published.document)
+      const history = assistant.getByRole('button', { name: '查看选中卡运行 · ' + run.id })
+      await history.waitFor()
+      assert.ok((await history.locator('..').innerText()).includes(output.task_id))
+      console.log('后段', run.id, output.task_id, output.outputs[0].file_id, '推理、制作、验收', now.calls.length, now.media_calls.length, now.check_calls.length)
+    }
     if (process.argv.includes('--sync-selection')) {
       const { syncSelection } = await import('./syncSelection.mjs')
       await syncSelection({ page, studio, b, read, save, made, rear, next, latest, wait, download, original, button, runtime })

@@ -211,7 +211,8 @@ function PlanningDialog({ onWrite, savedRevision, documentPending, shot, documen
     const action = position.intent || (estimated ? shot.visible_result?.text : '')
     const slots = Array.isArray(effective.duration) ? effective.duration.filter(value =>
       value <= 600 && !videoOutputChoices({ ...config, resolution, seconds: value }, capability, mode).secondsIssue) : []
-    const splitNeeded = !create && !linked && !loading && !!totalSeconds && slots.length > 0 &&
+    // 已指定首帧时两段可能使用不同模式，不能用同一组时长档位推算。
+    const splitNeeded = !frame && !position.video_plan?.first_frame && !linked && !loading && !!totalSeconds && slots.length > 0 &&
       slots.every(value => value < totalSeconds) && (!issue || issue === '请核对时长档位')
     const pairs = splitNeeded ? slots.flatMap(a => slots.filter(b => a + b >= totalSeconds).map(b => [a, b])) : []
     const edited = draft || (position !== whole && !shot.production_positions?.includes(position))
@@ -340,7 +341,7 @@ function PlanningDialog({ onWrite, savedRevision, documentPending, shot, documen
     </WorkbenchButton>
   </WorkbenchDialogActions>}>
     <Flex vertical gap="middle">
-      {create ? t('只创建已核实模型的缺项，不调用智能规划、不制作。') : t('先核对能力，主动请求后才进行智能规划，不建卡、不制作。')}
+      {create ? t('主动请求后才进行智能规划。确认后只创建已核实模型的缺项，不制作。') : t('先核对能力，主动请求后才进行智能规划，不建卡、不制作。')}
       {create && missing && <Checkbox checked={write} onChange={event => setWrite(event.target.checked)}>
         {t('创建后进入编写，仅针对新卡，确认前不写入正文')}
       </Checkbox>}
