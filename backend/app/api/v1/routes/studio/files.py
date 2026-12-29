@@ -285,13 +285,17 @@ async def delete_file_api(
     project_id: str | None = Query(None, min_length=1, description="确认删除的唯一归属项目，省略时沿用全局核对"),
     confirmed_project_ids: list[str] | None = Query(None, description="全局核对多个归属时逐项提交已确认的全部项目编号"),
     confirmed_revision: str | None = Query(None, description="按项目归属删除时须提交详情返回的非空 deletion_revision"),
+    batch_revision: str | None = Query(None, min_length=1, description="本人在批量清单确认的该原件版本，另须提交对应归属及历史确认"),
     confirmed_history: Literal["include"] | None = Query(None, description="额外核对后明确纳入此版本的历史影响，默认排除"),
     db: AsyncSession = Depends(get_tenant_db, scope="function"),
 ) -> ApiResponse[None]:
     if not db.access.principal.membership.is_tenant_admin:
         raise HTTPException(403, "仅租户管理员可删除文件")
     try:
-        await request_file_deletion(db, file_id, project_id, confirmed_project_ids, confirmed_revision, include_history=confirmed_history == "include")
+        await request_file_deletion(
+            db, file_id, project_id, confirmed_project_ids, confirmed_revision,
+            include_history=confirmed_history == "include", batch_revision=batch_revision,
+        )
     except FileNotFound as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except FileConflict as error:

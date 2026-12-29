@@ -181,7 +181,7 @@ export async function verifyOutputDeletion({ page, b, read, runtime, download, c
   await files.close()
 }
 
-export async function verifyFileCleanup({ page, read, url, id, response }) {
+export async function verifyFileCleanup({ page, read, url, id, response, replayStatus = 200 }) {
   const env = process.env
   const inventory = () => JSON.parse(execFileSync(env.CANVAS_TEST_PYTHON, ['-c', `
 import boto3, json, os, pymysql, sys
@@ -212,7 +212,7 @@ print(json.dumps(dict(keys=sorted({key, thumb} - {None, ""}), requested=requeste
   }
   const after = await read(url)
   assert.equal(after.deletion_status, 'deleted')
-  assert.equal((await page.request.delete(response.url())).status(), 200)
+  assert.equal((await page.request.delete(response.url())).status(), replayStatus)
   assert.deepEqual(await read(url), after)
   assert.deepEqual(inventory(), { ...pending, objects: pending.objects.filter(key => !pending.keys.includes(key)) })
   return pending

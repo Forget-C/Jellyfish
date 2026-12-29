@@ -454,6 +454,7 @@ export class StudioFilesService {
         projectId,
         confirmedProjectIds,
         confirmedRevision,
+        batchRevision,
         confirmedHistory,
     }: {
         fileId: string,
@@ -470,6 +471,10 @@ export class StudioFilesService {
          */
         confirmedRevision?: (string | null),
         /**
+         * 本人在批量清单确认的该原件版本，另须提交对应归属及历史确认
+         */
+        batchRevision?: (string | null),
+        /**
          * 额外核对后明确纳入此版本的历史影响，默认排除
          */
         confirmedHistory?: (string | null),
@@ -484,6 +489,7 @@ export class StudioFilesService {
                 'project_id': projectId,
                 'confirmed_project_ids': confirmedProjectIds,
                 'confirmed_revision': confirmedRevision,
+                'batch_revision': batchRevision,
                 'confirmed_history': confirmedHistory,
             },
             errors: {

@@ -1,4 +1,7 @@
 {
+  "未受理": "Not accepted",
+  "确认永久删除": "Confirm permanent deletion",
+  "受理后由后台清理，未受理项请重新核对。": "Accepted files are cleaned up in the background. Review any files that were not accepted.",
   "按当前要求选择材料重验": "Select materials to recheck against current requirements",
   "正在核对定妆照": "Checking look photos",
   "采用唯一形象": "Use the only matching image",
