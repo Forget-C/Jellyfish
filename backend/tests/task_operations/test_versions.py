@@ -6,6 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
+from tests.task_operations.evidence import rejected
 
 
 class Data(BaseModel):
@@ -38,7 +39,7 @@ def test_conflict_never_overwrites_an_existing_definition() -> None:
     other = OperationDefinition("format", 1, Data, lambda data: data.text.upper())
     registry = OperationRegistry([first])
     for pair in ([first, other], [other, first]):
-        with pytest.raises(ValueError, match="^duplicate_operation: format@1$"):
+        with rejected(ValueError, match="^duplicate_operation: format@1$"):
             OperationRegistry(pair)
         assert registry.lookup("format", 1) is first
 
@@ -58,7 +59,7 @@ def test_invalid_reference_stops_before_any_action(key, version, reason) -> None
         return data.text
 
     registry = OperationRegistry([OperationDefinition("format", 1, Data, execute)])
-    with pytest.raises(ValueError, match=f"^{reason}$"):
+    with rejected(ValueError, match=f"^{reason}$"):
         registry.invoke(key, version, {"text": "sensitive"})
     assert not actions
 
@@ -67,12 +68,12 @@ def test_invalid_reference_stops_before_any_action(key, version, reason) -> None
 def test_readable_old_result_does_not_grant_execution(version: int | None) -> None:
     record = Accepted(version, "保存的结果")
     registry = OperationRegistry([OperationDefinition("format", 2, Data, lambda data: data.text)])
-    with pytest.raises(ValueError, match="missing_version|unsupported_version"):
+    with rejected(ValueError, match="missing_version|unsupported_version"):
         registry.lookup("format", record.version)
     assert record.result == "保存的结果"
 
 
 @pytest.mark.parametrize("version", [None, False, 0, -1, 1.0, "1"])
 def test_invalid_registration_version_is_rejected(version) -> None:
-    with pytest.raises(ValueError, match="^invalid_version: format$"):
+    with rejected(ValueError, match="^invalid_version: format$"):
         OperationRegistry([OperationDefinition("format", version, Data, lambda data: data.text)])

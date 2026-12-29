@@ -10,6 +10,7 @@ from app.core.contracts.task_operations.definition import ReportedFailure
 from app.core.contracts.task_operations.delivery import Delivery
 from app.core.contracts.task_operations.feedback import Claim, FeedbackBinding
 from app.core.contracts.task_operations.submission import TrustedContext
+from tests.task_operations.evidence import rejected
 
 
 class Input(BaseModel):
@@ -77,7 +78,7 @@ def test_reclaim_or_missing_permission_denies_delivery(claim):
         FeedbackBinding(claim, lambda: current, lambda *_: None),
         lambda *_: claim, deliver=lambda _, result: received.append(result),
     )
-    with pytest.raises(ValueError, match="feedback_denied"):
+    with rejected(ValueError, match="feedback_denied"):
         run(delivery, execute)
     assert not received
 
@@ -94,10 +95,10 @@ def test_failure_only_cleans_up_once_and_invalid_input_never_requests_transition
         FeedbackBinding(CLAIM, lambda: CLAIM, lambda *_: None),
         approve, deliver=lambda *_: pytest.fail("unexpected delivery"), cleanup=received.append,
     )
-    with pytest.raises(ValueError, match="invalid_input"):
+    with rejected(ValueError, match="invalid_input"):
         run(delivery, request={**REQUEST, "payload": {}})
     for _ in range(2):
-        with pytest.raises(ValueError, match="reported_failure"):
+        with rejected(ValueError, match="reported_failure"):
             run(delivery, lambda _: ReportedFailure())
     assert received == ["draft"]
 
@@ -115,7 +116,7 @@ def test_approval_cannot_keep_expired_authority_alive():
         FeedbackBinding(CLAIM, lambda: current, lambda *_: None),
         approve, deliver=lambda _, result: received.append(result),
     )
-    with pytest.raises(ValueError, match="feedback_denied"):
+    with rejected(ValueError, match="feedback_denied"):
         run(delivery)
     assert not received
 

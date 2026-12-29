@@ -6,6 +6,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
+from tests.task_operations.evidence import rejected
 
 
 class Request(BaseModel):
@@ -28,7 +29,7 @@ def test_same_declarations_keep_local_handlers_and_read_only_dispatch() -> None:
         for version in (1, 2):
             definition = registry.lookup("sample", version)
             assert definition.require_action("query")("ref") == role
-            with pytest.raises(AttributeError):
+            with rejected(AttributeError):
                 setattr(definition, "execute", str)
             assert registry.invoke("sample", version, {}) == role
 
@@ -64,14 +65,14 @@ def test_incomplete_pair_is_rejected_before_use(change: str, reason: str) -> Non
         }
         worker[1] = replace(worker[1], **{change: values[change]})
         reason = f"capability_mismatch: sample@2 {reason}"
-    with pytest.raises(ValueError) as error:
+    with rejected(ValueError) as error:
         OperationRegistry.assemble_pair(api, worker)
     assert str(error.value) == reason
 
 
 def test_invalid_executor_rejected_without_disturbing_running_pair() -> None:
     def attempt_change(_: Request) -> str:
-        with pytest.raises(AttributeError):
+        with rejected(AttributeError):
             setattr(worker.lookup("sample", 2), "execute", str)
         return "unchanged"
 
@@ -79,7 +80,7 @@ def test_invalid_executor_rejected_without_disturbing_running_pair() -> None:
     source[0] = replace(source[0], execute=attempt_change)
     _, worker = OperationRegistry.assemble_pair(declarations("api"), source)
     source[1] = replace(source[1], execute=None)
-    with pytest.raises(ValueError, match="^invalid_executor: sample@2$"):
+    with rejected(ValueError, match="^invalid_executor: sample@2$"):
         OperationRegistry.assemble_pair(declarations("api"), source)
     assert worker.invoke("sample", 1, {}) == "unchanged"
     assert worker.invoke("sample", 2, {}) == "worker"
@@ -102,16 +103,16 @@ def test_ordinary_extension_preserves_original_pair_and_grants_no_actions() -> N
             assert set(original.actions) == {"query"}
             assert original.require_action("query")("ref") == role
             assert registry.invoke("sample", version, {}) == role
-            with pytest.raises(ValueError, match="^unsupported_action: cancel$"):
+            with rejected(ValueError, match="^unsupported_action: cancel$"):
                 original.require_action("cancel")
-        with pytest.raises(ValueError, match="^unsupported_version: sample@3$"):
+        with rejected(ValueError, match="^unsupported_version: sample@3$"):
             registry.invoke("sample", 3, {})
 
     api, worker = declarations("api"), declarations("worker")
     before = OperationRegistry.assemble_pair(api, worker)
     for registry, role in zip(before, ("api", "worker"), strict=True):
         check_original(registry, role)
-        with pytest.raises(ValueError, match="^unknown_operation: count_lines$"):
+        with rejected(ValueError, match="^unknown_operation: count_lines$"):
             registry.lookup("count_lines", 1)
 
     addition = OperationDefinition("count_lines", 1, LineInput, count_lines)

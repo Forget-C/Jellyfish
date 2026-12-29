@@ -4,6 +4,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
+from tests.task_operations.evidence import rejected
 
 
 class TextInput(BaseModel):
@@ -39,6 +40,6 @@ def test_required_input_rejected_before_any_action() -> None:
 
     registry = OperationRegistry([OperationDefinition("measure", 1, TextInput, measure)])
 
-    with pytest.raises(ValueError, match="^invalid_input: missing$"):
+    with rejected(ValueError, match="^invalid_input: missing$"):
         registry.invoke("measure", 1, {})
     assert actions == []

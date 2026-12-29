@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.snapshot import FileInput, WaitingDecision, capture_input
 from app.core.contracts.task_operations.submission import TrustedContext
+from tests.task_operations.evidence import rejected
 
 
 class Input(BaseModel):
@@ -67,9 +68,9 @@ def test_only_original_wait_accepts_a_scoped_decision() -> None:
     waiting = WaitingDecision(wait_id="w1", choices=("keep", "skip"))
     original = capture_input(registry, SCOPE, REQUEST, {"texts": ["before"]}, waiting=waiting)
     for wait_id, choice in (("w2", "keep"), ("w1", "expand")):
-        with pytest.raises(ValueError, match="outside_wait"):
+        with rejected(ValueError, match="outside_wait"):
             original.supplement(wait_id, choice, source="approval-4")
-    with pytest.raises(ValueError, match="invalid_source"):
+    with rejected(ValueError, match="invalid_source"):
         original.supplement("w1", "keep", source=" ")
     updated = original.supplement("w1", "keep", source="approval-4")
     assert updated.decision == ("w1", "keep", "approval-4")
@@ -77,19 +78,19 @@ def test_only_original_wait_accepts_a_scoped_decision() -> None:
     assert updated.context == SCOPE
     assert updated.intent == original.intent
     assert updated.parameters == original.parameters
-    with pytest.raises(ValueError, match="outside_wait"):
+    with rejected(ValueError, match="outside_wait"):
         updated.supplement("w1", "skip", source="approval-5")
 
 
 def test_ambiguous_file_locations_are_rejected() -> None:
     files = [FileInput(file_id=item, position="cover", index=0) for item in ("a", "b")]
-    with pytest.raises(ValueError, match="duplicate_file_position"):
+    with rejected(ValueError, match="duplicate_file_position"):
         capture_input(registry_for([]), SCOPE, REQUEST, {"texts": ["ok"]}, files=files)
 
 
 @pytest.mark.parametrize("bad", [{"texts": [2]}, {"texts": ["ok"], "api_key": "secret"}])
 def test_resolved_input_cannot_bypass_validation(bad: dict[str, object]) -> None:
     received: list[Input] = []
-    with pytest.raises(ValueError, match="invalid_input|invalid_submission"):
+    with rejected(ValueError, match="invalid_input|invalid_submission"):
         capture_input(registry_for(received), SCOPE, REQUEST, bad)
     assert not received

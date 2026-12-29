@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.submission import TrustedContext, invoke_submission
+from tests.task_operations.evidence import rejected
 
 
 class Content(BaseModel):
@@ -50,9 +51,9 @@ def test_only_business_input_reaches_executor() -> None:
 ])
 def test_invalid_submission_stops_before_actions(change: dict[str, object], reason: str) -> None:
     actions: list[object] = []
-    with pytest.raises(ValueError, match=reason) as rejected:
+    with rejected(ValueError, match=reason) as rejection:
         invoke_submission(registry_for(actions), CONTEXT, REQUEST | change)
-    assert "private" not in str(rejected.value)
+    assert "private" not in str(rejection.value)
     assert actions == []
 
 
@@ -66,9 +67,9 @@ def test_invalid_submission_stops_before_actions(change: dict[str, object], reas
 def test_untyped_nested_data_cannot_supply_authority_or_code(injected: dict[str, object]) -> None:
     actions: list[object] = []
     payload = {"text": "星光", "details": {"items": [injected]}}
-    with pytest.raises(ValueError, match="payload") as rejected:
+    with rejected(ValueError, match="payload") as rejection:
         invoke_submission(registry_for(actions), CONTEXT, REQUEST | {"payload": payload})
-    assert "private" not in str(rejected.value)
+    assert "private" not in str(rejection.value)
     assert actions == []
 
 
@@ -87,7 +88,7 @@ def test_same_request_does_not_merge_different_scopes_or_expose_internal_fields(
 def test_non_json_number_cannot_enter_snapshot() -> None:
     actions: list[object] = []
     payload = {"text": "星光", "details": {"count": float("inf")}}
-    with pytest.raises(ValueError, match="payload"):
+    with rejected(ValueError, match="payload"):
         invoke_submission(registry_for(actions), CONTEXT, REQUEST | {"payload": payload})
     assert actions == []
 

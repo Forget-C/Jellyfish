@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.feedback import Claim, FeedbackBinding, Stage
 from app.core.contracts.task_operations.submission import TrustedContext, invoke_submission
+from tests.task_operations.evidence import rejected
 
 
 class Input(BaseModel):
@@ -59,7 +60,7 @@ def test_lost_authority_rejects_before_receipt(changed):
         current = changed
         feedback.stage("saving")
 
-    with pytest.raises(ValueError, match="feedback_denied"):
+    with rejected(ValueError, match="feedback_denied"):
         invoke(execute, FeedbackBinding(CLAIM, lambda: current, lambda _, e: received.append(e)))
     assert received == [Stage("running")]
 
@@ -71,7 +72,7 @@ def test_lost_authority_rejects_before_receipt(changed):
 ])
 def test_wrong_binding_never_enters_executor(claim):
     calls = []
-    with pytest.raises(ValueError, match="feedback_denied"):
+    with rejected(ValueError, match="feedback_denied"):
         invoke(lambda *_: calls.append("ran"), FeedbackBinding(claim, lambda: claim, lambda *_: None))
     assert not calls
 
@@ -79,26 +80,26 @@ def test_wrong_binding_never_enters_executor(claim):
 @pytest.mark.parametrize("value", ["completed", {"status": "failed"}, "commit"])
 def test_stage_cannot_write_status_or_arbitrary_fields(value):
     received = []
-    with pytest.raises(ValueError, match="invalid_stage"):
+    with rejected(ValueError, match="invalid_stage"):
         invoke(lambda _, feedback: feedback.stage(value),
                FeedbackBinding(CLAIM, lambda: CLAIM, lambda _, e: received.append(e)))
     assert not received
 
 
 def test_lifecycle_actions_cannot_be_declared():
-    with pytest.raises(ValueError, match="invalid_feedback"):
+    with rejected(ValueError, match="invalid_feedback"):
         OperationDefinition("copy", 1, Input, lambda *_: None, feedback=frozenset({"finish"}))
 
 
 def test_claim_requires_a_distinct_round_identifier():
-    with pytest.raises(ValueError, match="invalid_claim"):
+    with rejected(ValueError, match="invalid_claim"):
         replace(CLAIM, round_id=" ")
 
 
 def test_api_and_worker_agree_on_feedback():
     api = OperationDefinition("copy", 1, Input, lambda data: data)
     worker = OperationDefinition("copy", 1, Input, lambda data, _: data, feedback=frozenset({"stage"}))
-    with pytest.raises(ValueError, match="capability_mismatch: copy@1 feedback"):
+    with rejected(ValueError, match="capability_mismatch: copy@1 feedback"):
         OperationRegistry.assemble_pair([api], [worker])
 
 
@@ -114,9 +115,9 @@ def test_progress_and_body_are_separate_and_invalid_updates_are_not_received():
         feedback.progress(0)
         feedback.body(data.text)
         for value in (-1, 101, True, "50", {"private": "secret"}):
-            with pytest.raises(ValueError, match="invalid_progress"):
+            with rejected(ValueError, match="invalid_progress"):
                 feedback.progress(value)
-        with pytest.raises(ValueError, match="invalid_body"):
+        with rejected(ValueError, match="invalid_body"):
             feedback.body({"private": "secret"})
         assert events[-2:] == [(claim, Progress(0)), (claim, "hello")]
         feedback.stage("saving")
@@ -166,7 +167,7 @@ def test_failure_boundary_keeps_only_accepted_fragments(case, reason):
         events.append(result)
 
     if reason:
-        with pytest.raises(ValueError, match=reason) as error:
+        with rejected(ValueError, match=reason) as error:
             deliver()
         assert "private" not in str(error.value)
         assert events == ([] if case == "input" else ["called", "hello"])
@@ -189,14 +190,14 @@ def test_body_permission_does_not_allow_progress_or_late_publication():
     binding = FeedbackBinding(claim, lambda: current, lambda *_: pytest.fail(),
                               receive_body=lambda _, text: received.append(text))
     definition = OperationDefinition("copy", 1, Input, execute, feedback=frozenset({"body"}))
-    with pytest.raises(ValueError, match="feedback_denied"):
+    with rejected(ValueError, match="feedback_denied"):
         invoke_submission(OperationRegistry([definition]), CONTEXT, REQUEST, feedback=binding)
     assert received == []
 
 
 def test_api_and_worker_agree_on_output_validation():
     definition = OperationDefinition("copy", 1, Input, lambda data: data)
-    with pytest.raises(ValueError, match="capability_mismatch: copy@1 output_model"):
+    with rejected(ValueError, match="capability_mismatch: copy@1 output_model"):
         OperationRegistry.assemble_pair([definition], [replace(definition, output_model=Input)])
 
 
@@ -211,18 +212,18 @@ def test_only_approved_checkpoint_survives_invalid_updates():
     def execute(data, feedback):
         nonlocal current
         feedback.checkpoint(saved)
-        with pytest.raises(ValueError, match="feedback_denied"):
+        with rejected(ValueError, match="feedback_denied"):
             feedback.checkpoint(replace(saved, completed=("private",)))
         for current in (replace(claim, round_id="old"),
                         replace(claim, context=CONTEXT.model_copy(update={"target": "other"}))):
-            with pytest.raises(ValueError, match="feedback_denied"):
+            with rejected(ValueError, match="feedback_denied"):
                 feedback.checkpoint(saved)
         raise RuntimeError("private")
 
     binding = FeedbackBinding(claim, lambda: current, lambda _, event: events.append(event),
                               checkpoints=(saved,))
     definition = OperationDefinition("copy", 1, Input, execute, feedback=claim.allowed)
-    with pytest.raises(ValueError, match="execution_exception"):
+    with rejected(ValueError, match="execution_exception"):
         invoke_submission(OperationRegistry([definition]), CONTEXT, REQUEST, feedback=binding)
     assert events == [saved]
 
@@ -260,12 +261,12 @@ def test_wait_returns_only_approved_original_work_without_delivery(case):
         result = submit()
         assert result == waiting
         assert result.continuation("request", "basis-1") == ("part-2",)
-        with pytest.raises(ValueError, match="basis_changed"):
+        with rejected(ValueError, match="basis_changed"):
             result.continuation("request", "basis-2")
-        with pytest.raises(ValueError, match="wrong_request"):
+        with rejected(ValueError, match="wrong_request"):
             result.continuation("other", "basis-1")
     else:
-        with pytest.raises(ValueError, match="feedback_denied"):
+        with rejected(ValueError, match="feedback_denied"):
             submit()
     assert events == [saved]
 
@@ -274,10 +275,10 @@ def test_invalid_continuation_references_cannot_be_approved():
     from app.core.contracts.task_operations.feedback import Checkpoint, Waiting
 
     saved = Checkpoint("basis", ("first",))
-    with pytest.raises(ValueError, match="invalid_checkpoint"):
+    with rejected(ValueError, match="invalid_checkpoint"):
         replace(saved, retained=("unknown",))
-    with pytest.raises(ValueError, match="invalid_checkpoint"):
+    with rejected(ValueError, match="invalid_checkpoint"):
         replace(saved, basis=" ")
     for pending in ((), ("first",), ("",), ["mutable"]):
-        with pytest.raises(ValueError, match="invalid_wait"):
+        with rejected(ValueError, match="invalid_wait"):
             Waiting("request", saved, pending)

@@ -2,13 +2,13 @@
 
 from dataclasses import dataclass, field
 
-import pytest
 from pydantic import BaseModel, PrivateAttr
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.feedback import Claim, FeedbackBinding
 from app.core.contracts.task_operations.snapshot import capture_input
 from app.core.contracts.task_operations.submission import TrustedContext, invoke_submission
+from tests.task_operations.evidence import rejected
 
 
 class Material(BaseModel):
@@ -129,6 +129,6 @@ def test_target_cannot_borrow_another_destinations_feedback() -> None:
         "render", 1, Material, lambda data, _: calls.append(data.destination),
         feedback=frozenset({"stage"}),
     )
-    with pytest.raises(ValueError, match="feedback_denied"):
+    with rejected(ValueError, match="feedback_denied"):
         operation.run_validated({"source_ref": "clip"}, binding, target="asset/2")
     assert not calls

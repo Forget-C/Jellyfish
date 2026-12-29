@@ -9,6 +9,7 @@ from app.core.contracts.task_operations import OperationDefinition, OperationReg
 from app.core.contracts.task_operations.recovery import AcceptedTask, Receipt
 from app.core.contracts.task_operations.snapshot import capture_input
 from app.core.contracts.task_operations.submission import TrustedContext
+from tests.task_operations.evidence import rejected
 
 
 class Input(BaseModel):
@@ -38,11 +39,11 @@ TASK = AcceptedTask(RECEIPT, SNAPSHOT, "root")
 def test_replay_checks_original_intent_and_scope_without_executable_version() -> None:
     assert TASK.find("req") is RECEIPT
     assert TASK.replay(SCOPE, REQUEST) is RECEIPT
-    with pytest.raises(ValueError, match="unknown_request"):
+    with rejected(ValueError, match="unknown_request"):
         TASK.find("other")
-    with pytest.raises(ValueError, match="intent_conflict"):
+    with rejected(ValueError, match="intent_conflict"):
         TASK.replay(SCOPE, REQUEST | {"payload": {"text": "resolved"}})
-    with pytest.raises(ValueError, match="intent_conflict"):
+    with rejected(ValueError, match="intent_conflict"):
         TASK.replay(SCOPE.model_copy(update={"tenant_id": "other"}), REQUEST)
 
 
@@ -56,7 +57,7 @@ def test_continue_only_with_original_basis_and_action_approval() -> None:
     assert retry.retry_of_task_id == "task"
     assert retry.snapshot is SNAPSHOT
     assert retry.usage_root == "root"
-    with pytest.raises(ValueError, match="new_task_required"):
+    with rejected(ValueError, match="new_task_required"):
         TASK.retry(BOTH, "task", approved=True)
 
 
@@ -66,9 +67,9 @@ def test_continue_only_with_original_basis_and_action_approval() -> None:
     (TASK, BOTH, False, "action_denied"),
 ])
 def test_denied_continuation_preserves_history(task, registry, approved, error) -> None:
-    with pytest.raises(ValueError, match=error):
+    with rejected(ValueError, match=error):
         task.resume(registry, approved=approved)
-    with pytest.raises(ValueError, match=error):
+    with rejected(ValueError, match=error):
         task.retry(registry, "new-task", approved=approved)
     assert task.find("req") is RECEIPT
 
@@ -78,13 +79,13 @@ def test_redo_requires_fresh_authorization_and_new_intent() -> None:
     request = REQUEST | {"request_id": "other", "operation_version": 2}
     current = OperationRegistry([NEW])
     unchanged = capture_input(current, scope, request, {"text": "new resolution"})
-    with pytest.raises(ValueError, match="new_intent_required"):
+    with rejected(ValueError, match="new_intent_required"):
         TASK.redo(current, "new", unchanged, approved=True)
     changed = capture_input(current, scope, request | {"payload": {"text": "edited"}},
                             {"text": "resolved"})
-    with pytest.raises(ValueError, match="action_denied"):
+    with rejected(ValueError, match="action_denied"):
         TASK.redo(current, "new", changed, approved=False)
-    with pytest.raises(ValueError, match="new_request_required"):
+    with rejected(ValueError, match="new_request_required"):
         TASK.redo(current, "new", replace(changed, request_id="req"), approved=True)
     plan = TASK.redo(current, "new", changed, approved=True)
     assert plan.task_id == "new"

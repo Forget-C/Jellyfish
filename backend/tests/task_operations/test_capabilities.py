@@ -8,6 +8,7 @@ import pytest
 from pydantic import BaseModel
 
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
+from tests.task_operations.evidence import rejected
 
 
 class Source(BaseModel):
@@ -58,13 +59,13 @@ def test_resources_do_not_change_invocation() -> None:
 
 def test_remote_capabilities_are_explicit_and_never_fall_back_to_submit() -> None:
     submitted: list[str] = []
-    with pytest.raises(ValueError, match="missing_action: measure@1 query"):
+    with rejected(ValueError, match="missing_action: measure@1 query"):
         replace(LOCAL, provider_mode="remote", actions={"submit": submitted.append},
                 required_actions=frozenset({"query"}))
     remote = replace(LOCAL, provider_mode="remote", actions={"submit": submitted.append},
                      required_actions=frozenset({"submit"}))
     operation = OperationRegistry([remote]).lookup("measure", 1)
-    with pytest.raises(ValueError, match="unsupported_action: query"):
+    with rejected(ValueError, match="unsupported_action: query"):
         operation.require_action("query")("original")
     assert submitted == []
     operation.require_action("submit")("original")
@@ -74,5 +75,5 @@ def test_remote_capabilities_are_explicit_and_never_fall_back_to_submit() -> Non
 @pytest.mark.parametrize("field", ["call_mode", "return_mode", "provider_mode", "actions"])
 def test_invalid_declaration_cannot_be_assembled(field: str) -> None:
     invalid = {"other": measure} if field == "actions" else "other"
-    with pytest.raises(ValueError, match=f"invalid_{field}: measure@1"):
+    with rejected(ValueError, match=f"invalid_{field}: measure@1"):
         replace(LOCAL, **{field: invalid})

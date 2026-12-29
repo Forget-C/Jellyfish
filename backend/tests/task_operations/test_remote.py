@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from app.core.contracts.task_operations import OperationDefinition, OperationRegistry
 from app.core.contracts.task_operations.definition import Action, ActionHandler
 from app.core.contracts.task_operations.remote import RemoteReceipt
+from tests.task_operations.evidence import rejected
 
 ACTIONS: tuple[Action, ...] = ("submit", "query", "poll", "cancel", "download")
 
@@ -28,12 +29,12 @@ def test_unknown_can_only_verify_the_original_request(supports_query: bool) -> N
     receipt = RemoteReceipt("original", "unknown")
     for action in ACTIONS:
         if action != "query":
-            with pytest.raises(ValueError, match="remote_action_denied"):
+            with rejected(ValueError, match="remote_action_denied"):
                 receipt.invoke(operation, action, authorized=True)
     if supports_query:
         receipt.invoke(operation, "query", authorized=True)
     else:
-        with pytest.raises(ValueError, match="unsupported_action: query"):
+        with rejected(ValueError, match="unsupported_action: query"):
             receipt.invoke(operation, "query", authorized=True)
     assert calls == ([("query", "original")] if supports_query else [])
     assert receipt == RemoteReceipt("original", "unknown")
@@ -53,13 +54,13 @@ def test_only_supported_authorized_actions_receive_matching_reference(
     operation = remote(calls)
     for action in ACTIONS:
         if action in allowed:
-            with pytest.raises(ValueError, match=f"unsupported_action: {action}"):
+            with rejected(ValueError, match=f"unsupported_action: {action}"):
                 receipt.invoke(remote(calls, omit=action), action, authorized=True)
-            with pytest.raises(ValueError, match="remote_action_denied"):
+            with rejected(ValueError, match="remote_action_denied"):
                 receipt.invoke(operation, action, authorized=False)
             receipt.invoke(operation, action, authorized=True)
         else:
-            with pytest.raises(ValueError, match="remote_action_denied"):
+            with rejected(ValueError, match="remote_action_denied"):
                 receipt.invoke(operation, action, authorized=True)
     assert calls == list(allowed.items())
 
@@ -75,7 +76,7 @@ def test_only_supported_authorized_actions_receive_matching_reference(
     ("x", "other", None, None),
 ])
 def test_invalid_receipt_is_rejected(original, status, job, result) -> None:
-    with pytest.raises(ValueError, match="invalid_remote_receipt"):
+    with rejected(ValueError, match="invalid_remote_receipt"):
         RemoteReceipt(original, status, job, result)
 
 
@@ -86,8 +87,8 @@ def test_query_requires_remote_mode_and_current_permission() -> None:
         "sample", 1, BaseModel, lambda _: None, actions=operation.actions,
     )
     receipt = RemoteReceipt("original", "unknown")
-    with pytest.raises(ValueError, match="remote_action_denied"):
+    with rejected(ValueError, match="remote_action_denied"):
         receipt.invoke(direct, "query", authorized=True)
-    with pytest.raises(ValueError, match="remote_action_denied"):
+    with rejected(ValueError, match="remote_action_denied"):
         receipt.invoke(operation, "query", authorized=False)
     assert calls == []
