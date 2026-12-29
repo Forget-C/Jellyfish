@@ -74,7 +74,7 @@ export async function trialAfterKeep({ page, click, id, kept, latest, manual, ca
   assert.equal(node.basis.input.text, text)
   const calls = await read(controls)
   for (const key of passive) assert.deepEqual(calls[key], prepared[key])
-  for (const key of active) assert.equal(calls[key].length, prepared[key].length + 1, key)
+  for (const key of active) assert.equal(calls[key].length, 1, key)
   assert.equal(calls.media_calls.at(-1).path, '/ent/v2/reference2video')
   assert.equal(node.outputs.length, 1)
   assert.ok(node.current_output_updated && node.result_set_id)
@@ -82,7 +82,7 @@ export async function trialAfterKeep({ page, click, id, kept, latest, manual, ca
   const task = await read(tasks + '/' + node.task_id + '/result')
   assert.equal(task.status, 'succeeded')
   assert.deepEqual(task.outputs.map(o => o.file_id), [node.outputs[0].file_id])
-  console.log('准备与制作', baseline.items?.length ?? baseline.length, Object.fromEntries([...passive, ...active].map(key => [key, [prepared[key].length, calls[key].length]])), node.result_set_id)
+  console.log('准备与制作', baseline.items?.length ?? baseline.length, Object.fromEntries([...passive, ...active].map(key => [key, [prepared[key]?.length, calls[key]?.length]])), node.result_set_id)
   const { images, ...params } = calls.media_calls.at(-1).body
   console.log('实收', params, run.run_id, node.task_id, node.outputs[0].file_id)
   assert.deepEqual(params, { prompt: text, model: 'viduq3-turbo', aspect_ratio: '16:9', duration: 6, resolution: '720p', seed: 37 })

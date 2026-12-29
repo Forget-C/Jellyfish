@@ -2428,7 +2428,7 @@ async function run(layout, index) {
       }
       const propose = async seconds => {
         await click('直配视频')
-        if (redeliverTrial && seconds === 5) await page.getByLabel('画幅', { exact: true }).last().selectOption('9:16')
+        if (redeliverTrial && seconds === 5) await page.getByRole('combobox', { name: '画幅', exact: true }).last().selectOption('9:16')
         await page.getByLabel('生成秒数').last().fill(String(seconds))
         const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
         await click('保存视频安排')
