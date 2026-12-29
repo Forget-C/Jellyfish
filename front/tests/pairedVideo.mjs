@@ -6,7 +6,7 @@ import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.
 const prompt = text => ({ segments: [{ kind: 'text', id: crypto.randomUUID(), text }] })
 
 // 先固定 A 的文件、选片和运行，再将首交回执绑定到事前登记的两个位置。
-export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, archive }) {
+export async function prepareTrial({ page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, frameVersions, archive }) {
   const endpoint = id => (suffix = '') => studio + '/generation-canvases/' + id + suffix + query
   const save = (url, { revision, document }) => send(url(), {
     request_id: crypto.randomUUID(), expected_revision: revision, document,
@@ -225,7 +225,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     if (manualSeven) {
       await closeCanvasDetails(page)
       const { manualHandoff } = await import('./manualHandoff.mjs')
-      await manualHandoff({ page, studio, b, read, save, controls, after, rear, node, made, fixture,
+      await manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
       await verifyCalls(after, passive)
       await verifyTrial()

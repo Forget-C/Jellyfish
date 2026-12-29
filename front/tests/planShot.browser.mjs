@@ -44,7 +44,8 @@ const produceStill = !!saveFirst || produceStunt || process.argv.includes('--pro
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const checkBridge = process.argv.includes('--check-bridge')
-const manualSeven = process.argv.includes('--manual-seven')
+const frameVersions = process.argv.includes('--frame-versions')
+const manualSeven = frameVersions || process.argv.includes('--manual-seven')
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
@@ -138,6 +139,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
+  ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
   env: { ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
@@ -1339,7 +1341,7 @@ async function run(layout, index) {
       console.log('智能稿与规则稿', imageText, ruleText)
     }
     const pair = pairedVideo && await (await import('./pairedVideo.mjs')).prepareTrial({
-      page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, archive: archiveRecovery,
+      page, studio, path, query, plan, result, read, send, controls, api, list, fixture, manualSeven, frameVersions, archive: archiveRecovery,
     })
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')
