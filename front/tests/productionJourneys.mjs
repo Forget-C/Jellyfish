@@ -63,6 +63,8 @@ const shotTickets = {
   'produce-still compare-position': server(44),
   'five-versions': server(45),
   'sync-selection': server(46),
+  'official-range file-picks': { prefix: 's12b22-', port: 41222, apiPort: 51222 },
+  'official-whole file-picks': { prefix: 's12b22-', port: 41222, apiPort: 51222 },
   'official-range': server(47),
   'official-whole': server(47, 10),
   'paired-playback': server(48),

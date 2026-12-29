@@ -27,6 +27,8 @@ class SavedMediaReference:
     source_ref: str
     target: dict
     foreign_project_message: str
+    position_id: str | None = None
+    alternative_id: str | None = None
 
 
 def shot_reference_ids(basis):
@@ -67,7 +69,7 @@ def collect_media_references(document: CanvasDocument) -> dict[str, list[SavedMe
         result[key[0]].append(SavedMediaReference(
             item.selection.file_id, item.selection.modality, f'{document.id}:pick:{digest(key)}',
             {'card_id': key[0], 'path': ['production_positions', item.position_id, 'selection']},
-            '选片文件不属于当前项目'))
+            '选片文件不属于当前项目', position_id=item.position_id, alternative_id=key[2]))
     if document.cover_file_id:
         result[''] = [SavedMediaReference(document.cover_file_id, 'image', f'{document.id}:cover',
             {'path': ['cover_file_id']}, '封面文件不属于当前项目')]

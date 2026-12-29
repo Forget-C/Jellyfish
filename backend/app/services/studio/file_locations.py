@@ -327,6 +327,8 @@ async def verified_registrations(db, canvases, fixed, usages, assets=()):
         (location.project_id, "canvas_content", f"{location.canvas_id}:{location.card_id}")
         for location in canvases if location.kind in {"card_content", "reference_image"}
     }
+    card_refs.update((location.project_id, "canvas_content", location.selection_ref)
+                     for location in canvases if location.kind == "selection" and location.selection_ref)
     card_refs.update(
         (location.project_id, "generation_upload", f"{location.canvas_id}:media:{location.card_id}")
         for location in canvases if location.kind == "current_output"
