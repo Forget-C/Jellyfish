@@ -14,3 +14,9 @@
 - [ ] 分别引入重复登记、遗漏操作、版本错位或必要能力差异，指出出错引用和缺口，不用不完整装配继续调用，不泄露私有输入。
 - [ ] 装配完成后使用方不能改写登记。一次查询、失败装配或调用中的修改尝试不会改变另一调用的分派结果。
 - [ ] 分列新契约双端对照与当前应用已有差异。禁止将验收清单、审批数据或独立样本当作运行时登记来源。
+
+## Comments
+
+- C-01、C-02 完成。由应用将同源业务声明和两端依赖传给 `OperationRegistry.assemble_pair`。核对引用、动作、必需动作、资源及调用、返回、提供方方式，仅成功时给出两份只读登记。对照不依赖验收清单、样本文件或审批数据。先复现无成对装配入口、8 例漏检及不可调用执行器漏检，再验证不同顺序、本地实现及调用中修改尝试。
+- 现行差异另列。be7f84d9e 的 `backend/app/services/task_service.py:65-68` 用显式种类及 OneShot 键集合，不含版本。Worker 在 `backend/app/task_worker.py:828-841` 仍有目标分派及快照版本查找。两端均未切换。
+- 从 backend 运行 `.venv/bin/python -m pytest --noconftest -q tests/task_operations tests/architecture/test_execution_boundaries.py`，同步前 118 通过。合入 15 后 142 通过、1 失败，单独复现 submission.py:88 unreviewed call，交集成修复。公共包 Pylint 10/10。全量、类型检查及并行分支联合复验待集成。
