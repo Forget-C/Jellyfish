@@ -14,6 +14,7 @@ from app.core.tenant_access import TenantAccess, request_initiator
 from app.models.canvas_assistant import CanvasAssistantSession, CanvasAssistantTurn, PlanAssistantTurn
 from app.models.studio_projects import ShootingPlan
 from app.schemas.plan_assistant import PlanExchange
+from app.schemas.studio.projects import ChapterRead
 from app.services.chapters import shooting_plans
 from app.services.chapters.plan_role_reference import role_basis
 from app.services.chat.compaction import RECENT_COMPLETE_TURNS
@@ -52,7 +53,9 @@ class PlanAgentAccess(AssistantDispatch):
                 raise HTTPException(409, "讨论依据已变化")
             if self.reference:
                 command, original = self.reference
-                if await role_basis(check, chapter, current, shooting_plans.detail(current), command) != original:
+                if command.upstream_version:
+                    _upstream(chapter, command)
+                elif await role_basis(check, chapter, current, shooting_plans.detail(current), command) != original:
                     raise HTTPException(409, "引用依据已变化，请重新选择")
 
 
@@ -130,7 +133,7 @@ async def canvas_discussion(db, plan, project_id):
 def discussion_messages(exchanges, canvas_turns=()):
     """只沿用普通问答。位置引用只授权当轮，两端均不可凭旧回复重新外发。"""
     dialogue = [(item.after_canvas_sequence, 1, item.label + "\n" + item.command.text, item.reply)
-                for item in exchanges if item.reply and not item.command.role_reference]
+                for item in exchanges if item.reply and not item.command.role_reference and not item.command.upstream_version]
     dialogue.extend((turn.sequence, 0, "画布讨论 · 仅供参考\n" + turn.text, turn.reply) for turn in canvas_turns)
     dialogue.sort(key=lambda item: item[:2])
     messages = []
@@ -166,6 +169,17 @@ def _opening_basis(plan, department, count):
     return rows
 
 
+def _upstream(chapter, command):
+    """按打开时的正式章节核对，缺场不借相同场序或名称回填。"""
+    current = ChapterRead.model_validate(chapter)
+    if current.basis_version != command.upstream_version:
+        raise HTTPException(409, "章节资料已变化，请重新查证")
+    script = current.structured_script
+    scene = next((row for row in script.scenes if row.id == command.scene_id), None) if script else None
+    return {"当前正式剧本": scene.model_dump(mode="json", exclude_none=True) if scene else "没有对应场次",
+            "当前章节原文": current.raw_text or "暂无原文"}
+
+
 def _basis(plan, command):
     if plan.revision != command.revision or command.scene_id not in plan.shooting_order:
         raise HTTPException(409, "方案版本或拍摄范围已变化，请重新选择场次")
@@ -173,7 +187,7 @@ def _basis(plan, command):
                         if row.id == command.scene_id)
     camera = command.department == "camera"
     role = "摄影" if camera else "美术"
-    count = None if command.role_reference else _opening_count(command.text)
+    count = None if command.role_reference or command.upstream_version else _opening_count(command.text)
     scope = f"前 {count} 场" if count else f"第 {index} 场"
     label = f"{plan.name} · {role} · {scope} · 修订 {plan.revision}"
     data = {"方案": label}
@@ -183,6 +197,8 @@ def _basis(plan, command):
         data["分场规划"] = _opening_basis(plan, command.department, count)
     else:
         data["已采用剧本"] = scene.model_dump(mode="json", exclude_none=True)
+    if command.upstream_version:
+        return label + " · 方案采用场次、当前正式同场与当前章节原文", data
     direction = plan.direction
     if direction:
         if direction.statement:
@@ -222,7 +238,10 @@ async def discuss(db, chapter, plan_id, command):
     view = shooting_plans.detail(plan)
     label, basis = _basis(view, command)
     reference = None
-    if command.role_reference:
+    if command.upstream_version:
+        basis.update(_upstream(chapter, command))
+        reference = (command, None)
+    elif command.role_reference:
         selected = await role_basis(db, chapter, plan, view, command)
         reference = (command, selected)
         basis["角色与造型"] = selected

@@ -1,10 +1,15 @@
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
+import { TextComparison } from '../../../../components/TextComparison'
 import { bindChatSession } from '../../../../services/chatSession'
 import { DiscussionText, pairedConversation } from './PairedConversation'
 import { useState } from 'react'
-import { StudioChaptersService, type CanvasAssistantExchange, type PlanDiscussion, type PlanExchange, type PlanRead } from '../../../../services/generated'
+import { StudioChaptersService, type CanvasAssistantExchange, type ChapterRead, type ScriptScene_Output, type PlanDiscussion, type PlanExchange, type PlanRead } from '../../../../services/generated'
 import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { useUiText } from '../../../../uiText'
+
+function sceneText(scene: ScriptScene_Output) {
+  return [scene.heading, scene.location, scene.time_of_day, ...scene.items.map(item => item.text)].filter(Boolean).join('\n')
+}
 
 /** 沿用专业区的场次选择。只有未选场次时，打开讨论才恢复该专业上次的位置。 */
 export function PlanAssistant({ plan, department, target, choose, order }: {
@@ -23,6 +28,8 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const [focus, setFocus] = useState('')
   const [position, setPosition] = useState('')
   const [details, setDetails] = useState(false)
+  const [source, setSource] = useState<ChapterRead>()
+  const [compare, setCompare] = useState(false)
   const [page, setPage] = useState(0)
   const scope = { chapterId: plan.chapter_id, planId: plan.id }
   const scenes = plan.structured_script.scenes
@@ -31,6 +38,21 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const sceneId = topic.slice(topic.indexOf(':') + 1)
   const index = scenes.findIndex(scene => scene.id === sceneId)
   const scene = scenes[index]
+  const current = source?.structured_script?.scenes.find(row => row.id === sceneId)
+  const checkSource = async () => {
+    setCompare(false)
+    if (source) return setSource(undefined)
+    setBusy(true)
+    setError('')
+    try {
+      const { data } = await StudioChaptersService.getChapterApiV1StudioChaptersChapterIdGet({ chapterId: plan.chapter_id })
+      if (data) {
+        setFocus(topic)
+        setSource(data)
+      }
+    } catch (cause) { setError(apiErrorMessage(cause)) }
+    finally { setBusy(false) }
+  }
   const positions = (plan.production_objects ?? []).flatMap(obj => obj.uses.flatMap(use => {
     if (use.scene_id !== sceneId || !use.participant_id || !use.item_id) return []
     const participant = scene?.participants?.find(p => p.id === use.participant_id)
@@ -74,11 +96,13 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     try {
       const { data } = await StudioChaptersService.discussShootingPlan({ ...scope, requestBody: {
         request_id: crypto.randomUUID(), revision: plan.revision, department: selectedDepartment, scene_id: sceneId, text,
+        upstream_version: compare ? source?.basis_version : undefined,
         role_reference: selected && { participant_id: selected.participant_id, item_id: selected.item_id, details },
       } })
       if (data) {
         setHistory([...history, data])
         setText('')
+        setCompare(false)
       }
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
@@ -96,7 +120,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
       <label>@{t('专业与场次')} <select aria-label="@专业与场次" value={topic} disabled={busy}
-        onChange={event => { setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
+        onChange={event => { setCompare(false); setSource(undefined); setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
         {(['camera', 'art'] as const).flatMap(key => scenes.map((row, i) =>
           order.includes(row.id) && plan.shooting_order.includes(row.id) &&
           <option key={key + ':' + row.id} value={key + ':' + row.id}>
@@ -105,7 +129,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       </select></label>
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label="@角色与造型" style={{ maxWidth: '100%' }}
-          value={position} disabled={busy} onChange={event => {
+          value={position} disabled={busy || !!source} onChange={event => {
             setFocus(topic); setPosition(event.target.value); setDetails(false)
           }}>
           <option value="">{t('整场讨论')}</option>
@@ -123,6 +147,23 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
           {t('读取本次造型详情')}
         </Checkbox>}
         {selected && <span>{details ? t('仅发送本次动作、选角与造型文字，不发送图片。') : t('仅发送选中位置摘要，其他位置与正文未读。')}</span>}
+      </>}
+      {!position && scene && <>
+        <Button disabled={busy} onClick={() => void checkSource()}>{t(source ? '收起上游资料' : '查证上游资料')}</Button>
+        {source && <section aria-label={t('上游查证')}>
+          <strong>{t('方案采用')} · {plan.name} · {scene.id}</strong>
+          {!compare && <div style={{ whiteSpace: 'pre-wrap' }}>{sceneText(scene)}</div>}
+          <Checkbox disabled={busy} checked={compare} onChange={event => setCompare(event.target.checked)}>
+            {t('本轮对照当前正式剧本和原文')}
+          </Checkbox>
+          {compare && <>
+            <TextComparison compact title={t('本场正文')} beforeLabel={t('方案采用')} afterLabel={t('当前正式剧本')}
+              state={{ before: sceneText(scene), after: current ? sceneText(current) : t('没有对应场次') }} />
+            <strong>{t('当前章节原文')}</strong>
+            <div style={{ whiteSpace: 'pre-wrap', maxHeight: '22vh', overflowY: 'auto' }}>{source.raw_text || t('暂无原文')}</div>
+            <p>{t('仅发送两版同场与当前章节全文，查证不切换剧本。')}</p>
+          </>}
+        </section>}
       </>}
       <span>{t('只讨论已保存内容，不修改设计、不交付或生成媒体。')}</span>
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
