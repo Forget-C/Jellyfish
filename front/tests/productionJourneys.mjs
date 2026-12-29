@@ -6,6 +6,7 @@ function server(ticket, offset = 0) {
 
 const cancellationServer = { prefix: 's12b28-', port: 41228, apiPort: 51228 }
 const batchTickets = {
+  '--delete-input': { prefix: 's12b45-', port: 41245, apiPort: 51245 },
   '': 6, '--dynamic': 17, '--selection': 22, '--subset': 23, '--usage': 24, '--queue': 26,
   '--lost-runs': 28, '--worker-restart': 29, '--external-unknown': 30, '--cancellation': 32,
   '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
@@ -24,7 +25,7 @@ export function batchJourney(args) {
   const recoverFile = mode === '--recover-file'
   const takeoverFile = mode === '--takeover-file'
   const archiveFile = takeoverFile || mode === '--archive-file'
-  const queueFile = mode === '--queue-race' || archiveFile || !!cancelFile || recoverFile || targetExit || mode === '--queue-file'
+  const queueFile = mode === '--delete-input' || mode === '--queue-race' || archiveFile || !!cancelFile || recoverFile || targetExit || mode === '--queue-file'
   const ownership = mode === '--ownership'
   const dynamic = mode === '--dynamic'
   return {

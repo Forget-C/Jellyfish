@@ -113,7 +113,7 @@ export function RunHistoryNode({ node, currentResult, disabled, saving, cancelli
         {inputOpen && <div className="generation-history-input">
           {settings.length > 0 && <small>{settings.join(' · ')}</small>}
           {input?.text && <section aria-label={uiText("历史实际输入")}><CanvasTextPreview text={input.text} label={uiText("历史输入")} lines={3} /></section>}
-          {input && <RunInputReferences input={input} regionLabel={input.video_media ? uiText("历史视频用途") : undefined} />}
+          {input && <RunInputReferences historical input={input} regionLabel={input.video_media ? uiText("历史视频用途") : undefined} />}
           {[...new Set(inputWarnings)].filter(warning => warning !== error).map(warning => <small key={warning}>{uiText(warning)}</small>)}
         </div>}
       </details>}

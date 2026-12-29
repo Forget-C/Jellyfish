@@ -259,7 +259,7 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
         admin and detail.usage_status == "unused"
         and all(row.usage_kind == CANVAS_MCP_UPLOAD_USAGE for row in usages)
     )
-    if _ordinary_history_output(detail, usages):
+    if _ordinary_history_output(detail, usages) or await _ordinary_history_input(db, detail, usages):
         detail.can_request_deletion = True
         if len(projects) == 1:
             detail.deletion_project_id = next(iter(projects))
@@ -283,6 +283,22 @@ def _ordinary_history_output(detail, usages):
         and any(row.usage_kind == "canvas_history" for row in usages)
         and all(row.usage_kind == "canvas_history" or ordinary_ownership(row) for row in usages)
     )
+
+
+async def _ordinary_history_input(db, detail, usages):
+    """只释放普通上传的场次画布输入。全部历史任务都须有已核实的运行登记。"""
+    from app.models.generation_canvas import CanvasRunNode
+
+    if detail.history_eligibility != "eligible" or not detail.task_locations or any(
+        task.role != "input" or task.state != "history" for task in detail.task_locations
+    ):
+        return False
+    uploads = [row for row in usages if row.usage_kind != "canvas_run"]
+    if not uploads or not await _ordinary_upload(db, detail.id, detail.projects, uploads):
+        return False
+    node_ids = [row.source_ref.partition(":")[2] for row in usages if row.usage_kind == "canvas_run"]
+    tasks = await db.scalars(select(CanvasRunNode.task_id).where(CanvasRunNode.id.in_(node_ids)))
+    return set(tasks) == {task.task_id for task in detail.task_locations}
 
 
 async def _deletion_revision(db, file_id, usages, project_count, *, history=None):
