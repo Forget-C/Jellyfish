@@ -499,6 +499,7 @@ const provider = createHttpServer(async (request, response) => {
       answer = proposed ? { role: 'assistant', content: '请核对验收要求' }
         : { role: 'assistant', tool_calls: [{ id: 'proposal', type: 'function', function: preview(groups) }] }
     } else if (result && process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
+      assert.ok(names.includes('request_canvas_check'))
       answer = messages.some(item => item.tool_call_id === 'once') ? { role: 'assistant', content: '收到' }
         : { role: 'assistant', tool_calls: [{ id: 'once', type: 'function', function: {
           name: 'request_canvas_check', arguments: JSON.stringify({ card_id: 'check', target_card_id: 'target', focus: '换手',
@@ -945,9 +946,12 @@ const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'p
 captureBackend(backend, output)
 let server, browser, worker
 function startWorker() {
-  worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', 'tests.worker_process', '--sqlite-root', output], {
+  const mysqlCheck = process.env.CANVAS_ASSISTANT_CHECK_ONLY && process.env.CANVAS_ASSISTANT_MYSQL_URL
+  const entry = mysqlCheck
+    ? ['tests.canvas_text_check_worker'] : ['tests.worker_process', '--sqlite-root', output]
+  worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', ...entry], {
     cwd: join(root, '../backend'),
-    env: { ...process.env, DATABASE_URL: 'sqlite+aiosqlite:///' + join(output, 'browser.sqlite'),
+    env: { ...process.env, ...(!mysqlCheck && { DATABASE_URL: 'sqlite+aiosqlite:///' + join(output, 'browser.sqlite') }),
       CANVAS_BROWSER_DATABASE: join(output, 'browser.sqlite'), CANVAS_BROWSER_MEDIA_STORAGE: join(output, 'media'),
       S3_PUBLIC_BASE_URL: api, S3_BUCKET_NAME: '', S3_ENDPOINT_URL: '', S3_ORPHAN_CLEANUP_SCOPE: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1392,7 +1396,7 @@ try {
       request_id: 'focus', expected_revision: free.revision, document: { ...free.document, cards: [{
         id: 'target', type: 'model.text', model_id: 'browser-assistant-model',
         prompt: { segments: [{ id: 'body', kind: 'text', text: '左手持伞' }] },
-      }, { id: 'check', type: 'review.check', acceptance_requirements: [{ id: 'permanent', content: '保持构图' }] }],
+      }, { id: 'check', type: 'review.check', check_model_id: 'browser-assistant-model', acceptance_requirements: [{ id: 'permanent', content: '保持构图' }] }],
       edges: [{ id: 'observe', source_card: 'target', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' }],
       input_order: { check: { check_basis: ['observe'] } } },
     }) })
@@ -1406,15 +1410,22 @@ try {
     await panel.getByRole('button', { name: '发送消息' }).click()
     const question = panel.getByRole('form', { name: '创作问题' })
     await question.getByText(/本次专项.*target.*换手.*browser-assistant-model.*预计调用 1 次/).waitFor()
+    const observer = await browser.newContext()
+    const reports = async () => (await (await observer.request.get(url + '/checks/check/reports')).json()).data
+    assert.deepEqual(await reports(), [])
     assert.equal(reviewCalls.length, 0)
     await question.getByRole('button', { name: '确认验收' }).click()
     await panel.getByText(/已提交单次验收/).waitFor()
     await panel.getByRole('button', { name: '关闭画布助手' }).click()
-    const reports = async () => (await (await fetch(url + '/checks/check/reports')).json()).data
     const [queued] = await reports()
     assert.equal(queued.executions[0].status, 'queued')
+    console.log(queued.id)
     startWorker()
-    for (let n = 0; n < 120 && !(await reports())[0].results.length; n++) await delay(100)
+    for (let n = 0; n < 450 && !(await reports())[0].results.length; n++) await delay(100)
+    const completed = await reports()
+    assert.deepEqual(completed.map(report => report.id), [queued.id])
+    assert.equal(completed[0].results.length, 1)
+    await observer.close()
     assert.deepEqual(reviewCalls.map(call => call.requirements.map(item => item.text)), [['换手']])
     await page.reload()
     await open()
