@@ -58,6 +58,9 @@ try {
     document: { ...other.document, cards: [...other.document.cards, { id: 'reuse', type: 'content.image', file_id: kept },
       { id: 'empty', type: 'content.image' }] } } }))
   console.log(id, canvas.id, other.id, original, kept, historical)
+  const deletedSource = async () => (await get(files + query + '&shortcut=deleted_card&canvas_id=' + canvas.id))
+    .items.map(item => item.id).sort()
+  assert.deepEqual(await deletedSource(), [])
   const card = page.locator('[data-card-id="m"]')
   await openSummaryMenu(card)
   await card.getByRole('button', { name: '删除卡片', exact: true }).press('Enter')
@@ -85,6 +88,7 @@ try {
   assert.equal((await data(await replay())).run_id, receipt.run_id)
   assert.ok(!(await get(path + query)).document.cards.some(row => row.id === 'm'))
   await check(false)
+  assert.deepEqual(await deletedSource(), [kept, historical].sort())
   const unknown = await data(await client.post(files + '/upload', { multipart: {
     project_id: id, usage_kind: 'generation_upload', source_ref: canvas.id + ':unverified:upload',
     file: { name: 'unknown.png', mimeType: 'image/png', buffer: images[0] },
@@ -125,6 +129,7 @@ try {
   assert.equal(reopened.document.cards.find(row => row.id === 'empty').file_id, original)
   assert.deepEqual(await locations(original), [[other.id, 'empty']])
   await check(true)
+  assert.equal(provider.calls.length, 1)
   console.log('reopened')
 } finally {
   provider?.close()

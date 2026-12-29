@@ -88,7 +88,7 @@ try {
   console.log('source', id, canvas.id, result.task_id, original.id)
   const other = id + '-other'
   await post(studio + '/chapters', { id: other, project_id: id, index: 2, title: other, raw_text: '下场。' })
-  async function selectOriginal() {
+  const selectOriginal = async () => {
     const next = await post(studio + '/chapters/' + other + '/canvases' + query + '&request_id=' + randomUUID())
     await page.goto(url.replace(chapter, other).replace(canvas.id, next.id))
     await openCardList(page)
@@ -103,9 +103,9 @@ try {
     assert.equal((await saved).status(), 200)
     const reopened = await get(studio + '/generation-canvases/' + next.id + query)
     assert.equal(reopened.document.cards.find(row => row.id === card).file_id, original.id)
-    return next.id
+    return { canvasId: next.id, cardId: card }
   }
-  const saved = await selectOriginal()
+  const { canvasId: saved, cardId: savedCardId } = await selectOriginal()
   const locations = async () => (await detail(original.id)).canvas_locations.map(row => row.canvas_id).sort()
   assert.deepEqual(await locations(), [canvas.id, saved].sort())
   const tenant = initialGrants.default
@@ -116,15 +116,67 @@ try {
   assert.deepEqual(await locations(), [canvas.id, saved].sort())
   await download()
   console.log('reader denied, uses retained', saved)
-  await data(await client.delete(source))
+  assert.equal((await client.delete(source)).status(), 409)
+  // 同一原件同时用于来源、他章和本章另一张独立画布中的两张内容卡。
+  const trial = await post(source + '/canvases' + query + '&request_id=' + randomUUID())
+  const trialPath = studio + '/generation-canvases/' + trial.id + query
+  const editTrial = async (before, cards) => {
+    await data(await client.put(trialPath, { data: {
+      request_id: randomUUID(), expected_revision: before.revision, document: { ...before.document, cards },
+    } }))
+    return get(trialPath)
+  }
+  const withCards = await editTrial(trial, [...trial.document.cards,
+    { id: 'first', type: 'content.image', file_id: original.id },
+    { id: 'second', type: 'content.image', file_id: original.id },
+  ])
+  const savedPath = studio + '/generation-canvases/' + saved + query
+  const savedCanvas = await get(savedPath)
+  const savedCard = savedCanvas.document.cards.find(card => card.id === savedCardId)
+  const reader = { headers: { 'X-Synth-User': 'reader' } }
+  const retained = async (sourcePresent, trialCards) => {
+    const expected = [
+      [other, saved, savedCard.id, 'card_content'],
+      ...trialCards.map(card => [chapter, trial.id, card, 'card_content']),
+    ]
+    if (sourcePresent) expected.push([chapter, canvas.id, 'm', 'current_output'])
+    const read = await data(await page.request.get(backend + files + '/' + original.id, reader))
+    for (const view of [read, await detail(original.id)]) {
+      assert.equal(view.deleted, false)
+      assert.equal(view.deletion_status, null)
+      assert.deepEqual(view.projects, { [id]: id })
+      assert.equal(view.visible_usage_count, expected.length)
+      assert.deepEqual(view.canvas_locations.map(row =>
+        [row.chapter_id, row.canvas_id, row.card_id, row.kind]).sort(), expected.sort())
+    }
+    const otherCanvas = await data(await page.request.get(backend + savedPath, reader))
+    assert.equal(otherCanvas.revision, savedCanvas.revision)
+    assert.deepEqual(otherCanvas.document.cards.find(card => card.id === savedCard.id), savedCard)
+    const image = await page.request.get(backend + files + '/' + original.id + '/download', reader)
+    assert.deepEqual(await image.body(), images[result.outputs.find(row => row.file_id === original.id).ordinal])
+    assert.equal(calls.length, 1)
+  }
+  await retained(true, ['first', 'second'])
+  const remaining = await editTrial(withCards, withCards.document.cards.filter(card => card.id !== 'first'))
+  assert.deepEqual(remaining.document.cards.filter(card => card.file_id === original.id).map(card => card.id), ['second'])
+  await retained(true, ['second'])
+  await data(await client.delete(trialPath + '&expected_revision=' + remaining.revision))
+  assert.equal((await client.get(trialPath)).status(), 404)
+  await retained(true, [])
+  console.log('card and canvas removed', trial.id, savedCard.id)
+  const preview = await get(source + '/deletion-preview')
+  assert.deepEqual(preview.canvases.map(row => row.id), [canvas.id])
+  assert.ok(preview.shared_files.includes(original.id))
+  await post(source + '/deletion', { token: preview.token, settings: [] })
   assert.equal((await client.get(source)).status(), 404)
   assert.equal((await client.get(path + query)).status(), 404)
   await download()
   await checkLook()
   assert.deepEqual((await media()).map(row => row.id).sort(), [...items.map(row => row.id), lookFile].sort())
-  assert.deepEqual(await locations(), [saved])
+  await retained(false, [])
   for (const item of items) {
     const kept = await detail(item.id)
+    assert.equal(kept.deletion_status, null)
     assert.equal(kept.generation_task_id, null)
     assert.deepEqual(kept.task_locations, [])
     assert.equal(kept.visible_usage_count, item.id === original.id ? 1 : 0)
@@ -138,7 +190,7 @@ try {
   await search.fill(original.name)
   await search.press('Enter')
   await page.getByRole('button', { name: '预览' + original.name, exact: true }).click()
-  const selected = await selectOriginal()
+  const { canvasId: selected } = await selectOriginal()
   await page.reload()
   await page.locator('[data-card-id][data-card-type="content.image"]').waitFor()
   await post(studio + '/chapters', { id: chapter, project_id: id, index: 1, title: chapter, raw_text: '新章。' })
