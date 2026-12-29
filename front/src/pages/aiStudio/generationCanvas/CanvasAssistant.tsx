@@ -319,9 +319,10 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const [choosingDestination, setChoosingDestination] = useState(false)
   const independentChapter = !document.fixed_source?.shooting_plan_id && !document.fixed_source?.delivery && document.fixed_source?.chapter_id
   const draftText = draft.trim()
+  const resumeQuestion = !!questionKey && /^(继续|continue)[。！!]?$/i.test(draftText)
   const canSend = !!draftText && !!turns && !draftPromoting &&
     !stopping && !savingModel && !savingApproval && !uploadingReference && attachmentIds.length <= 4 && !referenceIsMissing &&
-    !pendingQuestion && !lifecycle.busy && !sending
+    (resumeQuestion || (!pendingQuestion && !lifecycle.busy)) && !sending
   const panelId = 'canvas-assistant-' + canvasId
 
   const revisionChains = useMemo(() => {
@@ -709,6 +710,12 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   })
 
   const send = async (resume?: CanvasAssistantMessage, replan = false) => {
+    // Reopen the pending decision locally. This neither submits an answer nor grants consent.
+    if (!resume && resumeQuestion) {
+      setClosedQuestion(undefined)
+      updateDraft('')
+      return
+    }
     const text = (resume?.text ?? draft).trim()
     if (!resume && /^(按此方案继续|写入画布|送审)[。！!]?$/.test(text)) {
       const latest = visibleTurns?.[visibleTurns.length - 1]
@@ -877,6 +884,11 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const answerQuestion = async (answer: string, continuation?: 'continue' | 'defer') => {
     const turnId = pendingServerRequest?.request_id
     if (!turnId || !pendingQuestion || !answer.trim() || sendingNow.current) return
+    // Deferral keeps the original question pending. Only an answer resumes the agent.
+    if (!pendingQuestion.continuation && /^(暂缓(?:这一项)?|defer)[。！!]?$/i.test(answer.trim())) {
+      setClosedQuestion(questionKey)
+      return
+    }
     const bound = bindChatSession('canvas', canvasId, conversationGeneration)
     const questionId = pendingQuestion.id
     sendingNow.current = true
@@ -1389,7 +1401,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
             </div> },
         ]} />}</div>}
         {!activeRequestId && pendingServerRequest && <div>
-          {pendingQuestion && questionKey ? <WorkbenchChatDecisionEntry key={questionKey} title={uiText('创作问题')}
+          {pendingQuestion && questionKey ? <WorkbenchChatDecisionEntry key={questionKey} title={closedQuestion === questionKey ? uiText('继续回答') : uiText('创作问题')}
             summary={<span>{pendingQuestion.text}</span>} placement={decisionPlacement(questionKey)}>
             <form aria-label={uiText('创作问题')} onSubmit={event => {
               event.preventDefault()
@@ -1557,7 +1569,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
                 <Sender aria-label={uiText("给画布助手发消息")} value={draft}
                   placeholder={uiText("输入问题，或输入 / 查看提问建议")}
                   className="canvas-assistant-sender" suffix={false}
-                  autoSize={{ minRows: 2, maxRows: 4 }} disabled={draftPromoting || draftLocked}
+                  autoSize={{ minRows: 2, maxRows: 4 }} disabled={draftPromoting || (draftLocked && !questionKey)}
                   onChange={value => {
                     updateDraft(value.slice(0, 16000))
                     if (value === '/' || suggestionsOpen) onTrigger(value === '/' ? undefined : false)
