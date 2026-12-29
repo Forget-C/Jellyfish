@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os'
 import { selectImage } from './lookConfirmations.mjs'
 import assert from 'node:assert/strict'
 import { closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
@@ -30,6 +31,8 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
   const document = structuredClone(cv.document)
   const shot = document.cards.find(c => c.id === entry.card_id)
   const model = document.cards.find(c => c.id === shot.productions[0].model_card_id)
+  assert.deepEqual(model.input_bindings, [])
+  assert.equal(shot.productions[0].position_id, position.position_id)
   const text = '青年林渡门左递表'
   model.model_id = 'story-image-model'
   model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text })
@@ -66,7 +69,7 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
       assert.ok(await select.isEnabled())
       if (name === '采用视角默认图') {
         await select.scrollIntoViewIfNeeded()
-        await page.screenshot({ path: process.env.TMPDIR + '/reference-desktop.png' })
+        await page.screenshot({ path: tmpdir() + '/reference-desktop.png' })
       }
       await select.press('Enter')
       await closeCanvasDetails(page)
@@ -92,7 +95,7 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
       assert.deepEqual(blocked.input.media, [])
       await allowText(true)
     }
-    const result = await runCasting({ keyboard: openCastingCard, page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+    const result = await runCasting({ openWithKeyboard: openCastingCard, page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
       members: member ? [member] : [], prompt: text, media, previous, beforeRun: async () => {
         assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasks)
       } })
@@ -151,7 +154,7 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
   await mobile.getByRole('combobox', { name: '选择定妆套别' }).selectOption(young.look_id)
   const primary = mobile.getByRole('button', { name: '采用主图', exact: true })
   await primary.scrollIntoViewIfNeeded()
-  await page.screenshot({ path: process.env.TMPDIR + '/reference-mobile.png' })
+  await page.screenshot({ path: tmpdir() + '/reference-mobile.png' })
   const after = await read(controls)
   assert.deepEqual(after.media_calls, media)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])

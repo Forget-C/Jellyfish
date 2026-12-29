@@ -71,15 +71,15 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
 }
 
 export async function runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
-  members, prompt, media, beforeRun, previous = [], previewOnly = false, keyboard = false }) {
+  members, prompt, media, beforeRun, previous = [], previewOnly = false, openWithKeyboard }) {
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + cv.id)
-  const open = keyboard || openCanvasCard
+  const open = openWithKeyboard || openCanvasCard
   const detail = await open(page, model.id)
   const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
   const precheck = detail.getByRole('button', { name: '预检运行' })
-  const [responsePreview] = await Promise.all([pending('/precheck'), keyboard ? precheck.press('Enter') : precheck.click()])
+  const [responsePreview] = await Promise.all([pending('/precheck'), openWithKeyboard ? precheck.press('Enter') : precheck.click()])
   const check = (await responsePreview.json()).data
   console.log('预检', JSON.stringify(check.input))
   assert.ok(check.can_run, JSON.stringify(check.diagnostics))

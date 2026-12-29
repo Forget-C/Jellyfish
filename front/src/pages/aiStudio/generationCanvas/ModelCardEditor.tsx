@@ -1,3 +1,4 @@
+import { CastingInputs } from './CastingInputs'
 import { departments } from './CanvasDesign'
 import type { VideoCard } from './videoCardOptions'
 import { nextReviewCard, positionBasis, positionDraft } from './positionDraft'
@@ -387,6 +388,10 @@ export function ModelRenderer({ smartRequest, promptRequest, card: raw, savedCar
       {' · '}{uiText("实际音轨未核验")}
     </small>}
     <div ref={setReferenceTools} />
+    {card.type === 'model.image' && linkedShot && capability?.input_ports.includes('image') &&
+      !resolved.compiled?.media?.some(item => item.design_sources?.length) &&
+      <CastingInputs document={document} card={card as ImageModelCard} candidates={resolved.candidates}
+        disabled={disabled || busy || documentPending || resolved.loading || !!resolved.error} onChange={onChange} />}
     <section aria-label={uiText("候选参考区")}>{references}</section>
     <section role="region" aria-label={uiText("已保存直接输入")}>
       <small>{uiText("已保存 revision")} {videoCompilation?.revision ?? resolved.revision ?? savedRevision} {uiText("· 本地修改保存后更新")}</small>
