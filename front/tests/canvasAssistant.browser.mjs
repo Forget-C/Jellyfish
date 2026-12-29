@@ -174,7 +174,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) assert.doesNotMatch(JSON.stringify(messages), /无关背景配色/)
-  if (proposalOnly || groupsOnly || raceConflicts || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
+  if (proposalOnly || groupsOnly || raceConflicts || process.env.CANVAS_ASSISTANT_PREPARE_ONLY || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
     if (stopCompletion) await new Promise(resolve => replyGates.set('writer', resolve))
@@ -1410,7 +1410,9 @@ try {
     assert.deepEqual(edited.map(item => item.id), ['hand', 'general'])
     assert.equal(edited[0].content, '仅核对右手握伞')
     assert.deepEqual((await (await fetch(url + '/checks/check/reports')).json()).data, [])
-    console.log('Assistant requirements edited', free.id)
+    assert.equal(videoRequests.length, 0)
+    assert.equal(reviewCalls.length, 0)
+    console.log('Assistant requirements edited', free.id, proposalRequests.length)
   } else if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
     const url = canvasApi + '/' + free.id
     const headers = { 'Content-Type': 'application/json' }

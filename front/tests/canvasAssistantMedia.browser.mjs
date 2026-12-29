@@ -17,12 +17,14 @@ const api = 'http://127.0.0.1:' + apiPort
 const canvases = api + '/api/v1/studio/generation-canvases'
 const browserBase = 'http://127.0.0.1:' + webPort
 const observed = []
+let requestCount = 0
 const delivery = ['delivery', 'pointer-delivery'].includes(process.env.CANVAS_ASSISTANT_ATTACHMENT_ONLY)
 const delegation = specialists && await import('./canvasAssistantSpecialists.mjs')
 const provider = createHttpServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks))
+  requestCount++
   if (specialists) return delegation.respond(body, response)
   const { model, messages, stream } = body
   if (delivery) observed.push(messages)
@@ -153,6 +155,7 @@ async function checkMedia(page, canvas, png) {
     '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
   await upload({ name: '声画样片.mp4', mimeType: 'video/mp4', buffer: clip })
   await panel.getByRole('button', { name: '移除 声画样片', exact: true }).waitFor()
+  const beforeReview = requestCount
   await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('请审看声画是否同步，尤其是第 5 秒')
   await panel.getByRole('button', { name: '发送消息' }).click()
   await history.getByText('素材 1 的前三秒有连续画面和音轨。建议保留现有节奏。第 5 秒超出素材范围，无法判断。', { exact: true }).waitFor()
@@ -167,7 +170,8 @@ async function checkMedia(page, canvas, png) {
   assert.match(received, /参考素材 1 .*声画样片/)
   assert.deepEqual((await (await fetch(canvases + '/' + canvas.id + '/runtime')).json()).data.runs, [])
   assert.deepEqual((await (await fetch(canvases + '/' + canvas.id)).json()).data.document, canvas.document)
-  console.log('Ordinary review', canvas.id, observed.length)
+  assert.equal(requestCount - beforeReview, 3)
+  console.log('Ordinary review', canvas.id, requestCount - beforeReview)
   await add.waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: join(output, 'reference-history-narrow.png') })
