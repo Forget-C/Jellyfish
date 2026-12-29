@@ -32,6 +32,8 @@ from app.services.chapters import plan_delivery
 from app.schemas.studio.shooting_plans import PlanCopy, PlanEditorRequest, PlanEditorRead, PlanSave, PlanSummary, PlanRead, PlanSync, PlanSyncResult
 from app.services.chapters.local_cast import show_cast
 from app.services.chapters.plan_look_photos import show_photos
+from app.schemas.plan_assistant import PlanDiscussion, PlanExchange
+from app.services.chapters import plan_assistant
 from app.services.chapters import plan_copy, plan_deletion, shooting_plans, plan_editor, plan_sync
 from app.services.chapters.plan_direction import DirectionRequest, submit_direction
 from app.schemas.studio.production_objects import ProductionObject
@@ -942,6 +944,27 @@ async def get_shooting_plan(
     await show_cast(db, chapter, plan, view)
     await show_photos(db, chapter, plan, view)
     return success_response(view)
+
+
+@router.get("/{chapter_id}/shooting-plans/{plan_id}/assistant", operation_id="plan_assistant_history")
+async def plan_assistant_history(
+    chapter_id: str, plan_id: UUID, db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[list[PlanExchange]]:
+    """按方案读取原场次与专业，不触发模型调用。"""
+    await require_chapter(db, chapter_id, "read")
+    await shooting_plans.read(db, chapter_id, str(plan_id))
+    return success_response(await plan_assistant.history(db, chapter_id, str(plan_id)))
+
+
+@router.post("/{chapter_id}/shooting-plans/{plan_id}/assistant", operation_id="discuss_shooting_plan")
+async def discuss_shooting_plan(
+    chapter_id: str, plan_id: UUID, body: PlanDiscussion,
+    db: TenantAsyncSession = Depends(get_tenant_db, scope="function"),
+) -> ApiResponse[PlanExchange]:
+    """使用已保存的场次依据讨论专业设计。"""
+    await require_chapter(db, chapter_id, "read")
+    chapter = await require_chapter(db, chapter_id, "execute")
+    return success_response(await plan_assistant.discuss(db, chapter, str(plan_id), body))
 
 
 @router.get("/{chapter_id}/shooting-plans/{plan_id}/discard-preview", operation_id="preview_plan_discard")

@@ -1,3 +1,4 @@
+import { PlanAssistant } from './PlanAssistant'
 import { confirmPlanDiscard } from './confirmPlanDiscard'
 import { usePlanTask } from './usePlanTask'
 import { ProjectPlaceSelect } from './ProjectPlaceSelect'
@@ -147,6 +148,8 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       <strong>{heading}</strong>
       {!target && <Button disabled={busy || !first} onClick={() => first && choose(first.id)}>{acting ? t('编辑人物表演') : camera ? t('编辑摄影方向') : t('编辑美术与环境')}</Button>}
     </Space>
+    {!acting && plan && !plan.first_delivery && <PlanAssistant key={plan.id} plan={plan}
+      department={camera ? 'camera' : 'art'} target={target} choose={choose} order={order} />}
     {acting && <CueSummary plan={plan} />}
     {targets.map(({ id, label, scene }) => Object.prototype.hasOwnProperty.call(rows, id) && <div key={id}>
       <strong>{order.includes(scene.id) ? t('已采用') : t('范围外')} · {label}</strong>

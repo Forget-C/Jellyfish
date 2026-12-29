@@ -143,6 +143,7 @@ export type { ApiResponse_list_HomeRecentAsset__ } from './models/ApiResponse_li
 export type { ApiResponse_list_HomeRecentCanvas__ } from './models/ApiResponse_list_HomeRecentCanvas__';
 export type { ApiResponse_list_IdentityProposal__ } from './models/ApiResponse_list_IdentityProposal__';
 export type { ApiResponse_list_ModelCapabilityVerificationRead__ } from './models/ApiResponse_list_ModelCapabilityVerificationRead__';
+export type { ApiResponse_list_PlanExchange__ } from './models/ApiResponse_list_PlanExchange__';
 export type { ApiResponse_list_PlanSummary__ } from './models/ApiResponse_list_PlanSummary__';
 export type { ApiResponse_list_ProductionObject__ } from './models/ApiResponse_list_ProductionObject__';
 export type { ApiResponse_list_ProjectDifference__ } from './models/ApiResponse_list_ProjectDifference__';
@@ -178,6 +179,7 @@ export type { ApiResponse_PaginatedData_PromptTemplateSummary__ } from './models
 export type { ApiResponse_PaginatedData_ProviderRead__ } from './models/ApiResponse_PaginatedData_ProviderRead__';
 export type { ApiResponse_PlanDiscardPreview_ } from './models/ApiResponse_PlanDiscardPreview_';
 export type { ApiResponse_PlanEditorRead_ } from './models/ApiResponse_PlanEditorRead_';
+export type { ApiResponse_PlanExchange_ } from './models/ApiResponse_PlanExchange_';
 export type { ApiResponse_PlanRead_ } from './models/ApiResponse_PlanRead_';
 export type { ApiResponse_PlanSyncResult_ } from './models/ApiResponse_PlanSyncResult_';
 export type { ApiResponse_ProjectActorLinkRead_ } from './models/ApiResponse_ProjectActorLinkRead_';
@@ -807,8 +809,10 @@ export type { PlanCopy } from './models/PlanCopy';
 export type { PlanDecision } from './models/PlanDecision';
 export type { PlanDirection } from './models/PlanDirection';
 export type { PlanDiscardPreview } from './models/PlanDiscardPreview';
+export type { PlanDiscussion } from './models/PlanDiscussion';
 export type { PlanEditorRead } from './models/PlanEditorRead';
 export type { PlanEditorRequest } from './models/PlanEditorRequest';
+export type { PlanExchange } from './models/PlanExchange';
 export type { PlanLoss } from './models/PlanLoss';
 export type { PlanRead } from './models/PlanRead';
 export type { PlanRequirements } from './models/PlanRequirements';

@@ -28,6 +28,7 @@ import type { ApiResponse_list_ChapterImpact__ } from '../models/ApiResponse_lis
 import type { ApiResponse_list_ChapterRecord__ } from '../models/ApiResponse_list_ChapterRecord__';
 import type { ApiResponse_list_DependentProposal__ } from '../models/ApiResponse_list_DependentProposal__';
 import type { ApiResponse_list_IdentityProposal__ } from '../models/ApiResponse_list_IdentityProposal__';
+import type { ApiResponse_list_PlanExchange__ } from '../models/ApiResponse_list_PlanExchange__';
 import type { ApiResponse_list_PlanSummary__ } from '../models/ApiResponse_list_PlanSummary__';
 import type { ApiResponse_list_ProductionObject__ } from '../models/ApiResponse_list_ProductionObject__';
 import type { ApiResponse_list_ProjectDifference__ } from '../models/ApiResponse_list_ProjectDifference__';
@@ -39,6 +40,7 @@ import type { ApiResponse_PaginatedData_ChapterRead__ } from '../models/ApiRespo
 import type { ApiResponse_PaginatedData_OutlineMatch__ } from '../models/ApiResponse_PaginatedData_OutlineMatch__';
 import type { ApiResponse_PlanDiscardPreview_ } from '../models/ApiResponse_PlanDiscardPreview_';
 import type { ApiResponse_PlanEditorRead_ } from '../models/ApiResponse_PlanEditorRead_';
+import type { ApiResponse_PlanExchange_ } from '../models/ApiResponse_PlanExchange_';
 import type { ApiResponse_PlanRead_ } from '../models/ApiResponse_PlanRead_';
 import type { ApiResponse_PlanSyncResult_ } from '../models/ApiResponse_PlanSyncResult_';
 import type { ApiResponse_PromptFillReceipt_ } from '../models/ApiResponse_PromptFillReceipt_';
@@ -87,6 +89,7 @@ import type { IdentityGroup } from '../models/IdentityGroup';
 import type { ObjectBatch } from '../models/ObjectBatch';
 import type { OrganizationRequest } from '../models/OrganizationRequest';
 import type { PlanCopy } from '../models/PlanCopy';
+import type { PlanDiscussion } from '../models/PlanDiscussion';
 import type { PlanEditorRequest } from '../models/PlanEditorRequest';
 import type { PlanSave } from '../models/PlanSave';
 import type { PlanSync } from '../models/PlanSync';
@@ -2807,6 +2810,60 @@ export class StudioChaptersService {
         return __request(OpenAPI, {
             method: 'PUT',
             url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Plan Assistant History
+     * 按方案读取原场次与专业，不触发模型调用。
+     * @returns ApiResponse_list_PlanExchange__ Successful Response
+     * @throws ApiError
+     */
+    public static planAssistantHistory({
+        chapterId,
+        planId,
+    }: {
+        chapterId: string,
+        planId: string,
+    }): CancelablePromise<ApiResponse_list_PlanExchange__> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/assistant',
+            path: {
+                'chapter_id': chapterId,
+                'plan_id': planId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Discuss Shooting Plan
+     * 使用已保存的场次依据讨论专业设计。
+     * @returns ApiResponse_PlanExchange_ Successful Response
+     * @throws ApiError
+     */
+    public static discussShootingPlan({
+        chapterId,
+        planId,
+        requestBody,
+    }: {
+        chapterId: string,
+        planId: string,
+        requestBody: PlanDiscussion,
+    }): CancelablePromise<ApiResponse_PlanExchange_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/chapters/{chapter_id}/shooting-plans/{plan_id}/assistant',
             path: {
                 'chapter_id': chapterId,
                 'plan_id': planId,

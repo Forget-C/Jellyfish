@@ -23,18 +23,17 @@ from app.services.studio.project_access import require_project
 MODEL_CHANGED = 'ASSISTANT_MODEL_CHANGED'
 
 
-@dataclass(frozen=True)
-class CanvasAgentAccess:
-    """主助手、并行子任务与工具共用不可变原范围，各自打开短会话。"""
+class AssistantDispatch:
+    """画布及方案共用的外发核权、模型冻结和执行预占。"""
 
     access: TenantAccess
-    project_id: str | None
-    canvas_id: str
-    token: str | None
-    references: tuple[tuple[str, int], ...]
-    sources: tuple[ReferenceMedia, ...]
+    progress_lock: asyncio.Lock
 
-    progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
+    async def lock_session(self, db):
+        raise NotImplementedError
+
+    async def verify(self):
+        raise NotImplementedError
 
     def dispatch(self, model, provider, budget=None, caps=None, *, compact=None, received=None):
         """绑定到传输层，子 Agent、压缩和自动重试沿用原模型及取材范围。"""
@@ -51,7 +50,7 @@ class CanvasAgentAccess:
                 # 取得进展锁和会话行锁后才核权并读取模型。独立审批已由审批事务锁定。
                 session = None
                 if caps or compact:
-                    session = await db.get(CanvasAssistantSession, self.canvas_id, with_for_update=True)
+                    session = await self.lock_session(db)
                 await self.verify()
                 try:
                     item = await get_model_by_category(db, ModelCategoryKey.text, model_or_id=basis.model_id)
@@ -70,6 +69,27 @@ class CanvasAgentAccess:
             return None
 
         return authorize
+
+
+@dataclass(frozen=True)
+class CanvasAgentAccess(AssistantDispatch):
+    """主助手、并行子任务与工具共用不可变原范围，各自打开短会话。"""
+
+    access: TenantAccess
+    project_id: str | None
+    canvas_id: str
+    token: str | None
+    references: tuple[tuple[str, int], ...]
+    sources: tuple[ReferenceMedia, ...]
+
+    progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, compare=False)
+
+    async def lock_session(self, db):
+        """锁定画布会话，确保预占和结算落在同一记录。"""
+        return await db.get(CanvasAssistantSession, self.canvas_id, with_for_update=True)
+
+    def turn_scope(self, session, request_id):
+        return f"canvas:{self.canvas_id}:{session.conversation_generation}:{request_id}"
 
     async def verify(self):
         """先重核会话主人与租约，再判断外部画布和媒体是否仍可用。"""
