@@ -231,6 +231,16 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     await verifyTrial()
     if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
+    if (process.argv.includes('--paired-playback')) {
+      await closeCanvasDetails(page)
+      const { pairedPlayback } = await import('./pairedPlayback.mjs')
+      const before = await read(tasks)
+      await pairedPlayback({ page, studio, b, read, save, shot, made })
+      assert.deepEqual(await read(tasks), before)
+      assert.deepEqual((await read(b('/runtime'))).runs, runtime.runs)
+      await verifyCalls(after, [...passive, ...media])
+      await verifyTrial()
+    }
     if (manualSeven) {
       await closeCanvasDetails(page)
       if (continuity) {
