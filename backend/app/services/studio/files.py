@@ -25,7 +25,7 @@ from app.core.contracts.file_service import (
     FileUsageRecord, FileUsageUpdate, FileView, GeneratedOutputSource, InvalidFileRange, InvalidGeneratedOutput,
 )
 from app.core.contracts.generation import APPEARANCE_IMAGE_TARGETS
-from app.core.contracts.storage import StorageBackend, StoredFileMissing
+from app.core.contracts.storage import StorageBackend, StorageFailure, StoredFileMissing
 from app.core.tenant_access import TenantAsyncSession, TenantSession
 from app.core.tenant_storage import TenantStorageBackend
 from app.models.studio import FileItem, FileType
@@ -233,8 +233,19 @@ class StudioFileService:
             pending = await self._metadata.list_pending_deletions(after_id=after_id, limit=limit)
         for item in pending:
             try:
+                # 逐对象核实上轮结果。仅明确缺失可跳过，单侧故障不阻塞另一侧。
+                complete = True
                 for key in item.keys:
-                    await self._storage.delete_file(key=key)
+                    try:
+                        await self._storage.get_file_info(key=key)
+                        await self._storage.delete_file(key=key)
+                    except StoredFileMissing:
+                        continue
+                    except StorageFailure:
+                        complete = False
+                        logger.warning("file cleanup storage failure: file=%s", item.id)
+                if not complete:
+                    continue
                 async with self._transaction():
                     await self._metadata.mark_deleted(item.id, utcnow())
             except Exception as error:
