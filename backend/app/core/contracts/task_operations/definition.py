@@ -7,7 +7,7 @@ from typing import Generic, Literal, TypeVar, cast, get_args
 
 from pydantic import BaseModel, ValidationError
 
-from .feedback import Feedback, FeedbackBinding, FeedbackError
+from .feedback import Feedback, FeedbackBinding, FeedbackError, Waiting
 
 Action = Literal["submit", "query", "poll", "cancel", "download", "resume", "answer"]
 ActionHandler = Callable[[str], object]
@@ -52,7 +52,7 @@ class OperationDefinition(Generic[InputT]):
         if self.provider_mode not in ("direct", "remote"):
             raise ValueError(f"invalid_provider_mode: {reference}")
         object.__setattr__(self, "feedback", frozenset(self.feedback))
-        if not self.feedback <= {"stage", "progress", "body"}:
+        if not self.feedback <= {"stage", "progress", "body", "checkpoint", "wait"}:
             raise ValueError(f"invalid_feedback: {reference}")
         actions = self.required_actions.union(self.actions)
         if not actions.issubset(get_args(Action)):
@@ -106,6 +106,10 @@ class OperationDefinition(Generic[InputT]):
 
         if isinstance(result, ReportedFailure):
             raise ValueError("reported_failure")
+        if isinstance(result, Waiting):
+            if feedback is None or "wait" not in self.feedback:
+                raise FeedbackError("feedback_denied")
+            return feedback.accept_wait(result)
         if self.output_model is None:
             return result
         try:

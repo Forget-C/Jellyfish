@@ -45,11 +45,59 @@ class Progress:
     percent: int
 
 
+def _references(values: tuple[str, ...]) -> bool:
+    return isinstance(values, tuple) and all(
+        isinstance(value, str) and value.strip() for value in values
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Checkpoint:
+    """业务解释依据及范围引用。独立保留的片段不代表整体采用。"""
+
+    basis: str
+    completed: tuple[str, ...]
+    retained: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not (
+            _references((self.basis,)) and _references(self.completed)
+            and _references(self.retained) and set(self.retained) <= set(self.completed)
+        ):
+            raise FeedbackError("invalid_checkpoint")
+
+
+@dataclass(frozen=True, slots=True)
+class Waiting:
+    """仅传递接续依据，不交付或启动新工作。"""
+
+    request_id: str
+    checkpoint: Checkpoint
+    pending: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not (
+            _references((self.request_id,)) and isinstance(self.checkpoint, Checkpoint)
+            and self.pending and _references(self.pending)
+            and set(self.pending).isdisjoint(self.checkpoint.completed)
+        ):
+            raise FeedbackError("invalid_wait")
+
+    def continuation(self, request_id: str, basis: str) -> tuple[str, ...]:
+        """业务提供核实后的当前依据，只有原工作可沿用待处理范围。"""
+        if request_id != self.request_id:
+            raise FeedbackError("wrong_request")
+        if basis != self.checkpoint.basis:
+            raise FeedbackError("basis_changed")
+        return self.pending
+
+
 class Feedback:
     """执行器只持有业务回调。"""
 
     stage: Callable[[Literal["running", "saving"]], None]
     progress: Callable[[int], None]
+    checkpoint: Callable[[Checkpoint], None]
     body: Callable[[str], None]
 
 
@@ -59,8 +107,18 @@ class FeedbackBinding:
 
     claim: Claim
     current: Callable[[], Claim | None]
-    receive: Callable[[Claim, Stage | Progress], None]
+    receive: Callable[[Claim, Stage | Progress | Checkpoint], None]
     receive_body: Callable[[Claim, str], None] | None = None
+    checkpoints: tuple[Checkpoint, ...] = ()
+    waits: tuple[Waiting, ...] = ()
+
+    def accept_wait(self, value: Waiting) -> Waiting:
+        """等待作为独立结果返回，不能穿过成功输出路径。"""
+        for approved in self.waits:
+            if approved == value and approved.request_id == self.claim.request_id:
+                self.require(frozenset({"wait"}))
+                return approved
+        raise FeedbackError("feedback_denied")
 
     def require(self, actions: frozenset[str]) -> None:
         """执行前及每次接收前重核当前领取事实和动作范围。"""
@@ -100,4 +158,16 @@ class FeedbackBinding:
                 receive(self.claim, text)
 
             callbacks.body = body
+        if "checkpoint" in declared:
+
+            def checkpoint(value: Checkpoint) -> None:
+                """只转发可信侧批准的对象，避免附带执行器私有数据。"""
+                for approved in self.checkpoints:
+                    if approved == value:
+                        self.require(frozenset({"checkpoint"}))
+                        self.receive(self.claim, approved)
+                        return
+                raise FeedbackError("feedback_denied")
+
+            callbacks.checkpoint = checkpoint
         return callbacks

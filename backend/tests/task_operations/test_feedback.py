@@ -198,3 +198,86 @@ def test_api_and_worker_agree_on_output_validation():
     definition = OperationDefinition("copy", 1, Input, lambda data: data)
     with pytest.raises(ValueError, match="capability_mismatch: copy@1 output_model"):
         OperationRegistry.assemble_pair([definition], [replace(definition, output_model=Input)])
+
+
+def test_only_approved_checkpoint_survives_invalid_updates():
+    from app.core.contracts.task_operations.feedback import Checkpoint
+
+    claim = replace(CLAIM, allowed=frozenset({"checkpoint"}))
+    current = claim
+    events = []
+    saved = Checkpoint("basis-1", ("part-1",), ("part-1",))
+
+    def execute(data, feedback):
+        nonlocal current
+        feedback.checkpoint(saved)
+        with pytest.raises(ValueError, match="feedback_denied"):
+            feedback.checkpoint(replace(saved, completed=("private",)))
+        for current in (replace(claim, round_id="old"),
+                        replace(claim, context=CONTEXT.model_copy(update={"target": "other"}))):
+            with pytest.raises(ValueError, match="feedback_denied"):
+                feedback.checkpoint(saved)
+        raise RuntimeError("private")
+
+    binding = FeedbackBinding(claim, lambda: current, lambda _, event: events.append(event),
+                              checkpoints=(saved,))
+    definition = OperationDefinition("copy", 1, Input, execute, feedback=claim.allowed)
+    with pytest.raises(ValueError, match="execution_exception"):
+        invoke_submission(OperationRegistry([definition]), CONTEXT, REQUEST, feedback=binding)
+    assert events == [saved]
+
+
+@pytest.mark.parametrize("case", ["wait", "stale", "target", "private", "undeclared"])
+def test_wait_returns_only_approved_original_work_without_delivery(case):
+    from app.core.contracts.task_operations.feedback import Checkpoint, Waiting
+
+    claim = replace(CLAIM, allowed=frozenset({"checkpoint", "wait"}))
+    current = claim
+    events = []
+    saved = Checkpoint("basis-1", ("part-1",), ("part-1",))
+    waiting = Waiting("request", saved, ("part-2",))
+
+    def execute(data, feedback):
+        nonlocal current
+        feedback.checkpoint(saved)
+        if case == "stale":
+            current = None
+        if case == "target":
+            current = replace(claim, context=CONTEXT.model_copy(update={"target": "other"}))
+        if case == "private":
+            return replace(waiting, pending=("private",))
+        return waiting
+
+    binding = FeedbackBinding(claim, lambda: current, lambda _, event: events.append(event),
+                              checkpoints=(saved,), waits=(waiting,))
+    actions = claim.allowed - {"wait"} if case == "undeclared" else claim.allowed
+    definition = OperationDefinition("copy", 1, Input, execute, feedback=actions, output_model=Input)
+
+    def submit():
+        return invoke_submission(OperationRegistry([definition]), CONTEXT, REQUEST, feedback=binding)
+
+    if case == "wait":
+        result = submit()
+        assert result == waiting
+        assert result.continuation("request", "basis-1") == ("part-2",)
+        with pytest.raises(ValueError, match="basis_changed"):
+            result.continuation("request", "basis-2")
+        with pytest.raises(ValueError, match="wrong_request"):
+            result.continuation("other", "basis-1")
+    else:
+        with pytest.raises(ValueError, match="feedback_denied"):
+            submit()
+    assert events == [saved]
+
+
+def test_invalid_continuation_references_cannot_be_approved():
+    from app.core.contracts.task_operations.feedback import Checkpoint, Waiting
+
+    saved = Checkpoint("basis", ("first",))
+    with pytest.raises(ValueError, match="invalid_checkpoint"):
+        replace(saved, retained=("unknown",))
+    with pytest.raises(ValueError, match="invalid_checkpoint"):
+        replace(saved, basis=" ")
+    for pending in ((), ("first",), ("",), ["mutable"]):
+        with pytest.raises(ValueError, match="invalid_wait"):
+            Waiting("request", saved, pending)
