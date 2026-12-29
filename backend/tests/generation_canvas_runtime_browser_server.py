@@ -1711,7 +1711,7 @@ async def set_control(body: dict = Body(...)):
         if key in body:
             control[key] = body[key]
     if storyboard_video_fixture or portrait_fixture:
-        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'fail_media_upload'):
+        for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
             if key in body:
                 control[key] = body[key]
     if storyboard_design_stacks and 'add_storyboard_content' in body:
@@ -2448,6 +2448,8 @@ if __name__ == '__main__':
 
         def readable_path(key, operation):
             path = object_path(key)
+            if key == control.get('offline_media_key'):
+                raise ClientError({'Error': {'Code': 'ServiceUnavailable'}}, operation)
             if key == control.get('unavailable_media_key') or not path.exists():
                 raise ClientError({'Error': {'Code': 'NoSuchKey'}}, operation)
             return path

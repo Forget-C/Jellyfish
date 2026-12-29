@@ -16,13 +16,13 @@ async function openCastingCard(page, id) {
   return detail
 }
 
-export async function withdrawCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
+export async function withdrawCasting({ imported, page, read, send, studio, controls, api, canvasUrl, target, cv, rec,
   callsBefore, tasksBefore, young, actor, buffers, choices, button, save, open, prepare, list }) {
   await page.setViewportSize({ width: 1920, height: 1200 })
   const endpoint = path => canvasUrl.replace('?', path + '?')
   const plan = await read(target)
   assert.equal(callsBefore.analysis_calls.length, 1)
-  assert.equal(callsBefore.media_calls.length, 1)
+  assert.equal(callsBefore.media_calls.length, imported ? 0 : 1)
   assert.equal(rec.canvas_revision, cv.revision)
   assert.equal(rec.plan_id, plan.id)
   assert.equal(rec.revision, plan.revision)
@@ -33,17 +33,21 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
   const model = document.cards.find(c => c.id === shot.productions[0].model_card_id)
   assert.deepEqual(model.input_bindings, [])
   assert.equal(shot.productions[0].position_id, position.position_id)
-  const text = '青年林渡门左递表'
+  const text = imported ? '青年林渡门左递表，遮脸不揭示身份' : '青年林渡门左递表'
+  if (imported) {
+    assert.ok(JSON.stringify(document.fixed_source.shot_basis[shot.id]).includes(text))
+    buffers.set(imported.copy.id, imported.buffer)
+  }
   model.model_id = 'story-image-model'
   model.prompt.segments.push({ id: crypto.randomUUID(), kind: 'text', text })
   const order = []
-  for (const member of choices) {
+  for (const member of imported ? [imported.copy, ...choices] : choices) {
     const image = { id: crypto.randomUUID(), type: 'content.image', file_id: member.file_id }
     document.cards.push(image)
     const edge = { id: crypto.randomUUID(), source_card: image.id, source_port: 'image', target_card: model.id, target_port: 'image' }
     document.edges.push(edge)
     order.push(edge.id)
-    if (member === choices[0]) model.input_bindings.push({ id: crypto.randomUUID(), input_port: 'image', prompt_owned: false,
+    if (member === (imported?.copy ?? choices[0])) model.input_bindings.push({ id: crypto.randomUUID(), input_port: 'image', prompt_owned: false,
       source: { canvas_id: cv.id, card_id: image.id, port_id: 'image', position: 0 } })
   }
   document.input_order[model.id] = { image: order }
@@ -54,9 +58,14 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
     await page.getByRole('link', { name: '打开画布', exact: true }).click()
     await page.waitForURL('**/canvases/' + cv.id)
     const detail = await openCastingCard(page, model.id)
-    if (name) {
+    if (name === '取消采用') {
+      await detail.getByRole('button', { name: /^取消采用/ }).first().press('Enter')
+      await closeCanvasDetails(page)
+      await button('保存画布').click()
+      await page.getByLabel('画布保存状态').filter({ hasText: '已保存' }).waitFor()
+    } else if (name) {
       await detail.getByText('按出镜位置选图', { exact: true }).press('Enter')
-      const group = detail.getByRole('group', { name: /青年林渡.*门左.*递表/ })
+      const group = detail.getByRole('group', { name: imported && name === '采用本镜指定' ? /青年林渡.*门左.*young$/ : /青年林渡.*门左.*递表/ })
       if (name === '采用主图' || name === '采用视角默认图') await group.getByRole('button', { name: '核对默认参考', disabled: false }).press('Enter')
       if (name === '采用视角默认图') {
         const look = group.getByRole('combobox', { name: '选择定妆套别' })
@@ -81,7 +90,7 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
     const row = basis.appearances.find(a => a.participant_id === 'young')
     assert.equal(row.casting.actor_id, actor.id)
     console.log('范围', name, ready.revision, JSON.stringify(row), JSON.stringify(basis.shot.staging.players[0]))
-    if (!member) {
+    if (!member && !imported) {
       assert.equal(row.casting.omitted, true)
       assert.equal(row.reference_file_id, null)
       const allowText = supported => send(api + '/api/v1/llm/models/story-image-model', {
@@ -129,6 +138,79 @@ export async function withdrawCasting({ page, read, send, studio, controls, api,
     console.log('更新', action, await response.text())
     await button('返回画布列表').click()
     await button('拍摄设计').waitFor()
+  }
+  if (imported) {
+    const { copy, original, project } = imported
+    const deny = denied_projects => send(controls, { subject: ['default', 'member'], denied_projects })
+    const download = item => page.request.get(studio + '/files/' + item.file_id + '/download')
+    const reject = async item => {
+      const res = await download(item)
+      console.log('禁止读取', item.file_id, res.status())
+      assert.ok([403, 404].includes(res.status()))
+    }
+    assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasksBefore)
+    await deny([project.id])
+    // 普通成员看不到管理员的准备任务，切换主体后单独记录制作基线。
+    tasks = await read(api + '/api/v1/film/tasks')
+    assert.deepEqual(tasks.items, [])
+    await reject(original)
+    assert.deepEqual(await (await download(copy)).body(), imported.buffer)
+    await take(null, copy)
+    const pinned = choices[3]
+    assert.equal(document.fixed_source.shot_basis[shot.id].shot.staging.players[0].spans[0].reference.file_id, pinned.file_id)
+    await take('采用片段指定', pinned)
+    const url = studio + '/entities/character/' + young.character_id + '/looks/' + young.look_id
+    await selectImage(send, url, young.id, 'primary')
+    assert.equal((await read(url.slice(0, url.lastIndexOf('/')))).find(look => look.id === young.look_id)
+      .images.find(image => image.is_primary).file_id, young.file_id)
+    await take(null, pinned)
+    const before = await read(endpoint('/precheck'), { card_id: model.id })
+    assert.ok(before.can_run)
+    const stale = async statuses => {
+      const response = await page.request.post(endpoint('/runs'), { data: {
+        request_id: crypto.randomUUID(), preview_token: before.preview_token,
+      } })
+      console.log('拒绝旧预检', response.status(), await response.text())
+      assert.ok(statuses.includes(response.status()))
+    }
+    await deny(['canvas-project'])
+    await reject(pinned)
+    await stale([403, 404])
+    const blocked = await page.request.post(endpoint('/precheck'), { data: { card_id: model.id } })
+    assert.ok([403, 404].includes(blocked.status()))
+    await deny([])
+    const missing = item => send(controls, { unavailable_media_key: item ? 'files/' + item.file_id + '.png' : null })
+    const verifyBlocked = async code => {
+      const detail = await openCastingCard(page, model.id)
+      const response = page.waitForResponse(r => r.url().includes('/precheck?'))
+      await detail.getByRole('button', { name: '预检运行' }).press('Enter')
+      const pre = (await (await response).json()).data
+      console.log('缺图', JSON.stringify(pre.diagnostics))
+      assert.equal(pre.can_run, false)
+      assert.ok(!pre.preview_token)
+      const issue = pre.diagnostics.find(d => d.code === code)
+      assert.ok(issue)
+      await page.getByRole('dialog', { name: '运行预检' }).getByText(issue.message, { exact: false }).first().waitFor()
+      await page.reload()
+    }
+    await send(controls, { offline_media_key: 'files/' + pinned.file_id + '.png' })
+    await page.reload()
+    await verifyBlocked('REFERENCE_STORAGE_UNAVAILABLE')
+    await send(controls, { offline_media_key: null })
+    await take(null, pinned)
+    await missing(pinned)
+    await stale([400, 409, 422])
+    await page.reload()
+    await verifyBlocked('OUTPUT_MISSING')
+    await take('采用本镜指定', choices[2])
+    await missing(choices[2])
+    await take('取消采用', null)
+    await missing(null)
+    const after = await read(controls)
+    assert.deepEqual(after.media_calls, media)
+    for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
+      assert.deepEqual(after[key], callsBefore[key])
+    return
   }
   await take(null, choices[0])
   await take('采用片段指定', choices[3])
