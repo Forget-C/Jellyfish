@@ -11,6 +11,7 @@ from app.services.studio.file_usages import ordinary_ownership, removable_upload
 from app.models.task import Task, TaskInput, TaskOutput
 from app.models.generation_canvas import GenerationCanvas
 from app.services.generation_canvas.file_usage import current_file_usage
+from app.services.generation_canvas.files import canvas_usage_chapter
 from app.models.studio import FileItem, FileUsage, Project
 from app.services.studio.file_receipts import file_confirmation, save_confirmation
 from app.services.studio.file_scope import private_library_candidate
@@ -122,6 +123,7 @@ async def _require_project_released(db, file_id, project_id):
     canvases = await db.scalars(select(GenerationCanvas).where(GenerationCanvas.project_id == project_id))
     for canvas in canvases:
         try:
+            await canvas_usage_chapter(db, canvas)
             usage = await current_file_usage(db, canvas, {file_id})
         except (HTTPException, ValidationError) as error:
             raise FileConflict("无法核实本项目的画布使用") from error
