@@ -52,7 +52,8 @@ export function FileDeletion({ file, projectId, onAccepted }: {
           : uiText("无项目归属。删除后所有人都无法再使用原件，且不可恢复。")}</p>
       <p>{uiText("删除后保留文件记录，无法再预览或下载原件。")}</p>
       {status === 'draft' && <Alert type="warning" message={uiText("请先保存或放弃其他标签页中未保存的选图，再重新核对删除。")} />}
-      {status === 'failed' && <Alert type="warning" message={reason || uiText("未能确认删除结果，请重新打开文件核对归属、使用和权限。")} />}
+      {status === 'failed' && <Alert type="warning" message={reason || uiText("未能确认删除结果，请以核对进度为准。")}
+        description={!reason && <FileDeletionProgress key={file.id} fileId={file.id} />} />}
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => {
           setStatus('idle')
