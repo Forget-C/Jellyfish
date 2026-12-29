@@ -392,7 +392,7 @@ async def reserve_approval(access, db, body, caps, model_id, evidence):
     if (state.get('model_id') != model_id or state.get('initiator') != principal.user.user_id
             or state.get('tenant_id') != principal.membership.tenant_id
             or state.get('project_id') != access.project_id or has_pending_dispatch(state)
-            or (turn.approval_requests or {}).get('edit') != evidence.request_id):
+            or evidence.request_id not in {(turn.approval_requests or {}).get(key) for key in ('edit', 'layout')}):
         raise HTTPException(409, 'Canvas approval execution unavailable')
     # 会话锁阻止新轮受理。旧提案以同操作最新终态的累计申请，不重开旧余额。
     latest = await db.scalar(select(CanvasAssistantTurn).where(

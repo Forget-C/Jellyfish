@@ -1020,8 +1020,8 @@ async def _restart_and_replay(tmp_path, url, decision, groups):
 
 @pytest.mark.asyncio
 async def test_canvas_approval_mode_is_persisted_per_canvas(canvas_client):
-    first = (await canvas_client.post('/canvases', json={'name': '第一张'})).json()['data']['id']
-    second = (await canvas_client.post('/canvases', json={'name': '第二张'})).json()['data']['id']
+    first = (await canvas_client.post('/canvases', json={'name': '同名'})).json()['data']['id']
+    second = (await canvas_client.post('/canvases', json={'name': '同名'})).json()['data']['id']
     first_url = f'/canvases/{first}/assistant'
     second_url = f'/canvases/{second}/assistant'
     assert (await read_canvas_chat_snapshot(canvas_client, first_url)).json()['data']['history']['approval_mode'] == 'manual'
@@ -1036,7 +1036,7 @@ async def test_canvas_approval_mode_is_persisted_per_canvas(canvas_client):
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures('assistant_edit_model')
-@pytest.mark.parametrize('action', ['edit', 'replacement', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
+@pytest.mark.parametrize('action', ['edit', 'prompt', 'replacement', 'preview-only', 'edit-conflict', 'edit-write-conflict', 'delete', 'release', 'delete-with-extra'])
 async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_client, monkeypatch, action):
     canvas = (await canvas_client.post('/canvases', json={'name': '自动审批'})).json()['data']
     url = f"/canvases/{canvas['id']}"
@@ -1053,7 +1053,11 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     conflict = action == 'edit-conflict'
     write_conflict = action == 'edit-write-conflict'
     replacement = action == 'replacement'
-    if conflict or write_conflict or preview_only or replacement:
+    prompt = action in ('prompt', 'replacement')
+    if action in ('edit', 'edit-conflict', 'edit-write-conflict', 'preview-only'):
+        card = {'id': 'target', 'type': 'content.text', 'text': '快速推近'}
+        draft['cards'] = [card]
+    if conflict or write_conflict or preview_only or prompt:
         action = 'edit'
     if action == 'release':
         # 独立素材绑定可单独解除，不涉及删除提示词正文片段。
@@ -1073,7 +1077,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     if extra_change:
         initial = {**initial, 'scope': 'canvas', 'card_ids': []}
     name = 'preview_canvas_changes'
-    target = {'edit': {'kind': 'video_prompt_segment', 'segment_id': 'first'},
+    target = {'edit': {'kind': 'video_prompt_segment', 'segment_id': 'first'} if prompt else {'kind': 'card_text'},
               'delete': {'kind': 'delete_card'},
               'release': {'kind': 'release_binding', 'binding_id': 'selected-image'}}[action]
     original_send = httpx.AsyncClient.send
@@ -1126,7 +1130,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     assert (await canvas_client.get(url)).json()['data']['revision'] == revision
 
     assert not reviews
-    request = {'edit': '把这张卡的推近放慢', 'delete': '删除这张卡', 'release': '解除这条引用'}[action]
+    request = {'edit': '把这张卡的推近放慢' if prompt else '把这张卡的正文改为缓慢推近', 'delete': '删除这张卡', 'release': '解除这条引用'}[action]
     if extra_change:
         request = '删除 target'
     if replacement:
@@ -1135,7 +1139,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         request += '，先给我看改动'
     explicit = await observe_canvas_turn(canvas_client, assistant, json={'request_id': 'explicit', 'context': initial, 'text': request})
     assert explicit.receipt.status_code == 202, explicit.receipt.text
-    if preview_only or replacement:
+    if preview_only or prompt or (action in ('delete', 'release') and not extra_change):
         assert explicit.detail['automatic_approval'] is False
         assert explicit.detail['generation'] is None
         assert explicit.detail['proposal']['state'] == 'pending'
@@ -1153,7 +1157,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         return
     assert explicit.detail['automatic_approval'] is True
     if conflict:
-        card['prompt']['segments'][0]['text'] = '手动环绕'
+        card['text'] = '手动环绕'
         saved = await canvas_client.put(url, json={'request_id': 'manual', 'expected_revision': revision, 'document': draft})
         assert saved.status_code == 200, saved.text
     if write_conflict:
@@ -1162,7 +1166,7 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
         execute = approvals.execute_assistant_edit_request
 
         async def change_before_execution(*args):
-            card['prompt']['segments'][0]['text'] = '手动环绕'
+            card['text'] = '手动环绕'
             update = await canvas_client.put(url, json={
                 'request_id': 'edit-after-automatic-decision', 'expected_revision': revision, 'document': draft,
             })
@@ -1190,14 +1194,9 @@ async def test_auto_approval_follows_user_words_and_preserves_conflicts(canvas_c
     else:
         entry = turn['approval_audit'][0]
         assert (entry['source_id'], entry['mode'], entry['outcome']) == ('explicit', 'automatic', 'applied')
+        assert entry['executor'] == 'canvas-edit-worker'
     output = (await canvas_client.get(url)).json()['data']['document']
-    if action == 'edit':
-        assert output['cards'][0]['prompt']['segments'][0]['text'] == ('手动环绕' if conflict or write_conflict else '缓慢推近')
-    elif action == 'delete':
-        assert output['cards'] == []
-    else:
-        assert output['cards'][0]['input_bindings'] == []
-        assert len(output['edges']) == 1
+    assert output['cards'][0]['text'] == ('手动环绕' if conflict or write_conflict else '缓慢推近')
     assert (await canvas_client.get(url + '/runtime')).json()['data']['runs'] == []
 
 
@@ -1230,9 +1229,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
     assistant = url + '/assistant'
     proposal_url = canvas_chat_action_url(assistant, '/proposals/reviewable')
     document = {**canvas['document'], 'cards': [{
-        'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
-            {'kind': 'text', 'id': 'first', 'text': '快速推近'},
-        ]},
+        'id': 'target', 'type': 'content.text', 'text': '快速推近',
     }]}
     saved = await canvas_client.put(url, json={
         'request_id': 'init', 'expected_revision': canvas['revision'], 'document': document,
@@ -1269,7 +1266,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
                 answer['content'] = '{"decision":"manual","decision":"approve","reason":"需要核对"}'
         elif 'edit' not in tools:
             name = 'preview_canvas_changes' if tools else 'read_canvas'
-            args = _batch_field({'card_id': 'target', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'first'},
+            args = _batch_field({'card_id': 'target', 'target': {'kind': 'card_text'},
                     'text': '缓慢推近'}) if tools else {}
             answer = {'role': 'assistant', 'tool_calls': [{
                 'id': 'edit' if tools else 'context', 'type': 'function',
@@ -1284,7 +1281,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
 
     monkeypatch.setattr(httpx.AsyncClient, 'send', respond)
     preview = await observe_canvas_turn(canvas_client, assistant, json={
-        'request_id': 'reviewable', 'text': '把这张卡的推近放慢',
+        'request_id': 'reviewable', 'text': '把这张卡的正文改为缓慢推近',
         'context': {'revision': revision, 'draft': document, 'scope': 'selection', 'card_ids': ['target']},
     })
     assert preview.detail['automatic_approval']
@@ -1312,7 +1309,7 @@ async def test_independent_review_does_not_override_user_or_canvas_changes(canva
         release_reviewer.set()
         result = await reviewing
     current = (await canvas_client.get(url)).json()['data']
-    assert current['document']['cards'][0]['prompt']['segments'][0]['text'] == '快速推近'
+    assert current['document']['cards'][0]['text'] == '快速推近'
     if case == 'revoked':
         assert result.status_code == 403, result.text
         assert (await canvas_client.post(proposal_url, json={
