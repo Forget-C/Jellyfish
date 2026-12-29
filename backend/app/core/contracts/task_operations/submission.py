@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
 
+from .feedback import FeedbackBinding
 from .registry import OperationRegistry
 
 
@@ -31,10 +32,17 @@ class TrustedContext(OperationReference):
     project_id: Identifier | None = None
     expected_revision: Identifier | None = None
 
-    def dispatch(self, registry: OperationRegistry, payload: dict[str, object]) -> object:
+    def dispatch(
+        self, registry: OperationRegistry, request_id: str, payload: dict[str, object],
+        feedback: FeedbackBinding | None = None,
+    ) -> object:
         """只执行本次核准的操作版本，校验后交给登记执行器。"""
+        if feedback is not None and (
+            feedback.claim.context != self or feedback.claim.request_id != request_id
+        ):
+            raise ValueError("feedback_denied")
         operation = registry.lookup(self.operation_key, self.operation_version)
-        return operation.run_validated(payload)
+        return operation.run_validated(payload, feedback)
 
 
 # 只保护平台控制字段。业务模型仍需约束自身的资料语义，不按正文内容推断权限。
@@ -92,8 +100,9 @@ def validate_submission(context: TrustedContext, request: dict[str, object]) -> 
 
 
 def invoke_submission(
-    registry: OperationRegistry, context: TrustedContext, request: dict[str, object]
+    registry: OperationRegistry, context: TrustedContext, request: dict[str, object],
+    *, feedback: FeedbackBinding | None = None,
 ) -> object:
     """使用可信引用调用登记的业务执行器，直接返回当次输出。"""
     data = validate_submission(context, request)
-    return context.dispatch(registry, dict(data.payload))
+    return context.dispatch(registry, data.request_id, dict(data.payload), feedback)

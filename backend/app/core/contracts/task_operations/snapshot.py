@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .feedback import FeedbackBinding
 from .registry import OperationRegistry
 from .submission import Identifier, TrustedContext, validate_submission
 
@@ -50,9 +51,11 @@ class InputSnapshot:
             raise ValueError("outside_wait")
         return replace(self, decision=(wait_id, choice, source))
 
-    def invoke(self, registry: OperationRegistry) -> object:
+    def invoke(
+        self, registry: OperationRegistry, *, feedback: FeedbackBinding | None = None
+    ) -> object:
         """仅交给原操作版本，每次从冻结参数独立解码。"""
-        return self.context.dispatch(registry, json.loads(self.parameters))
+        return self.context.dispatch(registry, self.request_id, json.loads(self.parameters), feedback)
 
 
 def capture_input(

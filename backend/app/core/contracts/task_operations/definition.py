@@ -3,9 +3,11 @@
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Generic, Literal, TypeVar, get_args
+from typing import Generic, Literal, TypeVar, cast, get_args
 
 from pydantic import BaseModel, ValidationError
+
+from .feedback import Feedback, FeedbackBinding
 
 Action = Literal["submit", "query", "poll", "cancel", "download", "resume", "answer"]
 ActionHandler = Callable[[str], object]
@@ -19,7 +21,7 @@ class OperationDefinition(Generic[InputT]):
     operation_key: str
     operation_version: int
     input_model: type[InputT]
-    execute: Callable[[InputT], object]
+    execute: Callable[[InputT], object] | Callable[[InputT, Feedback], object]
     call_mode: Literal["sync", "async"] = "sync"
     return_mode: Literal["once", "incremental"] = "once"
     provider_mode: Literal["direct", "remote"] = "direct"
@@ -27,6 +29,8 @@ class OperationDefinition(Generic[InputT]):
 
     actions: Mapping[Action, ActionHandler] = field(default_factory=dict)
     required_actions: frozenset[Action] = frozenset()
+
+    feedback: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         """装配前固定能力快照，必需动作缺失时拒绝整项定义。"""
@@ -40,6 +44,9 @@ class OperationDefinition(Generic[InputT]):
             raise ValueError(f"invalid_return_mode: {reference}")
         if self.provider_mode not in ("direct", "remote"):
             raise ValueError(f"invalid_provider_mode: {reference}")
+        object.__setattr__(self, "feedback", frozenset(self.feedback))
+        if not self.feedback <= {"stage"}:
+            raise ValueError(f"invalid_feedback: {reference}")
         actions = self.required_actions.union(self.actions)
         if not actions.issubset(get_args(Action)):
             raise ValueError(f"invalid_actions: {reference}")
@@ -63,6 +70,19 @@ class OperationDefinition(Generic[InputT]):
             raise ValueError(f"invalid_input: {reason}") from None
         return data
 
-    def run_validated(self, payload: dict[str, object]) -> object:
+    def run_validated(
+        self, payload: dict[str, object], feedback: FeedbackBinding | None = None
+    ) -> object:
         """只向执行器传递符合本版约定的输入。"""
-        return self.execute(self.validate_input(payload))
+        data = self.validate_input(payload)
+        if self.feedback:
+            if feedback is None:
+                raise ValueError("missing_feedback")
+            scope = feedback.claim.context
+            if (scope.operation_key, scope.operation_version) != (
+                self.operation_key, self.operation_version
+            ):
+                raise ValueError("feedback_denied")
+            execute = cast(Callable[[InputT, Feedback], object], self.execute)
+            return execute(data, feedback.bind(self.feedback))
+        return cast(Callable[[InputT], object], self.execute)(data)
