@@ -34,7 +34,8 @@ const replacePrompt = stalePreview || jointReview || process.argv.includes('--re
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
 const compareEntries = process.argv.includes('--compare-entries')
-const produceStunt = process.argv.includes('--produce-stunt')
+const effectiveSettings = process.argv.includes('--effective-settings')
+const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt')
 const saveFirst = ['single', 'control'].find(mode => process.argv.includes('--save-first=' + mode))
 const produceStill = !!saveFirst || produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
@@ -124,7 +125,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
-  env: { ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
+  env: { ...(effectiveSettings && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -188,7 +190,7 @@ async function run(layout, index) {
       id: 'other-video', name: stunt || transition ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { ...((jointReview || jointConfig) && { max_prompt_chars: 20 }), video_modes: {
         text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
-        ...(transition ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
+        ...(transition || effectiveSettings ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
           max_references: 1, duration_by_resolution: { '720p': [5] } } } : {}),
         ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': updateConfig ? [5, 6, 8] : [5] } } } : {}),
@@ -2883,15 +2885,15 @@ async function run(layout, index) {
         stuntFile, image, sameContent, distinct, renameReferences, detail, receipt })
     }
     if (produceStill) {
-      const { produceStartImage } = await import('./produceStartImage.mjs')
       if (saveFirst) {
         const { saveFirstTrial } = await import('./saveFirst.mjs')
         return saveFirstTrial({ page, list, canvas, shot, studio, query, read, controls, image, api, baseline, other, uploadStill, mode: saveFirst })
       }
-      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries })
+      const { produceStartImage } = await import('./produceStartImage.mjs')
+      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings })
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
-        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt })
+        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
       }
     }
     return

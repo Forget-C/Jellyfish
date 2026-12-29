@@ -179,7 +179,13 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
 
   const scenes = new Map(shots.map(shot => {
     const shotId = shot.shot_id || canvas.storyboard?.shots.find(item => item.card_id === shot.id)?.shot_id
-    return [shot.id, shotId ? canvas.storyboard?.scenes?.find(item => item.shot_ids.includes(shotId)) : undefined]
+    const basis = canvas.fixed_source?.shot_basis?.[shot.id]
+    // 拍摄方案交付的镜头沿用固定场次，跨场镜头在每个相关场次均可勾选。
+    const related = basis
+      ? (basis.cross_scenes?.length ? basis.cross_scenes : [{ id: basis.scene.id, scene_number: basis.scene_number }])
+        .map(scene => ({ scene_id: scene.id, title: t('第 {{count}} 场', { count: scene.scene_number }) }))
+      : canvas.storyboard?.scenes?.filter(item => shotId && item.shot_ids.includes(shotId)) ?? []
+    return [shot.id, related] as const
   }))
   const shownScenes = new Set<string>()
   const row = (card: Model) => {
@@ -357,22 +363,25 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     </Flex>
     {filter !== '全部' && !visibleIds.length && <Empty description={t('没有符合筛选条件的生成卡')} />}
     {shots.map(shot => {
-      const scene = scenes.get(shot.id)
+      const related = scenes.get(shot.id) ?? []
       const open = expanded.includes(shot.id)
       const productions = shot.productions ?? []
       const ids = productions.map(item => item.model_card_id)
       if (filter !== '全部' && !ids.some(visible)) return null
       const title = canvas.display_titles?.['card:' + shot.id] || shot.name || t('镜头卡')
       const positions = arrangedPositions(shot)
-      const firstInScene = scene && !shownScenes.has(scene.scene_id)
-      if (scene) shownScenes.add(scene.scene_id)
       return <section key={shot.id}>
-        <Flex gap="small" wrap>
-          {scene && <small>{scene.title}</small>}
-          {firstInScene && checkbox(t('选择{{name}}', { name: scene.title }),
-            shots.filter(item => scenes.get(item.id) === scene).flatMap(item => item.productions?.map(link => link.model_card_id) ?? []),
-            t('选择本场'))}
-        </Flex>
+        {related.map(scene => {
+          const firstInScene = !shownScenes.has(scene.scene_id)
+          shownScenes.add(scene.scene_id)
+          return <Flex key={scene.scene_id} gap="small" wrap>
+            <small>{scene.title}</small>
+            {firstInScene && checkbox(t('选择{{name}}', { name: scene.title }),
+              shots.filter(item => scenes.get(item.id)?.some(row => row.scene_id === scene.scene_id))
+                .flatMap(item => item.productions?.map(link => link.model_card_id) ?? []),
+              t('选择本场'))}
+          </Flex>
+        })}
         {checkbox(t('选择{{name}}', { name: title }), ids, t('选择本镜'))}
         <Button variant="quiet" aria-expanded={open} onClick={() => toggle(shot.id)}>
           {title}
