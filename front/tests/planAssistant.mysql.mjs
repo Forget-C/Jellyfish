@@ -7,10 +7,11 @@ const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+const art = process.argv.includes('--single-art')
 const single = process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
-const openGoal = eligibility || process.argv.includes('--open-goal')
+const openGoal = art || eligibility || process.argv.includes('--open-goal')
 const workspaceReturn = process.argv.includes('--workspace-return')
 const partial = workspaceReturn || process.argv.includes('--partial')
 const deliver = partial || process.argv.includes('--full')
@@ -40,12 +41,12 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
   }
   if (deliver && received.length > 2) return { role: 'assistant', content: '延续门框构图。' }
   return messages.some(m => m.tool_call_id === 'skill')
-    ? { role: 'assistant', content: openGoal ? advice : partial ? '**建议贴近门框。**' : '建议贴近门框。' }
+    ? { role: 'assistant', content: art ? '沿用首场红门，其他场次分别核对。' : openGoal ? advice : partial ? '**建议贴近门框。**' : '建议贴近门框。' }
     : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -72,7 +73,12 @@ async function run() {
   if (!deliver && !openGoal) lines.push('第三场开门')
   if (openGoal) lines.push('第三场开门', '第四场天亮')
   const scenes = lines.map((text, i) => ({ id: 's' + i, location: '门外', items: [{ id: 'a' + i, kind: 'action', text }] }))
-  const chapter = await send(path, { structured_script: { scenes } }, 'PATCH')
+  const objects = art ? [{ id: 'guard', name: '门卫', origin: 'manual' }] : undefined
+  if (art) {
+    scenes[2].participants = [{ id: 'visitor', name: '门卫', object_id: 'guard' }]
+    scenes[2].items[0].participant_ids = ['visitor']
+  }
+  const chapter = await send(path, { structured_script: { scenes, objects } }, 'PATCH')
   let candidate
   const create = async name => {
     const url = path + '/shooting-plans/' + crypto.randomUUID()
@@ -141,6 +147,53 @@ async function run() {
     await page.getByRole('textbox', { name: '决定内容' }).fill('保持悬念')
     await click('保存并采用')
     await page.getByText('已采用 · 导演阐述').waitFor()
+    if (art) {
+      await click('编辑美术与环境')
+      const scene = page.getByLabel('美术场次')
+      await scene.selectOption('s0')
+      await page.getByLabel('本场美术决定', { exact: true }).fill('人工例外：门框保持红色')
+      await click('采用美术决定')
+      await click('编辑美术与环境')
+      await scene.selectOption('s0')
+      await click('与助手讨论美术')
+      const authorize = page.getByRole('button', { name: '授权助手补本场美术' })
+      assert.equal(await authorize.count(), 0)
+      const project = studio + '/projects/canvas-project'
+      const [adopted, originalProject, originalChapter] = await Promise.all([a, project, path].map(url => reread(url)))
+      assert.equal(adopted.shared_looks?.length ?? 0, 0)
+      await page.getByLabel('给方案助手发消息').fill('前三场美术怎么设计？')
+      await click('发送消息')
+      await page.getByText('沿用首场红门，其他场次分别核对。').waitFor({ timeout: 15000 })
+      assert.equal(received.length, 2)
+      for (const line of [...lines.slice(0, 3), '保持悬念', '门框保持红色']) assert.ok(received[0].includes(line), line)
+      assert.doesNotMatch(received[0], /第四场天亮/)
+      assert.equal((await send(controls)).direction_calls?.length ?? 0, 0)
+      await scene.selectOption('s1')
+      await send(controls, { report_mode: 'blocked' })
+      await authorize.click({ timeout: 4000 })
+      await page.getByText('美术设计受阻 · 表达要求冲突').waitFor({ timeout: 15000 })
+      assert.deepEqual(await reread(a), adopted)
+      await send(controls, { report_mode: 'done' })
+      await scene.selectOption('s2')
+      await authorize.click({ timeout: 4000 })
+      await page.getByText('美术候选待核对', { exact: true }).waitFor({ timeout: 15000 })
+      assert.equal(await authorize.count(), 0)
+      const { direction_calls: calls, media_calls: media } = await send(controls)
+      assert.equal(calls.length, 4)
+      assert.deepEqual([calls[1], calls[3]].map(call => JSON.parse(call.at(-1)).target), ['s1', 's2'])
+      assert.match(JSON.stringify(calls.slice(0, 2)), /第二场敲门/)
+      assert.doesNotMatch(JSON.stringify(calls.slice(0, 2)), /第三场开门/)
+      assert.match(JSON.stringify(calls.slice(2)), /第三场开门/)
+      assert.match(JSON.stringify(calls.slice(2)), /门卫/)
+      assert.doesNotMatch(JSON.stringify(calls.slice(2)), /第二场敲门/)
+      assert.match(JSON.stringify(calls), /保持悬念/)
+      assert.doesNotMatch(JSON.stringify(calls), /第一场关灯|第四场天亮|门框保持红色/)
+      assert.deepEqual(media, [])
+      assert.deepEqual(await reread(a), adopted)
+      assert.deepEqual(await reread(project), originalProject)
+      assert.deepEqual(await reread(path), originalChapter)
+      return
+    }
     await click('编辑摄影方向')
     const scene = page.getByLabel('摄影场次')
     await scene.selectOption('s0')

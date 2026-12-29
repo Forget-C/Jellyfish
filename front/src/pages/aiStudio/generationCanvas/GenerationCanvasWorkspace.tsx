@@ -464,7 +464,9 @@ function OwnedCanvasWorkspace({
       </CheckRepairContext.Provider>
       </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant draftComparison={serverVersion && (promptEditors.size || dirty || editor.conflict) ? {
+        <CanvasAssistant selectionRuns={runtime.outputsVerified ? runtime.snapshot.runs : undefined}
+          selectShot={frameDisabled || dirty || saving || editor.unconfirmed ? undefined : change}
+          draftComparison={serverVersion && (promptEditors.size || dirty || editor.conflict) ? {
           saved: serverVersion, cards: (document.cards ?? []).map(card => promptComparison.get(card.id) ?? card), conflict: editor.conflict, failed: failedEdit,
         } : undefined} outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}

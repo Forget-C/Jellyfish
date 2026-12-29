@@ -1,3 +1,4 @@
+import { AssistantShotSelection } from './AssistantShotSelection'
 import { assistantReferences, type AssistantReference } from './assistantReferences'
 import { chapterLocation } from '../directing/chapterNavigation'
 import { DiscussionText, pairedConversation } from '../chapter/components/PairedConversation'
@@ -86,7 +87,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   outputs?: CanvasSnapshot['current_outputs']
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
@@ -95,6 +96,8 @@ export function CanvasAssistant({ draftComparison, outputs, applyManual, writePr
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
+  selectionRuns?: CanvasSnapshot['runs']
+  selectShot?: (update: (current: CanvasDocument) => CanvasDocument) => void
   draftComparison?: { saved: CanvasDocument; cards: NonNullable<CanvasDocument['cards']>; failed: boolean; conflict: boolean }
   highlight?: AssistantHighlight
   onHighlight: (highlight: AssistantHighlight) => void
@@ -1216,6 +1219,13 @@ export function CanvasAssistant({ draftComparison, outputs, applyManual, writePr
               </WorkbenchButton>}
           </> : null}
           {!!turn.conflict_preview_versions?.length && previewApproval(turn)}
+          {displayedTurns && turn === displayedTurns[displayedTurns.length - 1] && turn !== liveTurn && !turn.stopped && !turn.error_code &&
+            !turn.preview && !turn.proposal && !pendingQuestion && !!turn.read_cards?.length &&
+            <AssistantShotSelection turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
+              openRun={runId => { close(); openRun(runId) }}
+              apply={approvalDisabled || sending || lifecycle.busy || resetting || !selectShot ? undefined : update => {
+                if (isCurrentConversation()) selectShot(update)
+              }} />}
           <AssistantProposalResult turn={turn} undone={assistantUndone} document={document} cardTitles={cardTitles}
             conflictPlacement={decisionPlacement('conflict:' + turn.request_id, true)}
             onFeedback={submitConfirmationFeedback} feedbackState={feedbackState}
