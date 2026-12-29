@@ -144,8 +144,11 @@ try {
     await dialog.getByText('已加入项目').waitFor()
     await page.reload()
     await preview.click()
-    await dialog.getByRole('link', { name: c }).click()
-    await page.getByRole('button', { name: '下载' + image.name }).waitFor()
+    const [destination] = await Promise.all([
+      page.waitForEvent('popup'), dialog.getByRole('link', { name: c }).click(),
+    ])
+    await destination.getByRole('button', { name: '下载' + image.name }).waitFor()
+    await destination.close()
     for (const id of [a, b, c]) {
       const listing = await data(await member.get(files, { params: { project_id: id } }))
       const matches = listing.items.filter(item => item.id === image.id)
