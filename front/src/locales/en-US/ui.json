@@ -10130,7 +10130,7 @@
   "选择编写目标": "Choose a card to draft for",
   "请先创建生成卡或关联已有生成卡": "Create a generation card or link an existing one first",
   "创建后进入编写，仅针对新卡，确认前不写入正文": "Draft for new cards after creation. You will review the prompt before it is applied.",
-  "只创建已核实模型的缺项，不调用智能规划、不制作。": "Only missing cards with verified models will be created. No AI planning or media generation.",
+  "主动请求后才进行智能规划。确认后只创建已核实模型的缺项，不制作。": "AI planning runs only on request. Confirm to create missing cards with verified models. No media will be generated.",
   "开始编写": "Start writing",
   "仅为选中的生成卡编写提示词，提交正文修改建议，不生成媒体，不修改设计。": "Propose prompt edits for the selected generation card only. Do not generate media or modify the design.",
   "关键图": "Key image",
