@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 import { execFileSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.hostname, '127.0.0.1')
@@ -17,7 +17,7 @@ const provider = await startAssistant(messages => {
   return next ? { role: 'assistant', tool_calls: [{ id: next[0], index: 0, type: 'function',
     function: { name: next[0], arguments: JSON.stringify(next[1]) } }] } : { role: 'assistant', content: '请核对补镜版本' }
 })
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, device, output, cleanup } = await chapterDeliveryRuntime({
   prefix: 'assistant-selection-', port: 37546, apiPort: 38546,
   env: { CHAPTER_IDENTITY_TEST: '1', PORTRAIT_BROWSER_FIXTURE: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url,
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
@@ -96,6 +96,10 @@ try {
     assert.equal((await send(path())).document.cards.find(c => c.id === frame.id).frame_origin.source_file_id, third.file_id)
   }
   await verify(false)
+  const handoff = page.getByRole('region', { name: '原件交接' })
+  await handoff.getByText(frame.file_id, { exact: false }).waitFor({ timeout: 3500 })
+  assert.ok((await handoff.innerText()).includes(third.file_id))
+  assert.ok((await handoff.innerText()).includes(second.file_id))
   await page.getByRole('button', { name: '查看运行 · ' + third.run_id }).click({ timeout: 3000 })
   await page.locator('[data-history-node="' + node.id + '"]').waitFor()
   await verify(false)
@@ -126,6 +130,62 @@ try {
   await click('画布成果')
   await click('镜头选片')
   await page.getByText(/已选用 night/).waitFor()
+  await verify(false)
+  const before = await send(path())
+  const history = await runtime()
+  await click('原件交接')
+  await handoff.getByRole('checkbox', { name: /备选 1/ }).check({ timeout: 4500 })
+  await handoff.getByRole('checkbox', { name: /独立取帧/ }).check({ timeout: 4500 })
+  await click('核对原件')
+  const review = page.getByRole('region', { name: '核对原件' })
+  const rows = review.getByRole('article')
+  await rows.nth(2).waitFor({ timeout: 5000 })
+  assert.equal(await rows.count(), 3)
+  assert.ok((await rows.nth(2).innerText()).includes(third.file_id))
+  for (const [index, file] of [whole, second, frame].entries()) {
+    const original = await page.request.get(studio + '/files/' + file.file_id + '/download')
+    assert.equal(original.status(), 200)
+    const pending = page.waitForEvent('download', { timeout: 7000 })
+    await rows.nth(index).getByRole('button', { name: '下载原件' }).click()
+    const download = await pending
+    assert.ok(download.suggestedFilename().includes(file.file_id.slice(0, 8)))
+    assert.deepEqual(await readFile(await download.path()), await original.body())
+  }
+  assert.deepEqual(await send(path()), before)
+  assert.deepEqual((await runtime()).runs, history.runs)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await click('返回选择')
+  await click('核对原件')
+  const deniedDownloads = []
+  page.on('download', file => deniedDownloads.push(file.suggestedFilename()))
+  const framePath = join(output, 'media', frame.file_id + '.png')
+  const claim = url => url.pathname.includes('/files/export/')
+  await page.route(claim, async route => {
+    await rename(framePath, framePath + '.missing')
+    await route.continue()
+  }, { times: 1 })
+  const [missing] = await Promise.all([
+    page.waitForResponse(res => claim(new URL(res.url())) && res.request().method() === 'GET'),
+    rows.nth(2).getByRole('button', { name: '下载原件' }).click(),
+  ])
+  assert.ok([404, 409].includes(missing.status()))
+  await rows.nth(2).getByRole('alert').waitFor({ timeout: 4000 })
+  assert.match(await rows.nth(2).innerText(), /原件不可用/)
+  assert.equal(await review.getByRole('button', { name: '下载原件' }).count(), 2)
+  await rename(framePath + '.missing', framePath)
+  await page.route(claim, async route => {
+    await send(controls, { subject: ['default', 'artist'], denied_projects: ['canvas-project'] })
+    await route.continue()
+  }, { times: 1 })
+  const [denied] = await Promise.all([
+    page.waitForResponse(res => claim(new URL(res.url())) && res.request().method() === 'GET'),
+    rows.nth(1).getByRole('button', { name: '下载原件' }).click(),
+  ])
+  assert.equal(denied.status(), 403)
+  assert.equal((await page.request.get(denied.url())).status(), 403)
+  assert.equal(await handoff.locator('a[href]').count(), 0)
+  assert.deepEqual(deniedDownloads, [])
+  await send(controls, { subject: ['default', 'admin'], denied_projects: [] })
   await verify(false)
   const actual = await send(controls)
   assert.equal(actual.video_posts.length, 4)
