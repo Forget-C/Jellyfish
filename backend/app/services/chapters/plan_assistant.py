@@ -1,6 +1,7 @@
 """按正式方案恢复同一话题。讨论没有画布、设计写入或媒体工具。"""
 
 import asyncio
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from uuid import uuid4
@@ -60,6 +61,33 @@ async def history(db, chapter_id, plan_id):
     return [PlanExchange.model_validate(row) for row in await _turns(db, chapter_id, plan_id)]
 
 
+def _opening_count(text):
+    """只认明确询问开头若干场的句式，其他提问保留选中场次。"""
+    match = re.match(r"^(?:请问|请帮我)?(?:怎样|如何|怎么)(?:才能|能)?(?:让|把)?前\s*([一二两三四五六七八九1-9])\s*场", text)
+    if not match:
+        return None
+    number = match[1].replace("两", "二")
+    return int(number) if number.isdigit() else "一二三四五六七八九".index(number) + 1
+
+
+def _opening_basis(plan, department, count):
+    """沿用剧本场号，范围不完整时不以其他场次补位，待核对内容不作为定稿发出。"""
+    scenes = plan.structured_script.scenes[:count]
+    if len(scenes) != count or any(scene.id not in plan.shooting_order for scene in scenes):
+        raise HTTPException(409, "请求场次超出当前拍摄范围，请核对场次")
+    decisions = getattr(plan.direction, department) if plan.direction else {}
+    reviews = plan.design_reviews.get(department, {})
+    rows = {}
+    for index, scene in enumerate(scenes, 1):
+        decision = decisions.get(scene.id)
+        design = {"已采用": decision.text} if decision else "缺项"
+        rows[f"第 {index} 场"] = {
+            "已采用剧本": scene.model_dump(mode="json", exclude_none=True),
+            "专业设计": "待核对" if reviews.get(scene.id) else design,
+        }
+    return rows
+
+
 def _basis(plan, command):
     if plan.revision != command.revision or command.scene_id not in plan.shooting_order:
         raise HTTPException(409, "方案版本或拍摄范围已变化，请重新选择场次")
@@ -67,14 +95,20 @@ def _basis(plan, command):
                         if row.id == command.scene_id)
     camera = command.department == "camera"
     role = "摄影" if camera else "美术"
-    label = f"{plan.name} · {role} · 第 {index} 场 · 修订 {plan.revision}"
-    data = {"方案": label, "已采用剧本": scene.model_dump(mode="json", exclude_none=True)}
+    count = _opening_count(command.text)
+    scope = f"前 {count} 场" if count else f"第 {index} 场"
+    label = f"{plan.name} · {role} · {scope} · 修订 {plan.revision}"
+    data = {"方案": label}
+    if count:
+        data["分场规划"] = _opening_basis(plan, command.department, count)
+    else:
+        data["已采用剧本"] = scene.model_dump(mode="json", exclude_none=True)
     direction = plan.direction
     if direction:
         if direction.statement:
             data["导演阐述"] = direction.statement
         decision = (direction.camera if camera else direction.art).get(scene.id)
-        if decision and not plan.design_reviews.get(command.department, {}).get(scene.id):
+        if not count and decision and not plan.design_reviews.get(command.department, {}).get(scene.id):
             data[role + "设计"] = decision.text
     if plan.requirements:
         requirement = (plan.requirements.cinematography_requirements if camera
