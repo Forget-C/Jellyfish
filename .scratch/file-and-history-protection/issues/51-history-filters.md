@@ -26,3 +26,5 @@
 - uv run pylint app 10/10，uv run pytest -q tests/test*file*.py -m 'not integration' 为 25 通过、1 跳过、16 排除。pnpm --dir front run typecheck、node --check 和 git diff --check 通过。定向 ESLint 仅脚本两处既有 console 警告。
 
 - 审查复验。86b0a3528 在分页与跨页全选前核对逐件可见报告。范围外项目报告的 SQLite HTTP 夹具由仍命中 clip 修复到移除报告后才重新命中。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
+
+- 533d55a6b 补验。t51.wsT6CJ 画布筛选、采用及运行中保护，旧缩略图专项 1 通过。t51.K3esWl 在整分钟填值报 Malformed value，脚本不变，新样本 t51.tHcOCu 两目录各 40 组通过，未复现同秒值，不能判定首败已修。 首败与复建见[补验索引](../evidence/final.md)。
