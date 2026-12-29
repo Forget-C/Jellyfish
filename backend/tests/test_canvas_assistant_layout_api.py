@@ -140,6 +140,13 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
         if request.url.host != 'example.test':
             return await original_send(client, request, **kwargs)
         body = json.loads(request.content)
+        if not body.get('tools'):
+            reviews.append(json.loads(body['messages'][-1]['content']))
+            return httpx.Response(200, request=request, json={
+                'id': 'layout-review', 'object': 'chat.completion', 'created': 1, 'model': body['model'],
+                'choices': [{'index': 0, 'finish_reason': 'stop', 'message': {'role': 'assistant',
+                    'content': '{"decision":"approve","reason":"移动与原话一致"}'}}],
+            })
         results = [item['tool_call_id'] for item in body['messages'] if item['role'] == 'tool']
         actions = [('read_canvas', {}), ('preview_canvas_layout', {
             'card_ids': ['left', 'right'], 'group_name': '片头',
@@ -162,6 +169,11 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     source = {'request_id': 'layout', 'text': '把这两张卡分组并向右移动',
               'context': {'draft': draft, 'revision': revision, 'scope': 'selection', 'card_ids': ['left', 'right'],
                           'layout_positions': {'left': {'x': 100, 'y': 100}, 'right': {'x': 310, 'y': 100}}}}
+    reviews = []
+    automatic = not delete_project and stop_outcome is None
+    if automatic:
+        assert (await canvas_client.patch(assistant + '/approval', json={'approval_mode': 'automatic'})).is_success
+        source['text'] = '把这两张卡分组为片头并向右移动210'
     response = await observe_canvas_turn(canvas_client, assistant, json=source)
     assert response.receipt.status_code == 202, response.receipt.text
     proposal = response.detail['layout']
@@ -169,8 +181,15 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     session = canvas_chat_url(assistant)
     decision = canvas_chat_action_url(assistant, '/layout/layout')
     assert (await canvas_client.post(decision, json={'action': 'applied'})).status_code == 409
-    approved = await canvas_client.post(decision, json={'action': 'approve'})
+    assert response.detail['automatic_approval'] == automatic
+    approved = await canvas_client.post(decision, json={'action': 'automatic' if automatic else 'approve'})
+    assert approved.status_code == 200, approved.text
     assert approved.json()['data']['state'] == 'waiting'
+    if automatic:
+        review, = reviews
+        assert review['user_request'] == source['text']
+        assert review['evidence']['diff']['before']['left']['x'] == 100
+        assert review['evidence']['diff']['placement']['positions']['left']['x'] == 310
     await assert_layout_blocks_deletion()
     history = await read_canvas_chat_snapshot(canvas_client, assistant)
     assert history.json()['data']['history']['turns'][0]['layout']['state'] == 'waiting'
@@ -212,6 +231,10 @@ async def test_layout_approval_survives_reload_and_records_one_editor_receipt(ca
     acknowledged = await canvas_client.post(decision, json={'action': action})
     assert acknowledged.is_success, acknowledged.text
     assert acknowledged.json()['data']['state'] == action
+    if automatic:
+        latest = (await read_canvas_chat_snapshot(canvas_client, assistant)).json()['data']['history']['turns'][0]
+        entry, = latest['approval_audit']
+        assert (entry['executor'], entry['outcome']) == ('canvas-editor', 'applied')
     assert (await canvas_client.post(decision, json={'action': action})).json() == acknowledged.json()
     other = 'stale' if action == 'applied' else 'applied'
     assert (await canvas_client.post(decision, json={'action': other})).status_code == 409

@@ -17,7 +17,8 @@ from app.schemas.canvas_assistant_edit import (
     CanvasAssistantProposalDecision,
     CanvasAssistantProposalResult,
 )
-from app.schemas.canvas_edit_intents import CanvasEditIntent, DeleteCardEdit
+from app.schemas.canvas_assistant_layout import CanvasAssistantLayout
+from app.schemas.canvas_edit_intents import CanvasEditIntent
 from app.schemas.generation_canvas import CanvasDocument
 from app.services.approval import ApprovalAccess, ApprovalError, ApprovalScope, ApprovalService
 from app.services.automatic_approval import ApprovalEffect, AutomaticApprovalBasis, AutomaticApprovalService
@@ -30,7 +31,7 @@ from app.services.generation_canvas.approval_tools import (
 from app.services.generation_canvas.approval_upgrade import expired_approval, require_unexpired_approval
 from app.services.generation_canvas.approved_edits import CanvasEditApprovals, execute_assistant_edit_request
 from app.services.generation_canvas.assistant_edits import whole_prompt_key
-from app.services.generation_canvas.assistant_approval import automatic_approval_allowed, explicit_canvas_effects
+from app.services.generation_canvas.assistant_approval import automatic_approval_allowed
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, reusable_history
 from app.services.studio.project_access import require_project
 from app.services.generation_canvas.assistant_auto_review import canvas_approval_reviewer
@@ -41,7 +42,7 @@ from app.services.generation_canvas.assistant_confirmation_receipts import (
 )
 from app.services.generation_canvas.assistant_edit_projection import assistant_edit_result, record_assistant_edit_decision
 from app.services.generation_canvas.assistant_events import publish_events
-from app.services.generation_canvas.assistant_layout import decide_assistant_layout
+from app.services.generation_canvas.assistant_layout import automatic_layout_allowed, decide_assistant_layout, layout_basis
 from app.services.generation_canvas.assistant_skills import planning_request
 from app.services.generation_canvas.edits import (
     CanvasEditGroupPreview, CanvasEditPreview, canvas_edit_group_satisfied, project_canvas_edit_group, rebase_canvas_edit_group,
@@ -159,9 +160,10 @@ class _CanvasAutomaticPolicy:
         session = await db.get(CanvasAssistantSession, self.canvas_id, with_for_update=lock, populate_existing=True)
         turn = await db.get(CanvasAssistantTurn, (self.canvas_id, self.source_id), with_for_update=lock,
                             populate_existing=True)
+        layout = request.object_type == 'canvas-layout'
         if (not session or session.approval_mode != 'automatic' or not turn or turn.stopped or turn.instructions
-                or turn.canvas_references or not turn.context or turn.context.get('check_issue') or not turn.proposal or
-                (turn.approval_requests or {}).get('edit') != request.id):
+                or turn.canvas_references or not turn.context or turn.context.get('check_issue') or
+                (turn.approval_requests or {}).get('layout' if layout else 'edit') != request.id):
             return None
         # 同操作的待答或中断轮持有最新余额，不能从旧提案另发自动复核。
         pending = (session.pending_request or {}).get('execution_progress') or {}
@@ -172,6 +174,20 @@ class _CanvasAutomaticPolicy:
             return None
         document = CanvasDocument.model_validate(canvas.document)
         access = canvas_operator_access(self.canvas_id)
+        if layout:
+            preview = CanvasAssistantLayout.model_validate(turn.layout)
+            if (not automatic_layout_allowed(turn, preview) or request.snapshot_ref != layout_basis(preview)
+                    or turn.context.get('revision') != canvas.revision
+                    or set(preview.before) - {card.id for card in document.cards}):
+                return None
+            effects = tuple(ApprovalEffect(kind='edit', target_id=key) for key in sorted(preview.before))
+            return AutomaticApprovalBasis(
+                authority_revision=f'{session.approval_revision}:{canvas.revision}', actor_id=access.actor_id,
+                user_request=turn.text, effects=effects, allowed_effects=frozenset(effects),
+                evidence={'diff': preview.model_dump(mode='json'), 'authority': 'canvas_layout'},
+            )
+        if not turn.proposal:
+            return None
         plan = await CanvasEditApprovals(db).read_snapshot(access, request.id)
         group = next(item for item in plan.groups if item.id == group_id)
         # Recheck the exact approved operation values and adopted source cards.
@@ -183,25 +199,12 @@ class _CanvasAutomaticPolicy:
         effects = _effects(group)
         if not effects or not can_submit_canvas_edit(turn.text):
             return None
-        explicit = explicit_canvas_effects(turn.text, turn.context, document, effects)
-        presented = next(item for item in proposal.groups if item.id == group_id)
-        deletion_only = all(isinstance(edit.target, DeleteCardEdit) and
-                            ApprovalEffect(kind='delete_card', target_id=edit.card_id) in explicit
-                            for edit in presented.edits)
-        ordinary = {effect for effect in effects if effect.kind == 'edit'}
-        allowed = set(explicit)
-        if deletion_only:
-            # Canonical removal also cleans up incident graph structure. This exception
-            # applies only when the preview contains nothing besides explicit deletions.
-            allowed.update(effect for effect in ordinary if effect.target_id.startswith('canvas:'))
-        elif ordinary and not explicit:
-            targets = {edit.card_id for edit in presented.edits}
-            if (all(effect.target_id in targets for effect in ordinary)
-                    and automatic_approval_allowed(turn.text, turn.context, proposal, document, (group_id,))):
-                allowed.update(ordinary)
+        if (any(effect.kind != 'edit' for effect in effects)
+                or not automatic_approval_allowed(turn.text, turn.context, proposal, document, (group_id,))):
+            return None
         return AutomaticApprovalBasis(
             authority_revision=f'{session.approval_revision}:{canvas.revision}', actor_id=access.actor_id,
-            user_request=turn.text, effects=effects, allowed_effects=frozenset(allowed), explicit_effects=explicit,
+            user_request=turn.text, effects=effects, allowed_effects=frozenset(effects),
             evidence={'diff': group.model_dump(mode='json'), 'authority': 'canvas_edit',
                       'targets': sorted({effect.target_id for effect in effects})},
         )
@@ -242,7 +245,8 @@ def _http_error(error: ApprovalError):
     return HTTPException(status.get(error.code, 409), str(error))
 
 
-async def _automatic_decisions(db, sessions, project_id, turn, request, groups):
+async def automatic_decisions(db, sessions, project_id, turn, request, groups):
+    """Review the stored edit or layout without holding the original canvas transaction."""
     canvas_id, source_id, model_id = turn.canvas_id, turn.request_id, turn.model_id
     await db.rollback()
     guard = CanvasAgentAccess(db.access, project_id or None, canvas_id, None, (), ())
@@ -751,7 +755,7 @@ async def decide_proposal_version(
                     canvas=await CanvasStore(db, project_id).read(canvas_id), automatic_review=review,
                     generation=await read_generation(db, canvas_id, source_id),
                 )
-            choices, review = await _automatic_decisions(db, sessions, project_id, turn, request, groups)
+            choices, review = await automatic_decisions(db, sessions, project_id, turn, request, groups)
             _, session, turn = await _locked_turn(db, project_id, canvas_id, source_id)
             require_conversation_generation(session.conversation_generation, conversation_generation)
         elif groups:

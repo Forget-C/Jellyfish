@@ -513,7 +513,7 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
     }
   }
 
-  const decideLayout = async (sourceId: string, action: 'approve' | 'reject') => {
+  const decideLayout = async (sourceId: string, action: 'approve' | 'reject' | 'automatic') => {
     const { data } = await chatClient.canvasLayout({
       projectId, canvasId, sourceId, xConversationGeneration: conversationGeneration, requestBody: { action },
     })
@@ -763,6 +763,14 @@ export function CanvasAssistant({ applyManual, writePrompt, askRepair, basisAnal
       const failure = turn?.error_code ?? result.snapshot.pending_progress?.error_code
       if (result.outcome === 'failed' || result.outcome === 'interrupted') throw new Error(failure ?? undefined)
       if (pending.current === requestBody) pending.current = undefined
+      if (turn?.automatic_approval && !turn.stopped && !approvalDisabled && !turn.proposal && turn.layout?.state === 'proposed') {
+        try {
+          await decideLayout(turn.request_id, 'automatic')
+          await refresh()
+        } catch {
+          if (isCurrentConversation()) setApprovalError(true)
+        }
+      }
       if (turn?.automatic_approval && !turn.stopped && !approvalDisabled && turn.proposal) {
         const groupIds = turn.proposal.groups?.map(group => group.id)
         try {

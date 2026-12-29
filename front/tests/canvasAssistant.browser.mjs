@@ -22,6 +22,7 @@ const canvasChatApi = api + '/api/v1/studio/chat/sessions/canvas'
 const readCanvasChat = async (id, query = '') => (
   await (await fetch(canvasChatApi + '/' + id + '/snapshot' + query)).json()
 ).data.history
+const automaticMove = '把这张卡向右移动70像素'
 const layoutRecovery = '把这张卡的推近放慢并向右移动'
 const journey = '把镜头三的推近放慢并整理目标卡片布局，生成一版，再审看'
 const raceConflicts = !!process.env.CANVAS_ASSISTANT_CONFLICT_RACE_ONLY
@@ -97,6 +98,12 @@ const dialogueTools = []
 function slowPush(read) {
   assert.deepEqual(read.cards.map(card => card.id), ['target'])
   const [card] = read.cards
+  if (singleCard === 'automatic') {
+    assert.equal(card.text, '快速推近')
+    return [{ title: '推近速度', changes: [{ kind: 'edit_field', change: {
+      card_id: card.id, target: { kind: 'card_text' }, text: '缓慢推近',
+    } }] }]
+  }
   const initial = singleCard === 'saved' ? '已保存正文' : '快速推近'
   const segment = card.prompt.segments.find(item => item.text === (singleCard === 'unchanged' ? '缓慢推近' : initial))
   assert.ok(segment)
@@ -248,7 +255,7 @@ const provider = createHttpServer(async (request, response) => {
     response.end(JSON.stringify({
       id: 'approval-review', object: 'chat.completion', created: 1, model,
       choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant',
-        content: reviewFailure ? reviewResult : singleCard === 'automatic' ? '{"decision":"approve","reason":"当前卡推近减速"}'
+        content: reviewFailure ? reviewResult : singleCard === 'automatic' ? '{"decision":"approve","reason":"原话与本组差异一致"}'
           : '{"decision":"approve","reason":"删除请求明确指向当前卡片"}' } }],
     }))
     return
@@ -479,9 +486,9 @@ const provider = createHttpServer(async (request, response) => {
     }
     const requestDraftCard = draftText?.startsWith('新增潮水文本卡')
     const requestEdit = [unchangedRequest, batchRequest, durationRequest, namedEdit, '改成极慢推近', '把所有视频卡的推近放慢',
-      '把这张卡的推近放慢', '把整张画布中这张卡的推近放慢', '把当前选中卡片的推近放慢'].includes(draftText)
+      '把这张卡的正文改为缓慢推近', '把这张卡的推近放慢', '把整张画布中这张卡的推近放慢', '把当前选中卡片的推近放慢'].includes(draftText)
     const reference = Array.isArray(turns.at(-1)) && turns.at(-1).find(block => block.text?.startsWith('参考素材 1 '))
-    const layoutRequest = typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
+    const layoutRequest = draftText === automaticMove || typeof turns.at(-1) === 'string' && turns.at(-1).startsWith('把布局卡')
     const useSkill = ['只从摄影角度看', '/shot-staging 只从摄影角度看'].includes(turns.at(-1))
     const loaded = messages.some(message => message.role === 'tool' && message.tool_call_id === 'load_canvas_skill')
     const proposed = messages.some(message => message.role === 'tool' && message.tool_call_id === 'proposal')
@@ -757,7 +764,7 @@ const provider = createHttpServer(async (request, response) => {
       }] }
     } else if (layoutRequest && !proposedLayout) {
       assert.ok(names.includes('preview_canvas_layout'))
-      const card_ids = ['layout-left', 'layout-right']
+      const card_ids = draftText === automaticMove ? ['target'] : ['layout-left', 'layout-right']
       const positions = Object.fromEntries(card_ids.map(id => [id, {
         x: draft.layout_positions[id].x + 70, y: draft.layout_positions[id].y,
       }]))
@@ -3477,7 +3484,8 @@ try {
       ...(generated ? { generated_prompt: { version: 1, edit_confirmed: true } } : {}),
     })
     const document = { ...saved.document, cards: [...(saved.document.cards || []),
-      card('target', singleCard && singleCard !== 'saved' ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
+      singleCard === 'automatic' ? { id: 'target', type: 'content.text', text: '快速推近' }
+        : card('target', singleCard && singleCard !== 'saved' ? '快速推近' : '已保存正文', true), card('other', '另一个同名模型卡')] }
     if (singleCard === 'saved') {
       document.display_titles = { ...document.display_titles, 'card:target': '窗边特写', 'card:other': '窗边特写' }
     }
@@ -3495,7 +3503,7 @@ try {
       document.display_titles = { ...document.display_titles,
         'card:target': '窗边特写', 'card:other': '另一张卡', 'card:race-a': '追逐', 'card:race-b': '追逐' }
     }
-    if (canvas.project_id) {
+    if (canvas.project_id && singleCard !== 'automatic') {
       document.cards.find(item => item.id === 'target').prompt.segments.push(
         { id: 'path', kind: 'text', text: '沿走廊' }, { id: 'start', kind: 'text', text: '从窗边开始' })
     }
@@ -3581,7 +3589,7 @@ try {
       proposalRequests.length = 0
       const admission = page.waitForResponse(response =>
         response.request().method() === 'POST' && response.url().includes('/' + canvas.id + '/turns'))
-      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'layout' ? layoutRecovery : singleCard === 'unchanged' ? unchangedRequest : batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : '把这张卡的推近放慢')
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(singleCard === 'layout' ? layoutRecovery : singleCard === 'unchanged' ? unchangedRequest : batchOnly ? batchRequest : singleCard === 'duration' ? durationRequest : singleCard === 'automatic' ? '把这张卡的正文改为缓慢推近' : '把这张卡的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
       if (singleCard === 'layout') {
         const { verifyLayoutRecovery } = await import('./canvasAssistantLayout.mjs')
@@ -3599,12 +3607,12 @@ try {
         const [review] = approvalReviews
         assert.equal(review.evidence.authority, 'canvas_edit')
         assert.deepEqual(review.evidence.targets, ['target'])
-        assert.equal(review.user_request, '把这张卡的推近放慢')
+        assert.equal(review.user_request, '把这张卡的正文改为缓慢推近')
         assert.deepEqual(review.previous_decisions, [])
         assert.equal(review.version, turn_id)
         assert.equal(review.group_id, '1')
         assert.deepEqual(review.evidence.diff.differences, [{
-          path: ['cards', 'target', 'prompt', 'segments', 'text', 'text'],
+          path: ['cards', 'target', 'text'],
           before: { exists: true, value: '快速推近' }, after: { exists: true, value: '缓慢推近' },
         }])
         const reader = await page.context().browser().newContext()
@@ -3628,16 +3636,36 @@ try {
           const history = (await (await reader.request.get(snapshot)).json()).data.history
           const saved = history.turns.find(turn => turn.request_id === turn_id)
           assert.equal(saved.proposal.groups[0].state, 'applied')
+          assert.equal(saved.approval_audit.at(-1).executor, 'canvas-edit-worker')
           assert.deepEqual(saved.approval_audit.map(item => [item.mode, item.outcome, item.group_ids]),
             reviewFailure ? [['automatic', 'manual_required', ['1']], ['manual', 'applied', ['1']]]
               : [['automatic', 'applied', ['1']]])
           const current = (await (await reader.request.get(url)).json()).data
-          assert.equal(current.document.cards.find(card => card.id === 'target').prompt.segments[0].text, '缓慢推近')
+          assert.equal(current.document.cards.find(card => card.id === 'target').text, '缓慢推近')
           assert.deepEqual(current.document.cards.filter(card => card.id !== 'target'),
             before.document.cards.filter(card => card.id !== 'target'))
           assert.equal(proposalRequests.length, 4)
           assert.equal(videoRequests.length, 0)
           console.log('automatic', canvas.id, turn_id)
+          if (!reviewFailure) {
+            const card = page.locator('[data-card-id="target"]')
+            const left = () => card.evaluate(el => Number.parseFloat(el.style.left))
+            const initialX = await left()
+            await card.click()
+            await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(automaticMove)
+            await panel.getByRole('button', { name: '发送消息' }).click()
+            await panel.getByRole('region', { name: '布局建议' }).last().getByText('布局已执行').waitFor({ timeout: 30000 })
+            assert.equal(await left(), initialX + 70)
+            const turns = (await (await reader.request.get(snapshot)).json()).data.history.turns
+            const moved = turns.find(item => item.text === automaticMove)
+            assert.equal(moved.layout.state, 'applied')
+            assert.equal(moved.approval_audit[0].mode, 'automatic')
+            assert.equal(moved.approval_audit[0].executor, 'canvas-editor')
+            assert.equal(moved.approval_audit[0].outcome, 'applied')
+            assert.equal(approvalReviews.at(-1).evidence.authority, 'canvas_layout')
+            assert.equal(approvalReviews.at(-1).user_request, automaticMove)
+            console.log('automatic layout', canvas.id, moved.request_id)
+          }
         } finally {
           await reader.close()
         }
@@ -4064,9 +4092,12 @@ try {
       await markedCard.click()
       await writer.fill('把当前选中卡片的推近放慢')
       await panel.getByRole('button', { name: '发送消息' }).click()
+      const adoption = await openDecision()
+      assert.equal(await storedText(), original)
+      await adoption.getByRole('button', { name: '同意', exact: true }).click()
       await lastResult.getByText(/^已写入 1 张/).waitFor()
       await lastResult.getByText('查看详情', { exact: true }).click()
-      await lastResult.getByText('自动审批明确请求 · 已写入画布', { exact: true }).waitFor()
+      await lastResult.getByText('人工审批 · 已写入画布', { exact: true }).waitFor()
       assert.equal(await storedText(), '缓慢推近')
       await panel.getByRole('button', { name: '关闭画布助手' }).click()
       await page.getByRole('button', { name: '撤销操作', exact: true }).click()
@@ -4075,7 +4106,7 @@ try {
       await page.reload()
       await open()
       await lastResult.getByText('查看详情', { exact: true }).click()
-      await lastResult.getByText('自动审批明确请求 · 已写入画布', { exact: true }).waitFor()
+      await lastResult.getByText('人工审批 · 已写入画布', { exact: true }).waitFor()
       await panel.getByText('自动审批', { exact: true }).waitFor()
       await setMode('手动审批')
     } else {

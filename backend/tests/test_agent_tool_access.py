@@ -213,15 +213,13 @@ async def test_automatic_review_requires_live_authority(canvas_client, local_age
     identity, receipts, cases, url = local_agent
     path, body = await prepare(canvas_client, url)
     draft = body['context']['draft']
-    draft['cards'] = [{'id': 'target', 'type': 'model.video', 'prompt': {'segments': [
-        {'kind': 'text', 'id': 'first', 'text': '快速推近'},
-    ]}}]
+    draft['cards'] = [{'id': 'target', 'type': 'content.text', 'text': '快速推近'}]
     saved = await canvas_client.put(path, json={'request_id': 'save', 'document': draft, 'expected_revision': 0})
     revision = saved.json()['data']['revision']
     await canvas_client.patch(path + '/assistant/approval', json={'approval_mode': 'automatic'})
     body['context'].update(scope='selection', card_ids=['target'], revision=revision)
-    body.update(text='把这张卡的推近放慢')
-    change = {'card_id': 'target', 'target': {'kind': 'video_prompt_segment', 'segment_id': 'first'}, 'text': '缓慢推近'}
+    body.update(text='把这张卡的正文改为缓慢推近')
+    change = {'card_id': 'target', 'target': {'kind': 'card_text'}, 'text': '缓慢推近'}
     args = {'groups': [{'title': '字段', 'changes': [{'kind': 'edit_field', 'change': change}]}]}
 
     def approve(_request):

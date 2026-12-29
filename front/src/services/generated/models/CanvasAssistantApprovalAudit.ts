@@ -10,6 +10,7 @@ import type { CanvasAssistantIndependentReview } from './CanvasAssistantIndepend
 export type CanvasAssistantApprovalAudit = {
     source_id: string;
     mode: 'manual' | 'automatic';
+    executor?: ('canvas-edit-worker' | 'canvas-editor' | null);
     action: 'approve' | 'reject';
     outcome: 'approved' | 'applied' | 'rejected' | 'partial' | 'conflict' | 'failed' | 'blocked' | 'manual_required';
     conflicts?: (Array<CanvasAssistantEditConflict> | null);
