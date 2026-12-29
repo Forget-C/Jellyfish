@@ -39,6 +39,7 @@ def _file_record(item: FileItem) -> FileRecord:
         thumbnail_key=item.thumbnail_key, is_project_cover=item.is_project_cover,
         content_hash=item.content_hash, duration_ms=item.duration_ms, width=item.width, height=item.height,
         delete_requested_at=item.delete_requested_at, deleted_at=item.deleted_at,
+        delete_storage_failed=item.delete_storage_failed,
     )
 
 
@@ -79,8 +80,10 @@ class SqlAlchemyFileMetadataRepository:
                 page_size=query.page_size, file_type=query.file_type, position_ids=query.position_ids,
             )
         else:
+            pending = FileItem.delete_requested_at
             stmt = select(FileItem).where(
-                FileItem.delete_requested_at.is_(None), FileItem.deleted_at.is_(None),
+                pending.is_not(None) if query.delete_storage_failed else pending.is_(None),
+                FileItem.delete_storage_failed.is_(query.delete_storage_failed), FileItem.deleted_at.is_(None),
                 FileItem.is_project_cover.is_(False), await file_condition(self._db),
             )
             if query.position_ids is not None:
@@ -308,11 +311,18 @@ class SqlAlchemyFileMetadataRepository:
             return None
         return tuple(key for key in item.keys if key not in protected)
 
+    async def mark_delete_storage_failed(self, file_id: str) -> None:
+        """迟到的失败不能覆盖已完成的申请。"""
+        await self._db.execute(update(FileItem).where(
+            FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
+            FileItem.delete_storage_failed.is_(False),
+        ).values(delete_storage_failed=True))
+
     async def mark_deleted(self, file_id: str, at: datetime) -> None:
         """只更新待清理状态，重复记账不覆盖已经保存的时间。"""
         await self._db.execute(update(FileItem).where(
             FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
-        ).values(deleted_at=at))
+        ).values(deleted_at=at, delete_storage_failed=False))
 
     async def has_registered_key(self, key: str) -> bool:
         """包括历史记录登记的原件和缩略图。"""

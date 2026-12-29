@@ -205,6 +205,7 @@ class StudioFileService:
                 thumbnail = f"/api/v1/studio/files/{record.id}/download"
         return FileView(
             record.id, record.type, record.name, thumbnail, record.tags, deleted, record.width, record.height,
+            delete_storage_failed=record.delete_storage_failed,
             deletion_status="deleted" if record.deleted_at else "pending" if deleted else None,
         )
 
@@ -227,6 +228,17 @@ class StudioFileService:
         await self._metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
         await self._metadata.remove_upload_retention(ids)
 
+    async def _delete_object(self, key: str) -> None:
+        """HEAD 404 也可能表示整个桶不可用，必须在原租户范围内复核。"""
+        try:
+            await self._storage.get_file_info(key=key)
+        except StoredFileMissing:
+            items, cursor = await self._storage.list_files_page(prefix=key, limit=1)
+            if cursor or any(item.key == key for item in items):
+                raise StorageFailure("无法确认对象已不存在") from None
+            return
+        await self._storage.delete_file(key=key)
+
     async def cleanup_once(
         self, *, after_id: str, limit: int,
         lock_objects: Callable[[tuple[str, ...]], AbstractAsyncContextManager[bool]],
@@ -247,17 +259,15 @@ class StudioFileService:
                     complete = True
                     for key in keys:
                         try:
-                            await self._storage.get_file_info(key=key)
-                            await self._storage.delete_file(key=key)
-                        except StoredFileMissing:
-                            continue
+                            await self._delete_object(key)
                         except StorageFailure:
                             complete = False
                             logger.warning("file cleanup storage failure: file=%s", item.id)
-                    if not complete:
-                        continue
                     async with self._transaction():
-                        await self._metadata.mark_deleted(item.id, utcnow())
+                        if complete:
+                            await self._metadata.mark_deleted(item.id, utcnow())
+                        else:
+                            await self._metadata.mark_delete_storage_failed(item.id)
             except Exception as error:
                 logger.warning("file cleanup failed: file=%s error=%s", item.id, type(error).__name__)
         return pending[-1].id if len(pending) == limit else ""
