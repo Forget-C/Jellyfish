@@ -2595,6 +2595,15 @@ if __name__ == '__main__':
     # 同版本数据库的旧动态卡由旧版公开 API 制样，新进程只接管隔离库。
     if cutover != 'resume' and os.getenv('CANVAS_RESUME_HISTORY') != '1':
         asyncio.run(prepare())
+        if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1':
+            from app.core import storage
+            names = ['asset.png']
+            if os.environ.get('CANVAS_TEST_CONTEXT') == '1':
+                names.extend(['costume.png', 'library.png'])
+            for filename in names:
+                data = Path(os.environ['CANVAS_BROWSER_MEDIA_STORAGE'], filename).read_bytes()
+                asyncio.run(storage.upload_file(key='files/' + filename, data=data, content_type='image/png'))
+
     app.router.lifespan_context = lifespan
     app.dependency_overrides[get_db] = database
     if os.getenv('CHAPTER_IDENTITY_TEST'):
