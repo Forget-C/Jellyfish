@@ -68,8 +68,8 @@ def capture_input(
     actual = validate_submission(context, request | {"payload": resolved})
     operation = registry.lookup(context.operation_key, context.operation_version)
     intent = json.dumps(original.payload, sort_keys=True)
-    operation.validate_input(dict(original.payload))
-    model = operation.validate_input(dict(actual.payload))
+    operation.validate_input(dict(original.payload), target=context.target)
+    model = operation.validate_input(dict(actual.payload), target=context.target)
     fixed = validate_submission(context, request | {"payload": model.model_dump(mode="json")})
     references = tuple(FileInput.model_validate(item) for item in files)
     if len({(ref.position, ref.index) for ref in references}) != len(references):

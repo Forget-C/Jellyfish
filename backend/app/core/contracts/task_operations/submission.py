@@ -42,7 +42,7 @@ class TrustedContext(OperationReference):
         ):
             raise ValueError("feedback_denied")
         operation = registry.lookup(self.operation_key, self.operation_version)
-        return operation.run_validated(payload, feedback)
+        return operation.run_validated(payload, feedback, target=self.target)
 
 
 # 只保护平台控制字段。业务模型仍需约束自身的资料语义，不按正文内容推断权限。
