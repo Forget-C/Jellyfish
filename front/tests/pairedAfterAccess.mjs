@@ -10,6 +10,7 @@ export async function checkAfterAccess({ page, b, read, send, controls, tasks, c
     }
     assert.fail(String(predicate))
   }
+  console.log('B 首段新增三次独立授权，轮询撤权、发布前撤权、合法恢复，预计提交和查询各三次、下载两次')
   await control({ hold_first_poll: true, media_cancel_reply: 'accepted' })
   const { preview_token } = await read(b('/precheck'), { card_id: card })
   const request = { request_id: crypto.randomUUID(), preview_token }
@@ -22,6 +23,7 @@ export async function checkAfterAccess({ page, b, read, send, controls, tasks, c
   await until(async () => ['failed', 'succeeded'].includes((await result()).status))
   const failed = await result()
   console.log('轮询撤权', receipt.request_id, receipt.run_id, id, failed.status, failed.error_code, (await read(controls)).video_downloads)
+  assert.equal(failed.status, 'failed')
   assert.equal(failed.error_code, 'task_access_denied')
   assert.deepEqual(failed.outputs, [])
   assert.deepEqual(await read(b('/run-receipt'), request), receipt)
@@ -72,6 +74,9 @@ export async function checkAfterAccess({ page, b, read, send, controls, tasks, c
   await page.reload()
   const final = await read(b('/runtime'))
   assert.equal(final.runs.length, 4)
+  const [deniedNode] = final.runs.find(r => r.id === receipt.run_id).nodes
+  assert.deepEqual([deniedNode.task_id, deniedNode.status, deniedNode.outputs, deniedNode.result_set_id],
+    [id, 'failed', [], null])
   assert.deepEqual(final.current_outputs[card].map(o => o.file_id), [recovered.file])
   assert.equal(new Set([made.file_id, history.file, recovered.file]).size, 3)
   for (const item of [history, recovered]) {
@@ -105,7 +110,11 @@ async function interrupted({ b, read, controls, control, until, tasks, card, run
   const done = await result()
   assert.equal(done.status, revoke ? 'failed' : 'succeeded')
   assert.equal(done.error_code, revoke ? 'task_access_denied' : null)
-  assert.deepEqual(done.outputs, saving.outputs)
+  assert.equal(saving.outputs[0].delivery_status, null)
+  assert.equal(saving.outputs[0].delivery_reason, null)
+  assert.deepEqual(done.outputs, revoke ? saving.outputs : [
+    { ...saving.outputs[0], delivery_status: 'published', delivery_reason: 'canvas_history' },
+  ])
   assert.deepEqual(await read(b('/run-receipt'), request), receipt)
   const current = await read(b('/runtime'))
   const [node] = current.runs.find(r => r.id === receipt.run_id).nodes
