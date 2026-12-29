@@ -30,10 +30,12 @@ const stalePreview = process.argv.includes('--stale-preview')
 const replacePrompt = stalePreview || jointReview || process.argv.includes('--replace-prompt')
 const fillPrompt = replacePrompt || process.argv.includes('--fill-prompt')
 const impact = process.argv.includes('--input-impact')
-const deliverText = impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
+const produceStill = process.argv.includes('--produce-still')
+const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
 const transition = ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
-const deliverVideo = transition || stunt || process.argv.includes('--deliver-video')
+const pairedVideo = process.argv.includes('--paired-video')
+const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
 const pairedEntry = process.argv.includes('--paired-entry')
 const hiddenFace = process.argv.includes('--deliver-hidden')
@@ -79,7 +81,7 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
@@ -106,8 +108,10 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(resume ? { port: 37165, apiPort: 38165 } : {}),
   ...(undoDelivery ? { prefix: 's09b50-', port: 37550, apiPort: 38550 } : {}),
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
+  ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
-  env: { ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
+  env: { ...(produceStill && { LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -1304,6 +1308,9 @@ async function run(layout, index) {
       assert.equal(imageText, '桌左青年，柔光')
       console.log('智能稿与规则稿', imageText, ruleText)
     }
+    const pair = pairedVideo && await (await import('./pairedVideo.mjs')).prepareTrial({
+      page, studio, path, query, plan, result, read, send, controls, api, list, fixture,
+    })
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')
     if (layout) {
@@ -2710,6 +2717,7 @@ async function run(layout, index) {
       if (!deliverText) assert.deepEqual(model.prompt.segments, [])
     }
     await page.waitForURL('**/canvases/' + receipt.canvas_id)
+    if (pairedVideo) return pair({ receipt, canvas, shot, videoOwners, detail, baseline, prepared })
     for (const pass of ['first', 'reopen']) {
       if (pass === 'reopen') {
         await page.setViewportSize({ width: 375, height: 768 })
@@ -2852,6 +2860,10 @@ async function run(layout, index) {
     const after = await send(controls)
     for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
     console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+    if (produceStill) {
+      const { produceStartImage } = await import('./produceStartImage.mjs')
+      await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline })
+    }
     return
   }
   if (segments) {
