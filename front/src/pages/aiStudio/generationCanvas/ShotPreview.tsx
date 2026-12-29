@@ -17,7 +17,8 @@ type Thumbnails = { thumbnails: Map<string, string | undefined> }
 const scopes = ['当前镜头', '当前场次', '指定镜头', '全画布'] as const
 
 /** 范围和游标仅属于当前浏览，不回写画布选区、顺序或选片。 */
-export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, outputs }: Pick<ProductionContext, 'canvas' | 'catalog' | 'outputs' | 'runs'> & Thumbnails & {
+export function ShotPreview({ returned, thumbnails, runs, canvas, selectedCards, catalog, outputs }: Pick<ProductionContext, 'canvas' | 'catalog' | 'outputs' | 'runs'> & Thumbnails & {
+  returned: number
   selectedCards: string[]
 }) {
   const t = useUiText()
@@ -57,7 +58,7 @@ export function ShotPreview({ thumbnails, runs, canvas, selectedCards, catalog, 
         options={shots.map((shot, i) => ({ value: shot.id, label: [i + 1, sceneTitle(shot), title(shot)].filter(Boolean).join(' · ') }))}
         onChange={id => { setCursor(id); if (!scenes.get(id)?.length) setScope('当前镜头') }} />}
     {!!playlist.length && <ShotPlayback key={JSON.stringify(playlist.map(({ shot, item }) => [shot.id, item?.position_id, item?.alternative]))}
-      playlist={playlist} thumbnails={thumbnails} canvas={canvas} runs={runs} />}
+      returned={returned} playlist={playlist} thumbnails={thumbnails} canvas={canvas} runs={runs} />}
     {visible.map(shot => {
       const sourceName = designSummarySourceLabel(canvas, shot.id, definitions, outputs)
       const text = (field?: ReferenceDesignField) => field?.document
@@ -91,7 +92,7 @@ type PlaybackEntry = {
   seconds?: number | null
 }
 
-function ShotPlayback({ thumbnails, playlist, canvas, runs }: Pick<ProductionContext, 'canvas' | 'runs'> & Thumbnails & { playlist: PlaybackEntry[] }) {
+function ShotPlayback({ returned, thumbnails, playlist, canvas, runs }: Pick<ProductionContext, 'canvas' | 'runs'> & Thumbnails & { returned: number; playlist: PlaybackEntry[] }) {
   const t = useUiText()
   const region = useRef<HTMLDivElement>(null)
   const [large, setLarge] = useState(false)
@@ -111,6 +112,10 @@ function ShotPlayback({ thumbnails, playlist, canvas, runs }: Pick<ProductionCon
   const [trial, setTrial] = useState<{ pick: ShotSelection; item: NonNullable<PlaybackEntry['item']> }>()
   const [playing, setPlaying] = useState(true)
   const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    setTrial(undefined)
+    setFailed(false)
+  }, [returned])
   const entries = order.flatMap(id => playlist.filter(entry => entry.shot.id === id))
   const entry = entries[cursor]
   const position = entry?.item?.position_id

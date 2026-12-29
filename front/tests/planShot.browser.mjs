@@ -64,7 +64,8 @@ const manualSeven = originalBytes || !!continuity || replaceFrame || frameVersio
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
-const playback = process.argv.includes('--paired-playback')
+const updates = process.argv.includes('--paired-updates')
+const playback = updates || process.argv.includes('--paired-playback')
 const pairedVideo = playback || manualSeven || raceCard || lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
 const deliverImages = process.argv.includes('--deliver-images')
@@ -144,6 +145,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(stalePreview ? { prefix: 's09b57-', port: 37557, apiPort: 38557 } : {}),
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
   ...(playback && { prefix: 's10b48-', port: 24802, apiPort: 24803 }),
+  ...(updates && { prefix: 's10b54-', port: 25402, apiPort: 25403 }),
   ...(manualSeven && { prefix: 's10b33-', port: 23302, apiPort: 23303 }),
   ...(originalBytes && { prefix: 's10b51-', port: 25102, apiPort: 25103 }),
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
@@ -1374,7 +1376,7 @@ async function run(layout, index) {
       console.log('智能稿与规则稿', imageText, ruleText)
     }
     const pair = pairedVideo && await (await import('./pairedVideo.mjs')).prepareTrial({
-      page, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive: archiveRecovery,
+      page, device, updates, studio, path, query, plan, result, read, send, controls, api, list, fixture, continuity, manualSeven, frameVersions, archive: archiveRecovery,
     })
     const prepared = await send(controls)
     const baseline = await read(api + '/api/v1/film/tasks')
