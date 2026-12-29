@@ -47,7 +47,7 @@ from app.schemas.generation_canvas import CanvasDocument, CanvasRead, VideoModel
 from app.services.generation_canvas.assistant_budget import CanvasContextLimit, CONTEXT_LIMIT_ERROR, messages_within_budget, revision_subject
 from app.services.generation_canvas.assistant_execution import (
     IncompleteCanvasReply, NO_FOLLOWUP, accept_turn, compaction_dispatch, duplicate_call_id, operation_summary, retry_source,
-    configure_output, preview_repair, require_new_intent, start_canvas_read,
+    configure_output, continuation_usage, preview_repair, require_new_intent, start_canvas_read,
     RecoveringProvider, reset_progress, runtime_summary, start_evidence_tool, time_offer,
 )
 from app.services.generation_canvas.assistant_access import CanvasAgentAccess, MODEL_CHANGED, reusable_history
@@ -1741,7 +1741,9 @@ class CanvasAssistant:
             if exhausted:
                 offer = time_offer(pending['execution_progress'], used, MODEL_DEADLINE_SECONDS)
                 pending = {**pending, 'time_offer': offer}
-                terms = (f"仅发起人可批准本次设计追加 {offer['seconds']} 秒活跃时间。"
+                terms = (f"本轮已用 {int(used)} 秒，剩余 {budget.limit_seconds - int(used)} 秒。"
+                         f"{continuation_usage(pending['execution_progress'])}已有设计和预演记录保留。"
+                         f"仅发起人可批准本次设计追加 {offer['seconds']} 秒活跃时间。"
                          f"新轮次最多 {offer['deadline']} 秒，只做预演。操作累计上限 {offer['hard']} 秒，"
                          "预演次数不重置，不授权重发未确认的请求。")
             else:
