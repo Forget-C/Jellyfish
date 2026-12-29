@@ -11,7 +11,8 @@ const subset = process.argv.includes('--subset')
 const queue = process.argv.includes('--queue')
 const lostRuns = process.argv.includes('--lost-runs')
 const restart = process.argv.includes('--worker-restart')
-const selection = restart || queue || lostRuns || usage || subset || process.argv.includes('--selection')
+const external = process.argv.includes('--external-unknown')
+const selection = restart || external || queue || lostRuns || usage || subset || process.argv.includes('--selection')
 const dynamic = process.argv.includes('--dynamic')
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
@@ -19,11 +20,13 @@ const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10b06-', ...(dynamic ? { port: 21702, apiPort: 21703 } : { port: 20602, apiPort: 20603 }),
   ...(selection && { prefix: 's10b22-', port: 22202, apiPort: 22203 }),
   ...(restart && { prefix: 's10b29-', port: 22902, apiPort: 22903 }),
+  ...(external && { prefix: 's10b30-', port: 23002, apiPort: 23003 }),
   ...(lostRuns && { prefix: 's10b28-', port: 22802, apiPort: 22803 }),
   ...(usage && { prefix: 's10b24-', port: 22402, apiPort: 22403 }),
   ...(subset && { prefix: 's10b23-', port: 22302, apiPort: 22303 }),
   ...(queue && { prefix: 's10b26-', port: 22602, apiPort: 22603 }),
-  env: { ...((subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
+  env: { ...(external && { CANVAS_EXTERNAL_UNKNOWN: '1' }),
+    ...((subset || queue) && { PORTRAIT_BROWSER_FIXTURE: '1' }), CANVAS_TEST_CONTEXT: '0', CANVAS_BROWSER_SCENE_STORYBOARD: '1',
     CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie, CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: '黑场。', reason: '没有具体人物' }] }) },
 })
@@ -169,6 +172,16 @@ async function run() {
     const { verifyLighting } = await import('./dynamicProduction.mjs')
     return verifyLighting({ page, list, click, base, target, plan, update, send, read, endpoint, save, calls, make, names, keys })
   }
+  if (external) {
+    console.log('交付零调用，天亮查回，开门未知，停止后仅明确授权再发一次，原请求保留')
+    await page.goto(list)
+    await click(base.name)
+    const first = await deliver(1, true)
+    await calls()
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', movie])
+    const { verifyExternal } = await import('./externalUnknown.mjs')
+    return verifyExternal({ page, first, b: endpoint(first.canvas_id), read, click, controls, reader, studio, movie })
+  }
   const trial = await send(path + '/canvases' + query + '&request_id=' + crypto.randomUUID(), {})
   const a = endpoint(trial.id)
   await send(path + '/canvases/' + trial.id + '/name' + query, { expected_revision: (await read(a())).revision, name: '独立试拍' }, 'PATCH')
@@ -179,7 +192,7 @@ async function run() {
   const history = await read(a('/runtime'))
   await page.goto(list)
   await click(base.name)
-  const deliver = async (scene, first) => {
+  async function deliver(scene, first) {
     await page.getByLabel('本次工作第 ' + scene + ' 场', { exact: true }).check({ timeout: 5000 })
     await page.getByLabel('拟交付第 ' + scene + ' 场', { exact: true }).check({ timeout: 5000 })
     const tasks = api + '/api/v1/film/tasks'
