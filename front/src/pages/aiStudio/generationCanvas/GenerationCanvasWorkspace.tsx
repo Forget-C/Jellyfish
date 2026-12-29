@@ -172,9 +172,15 @@ function OwnedCanvasWorkspace({
   const basisAnalysis = useRef<(cardId: string, sourceId: string) => void>(null)
   const [selectedCards, setSelectedCards] = useState<string[]>([])
   const activePromptDrafts = useRef(new Map<string, () => GenerationCard>())
+  const [promptComparison, setPromptComparison] = useState(new Map<string, GenerationCard>())
   const reportPromptDraft = useCallback((sessionId: string, readDraft?: () => GenerationCard) => {
     if (readDraft) activePromptDrafts.current.set(sessionId, readDraft)
     else activePromptDrafts.current.delete(sessionId)
+    // 面板随编辑刷新，实际发送仍在提交时读取可见正文。
+    setPromptComparison(new Map([...activePromptDrafts.current.values()].map(read => {
+      const card = read()
+      return [card.id, card]
+    })))
   }, [])
   const reportPromptEditing = useCallback((cardId: string, editing: boolean) => setPromptEditors(previous => {
     if (previous.has(cardId) === editing) return previous
@@ -238,6 +244,7 @@ function OwnedCanvasWorkspace({
   const persistedHighlight = useMemo(() => readAssistantHighlight(scope), [scope])
   const assistantHighlight = assistantMarks?.scope === scope ? assistantMarks.value : persistedHighlight
 
+  const failedEdit = dirty && !!editor.error
   const frameDisabled = !ownership.editable || !!editor.recovery || editor.conflict || editor.initialApplying
   const selectionBlocked = !ownership.editable ? uiText('只读')
     : editor.conflict || editor.recovery ? uiText('请先处理画布恢复或修订冲突')
@@ -453,11 +460,13 @@ function OwnedCanvasWorkspace({
           })}
         </>}
         runtime={{ outputs: runtime.snapshot.current_outputs, outputsVerified: runtime.outputsVerified, runs: runtime.snapshot.runs, nodes: runtime.latestNodes, busyCards: runtime.busyCards, checking: runtime.checking,
-          disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider></WritePromptContext.Provider>
+          disabled: uncreated || runtime.storageBlocked || !!runtime.pending || !!runtime.checking || runtime.submitting || editor.conflict || failedEdit, precheck: cardId => { if (!promptEditors.size) void runtime.precheck(cardId) } }} /></PromptEditingActiveContext.Provider></PromptDraftContext.Provider></PromptEditingContext.Provider></PromptBasisAnalysisContext.Provider></WritePromptContext.Provider>
       </CheckRepairContext.Provider>
       </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
+        <CanvasAssistant draftComparison={serverVersion && (promptEditors.size || dirty || editor.conflict) ? {
+          saved: serverVersion, cards: (document.cards ?? []).map(card => promptComparison.get(card.id) ?? card), conflict: editor.conflict, failed: failedEdit,
+        } : undefined} outputs={runtime.outputsVerified ? runtime.snapshot.current_outputs : undefined} key={scope} writePrompt={writePrompt} askRepair={askRepair} basisAnalysis={basisAnalysis} assistantUndone={editor.assistantUndone} document={document} highlight={assistantHighlight}
           onHighlight={value => { storeAssistantHighlight(scope, value); setAssistantMarks({ scope, value }) }}
           onLocate={cardId => setCardLocation({ scope, cardId, serial: Date.now() })}
           canvasId={canvasId} projectId={projectId} storyboard={Boolean(projectId)} cards={document.cards ?? []} localDraft={uncreated} saveForAssistant={editor.saveForAssistant} draftPromoting={uncreated && saving}
@@ -465,7 +474,7 @@ function OwnedCanvasWorkspace({
           hasLayoutReceipt={id => !!assistantLayout.current?.hasReceipt(id)}
           applyLayout={applyAssistantLayout}
           openRun={runId => setAssistantHistoryTarget({ canvasId, runId })}
-          approvalDisabled={!!promptEditors.size || !ownership.editable || !!editor.recovery || editor.conflict}
+          approvalDisabled={failedEdit || !!promptEditors.size || !ownership.editable || !!editor.recovery || editor.conflict}
           recoverApproval={assistantApprovalRecovery && ownership.editable && !promptEditors.size
             ? { ...assistantApprovalRecovery, retry: async () => {
               const restored = await editor.restore()
