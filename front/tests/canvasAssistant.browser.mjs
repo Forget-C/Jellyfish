@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
@@ -1401,6 +1401,16 @@ try {
     const explicit = page.getByRole('textbox', { name: '要求内容 2' })
     assert.match(await explicit.textContent(), /右手始终握伞/)
     assert.equal(await explicit.isEditable(), true)
+    await explicit.fill('仅核对右手握伞')
+    await page.getByRole('button', { name: '移除要求 1', exact: true }).click()
+    await closeCanvasDetails(page)
+    await page.getByRole('button', { name: '保存画布', exact: true }).click()
+    await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+    const edited = (await read()).document.cards.find(card => card.id === 'check').acceptance_requirements
+    assert.deepEqual(edited.map(item => item.id), ['hand', 'general'])
+    assert.equal(edited[0].content, '仅核对右手握伞')
+    assert.deepEqual((await (await fetch(url + '/checks/check/reports')).json()).data, [])
+    console.log('Assistant requirements edited', free.id)
   } else if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
     const url = canvasApi + '/' + free.id
     const headers = { 'Content-Type': 'application/json' }

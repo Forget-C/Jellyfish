@@ -33,7 +33,7 @@ const provider = createHttpServer(async (request, response) => {
     const delta = delivery ? { role: 'assistant', content: '已核对本轮素材' } : model === 'browser-assistant-model'
       ? { role: 'assistant', content: '已比较参考素材 1 和 2' }
       : hasSkill
-      ? { role: 'assistant', content: '看过连续画面和音轨。建议保留现有节奏。' }
+      ? { role: 'assistant', content: '素材 1 的前三秒有连续画面和音轨。建议保留现有节奏。第 5 秒超出素材范围，无法判断。' }
       : { role: 'assistant', tool_calls: [{ index: 0, id: hasContext ? 'review' : 'read-context', type: 'function',
         function: hasContext ? { name: 'load_canvas_skill', arguments: '{"skill_id":"footage-review"}' }
           : { name: 'read_canvas', arguments: '{}' } }] }
@@ -153,15 +153,21 @@ async function checkMedia(page, canvas, png) {
     '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
   await upload({ name: '声画样片.mp4', mimeType: 'video/mp4', buffer: clip })
   await panel.getByRole('button', { name: '移除 声画样片', exact: true }).waitFor()
-  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('请审看声画是否同步')
+  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('请审看声画是否同步，尤其是第 5 秒')
   await panel.getByRole('button', { name: '发送消息' }).click()
-  await history.getByText('看过连续画面和音轨。建议保留现有节奏。', { exact: true }).waitFor()
+  await history.getByText('素材 1 的前三秒有连续画面和音轨。建议保留现有节奏。第 5 秒超出素材范围，无法判断。', { exact: true }).waitFor()
   await history.getByText(/已读取连续画面和音轨.*声画重合时段/).waitFor()
-  const review = history.getByRole('article').filter({ hasText: '请审看声画是否同步' })
+  const review = history.getByRole('article').filter({ hasText: '请审看声画是否同步，尤其是第 5 秒' })
   await review.getByRole('button', { name: '调用详情', exact: true }).click()
   await review.getByText('本轮使用的技能', { exact: true }).waitFor()
   await history.getByText(/成片审看/).waitFor()
   assert.ok(observed.at(-1).some(item => item.type === 'video_url'))
+  const received = observed.at(-1).filter(item => item.type === 'text').map(item => item.text).join('\n')
+  assert.match(received, /声画同步只能评价音轨与画面共同覆盖的已记录时段/)
+  assert.match(received, /参考素材 1 .*声画样片/)
+  assert.deepEqual((await (await fetch(canvases + '/' + canvas.id + '/runtime')).json()).data.runs, [])
+  assert.deepEqual((await (await fetch(canvases + '/' + canvas.id)).json()).data.document, canvas.document)
+  console.log('Ordinary review', canvas.id, observed.length)
   await add.waitFor()
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: join(output, 'reference-history-narrow.png') })
