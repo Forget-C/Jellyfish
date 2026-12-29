@@ -1747,6 +1747,18 @@ async def set_control(body: dict = Body(...)):
     for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
         if key in body:
             control[key] = body[key]
+    if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1' and 'delivery_png' in body:
+        # 在本轮独占的测试桶内临时移走合成图，保留原字节供恢复。
+        from app.core import storage
+        import re
+        file_id = body['delivery_png']
+        if not re.fullmatch(r'[a-f0-9]{32}', file_id):
+            raise ValueError('Expected a synthetic PNG id')
+        key = f'files/{file_id}.png'
+        offline = f'{key}.offline'
+        source, target = (offline, key) if body.get('restore') else (key, offline)
+        await storage.upload_file(key=target, data=await storage.download_file(key=source), content_type='image/png')
+        await storage.delete_file(key=source)
     if storyboard_video_fixture or portrait_fixture:
         for key in ('truncate_second_image', 'media_fail_next', 'media_submit_reply', 'media_hold', 'media_hold_prompts', 'hold_first_poll', 'hold_next_poll', 'media_cancel_reply', 'media_poll_reply', 'media_download_reply', 'media_upload_loss', 'visual_continuity_revision', 'unavailable_media_key', 'offline_media_key', 'fail_media_upload'):
             if key in body:
