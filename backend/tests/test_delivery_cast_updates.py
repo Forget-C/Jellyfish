@@ -50,8 +50,9 @@ def test_explicit_omission_then_return_to_scene_image():
     assert (restored.reference_file_id, restored.reference_note) == ("image", "正面")
 
 
-def test_related_cast_changes_must_be_applied_together():
-    """只选一镜不能漏掉同条剧本的另一处换角，无关失效镜头不阻挡。"""
+@pytest.mark.parametrize("link", ["item", "plan", "scene", "prop"])
+def test_related_cast_changes_must_be_applied_together(link):
+    """只选一镜不能漏掉同一方案选角的另一处变化，无关失效镜头不阻挡。"""
     use = Row(scene_id="s", item_id="i", participant_id="p", action_cast=None, scene_cast=None,
               character_id="hero", character_name="青年", look_id=None, review_reason=None,
               look_photo_unavailable=False, look_photo=None, no_look_photo=False)
@@ -63,6 +64,28 @@ def test_related_cast_changes_must_be_applied_together():
     shots = {key: Row(id=key, source_ranges={}, beats=[], staging=None, duration=2,
                       item_ids=["i" if key != "other" else "j"]) for key in ("a", "b", "other")}
     fixed = Row(shot_basis={key: Row(shot=shot, timing=None, appearances=[row]) for key, shot in shots.items()})
+    if link != "item":
+        other_item = "k"
+        scene.items.append(Row(id=other_item))
+        plan.production_objects[0].uses.append(Row(**{**vars(use), "item_id": other_item}))
+        shots["b"].item_ids = [other_item]
+        fixed.shot_basis["b"].appearances = [row.model_copy(update={"item_id": other_item})]
+        if link == "scene":
+            for position in plan.production_objects[0].uses:
+                position.scene_cast = Row(status="valid", character_id="hero", character_name="青年",
+                                          actor_id="a", actor_name="原演员")
+        plan.plan_cast["hero"] = Row(id="a", name="原演员", unavailable=False)
+        for key in ("a", "b"):
+            basis = fixed.shot_basis[key]
+            basis.appearances = updated_appearances(plan, basis, shots[key])
+        if link == "prop":
+            for key in ("a", "b"):
+                shots[key] = Row(**{**vars(shots[key]), "staging": Row(players=[], transfer=Row(prop="怀表"))})
+        elif link == "scene":
+            for position in plan.production_objects[0].uses:
+                position.scene_cast.actor_id = "b"
+        else:
+            plan.plan_cast["hero"] = Row(id="b", name="换角", unavailable=False)
     history = {key: Row(shot_id=key, image_choices=[]) for key in shots}
     history["other"].image_choices = [Row(participant_id="invalid", span_id=None)]
     with pytest.raises(HTTPException) as error:

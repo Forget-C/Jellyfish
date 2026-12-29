@@ -106,7 +106,7 @@ function ArrangementPreview({ value: { shot, timing, appearances, invalid }, pla
   </>
 }
 
-/** 筛选只定位整组，不能改变同条剧本或同一转交物的关联范围。 */
+/** 筛选只定位整组，不能改变同一选角、剧本条目或转交物的关联范围。 */
 function linkedChanges(groups: ReturnType<typeof comparisons>) {
   type Item = Extract<typeof groups[number], { rows: unknown }>
   let batches: Item[][] = []
@@ -145,6 +145,7 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
       const old = basis.shot
       const appearances = basis.appearances ?? []
       let invalid = false
+      const castLinks: string[] = []
       const proposedUses = appearances.map(row => {
         const use = plan.production_objects?.find(obj => obj.id === row.object_id)?.uses.find(position =>
           (position.item_id ?? null) === row.item_id && (position.participant_id ?? null) === row.participant_id)
@@ -154,6 +155,12 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         const player = shot.staging?.players?.find(p => p.participant_id === row.participant_id)
         if (invalidCast(plan, use)) invalid = true
         const casting = deliveryCasting(plan, use, !!player?.reference)
+        const before = row.casting
+        if (before && casting && before.scope === casting.scope && before.character_id === casting.character_id &&
+          before.actor_id !== casting.actor_id) {
+          if (casting.scope === 'plan') castLinks.push('plan:' + casting.character_id)
+          if (casting.scope === 'scene') castLinks.push(JSON.stringify(['scene', use.scene_id, row.participant_id, casting.character_id]))
+        }
         const inherit = !player?.reference && !casting?.omitted && !use.review_reason && (!use.look_id || use.look_id === design?.look_id)
         return { ...row, casting,
           reference_file_id: casting?.photo?.file_id ?? (inherit ? design?.reference_file_id ?? null : null),
@@ -188,7 +195,7 @@ function comparisons({ plan, canvas }: Snapshot, t: Translate) {
         !field.source_locator && (!field.purpose || field.purpose === 'design'))
       const props = [old.staging, shot.staging].flatMap(stage => stage?.transfer ? ['prop:' + stage.transfer.prop] : [])
       return { ...location, scene: basis.scene_number, before: { appearances, shot: old, timing: basis.timing },
-        after: { invalid, appearances: proposedUses, shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props],
+        after: { invalid, appearances: proposedUses, shot, timing: plan.shot_timing?.[shot.id] }, links: [...old.item_ids.concat(shot.item_ids).map(id => 'item:' + id), ...props, ...castLinks],
         rows: [
         row('camera', t('摄影与拍法'), original, proposed, live, previous?.source !== current?.source && original === proposed,
           !!card.design_exceptions?.cinematography || cameraLayers.length > (card.design_requirements?.cinematography ? 1 : 0)),
@@ -654,7 +661,7 @@ export function PlanDesignComparison({ owner, locate, plan, projectId, editToken
       </article>)}
       {visible.map(batch => <article key={batch[0].id}>
         <strong>{t('配套声画')} · {batch.map(item => item.name).join('、')}</strong>
-        <p>{t('同一剧本条目或交接物的对白、说话人和动作状态必须一起采用，以免断句或重复交接。')}</p>
+        <p>{t('同一选角的人选变更、同一剧本条目或交接物的声画安排必须一起采用。')}</p>
         {batch.map(item => <details key={item.id} open>
           <summary>{t('第 {{count}} 场', { count: item.scene })} · {item.name}</summary>
           <strong>{chosen(item.id) ? t('当前画布') : t('当前画布 · 暂时保留')}</strong><ArrangementPreview plan={data.plan} value={item.before} />
