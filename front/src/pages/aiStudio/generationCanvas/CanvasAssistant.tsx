@@ -87,7 +87,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   outputs?: CanvasSnapshot['current_outputs']
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
@@ -96,6 +96,7 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
+  viewingRun: boolean
   openControl?: () => void
   prepareCard?: (cardId: string) => void
   selectionRuns?: CanvasSnapshot['runs']
@@ -145,6 +146,20 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
   const [retryLoad, setRetryLoad] = useState(0)
   const historyError = !!lifecycle.error && !snapshot
   const panelOpen = useRef(false)
+  // 查看运行时保留原回复和选片展开位置，隐藏期间不接续审批。
+  const runOrigin = useRef<HTMLElement>()
+  const inspectRun = (runId: string) => {
+    runOrigin.current = window.document.activeElement as HTMLElement
+    panelOpen.current = false
+    openRun(runId)
+  }
+  useEffect(() => {
+    if (viewingRun || !runOrigin.current) return
+    const origin = runOrigin.current
+    runOrigin.current = undefined
+    panelOpen.current = open
+    if (open && origin.isConnected) origin.focus({ preventScroll: true })
+  }, [viewingRun, open])
   const [draft, setDraft] = useState('')
   const [repairSource, setRepairSource] = useState<string>()
   const [cardReferences, setCardReferences] = useState<string[]>([])
@@ -687,7 +702,7 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
   }
 
   useEffect(() => {
-    if (!open || !approvalBatch || recoveryBatch || recoverApproval || approvalDisabled || submittingBatch || lifecycle.busy ||
+    if (!open || viewingRun || !approvalBatch || recoveryBatch || recoverApproval || approvalDisabled || submittingBatch || lifecycle.busy ||
       automaticallySubmitted.current === approvalBatch.submissionId) return
     automaticallySubmitted.current = approvalBatch.submissionId
     void submitApprovalBatch()
@@ -1061,7 +1076,7 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
     : undefined
   const records = model ? selectionRuns?.flatMap(run => run.nodes.filter(node => node.card_id === model.id)).reverse() : undefined
 
-  return <div className="canvas-assistant-dock" data-open={open}>
+  return <div className="canvas-assistant-dock" hidden={viewingRun && open} data-open={open && !viewingRun}>
     {independentChapter && <ChapterDestination open={choosingDestination} projectId={projectId} chapterId={independentChapter}
       close={() => setChoosingDestination(false)}
       onCurrent={() => {
@@ -1107,7 +1122,7 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
         </WorkbenchButton>}
         {records.map(node => <div key={node.id}>
           <WorkbenchButton size="small" variant="quiet" aria-label={uiText('查看选中卡运行') + ' · ' + node.run_id}
-            onClick={() => { close(); openRun(node.run_id) }}>{uiText('查看运行')} · {node.run_id.slice(0, 8)}</WorkbenchButton>
+            onClick={() => inspectRun(node.run_id)}>{uiText('查看运行')} · {node.run_id.slice(0, 8)}</WorkbenchButton>
           {node.task_id && <div>{uiText('任务')} · {node.task_id}</div>}
           {typeof node.basis.input?.text === 'string' && <div>{uiText('输入')} · {node.basis.input.text}</div>}
           {node.outputs.map((output, index) => <div key={index}>{uiText('输出')} · {output.file_id || output.text}</div>)}
@@ -1214,7 +1229,7 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
             <ul>{turn.canvas_references.map(ref => <li key={ref.canvas_id}>{ref.canvas_id} · {ref.groups?.map(group => group.name).join('、') || ref.card_ids.join('、')}</li>)}</ul>
           </details>}
           {turn.generation && <AssistantGeneration generation={turn.generation}
-            openRun={runId => { close(); openRun(runId) }} cancelRun={cancelRun} approvalDisabled={approvalDisabled}
+            openRun={inspectRun} cancelRun={cancelRun} approvalDisabled={approvalDisabled}
             reapprove={async requestBody => {
               const { data } = await chatClient.canvasGeneration({
                 projectId, canvasId, sourceId: turn.request_id, xConversationGeneration: conversationGeneration, requestBody,
@@ -1252,7 +1267,7 @@ export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selec
           {displayedTurns && turn === displayedTurns[displayedTurns.length - 1] && turn !== liveTurn && !turn.stopped && !turn.error_code &&
             !turn.preview && !turn.proposal && !pendingQuestion && !!turn.read_cards?.length &&
             <AssistantShotSelection turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
-              openRun={runId => { close(); openRun(runId) }}
+              openRun={inspectRun}
               apply={approvalDisabled || sending || lifecycle.busy || resetting || !selectShot ? undefined : update => {
                 if (isCurrentConversation()) selectShot(update)
               }} />}
