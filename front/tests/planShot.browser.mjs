@@ -57,7 +57,8 @@ const syncSelection = process.argv.includes('--sync-selection')
 const frameVersions = syncSelection || fiveVersions || process.argv.includes('--frame-versions')
 const continuity = process.argv.includes('--actual-continuity') && await (await import('./actualContinuity.mjs')).fixture()
 const replaceFrame = process.argv.includes('--replace-frame')
-const manualSeven = !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
+const originalBytes = process.argv.includes('--original-bytes')
+const manualSeven = originalBytes || !!continuity || replaceFrame || frameVersions || process.argv.includes('--manual-seven')
 const pendingFrame = process.argv.includes('--pending-frame')
 const transition = pendingFrame ? 'last_frame' : manualSeven ? 'manual' : checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
@@ -142,6 +143,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(pairedVideo ? { prefix: 's10b01-', port: 20102, apiPort: 20103 } : {}),
   ...(playback && { prefix: 's10b48-', port: 24802, apiPort: 24803 }),
   ...(manualSeven && { prefix: 's10b33-', port: 23302, apiPort: 23303 }),
+  ...(originalBytes && { prefix: 's10b51-', port: 25102, apiPort: 25103 }),
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
