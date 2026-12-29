@@ -29,3 +29,5 @@
 - kXLCfssU 后端 88 项通过，uv run --frozen --no-sync pylint app 10/10。同步 52 的 1ad48cee0 至 a66b08794，OpenAPI 冲突按合并后应用进程内导出，除本票两个 schema 之外逐值一致。typecheck 通过，yJoIvcek 复跑上述完整浏览器旅程退出 0。cab0fbb6 先选片 200、删除 409，恢复后先删 200、选片 422。双击单次，Worker 只减少 generated/8a6f62ebd9054d68a82c249241ad6485/0，保留闲置 80308ad2 与选片 4a2d4ed8。重开与管理零新增生成调用断言通过。
 
 - 审查复验。86b0a3528 未核清历史来源保留，已核实旧输出与普通参考组合按版本确认。配对画布 RepsclQg、lm2OPICB、Ca4sSlB4 复验旧输出、上传输入、报告与备注，重放更新为 409。混合普通参考用例为后端夹具。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
+
+- 98d6adeda 核对。CkOFV6cj 等锁时请求上下文失效。PsNIfImD 改为顺序复验，不作新并发证据。7df9282d 在历史仍可见且 pending 时旧领取 404、新导出 409、Range 及缩略图 410。Worker 仅减一键，重放 409，保留闲置与选片件、旧任务及运行结论，管理期生成增量 0。 见[复验与限制](../evidence/final.md)。
