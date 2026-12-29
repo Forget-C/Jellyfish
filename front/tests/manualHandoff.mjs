@@ -89,7 +89,67 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
     assert.equal(check.input.video_media.frames.first.file_id, frame.file_id)
     return { image, check }
   }
-  const { image, check } = await pick(7000, 1)
+  let { image, check } = await pick(7000, 1)
+  const replacing = process.argv.includes('--replace-frame')
+  const initialFrame = { image, check }
+  if (replacing) {
+    // 模拟用户在外部补边，画布只采用明确上传的成品。
+    const fixed = check.input.video_media.frames.first.file_id
+    const corrected = execFileSync('ffmpeg', ['-v', 'error', '-i', 'pipe:0', '-vf', 'pad=144:256:8:64:blue',
+      '-frames:v', '1', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'], { input: image })
+    const upload = await page.request.post(studio + '/files/upload', { multipart: {
+      project_id: 'canvas-project', file: { name: 'corrected.png', mimeType: 'image/png', buffer: corrected },
+    } })
+    assert.ok(upload.ok())
+    const file_id = (await upload.json()).data.id
+    const draft = await read(b())
+    const { cards, edges, input_order } = draft.document
+    const shot = cards.find(c => c.type === 'direction.shot' && c.productions.some(p => p.model_card_id === rear))
+    const front = shot.productions.find(p => p.model_card_id === made.card_id)
+    shot.production_positions.find(p => p.position_id === front.position_id).selection = made
+    await save(b, draft)
+    const selected = await read(b())
+    const target = cards.find(c => c.id === rear)
+    assert.equal(target.config.ratio, '16:9')
+    assert.notEqual(target.model_id, cards.find(c => c.id === made.card_id).model_id)
+    const [binding] = target.input_bindings
+    cards.push({ id: 'corrected', type: 'content.image', file_id })
+    for (const port of ['first_frame', 'subject_image']) {
+      edges.push({ id: port, source_card: 'corrected', source_port: 'image', target_card: rear, target_port: port })
+      input_order[rear][port] ??= []
+      input_order[rear][port].push(port)
+    }
+    const source = { ...binding.source, card_id: 'corrected' }
+    target.input_bindings.push({ id: 'actor', input_port: 'subject_image', subject_name: 'actor', source })
+    const previous = await precheck()
+    await save(b, { ...draft, revision: selected.revision })
+    const conflict = await precheck()
+    console.log('混用', conflict.can_run, conflict.diagnostics)
+    assert.equal(conflict.can_run, false)
+    assert.ok(!conflict.preview_token)
+    assert.ok(conflict.diagnostics.some(d => d.code === 'VIDEO_REFERENCE_COMBINATION_OMITTED' &&
+      d.target.source_card_id === binding.source.card_id))
+    assert.ok(conflict.diagnostics.some(d => d.code === 'BRIDGE_FRAME_REQUIRED' && d.blocks.includes('run')))
+    const chosen = await read(b())
+    assert.deepEqual(chosen.document.cards.find(c => c.id === rear).input_bindings.map(i => i.input_port),
+      ['first_frame', 'subject_image'])
+    chosen.document.cards.find(c => c.id === rear).input_bindings = [{ ...binding, source }]
+    await save(b, chosen)
+    await page.reload()
+    assert.ok(previous.preview_token)
+    const stale = await page.request.post(b('/runs'), { data: {
+      request_id: crypto.randomUUID(), preview_token: previous.preview_token,
+    } })
+    assert.equal(stale.status(), 409)
+    check = await precheck()
+    assert.equal(check.model.params.ratio, null)
+    assert.ok(check.diagnostics.some(d => d.code === 'VIDEO_PARAMETER_OMITTED' && d.target.path.at(-1) === 'ratio'))
+    assert.deepEqual(check.input.media.map(m => m.file_id), [file_id])
+    console.log('换料', fixed, file_id, target.config, check.diagnostics)
+    assert.ok(check.can_run)
+    assert.equal(check.input.video_media.frames.first.file_id, file_id)
+    image = corrected
+  }
   if (frameVersions) {
     const draft = await read(b())
     const { cards, edges, input_order } = draft.document
@@ -182,5 +242,24 @@ export async function manualHandoff({ page, frameVersions, send, api, studio, b,
   await pick(3200, 0)
   assert.deepEqual(await read(b('/run-receipt'), command), receipt)
   assert.deepEqual((await read(controls)).media_calls, calls.media_calls)
-  assert.equal((await read(b('/runtime'))).runs.length, 2)
+  const restored = (await runtime()).runs
+  assert.equal(restored.length, 2)
+  if (replacing) {
+    assert.ok(!('aspect_ratio' in body))
+    const history = restored.find(r => r.id === receipt.run_id).nodes[0]
+    assert.equal(history.card_id, rear)
+    assert.deepEqual(history.basis.input.video_media, check.input.video_media)
+    const adopted = check.input.video_media.frames.first.file_id
+    assert.deepEqual(history.basis.input.media.map(m => m.file_id), [adopted])
+    const { cards } = (await read(b())).document
+    assert.equal(cards.find(c => c.id === rear).config.ratio, '16:9')
+    const shot = cards.find(c => c.id === receipt.production.shot_card_id)
+    assert.deepEqual(shot.production_positions.filter(p => p.selection).map(p => p.selection), [made])
+    assert.deepEqual(await download(adopted), image)
+    assert.deepEqual(await download(initialFrame.check.input.video_media.frames.first.file_id), initialFrame.image)
+    assert.deepEqual(await download(made.file_id), original)
+    const tasks = (await read(api + '/api/v1/film/tasks')).items
+    console.log('任务', tasks.map(t => [t.task_id, t.status]))
+    assert.ok(tasks.some(t => t.task_id === history.task_id))
+  }
 }
