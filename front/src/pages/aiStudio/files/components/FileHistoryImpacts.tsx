@@ -1,17 +1,61 @@
-import type { FileDetailRead } from '../../../../services/generated'
+import { useState } from 'react'
+import { Button } from 'antd'
+import { StudioGenerationCanvasesService as Canvases } from '../../../../services/generated'
+import type { CanvasCheckReportRead, FileDetailRead, FileReportImpact } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
+import { CheckReportDetails } from '../../generationCanvas/CheckReportDetails'
+
+function ReportReview({ impact }: { impact: FileReportImpact }) {
+  const uiText = useUiText()
+  const [report, setReport] = useState<CanvasCheckReportRead | null>()
+  const [loading, setLoading] = useState(false)
+  const inspect = async () => {
+    if (report) {
+      setReport(undefined)
+      return
+    }
+    setLoading(true)
+    const scope = { projectId: impact.project_id ?? '', canvasId: impact.canvas_id }
+    try {
+      const response = impact.check_card_id
+        ? await Canvases.canvasCheckReports({ ...scope, cardId: impact.check_card_id })
+        : await Canvases.canvasCheckArchivedReports(scope)
+      setReport(response.data?.find(item => item.id === impact.report_id) ?? null)
+    } catch {
+      setReport(null)
+    } finally {
+      setLoading(false)
+    }
+  }
+  return <div>
+    <Button type="link" loading={loading} onClick={inspect} aria-expanded={!!report}
+      style={{ whiteSpace: 'normal', height: 'auto', maxWidth: '100%', paddingInline: 0 }}>
+      {report ? uiText('收起验收报告') : uiText('查看验收报告')} #{impact.report_id}
+    </Button>
+    {report === null && <p role="status">{uiText('无法核对报告，请刷新文件详情。')}</p>}
+    {report && <CheckReportDetails report={report} />}
+  </div>
+}
 
 export function FileHistoryImpacts({ detail }: { detail: FileDetailRead }) {
   const uiText = useUiText()
   const notes = Object.entries(detail.material_notes ?? {})
-  if (!notes.length) return null
+  const reports = detail.report_impacts ?? []
+  if (!notes.length && !reports.length) return null
   return <section style={{ overflowWrap: 'anywhere' }}>
-    <strong>{uiText('素材备注')}</strong>
-    {notes.map(([canvas, note]) => <div key={canvas}>
-      <small>{uiText('画布')} · #{canvas}</small>
-      <p style={{ whiteSpace: 'pre-wrap' }}>{note}</p>
-    </div>)}
-    <p>{uiText('删除后保留备注文字，无法再复看原件。')}</p>
+    {!!notes.length && <>
+      <strong>{uiText('素材备注')}</strong>
+      {notes.map(([canvas, note]) => <div key={canvas}>
+        <small>{uiText('画布')} · #{canvas}</small>
+        <p style={{ whiteSpace: 'pre-wrap' }}>{note}</p>
+      </div>)}
+      <p>{uiText('删除后保留备注文字，无法再复看原件。')}</p>
+    </>}
+    {!!reports.length && <>
+      <strong>{uiText('送验材料')} · {detail.name} #{detail.id}</strong>
+      {reports.map(impact => <ReportReview key={detail.id + ':' + impact.report_id} impact={impact} />)}
+      <p>{uiText('删除后保留报告、文字证据和原结论，无法再复看这份材料。')}</p>
+    </>}
     {detail.usage_status === 'history' && <p>{uiText('需要额外确认，默认不纳入删除。')}</p>}
   </section>
 }

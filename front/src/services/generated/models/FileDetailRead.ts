@@ -6,6 +6,7 @@ import type { FileAssetLocation } from './FileAssetLocation';
 import type { FileCanvasLocation } from './FileCanvasLocation';
 import type { FileFixedLocation } from './FileFixedLocation';
 import type { FilePlanLocation } from './FilePlanLocation';
+import type { FileReportImpact } from './FileReportImpact';
 import type { FileTaskLocation } from './FileTaskLocation';
 import type { FileTypeEnum } from './FileTypeEnum';
 import type { FileUsageRead } from './FileUsageRead';
@@ -59,6 +60,7 @@ export type FileDetailRead = {
      */
     deletion_status?: ('pending' | 'deleted' | null);
     canvas_locations?: (Array<FileCanvasLocation> | null);
+    report_impacts?: Array<FileReportImpact>;
     /**
      * 按可见画布 ID 列出本原件的人工素材备注
      */

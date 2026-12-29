@@ -20,7 +20,7 @@ from app.models.studio import Chapter, Character, FileItem, FileUsage, Project
 from app.services.studio.entity_specs import ASSET_IMAGE_KINDS, entity_spec
 from app.models.task import Task, TaskInput, TaskOutput
 from app.services.common import entity_not_found, flush_and_refresh, patch_model
-from app.services.studio.file_history_impacts import has_material_note
+from app.services.studio.file_history_impacts import has_history_impact
 from app.services.studio.file_access import file_condition, visible_file
 from app.services.studio.project_access import readable_projects
 from app.services.studio.file_scope import CANVAS_MCP_UPLOAD_PREFIX, mcp_upload_origin
@@ -243,7 +243,7 @@ class SqlAlchemyFileMetadataRepository:
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
         """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""
-        if await has_material_note(self._db, file_id):
+        if await has_history_impact(self._db, file_id):
             raise FileConflict("请重新核对文件归属和使用")
         for relation in (TaskInput, TaskOutput):
             candidate = select(relation.task_id).join(Task, Task.id == relation.task_id).where(

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-export async function verifyQueueFile({ queueRace, archiveFile, cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
+export async function verifyQueueFile({ queueRace, takeoverFile, archiveFile, cancelFile, recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
   console.log('保留雨夜，天亮占槽，开门仅用红图，关门取消勾选。撤去两图后只保护红图，不补发。')
   if (targetExit) console.log('开门停止后才收编号，天亮重做待核实时收编号再取消，关门撤镜并确认取消后移除生成卡。旧结果不发布、不改选片。')
   await calls()
@@ -166,7 +166,24 @@ export async function verifyQueueFile({ queueRace, archiveFile, cancelFile, reco
     assert.deepEqual(downloading.outputs, [])
     await inspect('pending')
     assert.deepEqual((await result()).outputs, [])
-    await send(controls, { hold_download: false })
+    const inventory = async () => (await read(studio + '/files?project_id=' + project_id)).items.map(row => row.id).sort()
+    const before = takeoverFile && await inventory()
+    const restartSaving = async count => {
+      await send(controls, { restart_worker: true, pause_worker: true })
+      await wait(async () => (await read(controls)).restarts === count)
+      await send(controls, { pause_worker: false })
+    }
+    await send(controls, { hold_download: false, fail_media_upload: takeoverFile, media_upload_loss: takeoverFile })
+    if (takeoverFile) {
+      for (const [i, fault] of ['upload', 'save'].entries()) {
+        await wait(async () => (await read(controls)).archive_faults.length > i)
+        assert.equal((await read(controls)).archive_faults[i], fault)
+        assert.deepEqual((await result()).outputs, [])
+        assert.deepEqual(await inventory(), before)
+        await inspect('pending')
+        await restartSaving(i + 1)
+      }
+    }
     await wait(async () => (await read(controls)).archive_faults.includes('publish'))
     const saving = await result()
     assert.equal(saving.stage, 'saving')
@@ -184,12 +201,25 @@ export async function verifyQueueFile({ queueRace, archiveFile, cancelFile, reco
     }
     await inspect('pending')
     await verify('pending')
-    await send(controls, { pause_worker: false })
+    if (takeoverFile) await restartSaving(3)
+    else await send(controls, { pause_worker: false })
     await wait(async () => (await runs()).every(r => r.lifecycle === 'finished'))
     assert.equal((await result()).outputs[0].file_id, file)
     // 开门受理后首帧已撤，结果只进历史。天亮的生成条件未变，成为当前输出。
     assert.equal((await result()).outputs[0].delivery_reason, 'canvas_history')
     await verify('history')
+    if (takeoverFile) {
+      assert.deepEqual(await inventory(), [...before, file].sort())
+      const detail = await read(files + file)
+      console.log('接管', before, file, detail.usages, detail.size_bytes)
+      assert.equal(detail.size_bytes, (await readFile(movie)).length)
+      assert.deepEqual(Object.keys(detail.projects), [project_id])
+      assert.deepEqual(detail.usages.map(u => u.usage_kind).sort(), ['canvas_history', 'generated'])
+      const run = (await runs()).find(row => row.id === queued.run_id)
+      assert.equal(detail.usages.find(u => u.usage_kind === 'canvas_history').source_ref,
+        first.canvas_id + ':' + run.nodes[0].id + ':0')
+      assert.deepEqual((await read(controls)).archive_faults, ['upload', 'save', 'publish'])
+    }
   } else if (recovery) {
     const { verifyRecovery } = await import('./verifyRecovery.mjs')
     await verifyRecovery({ ...recovery, b, studio, reader, read, send, controls, wait, inspect, page, runs,
@@ -301,7 +331,7 @@ export async function verifyQueueFile({ queueRace, archiveFile, cancelFile, reco
   assert.equal(images.length, 1)
   assert.deepEqual(Buffer.from(images[0].split(',')[1], 'base64'), red.buffer)
   assert.equal(state.video_posts.length, targetExit ? 7 : cancelFile ? 4 : 3)
-  assert.equal(state.video_downloads.length, targetExit || cancelFile ? 2 : 3)
+  assert.equal(state.video_downloads.length, takeoverFile ? 4 : targetExit || cancelFile ? 2 : 3)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls'])
     assert.deepEqual(state[key], initial[key])
   if (targetExit) {
