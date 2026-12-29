@@ -465,6 +465,9 @@ function OwnedCanvasWorkspace({
       </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
         <CanvasAssistant selectionRuns={runtime.outputsVerified ? runtime.snapshot.runs : undefined}
+          prepareCard={frameDisabled || dirty || saving || failedEdit || editor.unconfirmed || promptEditors.size ||
+            runtime.pending || runtime.checking || runtime.storageBlocked || runtime.submitting || selectedCards.some(id => runtime.busyCards.has(id))
+            ? undefined : runtime.precheck}
           selectShot={frameDisabled || dirty || saving || editor.unconfirmed ? undefined : change}
           draftComparison={serverVersion && (promptEditors.size || dirty || editor.conflict) ? {
           saved: serverVersion, cards: (document.cards ?? []).map(card => promptComparison.get(card.id) ?? card), conflict: editor.conflict, failed: failedEdit,
