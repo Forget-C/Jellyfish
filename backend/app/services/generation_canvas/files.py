@@ -177,7 +177,8 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, l
         ids = projects[canvas.project_id] if canvas.project_id else scopes.keys()
         try:
             chapter = await canvas_usage_chapter(db, canvas)
-            usage = await current_file_usage(db, canvas, ids)
+            selections = defaultdict(list)
+            usage = await current_file_usage(db, canvas, ids, selections=selections)
         except (HTTPException, ValidationError):
             incomplete.update(ids)
             continue
@@ -192,10 +193,19 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, l
         for file_id, uses in usage.items():
             for card_id, reasons in uses.items():
                 for reason in sorted(reasons):
-                    locations[file_id].append(FileCanvasLocation(
+                    location = FileCanvasLocation(
                         project_id=canvas.project_id, chapter_id=chapter.id if chapter else None,
                         chapter_title=chapter.title if chapter else None, canvas_id=canvas.id,
                         canvas_name=canvas.document['name'], card_id=card_id,
                         card_name=_source_view(canvas, card_id, cards).name, kind=reason,
-                    ))
+                    )
+                    # 画布内按卡片归纳，全局按拍法与制作位置分别计数。
+                    if reason == 'selection':
+                        for pick in selections[file_id, card_id]:
+                            locations[file_id].append(location.model_copy(update={
+                                'position_id': pick.position_id, 'alternative_id': pick.alternative_id,
+                                'selection_ref': pick.source_ref,
+                            }))
+                    else:
+                        locations[file_id].append(location)
     return locations, incomplete

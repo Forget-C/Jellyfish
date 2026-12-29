@@ -109,6 +109,9 @@ class FileCanvasLocation(BaseModel):
     card_id: str
     card_name: str
     kind: Literal[CanvasFileUsageReason, "cover"]
+    alternative_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    position_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    selection_ref: str | None = Field(default=None, exclude=True)
 
 
 class FileFixedLocation(BaseModel):
