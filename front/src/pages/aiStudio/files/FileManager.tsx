@@ -74,6 +74,16 @@ function FileCard({ file, inView, selected, onSelect, onPreview }: {
 }
 
 export default function FileManager() {
+  const [params] = useSearchParams()
+  const uiText = useUiText()
+  // 未接入整单核对的版本不能把助手清单降级为全局列表。
+  if (params.has('review')) {
+    return <Alert type="warning" message={uiText('无法打开清单，请返回助手逐件核对。')} />
+  }
+  return <ManagedFiles />
+}
+
+function ManagedFiles() {
   const uiText = useUiText()
   const [params, setParams] = useSearchParams()
   const [filters, setFilters] = useState<FileFiltersValue>(() => params.get('canvas') ? {

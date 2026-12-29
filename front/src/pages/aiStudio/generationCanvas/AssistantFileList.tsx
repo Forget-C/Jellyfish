@@ -7,7 +7,7 @@ import { useUiText } from '../../../uiText'
 type Source = '全部来源' | '内容卡' | '镜头结果'
 type List = { source: Source; canvas: CanvasDocument; ids?: string[]; selected: string[]; reviewed?: boolean }
 
-/** 文件业务只提供单件定位。清单仅在本次展开期间有效，核对时仅重查明确所选。 */
+/** 清单仅在本次展开期间有效，核对时仅重查明确所选。 */
 export function AssistantFileList({ fileList, canvas, results, read, onPrepare }: {
   fileList: React.Ref<HTMLElement>
   canvas: CanvasDocument; results: Set<string>; read: Set<string>; onPrepare: () => void
@@ -48,6 +48,10 @@ export function AssistantFileList({ fileList, canvas, results, read, onPrepare }
           selected: event.target.checked ? [...list.selected, id] : list.selected.filter(item => item !== id),
         })}>{id}</Checkbox>}
       </div>)}
+    {list.reviewed && !!list.ids?.length && <a target="_blank" rel="noopener noreferrer"
+      href={'/files?' + new URLSearchParams(list.ids.map(id => ['review', id]))}>
+      {t('前往文件管理核对清单')}
+    </a>}
     {!list.reviewed && <Button size="small" disabled={!list.selected.length}
       onClick={() => load(list.source, list.selected)}>{t('核对所选文件')}</Button>}
     <Button size="small" variant="quiet" onClick={() => setState(undefined)}>{t('取消清单')}</Button>
