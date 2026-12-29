@@ -83,7 +83,12 @@ export async function verifyDerivedMedia({ page, b, read, save, runtime, prechec
     const media = modal.locator(key === audio ? '.file-preview-media audio' : '.file-preview-media img')
     if (key === audio) {
       await media.evaluate(player => player.play(), undefined, { timeout: 6000 })
-      assert.ok(await media.evaluate(player => player.duration > 7.9))
+      await files.waitForFunction(() => document.querySelector('.file-preview-media audio')?.currentTime > 0.1,
+        undefined, { timeout: 6000 })
+      // 管道输出的 VBR MP3 没有时长索引，按实际解码样本数核对八秒。
+      const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', '-', '-ar', '8000', '-ac', '1', '-f', 's16le', '-'],
+        { input: original })
+      assert.ok(Math.abs(pcm.length / 16000 - 8) < 0.1)
     } else await media.evaluate(img => img.decode(), undefined, { timeout: 6000 })
     assert.deepEqual(await download(key), original)
     execFileSync('ffmpeg', ['-v', 'error', '-i', '-', '-f', 'null', '-'], { input: original })
