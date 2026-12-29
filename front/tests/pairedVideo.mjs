@@ -262,9 +262,7 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
     if (process.argv.includes('--review-media')) {
       await closeCanvasDetails(page)
       const { reviewMedia } = await import('./reviewMedia.mjs')
-      const before = await read(tasks)
-      await reviewMedia({ page, b, read, made, runtime })
-      assert.deepEqual(await read(tasks), before)
+      await reviewMedia({ page, b, read, made, runtime, tasks })
       await verifyCalls(after, [...passive, ...media])
       await verifyTrial()
     }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-export async function reviewMedia({ page, b, read, made, runtime }) {
+export async function reviewMedia({ page, b, read, made, runtime, tasks }) {
   const button = name => page.getByRole('button', { name, exact: true })
   const panel = page.getByRole('complementary', { name: '画布成果' })
   const preview = panel.getByRole('region', { name: '媒体预览' })
@@ -12,7 +12,15 @@ export async function reviewMedia({ page, b, read, made, runtime }) {
   const play = async locator => {
     const element = await locator.elementHandle({ timeout: 5000 })
     await element.evaluate(el => el.play())
-    assert.ok(await element.evaluate(el => !el.paused && el.duration >= 7.9))
+    const playback = await element.evaluate(async el => {
+      // 无时长头的变码率 MP3 用解码后的采样长度核实，播放器初始估值可能不准。
+      const decoded = el.tagName === 'AUDIO'
+        ? await new OfflineAudioContext(1, 1, 16000).decodeAudioData(await (await fetch(el.currentSrc)).arrayBuffer())
+        : undefined
+      return { playing: !el.paused, duration: decoded?.duration ?? el.duration, estimate: el.duration }
+    })
+    console.log('播放', playback)
+    assert.ok(playback.playing && playback.duration >= 7.9)
     return element
   }
   await button('画布成果').click()
@@ -34,6 +42,7 @@ export async function reviewMedia({ page, b, read, made, runtime }) {
   const audio = await waitFile('audio')
   console.log('视频、首帧与音轨', made.file_id, image.file_id, audio.file_id)
   const before = await read(b())
+  const preparedTasks = await read(tasks)
   const oldVideo = await play(preview.locator('video'))
   await button('返回画布文件').click()
   await filter('音频')
@@ -59,7 +68,11 @@ export async function reviewMedia({ page, b, read, made, runtime }) {
   const summary = await design.innerText()
   console.log('设计', summary)
   assert.match(summary, /设计对白：请进/)
-  assert.match(summary, /有成果未选片.*\n.*未选片/s)
+  assert.match(summary, /第 1 场 · 镜号 1/)
+  await button('当前场次').click({ timeout: 5000 })
+  assert.equal(await design.locator('article').count(), 1)
+  assert.deepEqual(summary.split('\n').filter(line => line.startsWith('视频片段')).map(line => line.split(' · ').at(-1)),
+    ['有成果未选片', '未选片'])
   assert.equal(await design.locator('audio, video').count(), 0)
   await button('正式连播').click()
   const player = design.getByRole('region', { name: '实际成果' })
@@ -77,6 +90,7 @@ export async function reviewMedia({ page, b, read, made, runtime }) {
   await button('画布成果').click()
   await button('设计预览').click()
   assert.equal(await design.innerText(), summary)
+  assert.deepEqual(await read(tasks), preparedTasks)
   assert.deepEqual((await read(b())).document, before.document)
   assert.deepEqual((await read(b('/runtime'))).runs, runtime.runs)
 }
