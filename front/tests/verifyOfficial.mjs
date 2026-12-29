@@ -175,6 +175,52 @@ export async function verifyOfficial({ page, read, send, list, url, canvas, shot
     await click('镜头选片')
   }
   await check(false)
+  if (verifyFiles) {
+    // 同一张卡已有更新结果，原件缺失时不能自动改播新版本。
+    await send(controls, { selection_mp4: picks[0].file_id })
+    try {
+      await open()
+      await click('画布成果')
+      await click('设计预览')
+      await click('全画布')
+      await click('正式连播')
+      const player = page.getByRole('region', { name: '实际成果' })
+      if (pairRange) {
+        for (let i = 0; i < 2; i++) await player.getByRole('button', { name: '上一段', exact: true }).click()
+      }
+      await player.getByText('选片原件读取失败').waitFor({ timeout: 8000 })
+      assert.equal(await player.locator('video').count(), 0)
+      await check(false)
+    } finally {
+      await send(controls, { selection_mp4: picks[0].file_id, restore: true })
+    }
+    const update = async change => {
+      const latest = await read(url)
+      change(latest.document.cards.find(card => card.id === shot.id))
+      await send(url, { request_id: crypto.randomUUID(), expected_revision: latest.revision, document: latest.document }, 'PUT')
+    }
+    await update(card => card.alternatives[0].production_positions.reverse())
+    await verify(backup, 1)
+    const files = await page.context().browser().newPage({ locale: 'zh-CN' })
+    await files.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+    await files.goto(new URL('/files?file=' + backup.file_id, page.url()).href)
+    const link = files.getByRole('dialog').getByRole('link', { name: /正式选片/ })
+    const label = await link.innerText()
+    for (const key of [plan.alternative_id, positions[primary.length]]) assert.ok(label.includes(key), label)
+    const popup = files.waitForEvent('popup')
+    await link.press('Enter')
+    const target = await popup
+    await target.waitForURL('**/canvases/' + document.id + '?card=' + shot.id)
+    await target.locator('[data-card-id="' + shot.id + '"]').waitFor()
+    await target.close()
+    await files.close()
+    await update(card => { delete card.production_positions[0].selection })
+    const released = await read(file(picks[0]))
+    assert.equal(released.usage_count, 0)
+    assert.equal(released.usage_status, 'history')
+    await verify(backup, 1)
+    console.log('仅备选', document.id, shot.id, label, backup.file_id, '仅历史', picks[0].file_id)
+  }
   assert.deepEqual(await runs(), history)
   assert.deepEqual(await read(tasks), jobs)
   for (const key of counts) assert.deepEqual((await read(controls))[key], observed[key])
