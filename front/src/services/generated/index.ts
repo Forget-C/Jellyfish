@@ -295,8 +295,11 @@ export type { Body_create_character_look } from './models/Body_create_character_
 export type { Body_stage_character_look_upload } from './models/Body_stage_character_look_upload';
 export type { Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch } from './models/Body_update_project_with_cover_upload_api_v1_studio_projects__project_id__cover_upload_patch';
 export type { Body_upload_file_api_api_v1_studio_files_upload_post } from './models/Body_upload_file_api_api_v1_studio_files_upload_post';
+export type { BorrowCard } from './models/BorrowCard';
 export type { BorrowedLookRead } from './models/BorrowedLookRead';
+export type { BorrowExchange } from './models/BorrowExchange';
 export type { BorrowLookImage } from './models/BorrowLookImage';
+export type { BorrowScene } from './models/BorrowScene';
 export type { BringLook } from './models/BringLook';
 export type { CameraDecision } from './models/CameraDecision';
 export type { CandidateAdoption } from './models/CandidateAdoption';

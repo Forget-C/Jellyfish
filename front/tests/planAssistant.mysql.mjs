@@ -7,13 +7,17 @@ const db = new URL(process.env.CANVAS_BROWSER_DATABASE_URL)
 assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+const eligibility = process.argv.includes('--eligibility')
+const requests = []
+const openGoal = eligibility || process.argv.includes('--open-goal')
 const partial = process.argv.includes('--partial')
 const deliver = partial || process.argv.includes('--full')
-const openGoal = process.argv.includes('--open-goal')
 const advice = '第一场沿用固定全景。第二场敲门缺摄影，拟提交一次摄影候选，停在核对。第三场开门待选空镜或跟拍。未受理。'
 const received = []
-const provider = await startAssistant(messages => {
+const provider = await startAssistant((messages, _, metadata) => {
+  requests.push(metadata)
   received.push(JSON.stringify(messages))
+  if (eligibility && !metadata.tools?.length) return { role: 'assistant', content: '机位可以靠近门框。' }
   if (deliver && received.at(-1).includes('第一场呢')) return { role: 'assistant', content: '第一场也可沿用。' }
   if (deliver && received.length > 2 && !messages.some(m => m.tool_call_id === 'read_canvas')) {
     return { role: 'assistant', tool_calls: [{ id: 'read_canvas', index: 0, type: 'function',
@@ -25,7 +29,7 @@ const provider = await startAssistant(messages => {
     : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
-const port = openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -149,6 +153,38 @@ async function run() {
     assert.deepEqual(await reread(a), initial)
     assert.deepEqual(await reread(a + '/assistant'), [turn])
     assert.equal(received.length, 2)
+    if (eligibility) {
+      const tools = requests[0].tools.map(t => t.function.name)
+      assert.deepEqual(tools.sort(), ['load_canvas_skill', 'read_canvas_skill_example'])
+      const stale = await page.request.post(a + '/direction-tasks', { data: {
+        ...response.request().postDataJSON(), request_id: crypto.randomUUID(), edit_token: crypto.randomUUID(),
+      } })
+      assert.equal(stale.status(), 409, await stale.text())
+      const llm = api + '/api/v1/llm'
+      await send(llm + '/models/' + turn.model_id, { capability_profile: { tool_results: false, video_inputs: false } }, 'PATCH')
+      await page.getByLabel('给方案助手发消息').fill('请调用工具审看视频，再讨论机位')
+      const pending = page.waitForResponse(r => r.url().endsWith('/assistant') && r.request().method() === 'POST')
+      await click('发送消息')
+      const discussion = await pending
+      assert.ok(discussion.ok(), await discussion.text())
+      const last = (await reread(a + '/assistant')).at(-1)
+      assert.equal(last.model_id, turn.model_id)
+      assert.equal(requests.at(-1).model, requests[0].model)
+      assert.equal(requests.at(-1).tools?.length ?? 0, 0)
+      assert.match(last.reply, /不支持.*工具/)
+      assert.match(last.reply, /视频.*手动/)
+      assert.match(last.reply, /机位可以靠近门框/)
+      await page.getByText(/不支持.*工具/).waitFor()
+      const unavailable = await page.request.post(a + '/assistant', { data: {
+        ...last.command, request_id: crypto.randomUUID(), text: '/missing-skill 请用这个专业方法分析',
+      } })
+      assert.equal(unavailable.status(), 409)
+      assert.match(await unavailable.text(), /技能不可用.*手动/)
+      assert.equal(requests.length, 3)
+      assert.deepEqual(await tasks(), [task, ...previous])
+      assert.deepEqual(await reread(a), initial)
+      assert.deepEqual((await send(controls)).media_calls, [])
+    }
     console.log(turn.command.request_id, task, result.status)
     return
   }

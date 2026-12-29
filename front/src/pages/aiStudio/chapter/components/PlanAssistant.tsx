@@ -1,4 +1,7 @@
+import { BorrowMaterial } from './BorrowMaterial'
 import { Alert, Button, Checkbox, Input, Space } from 'antd'
+import { chapterLocation } from '../../directing/chapterNavigation'
+import { lookCast } from './lookCast'
 import { TextComparison } from '../../../../components/TextComparison'
 import { bindChatSession } from '../../../../services/chatSession'
 import { DiscussionText, pairedConversation } from './PairedConversation'
@@ -30,6 +33,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const [details, setDetails] = useState(false)
   const [source, setSource] = useState<ChapterRead>()
   const [compare, setCompare] = useState(false)
+  const [borrow, setBorrow] = useState<PlanDiscussion['borrow']>()
   const [page, setPage] = useState(0)
   const scope = { chapterId: plan.chapter_id, planId: plan.id }
   const scenes = plan.structured_script.scenes
@@ -53,6 +57,12 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     } catch (cause) { setError(apiErrorMessage(cause)) }
     finally { setBusy(false) }
   }
+  const actors = new Map<string, string>()
+  if (source) for (const obj of plan.production_objects ?? []) for (const use of obj.uses) {
+    if (use.scene_id !== sceneId) continue
+    const { cast } = lookCast(use, use.character_id ? plan.plan_cast?.[use.character_id] : undefined)
+    if (cast) actors.set(cast.id, cast.name)
+  }
   const positions = (plan.production_objects ?? []).flatMap(obj => obj.uses.flatMap(use => {
     if (use.scene_id !== sceneId || !use.participant_id || !use.item_id) return []
     const participant = scene?.participants?.find(p => p.id === use.participant_id)
@@ -70,6 +80,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
   const visible = positions.slice(currentPage * pageSize, (currentPage + 1) * pageSize)
   const available = index >= 0 && order.includes(sceneId) && plan.shooting_order.includes(sceneId) && (!position || !!selected)
   const open = async () => {
+    setBorrow(undefined)
     setBusy(true)
     setError('')
     try {
@@ -90,16 +101,17 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
     finally { setBusy(false) }
   }
   const send = async () => {
-    if (!available || !history || busy || !text.trim()) return
+    if (borrow === null || !available || !history || busy || !text.trim()) return
     setBusy(true)
     setError('')
     try {
       const { data } = await StudioChaptersService.discussShootingPlan({ ...scope, requestBody: {
-        request_id: crypto.randomUUID(), revision: plan.revision, department: selectedDepartment, scene_id: sceneId, text,
+        request_id: crypto.randomUUID(), revision: plan.revision, department: selectedDepartment, scene_id: sceneId, text, borrow,
         upstream_version: compare ? source?.basis_version : undefined,
         role_reference: selected && { participant_id: selected.participant_id, item_id: selected.item_id, details },
       } })
       if (data) {
+        setBorrow(undefined)
         setHistory([...history, data])
         setText('')
         setCompare(false)
@@ -120,7 +132,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       </div>
       <strong>{plan.name} · {role} · {available ? t('第 {{count}} 场', { count: index + 1 }) : t('请选择场次')}</strong>
       <label>@{t('专业与场次')} <select aria-label="@专业与场次" value={topic} disabled={busy}
-        onChange={event => { setCompare(false); setSource(undefined); setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
+        onChange={event => { setBorrow(undefined); setCompare(false); setSource(undefined); setFocus(event.target.value); setPage(0); setPosition(''); setDetails(false) }}>
         {(['camera', 'art'] as const).flatMap(key => scenes.map((row, i) =>
           order.includes(row.id) && plan.shooting_order.includes(row.id) &&
           <option key={key + ':' + row.id} value={key + ':' + row.id}>
@@ -130,7 +142,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label="@角色与造型" style={{ maxWidth: '100%' }}
           value={position} disabled={busy || !!source} onChange={event => {
-            setFocus(topic); setPosition(event.target.value); setDetails(false)
+            setBorrow(undefined); setFocus(topic); setPosition(event.target.value); setDetails(false)
           }}>
           <option value="">{t('整场讨论')}</option>
           {position && !selected && <option value={position}>{t('引用已过期，请重新选择')}</option>}
@@ -148,7 +160,7 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
         </Checkbox>}
         {selected && <span>{details ? t('仅发送本次动作、选角与造型文字，不发送图片。') : t('仅发送选中位置摘要，其他位置与正文未读。')}</span>}
       </>}
-      {!position && scene && <>
+      {!position && borrow === undefined && scene && <>
         <Button disabled={busy} onClick={() => void checkSource()}>{t(source ? '收起上游资料' : '查证上游资料')}</Button>
         {source && <section aria-label={t('上游查证')}>
           <strong>{t('方案采用')} · {plan.name} · {scene.id}</strong>
@@ -163,12 +175,25 @@ export function PlanAssistant({ plan, department, target, choose, order }: {
             <div style={{ whiteSpace: 'pre-wrap', maxHeight: '22vh', overflowY: 'auto' }}>{source.raw_text || t('暂无原文')}</div>
             <p>{t('仅发送两版同场与当前章节全文，查证不切换剧本。')}</p>
           </>}
+          <p>{t('维护入口在新标签页打开，关闭后返回本专业。只查看不会更换采用依据。')}</p>
+          <Space wrap>
+            <a target="_blank" rel="noopener noreferrer"
+              href={chapterLocation(source.project_id) + '&edit=' + encodeURIComponent(plan.chapter_id) + '&panel=story&identity=1'}>
+              {t('章节故事身份')}</a>
+            <a target="_blank" rel="noopener noreferrer" href={'/projects/' + encodeURIComponent(source.project_id) + '?tab=story'}>
+              {t('项目故事图谱')}</a>
+            {[...actors].map(([id, name]) => <a key={id} target="_blank" rel="noopener noreferrer"
+              href={'/assets/actors/' + encodeURIComponent(id) + '/edit'}>{t('演员原档')} · {name} · {id}</a>)}
+            {!actors.size && <a target="_blank" rel="noopener noreferrer" href={'/projects/' + encodeURIComponent(source.project_id) + '?tab=actors'}>
+              {t('项目演员原档')}</a>}
+          </Space>
         </section>}
       </>}
+      {!position && !source && <BorrowMaterial key={topic + history.length} chapterId={plan.chapter_id} busy={busy} choose={setBorrow} />}
       <span>{t('只讨论已保存内容，不修改设计、不交付或生成媒体。')}</span>
       <Input.TextArea aria-label={t('给方案助手发消息')} maxLength={16000} value={text}
         disabled={busy || !available} onChange={event => setText(event.target.value)} />
-      <Button loading={busy} disabled={!available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
+      <Button loading={busy} disabled={borrow === null || !available || !text.trim()} onClick={() => void send()}>{t('发送消息')}</Button>
     </Space>}
   </>
 }

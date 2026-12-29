@@ -22,6 +22,7 @@ from app.services.chapters.canvases import delivered_store
 from app.services.generation_canvas.assistant_access import AssistantDispatch
 from app.services.generation_canvas.assistant_checkpoint import assistant_lease_now
 from app.services.generation_canvas.assistant_execution import accept_turn, require_new_intent
+from app.services.generation_canvas.assistant_skills import skill_catalog, skill_mentions
 from app.services.studio.project_access import allows_project, require_chapter, require_project
 
 
@@ -55,7 +56,10 @@ class PlanAgentAccess(AssistantDispatch):
                 command, original = self.reference
                 if command.upstream_version:
                     _upstream(chapter, command)
-                elif await role_basis(check, chapter, current, shooting_plans.detail(current), command) != original:
+                    return
+                selected = (await borrow_basis(check, chapter, command.borrow) if command.borrow else
+                            await role_basis(check, chapter, current, shooting_plans.detail(current), command))
+                if selected != original:
                     raise HTTPException(409, "引用依据已变化，请重新选择")
 
 
@@ -65,9 +69,63 @@ async def _turns(db, chapter_id, plan_id):
         .order_by(PlanAssistantTurn.sequence))).all()
 
 
+async def borrow_basis(db, chapter, ref, *, dispatch=True):
+    """每次外发重新定位源对象，回读旧回复只要求当前可读。"""
+    unavailable = HTTPException(409, "引用已失效，请移除引用继续讨论本场或重新选择")
+    source = await require_chapter(db, ref.chapter_id, "read")
+    if source.project_id != chapter.project_id:
+        raise unavailable
+    if dispatch:
+        await require_chapter(db, ref.chapter_id, "execute")
+    if ref.kind == "exchange":
+        turn = await db.scalar(select(PlanAssistantTurn).filter_by(
+            chapter_id=source.id, plan_id=str(ref.plan_id), initiator=request_initiator(db),
+            request_id=str(ref.request_id)))
+        if not turn or not turn.reply or any(turn.command.get(key) for key in (
+                "borrow", "role_reference", "upstream_version")):
+            raise unavailable
+        return {"来源": f"{source.title} · {turn.label} · 历史问答 {ref.request_id}",
+                "提问": turn.command["text"], "回复": turn.reply}
+    if ref.kind == "scene":
+        plan = await shooting_plans.read(db, source.id, str(ref.plan_id))
+        if plan.revision != ref.revision or ref.scene_id not in plan.shooting_order:
+            raise unavailable
+        for index, scene in enumerate(shooting_plans.detail(plan).structured_script.scenes, 1):
+            if scene.id == ref.scene_id:
+                return {"来源": f"{source.title} · {plan.name} · 第 {index} 场 · 修订 {plan.revision}",
+                        "已采用剧本": scene.model_dump(mode="json", exclude_none=True)}
+        raise unavailable
+    await require_project(db, chapter.project_id, "read")
+    if dispatch:
+        await require_project(db, chapter.project_id, "execute")
+    store = await delivered_store(db, chapter.project_id, source.id, ref.canvas_id)
+    canvas = await store.get(ref.canvas_id)
+    fixed = canvas.document["fixed_source"]
+    if canvas.revision != ref.revision or fixed.get("shooting_plan_id"):
+        raise unavailable
+    for card in canvas.document["cards"]:
+        if card["id"] == ref.card_id and card["type"] == "content.text" and card.get("text", "").strip():
+            return {"来源": f"{source.title} · {canvas.document['name']} · 文字卡 {ref.card_id} · 修订 {ref.revision}",
+                    "文字": card["text"]}
+    raise unavailable
+
+
 async def history(db, chapter_id, plan_id):
     """保留原场次、版本与专业，未核实完成的请求不当作回复。"""
     exchanges = [PlanExchange.model_validate(row) for row in await _turns(db, chapter_id, plan_id)]
+    if any(item.command.borrow for item in exchanges):
+        chapter = await require_chapter(db, chapter_id, "read")
+        visible = []
+        for item in exchanges:
+            if item.command.borrow:
+                try:
+                    await borrow_basis(db, chapter, item.command.borrow, dispatch=False)
+                except HTTPException as error:
+                    if error.status_code in (403, 404, 409):
+                        continue
+                    raise
+            visible.append(item)
+        exchanges = visible
     if any(_uses_project(item.command) for item in exchanges):
         chapter = await require_chapter(db, chapter_id, "read")
         if not await allows_project(db, chapter.project_id, "read"):
@@ -133,7 +191,8 @@ async def canvas_discussion(db, plan, project_id):
 def discussion_messages(exchanges, canvas_turns=()):
     """只沿用普通问答。位置引用只授权当轮，两端均不可凭旧回复重新外发。"""
     dialogue = [(item.after_canvas_sequence, 1, item.label + "\n" + item.command.text, item.reply)
-                for item in exchanges if item.reply and not item.command.role_reference and not item.command.upstream_version]
+                for item in exchanges if item.reply and not item.command.role_reference
+                and not item.command.upstream_version and not item.command.borrow]
     dialogue.extend((turn.sequence, 0, "画布讨论 · 仅供参考\n" + turn.text, turn.reply) for turn in canvas_turns)
     dialogue.sort(key=lambda item: item[:2])
     messages = []
@@ -228,6 +287,8 @@ async def discuss(db, chapter, plan_id, command):
         if item.command.request_id == command.request_id:
             if item.command != command:
                 raise HTTPException(409, "同一请求不能更换内容")
+            if command.borrow:
+                await borrow_basis(db, chapter, command.borrow, dispatch=False)
             if _uses_project(command):
                 await require_project(db, chapter.project_id, "read")
             return item
@@ -241,12 +302,23 @@ async def discuss(db, chapter, plan_id, command):
     if command.upstream_version:
         basis.update(_upstream(chapter, command))
         reference = (command, None)
+    elif command.borrow:
+        selected = await borrow_basis(db, chapter, command.borrow)
+        reference = (command, selected)
+        basis["本轮只读参考"] = selected
+        label += " · 仅本轮参考 " + selected["来源"]
     elif command.role_reference:
         selected = await role_basis(db, chapter, plan, view, command)
         reference = (command, selected)
         basis["角色与造型"] = selected
         label = (f'{basis["方案"]} · @{selected["参与者"]} · {selected["参与位置"]} / '
                  f'{selected["动作编号"]} · {selected["阅读范围"]}')
+    required = set(skill_mentions(command.text)) - {"plan"}
+    required.add("shot-staging")
+    if "分场规划" in basis:
+        required.add("script-planning")
+    if required.difference(skill_catalog()):
+        raise HTTPException(409, "指定的专业技能不可用，无法按该方法讨论。可在专业区手动编辑，或调整要求后重试。")
     after, canvas_turns = await canvas_discussion(db, plan, chapter.project_id)
     assistant = CanvasAssistant(db, chapter.project_id)
     model_info = await assistant.resolve_model(None)

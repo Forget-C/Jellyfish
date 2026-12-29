@@ -6,14 +6,14 @@ export async function startAssistant(script) {
   const provider = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
-    const { messages, model, stream } = JSON.parse(Buffer.concat(chunks))
+    const { messages, model, stream, tools } = JSON.parse(Buffer.concat(chunks))
     const turn = messages.slice(messages.findLastIndex(m => m.role === 'user'))
     const result = turn.find(m => m.tool_call_id === 'objects')
     if (result && !turn.some(m => m.tool_call_id === 'proposal')) reads.push(JSON.parse(result.content))
     let answer = { role: 'assistant', tool_calls: [{
       id: 'objects', type: 'function', index: 0, function: { name: 'read_canvas', arguments: JSON.stringify({ card_type: 'content.character' }) },
     }] }
-    if (script) answer = await script(messages, turn)
+    if (script) answer = await script(messages, turn, { model, tools })
     else if (result) {
       const read = reads.at(-1)
       const changes = read.cards.filter(card => read.appearances?.[card.id]?.story_name === '林渡'

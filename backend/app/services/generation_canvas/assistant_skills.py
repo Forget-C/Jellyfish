@@ -46,10 +46,15 @@ def skill_guidance() -> str:
     )
 
 
+def skill_mentions(text: str) -> list[str]:
+    """按出现顺序保留点名的技能，包括目录中缺失的项。"""
+    return list(dict.fromkeys(re.findall(r'(?<![\w/])/(?P<skill>[a-z][a-z-]*)(?![\w-])', text)))
+
+
 def requested_skills(text: str) -> list[ProductSkill]:
     """Resolve slash mentions from the user's message against the bundled catalog."""
     catalog = skill_catalog()
-    mentions = dict.fromkeys(re.findall(r'(?<![\w/])/(?P<skill>[a-z][a-z-]*)(?![\w-])', text))
+    mentions = skill_mentions(text)
     return [catalog[mention] for mention in mentions if mention in catalog]
 
 
