@@ -25,7 +25,7 @@ export function FileDeletion({ file, projectId, onAccepted }: {
         return
       }
       await StudioFilesService.deleteFileApiApiV1StudioFilesFileIdDelete({
-        fileId: file.id, projectId,
+        fileId: file.id, projectId, confirmedRevision: file.deletion_revision ?? undefined,
         confirmedProjectIds: projectId || !projects.length ? undefined : projects.map(([id]) => id),
       })
       notification.info({

@@ -127,7 +127,7 @@ try {
   await page.bringToFront()
   await modal.getByText('未使用 · 0 处').waitFor()
   assert.equal(await link.count(), 0)
-  await focused(await modal.getByRole('link', { name: id }).elementHandle())
+  await focused(await modal.getByText('当前可见范围', { exact: true }).locator('..').elementHandle())
   const tab = await context.newPage()
   await context.setOffline(true)
   await tab.close()

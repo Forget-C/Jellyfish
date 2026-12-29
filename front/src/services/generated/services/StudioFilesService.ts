@@ -303,6 +303,7 @@ export class StudioFilesService {
         fileId,
         projectId,
         confirmedProjectIds,
+        confirmedRevision,
     }: {
         fileId: string,
         /**
@@ -313,6 +314,10 @@ export class StudioFilesService {
          * 全局核对多个归属时逐项提交已确认的全部项目编号
          */
         confirmedProjectIds?: (Array<string> | null),
+        /**
+         * 多项目删除时必传详情返回的 deletion_revision
+         */
+        confirmedRevision?: (string | null),
     }): CancelablePromise<ApiResponse_NoneType_> {
         return __request(OpenAPI, {
             method: 'DELETE',
@@ -323,6 +328,7 @@ export class StudioFilesService {
             query: {
                 'project_id': projectId,
                 'confirmed_project_ids': confirmedProjectIds,
+                'confirmed_revision': confirmedRevision,
             },
             errors: {
                 409: `文件仍在使用，长期参考仅在全部可见时列出使用对象和解除方法`,

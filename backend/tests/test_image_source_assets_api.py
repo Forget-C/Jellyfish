@@ -646,14 +646,28 @@ async def test_global_deletion_requires_all_confirmed_projects(client):
     detail = (await client.get(path)).json()["data"]
     assert detail["can_request_deletion"] and detail["deletion_project_id"] is None
     ids = ["first", "second"]
-    for params in ({}, {"project_id": "first"}, {"confirmed_project_ids": ids[:1]},
-                   {"confirmed_project_ids": ids * 2}, {"project_id": "second", "confirmed_project_ids": ids}):
+    previous = {"confirmed_project_ids": ids, "confirmed_revision": detail["deletion_revision"]}
+    assert (await client.delete(f"{path}/projects/second", params={"request_id": str(uuid4())})).is_success
+    assert (await client.put(f"{path}/projects/second", params={"request_id": str(uuid4())})).is_success
+    assert (await client.delete(path, params=previous)).status_code == 409
+    assert (await client.delete(f"{files}/missing", params=previous)).status_code == 404
+    revision = (await client.get(path)).json()["data"]["deletion_revision"]
+    assert revision and revision != previous["confirmed_revision"]
+    assert (await client.put(f"{path}/projects/second", params={"request_id": str(uuid4())})).is_success
+    assert (await client.get(path)).json()["data"]["deletion_revision"] == revision
+    confirmation = {"confirmed_revision": revision}
+    for params in ({}, {"confirmed_project_ids": ids}, confirmation,
+                   {"project_id": "first"}, {**confirmation, "confirmed_project_ids": ids[:1]},
+                   {**confirmation, "confirmed_project_ids": ids * 2},
+                   {**confirmation, "project_id": "second", "confirmed_project_ids": ids}):
         assert (await client.delete(path, params=params)).status_code == 409
     assert (await client.put(f"{path}/projects/third", params={"request_id": str(uuid4())})).is_success
-    assert (await client.delete(path, params={"confirmed_project_ids": ids})).status_code == 409
-    assert set((await client.get(path)).json()["data"]["projects"]) == {"first", "second", "third"}
+    assert (await client.delete(path, params={"confirmed_project_ids": ids, "confirmed_revision": revision})).status_code == 409
+    current = (await client.get(path)).json()["data"]
+    assert set(current["projects"]) == {"first", "second", "third"}
     for _ in range(2):
-        accepted = await client.delete(path, params={"confirmed_project_ids": ["third", *ids]})
+        accepted = await client.delete(path, params={"confirmed_project_ids": ["third", *ids],
+                                                    "confirmed_revision": current["deletion_revision"]})
         assert accepted.is_success, accepted.text
     assert (await client.get(path)).json()["data"]["deletion_status"] == "pending"
 

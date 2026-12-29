@@ -28,13 +28,14 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   const uiText = useUiText()
   const [detail, setDetail] = useState<FileDetailRead | null | 'unavailable'>()
   const locations = useRef<HTMLDivElement>(null)
-  const previousIndex = useRef(-1)
+  const previousHref = useRef<string>()
   useLayoutEffect(() => {
-    const index = previousIndex.current
-    previousIndex.current = -1
-    if (index < 0 || document.activeElement !== document.body) return
-    const links = locations.current?.querySelectorAll<HTMLAnchorElement>('a[href]')
-    if (links?.length) links[Math.min(index, links.length - 1)].focus()
+    const href = previousHref.current
+    previousHref.current = undefined
+    if (!href || document.activeElement !== document.body) return
+    const links = locations.current?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []
+    const target = Array.from(links).find(link => link.href === href)
+    if (target) target.focus()
     else locations.current?.focus()
   }, [detail])
   const [revision, setRevision] = useState(0)
@@ -50,8 +51,8 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
   useEffect(() => {
     const request = StudioFilesService.getFileDetailApiV1StudioFilesFileIdGet({ fileId })
     void request.then(({ data }) => {
-      const links = locations.current?.querySelectorAll('a[href]') ?? []
-      previousIndex.current = Array.from(links).findIndex(link => link === document.activeElement)
+      const active = document.activeElement
+      previousHref.current = active instanceof HTMLAnchorElement && locations.current?.contains(active) ? active.href : undefined
       if (data?.id === fileId) onUsage?.(fileId, data.usage_status)
       setDetail(data?.id === fileId ? data : null)
     }).catch(error => {
@@ -107,7 +108,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
     <FileFixedLocations detail={detail} />
     <FileTaskLocations key={fileId} detail={detail} />
     {onRemoved && (projectId ? detail.deletion_project_id === projectId : detail.can_request_deletion) &&
-      <FileDeletion key={JSON.stringify(detail.projects)} file={detail} projectId={projectId} onAccepted={onRemoved} />}
+      <FileDeletion key={JSON.stringify([detail.projects, detail.deletion_revision])} file={detail} projectId={projectId} onAccepted={onRemoved} />}
     {onRemoved && <FileRemoval key={projectId} file={detail} projectId={projectId} onRemoved={onRemoved} />}
     {allowJoin && <FileJoin file={detail} onJoined={setDetail} />}
   </div>

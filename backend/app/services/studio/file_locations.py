@@ -2,12 +2,14 @@
 
 from dataclasses import asdict
 from datetime import UTC
+from hashlib import sha256
+import json
 
 from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.tenant_access import TenantAsyncSession
-from app.core.contracts.file_service import FileConflict, FileUsageRecord, FileView
+from app.core.contracts.file_service import FileConflict, FileNotFound, FileUsageRecord, FileView
 from app.models.directing import CutFrame, CutTakeReference, DirectingRevision, ProjectStyleRecord, Sequence, Take
 from app.models.studio_file_usages import FileProjectReceipt
 from app.models.task import TaskInput, TaskOutput
@@ -255,7 +257,17 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
             detail.deletion_project_id = next(iter(projects))
         else:
             detail.can_request_deletion = True
+            detail.deletion_revision = await _deletion_revision(db, view.id, usages)
     return detail
+
+
+async def _deletion_revision(db, file_id, usages):
+    """归属行和最近生效的回执共同标识本次核对，避免移除再加入时复用旧行号。"""
+    receipt = await db.scalar(select(FileProjectReceipt.request_id).where(
+        FileProjectReceipt.file_id == file_id, FileProjectReceipt.changed.is_(True),
+    ).order_by(FileProjectReceipt.id.desc()).limit(1))
+    rows = sorted((row.id, row.project_id, row.usage_kind) for row in usages)
+    return sha256(json.dumps([file_id, rows, receipt]).encode()).hexdigest()
 
 
 async def _ordinary_upload(db, file_id, projects, usages):
@@ -343,10 +355,13 @@ async def verified_registrations(db, canvases, fixed, usages, assets=()):
 
 async def request_file_deletion(
     db: TenantAsyncSession, file_id: str, project_id: str | None, confirmed_project_ids: list[str] | None = None,
+    confirmed_revision: str | None = None,
 ) -> None:
     """锁内核实来源与实际画布。仅有历史时仍须经过原删除保护，不新增释放入口。"""
     from app.services.studio.files import build_file_service
 
+    if (confirmed_project_ids is None) != (confirmed_revision is None):
+        raise FileConflict("请重新核对文件归属和使用")
     if confirmed_project_ids is not None:
         if project_id is not None or len(confirmed_project_ids) < 2 or len(set(confirmed_project_ids)) != len(confirmed_project_ids):
             raise FileConflict("请重新核对文件归属和使用")
@@ -356,6 +371,9 @@ async def request_file_deletion(
         await require_project(db, project_id, "delete", lock=True)
     metadata = SqlAlchemyFileMetadataRepository(db)
     record = await metadata.get(file_id, for_update=True)
+    # 原有无版本 DELETE 保留缺失即成功的幂等约定。多项目核对仅重放真实记录。
+    if confirmed_project_ids is not None and not record:
+        raise FileNotFound("File not found")
     if not record or record.delete_requested_at or record.deleted_at:
         return
     if record.id != file_id or record.is_project_cover:
@@ -365,7 +383,8 @@ async def request_file_deletion(
     detail = await file_usage_detail(db, view, usages)
     if project_id is not None or confirmed_project_ids is not None:
         if confirmed_project_ids is not None:
-            if not detail.can_request_deletion or set(confirmed_project_ids) != detail.projects.keys():
+            if (not detail.can_request_deletion or set(confirmed_project_ids) != detail.projects.keys()
+                    or confirmed_revision != detail.deletion_revision):
                 raise FileConflict("请重新核对文件归属和使用")
         elif detail.deletion_project_id != project_id:
             raise FileConflict("请重新核对文件归属和使用")
