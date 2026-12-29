@@ -83,3 +83,45 @@ def test_invalid_executor_rejected_without_disturbing_running_pair() -> None:
         OperationRegistry.assemble_pair(declarations("api"), source)
     assert worker.invoke("sample", 1, {}) == "unchanged"
     assert worker.invoke("sample", 2, {}) == "worker"
+
+
+def test_ordinary_extension_preserves_original_pair_and_grants_no_actions() -> None:
+    """G-03、G-04 只追加业务声明，不扩展执行器权限。"""
+    received: list[str] = []
+
+    class LineInput(BaseModel):
+        text: str
+
+    def count_lines(data: LineInput) -> int:
+        received.append(data.text)
+        return len(data.text.splitlines())
+
+    def check_original(registry: OperationRegistry, role: str) -> None:
+        for version in (1, 2):
+            original = registry.lookup("sample", version)
+            assert set(original.actions) == {"query"}
+            assert original.require_action("query")("ref") == role
+            assert registry.invoke("sample", version, {}) == role
+            with pytest.raises(ValueError, match="^unsupported_action: cancel$"):
+                original.require_action("cancel")
+        with pytest.raises(ValueError, match="^unsupported_version: sample@3$"):
+            registry.invoke("sample", 3, {})
+
+    api, worker = declarations("api"), declarations("worker")
+    before = OperationRegistry.assemble_pair(api, worker)
+    for registry, role in zip(before, ("api", "worker"), strict=True):
+        check_original(registry, role)
+        with pytest.raises(ValueError, match="^unknown_operation: count_lines$"):
+            registry.lookup("count_lines", 1)
+
+    addition = OperationDefinition("count_lines", 1, LineInput, count_lines)
+    after = OperationRegistry.assemble_pair([*api, addition], [*worker, addition])
+    for registry, role in zip(after, ("api", "worker"), strict=True):
+        check_original(registry, role)
+        extension = registry.lookup("count_lines", 1)
+        assert not extension.actions
+        assert not extension.feedback
+        assert not extension.resources
+
+    assert after[1].invoke("count_lines", 1, {"text": "海面\n灯塔"}) == 2
+    assert received == ["海面\n灯塔"]
