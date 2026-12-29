@@ -1017,7 +1017,7 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (reconnect || stopVariants || proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
+  if (process.env.CANVAS_ASSISTANT_CONTINUATION_ONLY || reconnect || stopVariants || proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
     process.env.CANVAS_ASSISTANT_PARAMETER_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
@@ -2055,11 +2055,33 @@ try {
       assert.deepEqual(restored.pending_progress.execution_budget, paused.pending_progress.execution_budget)
       assert.deepEqual(restored.pending_question, paused.pending_question)
       assert.equal(continuationRequests, sent)
-      const button = question.getByRole('button', { name: continueWork ? '开启新轮次继续' : '暂缓', exact: true })
-      const receipt = page.waitForResponse(response => response.url().endsWith('/answer') && response.status() === 202)
-      await button.click()
-      const admitted = (await (await receipt).json()).data
-      const oldId = new URL((await receipt).url()).pathname.split('/').at(-2)
+      const peer = await browser.newPage()
+      await peer.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+      await peer.goto(page.url())
+      await peer.getByRole('button', { name: '打开画布助手', exact: true }).click()
+      const decision = { name: continueWork ? '开启新轮次继续' : '暂缓', exact: true }
+      const peerQuestion = peer.getByRole('form', { name: '创作问题' })
+      await peerQuestion.getByText('本轮已用 80 秒，剩余 220 秒').waitFor()
+      await peerQuestion.getByText('未结 0 次').waitFor()
+      await peerQuestion.getByText('实际费用未知').waitFor()
+      // Release both independently generated answers only once both windows submit.
+      const answers = []
+      const submit = async (window, form) => {
+        await window.route('**/answer', route => {
+          answers.push(route)
+          if (answers.length === 2) return Promise.all(answers.map(answer => answer.continue()))
+        }, { times: 1 })
+        const response = window.waitForResponse(item => item.url().endsWith('/answer'))
+        await form.getByRole('button', decision).click()
+        return response
+      }
+      const [receipt, duplicate] = await Promise.all([submit(page, question), submit(peer, peerQuestion)])
+      assert.equal(receipt.status(), 202)
+      assert.equal(duplicate.status(), 202)
+      const admitted = (await receipt.json()).data
+      assert.deepEqual((await duplicate.json()).data, admitted)
+      await peer.close()
+      const oldId = new URL(receipt.url()).pathname.split('/').at(-2)
       assert.equal(admitted.turn_id !== oldId, continueWork)
       await question.waitFor({ state: 'hidden' })
       await panel.getByText('已有的缓慢推镜设计。', { exact: true }).waitFor()
@@ -2069,7 +2091,7 @@ try {
         await finished.getByText('待修正的画布操作', { exact: true }).waitFor()
       } else assert.equal(await panel.getByText('继续上一轮未完成的设计（只做预演）', { exact: true }).count(), 0)
       await finished.getByRole('region', { name: '修改预演' }).getByText('续接可保留的改动', { exact: true }).waitFor()
-      const originalAnswer = (await receipt).request()
+      const originalAnswer = receipt.request()
       const replay = await fetch(originalAnswer.url(), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: originalAnswer.postData(),
       })

@@ -155,6 +155,15 @@ def require_new_intent(request, pending, turns, compaction=None, *, source=None)
             raise HTTPException(409, 'Assistant request still awaiting a receipt')
 
 
+def continuation_usage(progress):
+    """请求已结时仍可能缺少 Token 用量，分别展示尚未释放的预占。"""
+    summary = operation_summary(progress)
+    reserved = _LAYERS.validate_python(progress['layers'])['operation'].reserved
+    return (f"本次设计的模型请求已结 {summary.settled_requests} 次，未结 {summary.reserved_requests} 次，"
+            f"剩余 {summary.remaining_requests} 次。输入预占 {reserved.get('input', 0)} Token，"
+            f"输出预占 {reserved.get('output', 0)} Token，实际费用未知。")
+
+
 def time_offer(source, used, deadline):
     """只补足下一轮可用时间。操作累计按整秒向上取整，保留上轮尚未使用的份额。"""
     consumed = ceil(source.get('prior_seconds', 0) + used)

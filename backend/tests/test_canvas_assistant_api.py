@@ -1304,6 +1304,9 @@ async def test_budget_question_preserves_design_and_requires_explicit_continuati
     mode = 'new_turn' if required > 220 else 'same_turn'
     assert question['continuation'] == mode
     if mode == 'new_turn':
+        assert "本轮已用 80 秒，剩余 220 秒" in question["text"]
+        assert "未结 0 次" in question["text"] and "实际费用未知" in question["text"]
+        assert f"输出预占 {0 if reported else 524289} Token" in question["text"]
         assert f'仅发起人可批准本次设计追加 {increment} 秒活跃时间' in question['text']
         assert f'新轮次最多 {seconds} 秒' in question['text']
         assert f'操作累计上限 {hard} 秒' in question['text']
