@@ -294,7 +294,7 @@ class SqlAlchemyFileMetadataRepository:
             for file_id, original, thumb in rows
         ]
 
-    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[str, ...] | None:
+    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[tuple[str, ...], dict[str, int | None]] | None:
         """已受理文件的对象键固定，最后完成的一件负责释放共享对象。"""
         rows = (await self._db.execute(select(
             FileItem.id, FileItem.storage_key, FileItem.thumbnail_key,
@@ -313,7 +313,14 @@ class SqlAlchemyFileMetadataRepository:
                 keys = (original, thumb)
         if keys is None or {key for key in keys if key} != set(item.keys):
             return None
-        return tuple(key for key in item.keys if key not in protected)
+        sizes = await self._db.scalar(select(FileItem.deletion_sizes).where(FileItem.id == item.id))
+        return tuple(key for key in item.keys if key not in protected), sizes or {}
+
+    async def record_deletion_sizes(self, file_id: str, sizes: dict[str, int | None]) -> None:
+        """在发出 DELETE 前持久化长度，重启时只按键覆盖，不累加。"""
+        await self._db.execute(update(FileItem).where(
+            FileItem.id == file_id, FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None),
+        ).values(deletion_sizes=sizes))
 
     async def mark_delete_storage_failed(self, file_id: str) -> None:
         """迟到的失败不能覆盖已完成的申请。"""

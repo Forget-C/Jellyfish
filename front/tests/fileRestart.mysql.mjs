@@ -8,6 +8,7 @@ import { createImageProvider } from './fileGeneration.helpers.mjs'
 import { run } from './fileRace.helpers.mjs'
 
 const { S12A_API: baseURL, S12A_FRONT: web, S12A_PYTHON: python } = process.env
+const accounting = process.argv.includes('--accounting')
 const suffix = baseURL.slice(-2)
 assert.equal(process.env.DATABASE_URL, 'mysql+aiomysql://synth:synth@127.0.0.1:332' + suffix + '/synth')
 assert.equal(process.env.S3_ENDPOINT_URL, 'http://127.0.0.1:392' + suffix)
@@ -120,19 +121,55 @@ with db.cursor() as c:
 db.commit()
 `, ...ids, independent, shared], { input: preview })
   const detail = async id => data(await client.get(files + id))
+  const batch = crypto.randomUUID()
+  const endpoint = files + 'deletion/batches'
+  const receipt = async () => (await data(await client.get(endpoint + '?batch_id=' + batch))).accounting
+  const revisions = {}
+  const submit = id => client.delete(files + id, { params: { batch_id: batch, batch_revision: revisions[id] } })
+  if (accounting) {
+    assert.equal(suffix, '59')
+    execFileSync(python, ['-B', '-c', `
+import boto3, pymysql, sys
+s3 = boto3.client("s3", endpoint_url="http://127.0.0.1:38259", region_name="us-east-1",
+                  aws_access_key_id="synthuser", aws_secret_access_key="synthpass")
+s3.put_object(Bucket="synth-files", Key="files/"+sys.argv[2]+".png", Body=b"")
+with pymysql.connect(host="127.0.0.1", port=33259, user="synth", password="synth", database="synth") as db:
+    with db.cursor() as c:
+        assert c.execute("UPDATE files SET size_bytes=NULL WHERE id=%s", sys.argv[1]) == 1
+        assert c.execute("UPDATE files SET size_bytes=0 WHERE id=%s", sys.argv[2]) == 1
+    db.commit()
+`, ...ids])
+    for (const id of [...ids, sibling, foreign]) revisions[id] = id === foreign ? '0'.repeat(64) : (await detail(id)).batch_revision
+    await data(await client.post(endpoint + '/' + batch, { data: { revisions } }))
+    assert.equal((await submit(foreign)).status(), 409)
+  }
   const status = async id => (await detail(id)).deletion_status
   for (const id of ids) {
     assert.deepEqual(await (await client.get(files + id + '/thumbnail')).body(), preview)
+    if (accounting) {
+      await data(await submit(id))
+      assert.equal(await status(id), 'pending')
+      continue
+    }
     await page.goto(web + '/files?file=' + id)
     await page.getByRole('button', { name: '删除文件', exact: true }).click()
     await page.getByRole('button', { name: '确认删除' }).click()
     await page.getByText(/删除申请已受理/).waitFor()
     assert.equal(await status(id), 'pending')
   }
+  if (accounting) {
+    const pending = await receipt()
+    assert.equal(pending[ids[0]].estimated_bytes, null)
+    assert.equal(pending[ids[1]].estimated_bytes, 0)
+    assert.equal(pending[ids[2]].estimated_bytes, image.length)
+    assert.equal(pending[sibling].state, 'unknown')
+    assert.equal(pending[foreign].state, 'rejected')
+    assert.equal(pending[ids[0]].original_bytes, null)
+  }
   const same = await upload(client)
   const retained = [original(same), original(sibling), 'tenants/6f74686572/' + original(foreign)]
     .map(key => [key, image.length])
-  const targets = [...ids.map(id => [original(id), image.length]), [independent, preview.length], [shared, preview.length]]
+  const targets = [...ids.map(id => [original(id), accounting && id === ids[1] ? 0 : image.length]), [independent, preview.length], [shared, preview.length]]
   assert.deepEqual(objects(), [...targets, ...retained].sort())
   const first = start()
   await until(() => held.length)
@@ -166,6 +203,20 @@ db.commit()
   assert.equal(await status(ids[2]), 'pending')
   assert.deepEqual(objects(), [...retained, [shared, preview.length]].sort())
   await Promise.all([...workers].map(stop))
+  if (accounting) {
+    const partial = await receipt()
+    console.log('partial', partial)
+    assert.equal(partial[ids[2]].state, 'failed')
+    assert.equal(partial[ids[2]].original_bytes, null)
+    assert.equal(partial[ids[0]].original_bytes, image.length)
+    assert.equal(partial[ids[1]].original_bytes, 0)
+    assert.equal(partial[ids[1]].thumbnail_bytes, 0)
+    await page.goto(web + '/files')
+    for (const name of ['批量管理', '查看删除申请']) await page.getByRole('button', { name, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText(/失败待重试 1 · 已完成 2/).waitFor()
+    await dialog.getByText('原件已释放 ' + image.length + ' B', { exact: true }).waitFor()
+  }
   await data(await client.delete(files + ids[2]))
   deniedKey = undefined
   start()
@@ -184,6 +235,39 @@ db.commit()
   assert.ok(checked.has(original(ids[2])))
   assert.deepEqual(objects(), retained.sort())
   assert.deepEqual(released.sort(), targets.map(([key]) => [key, 204]).sort())
+  if (accounting) {
+    const done = await receipt()
+    console.log('final', done)
+    for (const id of ids) assert.equal((await submit(id)).status(), 409)
+    assert.deepEqual(await receipt(), done)
+    assert.deepEqual(ids.map(id => done[id].original_bytes), [image.length, 0, image.length])
+    assert.deepEqual(ids.map(id => done[id].thumbnail_bytes), [preview.length, 0, preview.length])
+    await page.goto(web + '/files')
+    for (const name of ['批量管理', '查看删除申请']) await page.getByRole('button', { name, exact: true }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByText('原件已释放 ' + 2 * image.length + ' B', { exact: true }).waitFor()
+    await dialog.getByText('附属对象已释放 ' + 2 * preview.length + ' B', { exact: true }).waitFor()
+    console.log(await dialog.innerText())
+    // 旧件申请前就缺少对象。原件仍有登记大小，但 Worker 没有删除前长度证据。
+    const missing = await upload(client)
+    const revision = (await detail(missing)).batch_revision
+    const secondBatch = crypto.randomUUID()
+    await data(await client.post(endpoint + '/' + secondBatch, { data: { revisions: { [missing]: revision } } }))
+    execFileSync(python, ['-B', '-c', `
+import boto3, sys
+s3 = boto3.client("s3", endpoint_url="http://127.0.0.1:38259", region_name="us-east-1",
+                  aws_access_key_id="synthuser", aws_secret_access_key="synthpass")
+s3.delete_object(Bucket="synth-files", Key=sys.argv[1])
+`, original(missing)])
+    await data(await client.delete(files + missing, { params: { batch_id: secondBatch, batch_revision: revision } }))
+    await until(async () => await status(missing) === 'deleted')
+    const latest = (await data(await client.get(endpoint))).accounting[missing]
+    assert.equal(latest.estimated_bytes, image.length)
+    assert.equal(latest.original_bytes, null)
+    assert.deepEqual(await receipt(), done)
+    assert.deepEqual(objects(), retained.sort())
+    console.log('missing', latest)
+  }
   assert.equal(provider.calls.length, 0)
   console.log('released', targets, 'retained', retained, 'generation', provider.calls.length)
 } finally {

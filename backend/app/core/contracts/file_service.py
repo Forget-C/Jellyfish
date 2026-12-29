@@ -235,8 +235,11 @@ class FileMetadataRepository(Protocol):
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
         """按文件 ID 分页读取已申请、未完成的删除记录。"""
 
-    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[str, ...] | None:
+    async def deletion_keys(self, item: PendingFileDeletion) -> tuple[tuple[str, ...], dict[str, int | None]] | None:
         """复核引用并给出本件应清理的对象，已完成或无法核实返回 None。"""
+
+    async def record_deletion_sizes(self, file_id: str, sizes: dict[str, int | None]) -> None:
+        """在发出 DELETE 前持久化长度，重启时只按键覆盖，不累加。"""
 
     async def mark_delete_storage_failed(self, file_id: str) -> None:
         """记录未完成的存储操作，不保存供应商错误。"""

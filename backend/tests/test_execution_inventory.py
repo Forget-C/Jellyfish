@@ -88,10 +88,12 @@ async def populate(db, endpoint):
 
 
 async def snapshot(sessions, *, before_role_casting=False):
-    # c08023000001 尚无项目选角和删除失败列。旧快照补迁移默认值，升级后仍核对真实列值。
+    # c08023000001 尚无项目选角、删除失败和对象长度列。旧快照补迁移默认值，升级后仍核对真实列值。
     def columns(model):
         for column in model.__table__.columns:
             if before_role_casting and model is Project and column.name == "role_casting":
+                yield null().label(column.name)
+            elif before_role_casting and model is FileItem and column.name == "deletion_sizes":
                 yield null().label(column.name)
             elif before_role_casting and model is FileItem and column.name == "delete_storage_failed":
                 yield false().label(column.name)

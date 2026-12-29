@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.contracts.file_service import FileConflict, FileNotFound
 from app.core.tenant_access import TenantAsyncSession, request_initiator
+from app.models.studio import FileItem
 from app.models.studio_file_usages import FileDeletionBatch as Batch
 from app.schemas.studio.files import FileBatchManifest
 from app.services.studio.file_locations import request_file_deletion
@@ -16,8 +17,11 @@ async def register_batch(db: TenantAsyncSession, batch_id: str, body: FileBatchM
     """同号不可重新登记，即使原件已清理。"""
     if body.project_id:
         await require_project(db, body.project_id, "delete")
+    estimates = dict((await db.execute(select(FileItem.id, FileItem.size_bytes).where(
+        FileItem.id.in_(body.revisions.keys()), FileItem.is_project_cover.is_(False),
+    ))).all())
     db.add(Batch(batch_id=batch_id, project_id=body.project_id, initiator_user_id=request_initiator(db),
-                 revisions=body.revisions, results={}))
+                 revisions=body.revisions, results={}, estimates=estimates))
     try:
         await db.flush()
     except IntegrityError as error:
@@ -41,10 +45,40 @@ async def batch_receipt(db: TenantAsyncSession, project_id: str | None, batch_id
     older = await db.scalar(query.with_only_columns(Batch.batch_id).where(
         Batch.id < batch.id,
     ).order_by(Batch.id.desc()).limit(1))
-    return {"batch_id": batch.batch_id, "older_batch_id": older, "results": {
+    results = {
         key: "unknown" if key not in batch.results else "accepted" if batch.results[key] else "rejected"
         for key in batch.revisions
-    }}
+    }
+    accounting = {}
+    accepted = [key for key, status in results.items() if status == "accepted"]
+    rows = await db.execute(select(
+        FileItem.id, FileItem.storage_key, FileItem.thumbnail_key, FileItem.deletion_sizes,
+        FileItem.deleted_at, FileItem.delete_storage_failed,
+    ).where(FileItem.id.in_(accepted)))
+    records = {row.id: row for row in rows}
+    for key, status in results.items():
+        estimate = (batch.estimates or {}).get(key)
+        accounting[key] = _account(status, records.get(key), estimate)
+    return {"batch_id": batch.batch_id, "older_batch_id": older, "results": results, "accounting": accounting}
+
+
+def _account(status, row, estimate):
+    """只读原单已受理的对象。未核实全件完成前不公布部分长度。"""
+    result = dict(state=status, estimated_bytes=estimate if estimate is not None and estimate >= 0 else None,
+                  original_bytes=None, thumbnail_bytes=None)
+    if status != "accepted":
+        return result
+    if not row:
+        result["state"] = "unknown"
+    elif not row.deleted_at:
+        result["state"] = "failed" if row.delete_storage_failed else "pending"
+    else:
+        result["state"] = "deleted"
+        sizes = row.deletion_sizes or {}
+        result["original_bytes"] = sizes.get(row.storage_key)
+        thumb = row.thumbnail_key
+        result["thumbnail_bytes"] = sizes.get(thumb) if thumb and thumb != row.storage_key else 0
+    return result
 
 
 async def submit_batch_item(db: TenantAsyncSession, batch_id: str, file_id: str, project_id: str | None,

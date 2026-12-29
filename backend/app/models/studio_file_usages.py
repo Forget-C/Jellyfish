@@ -92,3 +92,4 @@ class FileDeletionBatch(Base):
     project_id: Mapped[str | None] = mapped_column(String(64))
     revisions: Mapped[dict[str, str]] = mapped_column(JSON)
     results: Mapped[dict[str, bool]] = mapped_column(JSON)
+    estimates: Mapped[dict[str, int | None] | None] = mapped_column(JSON)

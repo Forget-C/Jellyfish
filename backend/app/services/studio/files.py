@@ -228,16 +228,36 @@ class StudioFileService:
         await self._metadata.require_unreferenced(record, project_id=project_id, ignored_usage_ids=ids)
         await self._metadata.remove_upload_retention(ids)
 
-    async def _delete_object(self, key: str) -> None:
-        """HEAD 404 也可能表示整个桶不可用，必须在原租户范围内复核。"""
-        try:
-            await self._storage.get_file_info(key=key)
-        except StoredFileMissing:
-            items, cursor = await self._storage.list_files_page(prefix=key, limit=1)
-            if cursor or any(item.key == key for item in items):
-                raise StorageFailure("无法确认对象已不存在") from None
-            return
-        await self._storage.delete_file(key=key)
+    async def _delete_objects(self, item, keys, sizes) -> bool:
+        """先按键记录实测长度。已缺失且无前次证据时保持未知，单侧失败不阻塞另一侧。"""
+        # 共享对象由最后一件清理，其他件未减少对象长度。
+        sizes.update({key: 0 for key in item.keys if key not in keys})
+        present = {}
+        for key in keys:
+            try:
+                info = await self._storage.get_file_info(key=key)
+            except StoredFileMissing:
+                sizes.setdefault(key, None)
+                present[key] = False
+            except StorageFailure:
+                continue
+            else:
+                sizes[key] = info.size if info.size is not None and info.size >= 0 else None
+                present[key] = True
+        async with self._transaction():
+            await self._metadata.record_deletion_sizes(item.id, sizes)
+        complete = len(present) == len(keys)
+        for key, exists in present.items():
+            try:
+                if exists:
+                    await self._storage.delete_file(key=key)
+                # HEAD 404 也可能表示整个桶不可用，必须在原租户范围内复核。
+                items, cursor = await self._storage.list_files_page(prefix=key, limit=1)
+                if cursor or any(obj.key == key for obj in items):
+                    complete = False
+            except StorageFailure:
+                complete = False
+        return complete
 
     async def cleanup_once(
         self, *, after_id: str, limit: int,
@@ -252,21 +272,15 @@ class StudioFileService:
                     if not acquired:
                         continue
                     async with self._transaction():
-                        keys = await self._metadata.deletion_keys(item)
-                    if keys is None:
+                        claim = await self._metadata.deletion_keys(item)
+                    if claim is None:
                         continue
-                    # 逐对象核实上轮结果。仅明确缺失可跳过，单侧故障不阻塞另一侧。
-                    complete = True
-                    for key in keys:
-                        try:
-                            await self._delete_object(key)
-                        except StorageFailure:
-                            complete = False
-                            logger.warning("file cleanup storage failure: file=%s", item.id)
+                    complete = await self._delete_objects(item, *claim)
                     async with self._transaction():
                         if complete:
                             await self._metadata.mark_deleted(item.id, utcnow())
                         else:
+                            logger.warning("file cleanup storage failure: file=%s", item.id)
                             await self._metadata.mark_delete_storage_failed(item.id)
             except Exception as error:
                 logger.warning("file cleanup failed: file=%s error=%s", item.id, type(error).__name__)

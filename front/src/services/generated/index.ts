@@ -647,6 +647,7 @@ export type { FileAssetLocation } from './models/FileAssetLocation';
 export type { FileBatchManifest } from './models/FileBatchManifest';
 export type { FileBatchReceipt } from './models/FileBatchReceipt';
 export type { FileCanvasLocation } from './models/FileCanvasLocation';
+export type { FileDeletionAccounting } from './models/FileDeletionAccounting';
 export type { FileDetailRead } from './models/FileDetailRead';
 export type { FileFixedLocation } from './models/FileFixedLocation';
 export type { FilePlanLocation } from './models/FilePlanLocation';
