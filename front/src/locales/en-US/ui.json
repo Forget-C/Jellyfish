@@ -3376,6 +3376,8 @@
   "未完成正文": "Incomplete text",
   "暂无可读结果": "No displayable result",
   "请先保存或放弃其他标签页中未保存的选图，再重新核对删除。": "Save or discard the image selection in the other tab before reviewing deletion again.",
+  "存储操作失败，系统将自动重试。": "Storage operation failed. The system will retry automatically.",
+  "无法读取待重试的删除申请，请刷新。": "Unable to load deletion requests awaiting retry. Please refresh.",
   "正在删除": "Deletion in progress",
   "核对删除进度": "Check deletion progress",
   "文件已删除": "File deleted",

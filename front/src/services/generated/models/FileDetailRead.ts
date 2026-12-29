@@ -51,6 +51,10 @@ export type FileDetailRead = {
      */
     read_basis?: ('tenant_admin' | 'owner' | 'project' | 'task' | 'asset' | null);
     /**
+     * 未完成的删除遇到存储故障，将自动重试
+     */
+    delete_storage_failed?: boolean;
+    /**
      * deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件
      */
     deletion_status?: ('pending' | 'deleted' | null);

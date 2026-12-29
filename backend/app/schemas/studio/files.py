@@ -168,6 +168,7 @@ class FileDetailRead(FileRead):
     read_basis: Literal["tenant_admin", "owner", "project", "task", "asset"] | None = Field(
         None, description="当前主体的一项有效读取依据，不表示可删除或可查看全部用途",
     )
+    delete_storage_failed: bool = Field(False, description="未完成的删除遇到存储故障，将自动重试")
     deletion_status: Literal["pending", "deleted"] | None = Field(
         None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
     )
