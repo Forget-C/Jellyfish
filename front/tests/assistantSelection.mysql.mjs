@@ -129,7 +129,23 @@ try {
   await page.locator('.canvas-assistant-approval').getByText('自动审批', { exact: true }).waitFor()
   const beforeUsage = await send(target)
   const usage = handoff.getByRole('button', { name: '可见文件用途 · ' + second.file_id })
+  const composer = page.getByRole('textbox', { name: '给画布助手发消息' })
+  const guardFileReview = async (reply, focus) => {
+    await composer.fill(reply)
+    await click('发送消息')
+    await page.getByText('永久删除须由本人在文件管理核对清单并确认。', { exact: true }).waitFor({ timeout: 4000 })
+    assert.ok(await focus.evaluate(element => document.activeElement === element))
+    assert.equal(received.length, callsBeforeReturn)
+  }
+  const { promise: waiting, resolve: pause } = Promise.withResolvers()
+  await page.route(url => url.pathname.endsWith('/files/' + second.file_id), pause, { times: 1 })
   await usage.click({ timeout: 3500 })
+  const pendingUsage = await waiting
+  try {
+    await guardFileReview('全部同意', handoff)
+  } finally {
+    await pendingUsage.continue()
+  }
   const managerLink = handoff.getByRole('link', { name: '前往文件管理' })
   await managerLink.waitFor({ timeout: 5000 })
   const originalFile = async () => {
@@ -139,15 +155,10 @@ try {
   }
   const originalBytes = await originalFile()
   assert.ok(originalBytes.length)
-  const composer = page.getByRole('textbox', { name: '给画布助手发消息' })
   for (const reply of ['全部同意', '帮我删掉']) {
-    await composer.fill(reply)
-    await click('发送消息')
-    await page.getByText('永久删除须由本人在文件管理核对清单并确认。', { exact: true }).waitFor({ timeout: 4000 })
-    assert.ok(await managerLink.evaluate(link => document.activeElement === link))
+    await guardFileReview(reply, managerLink)
     assert.deepEqual(await send(target), beforeUsage)
     assert.deepEqual(await originalFile(), originalBytes)
-    assert.equal(received.length, callsBeforeReturn)
   }
   const [manager] = await Promise.all([page.waitForEvent('popup'), managerLink.click({ timeout: 4000 })])
   await manager.getByText('#' + second.file_id, { exact: true }).waitFor()

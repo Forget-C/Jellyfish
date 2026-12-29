@@ -9,7 +9,7 @@ import { candidates, selectPosition } from './ShotSelections'
 
 /** 只展示本轮实际读到的本画布目标。用户逐项点选前，模型回复和当前输出均不决定选片。 */
 export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs, openRun, apply }: {
-  fileReview: React.Ref<HTMLAnchorElement>
+  fileReview: (target: HTMLElement | null) => void
   turn: CanvasAssistantExchange
   canvas: CanvasDocument
   runs?: CanvasSnapshot['runs']
@@ -92,7 +92,8 @@ export function AssistantShotSelection({ fileReview, turn, canvas, runs, outputs
   return <>
     <WorkbenchButton variant="quiet" aria-expanded={open} onClick={() => { setUsage(undefined); setOpen(!open) }}>{t('选择拍法、位置和版本')}</WorkbenchButton>
     {open && <div><p>{t('要选用哪一版？请核对当前画布的具体成果。')}</p>{positions}
-      {!!handoff.length && <section aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
+      {!!handoff.length && <section ref={usage?.canvas === canvas && typeof usage.count !== 'number' ? fileReview : undefined} tabIndex={-1}
+        aria-label={t('原件交接')} style={{ overflowWrap: 'anywhere' }}>
         <strong>{t('画布成果')} → {t('原件交接')}</strong>
         {handoff}
       </section>}

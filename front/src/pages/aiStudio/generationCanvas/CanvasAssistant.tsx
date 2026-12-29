@@ -181,7 +181,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
   const attachmentIds = [...new Set([...referenceFiles.map(file => file.id), ...pins.flatMap(pin => pin.file ? [pin.file] : [])])]
   const [uploadingReference, setUploadingReference] = useState(false)
   const [confirmationHint, setConfirmationHint] = useState<string>()
-  const fileReview = useRef<HTMLAnchorElement>(null)
+  const fileReview = useRef<HTMLElement | null>(null)
   const composer = useRef<HTMLFormElement>(null)
   const [approvalBatch, setApprovalBatch] = useState<ReadyCanvasConfirmation>()
   const [recoveryBatch, setRecoveryBatch] = useState(() => localDraft ? undefined : readConflictSubmission(canvasId, projectId))
@@ -730,11 +730,12 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
     const intent = amendment ? 'displayed' : resume ? undefined : confirmationKind(text)
     if (sendingNow.current || lifecycle.busy || pendingQuestion) return
     // 核对原件时，口头同意不进入画布审批队列，也不向模型提交删除指令。
-    if (!resume && fileReview.current && (intent === 'displayed' || intent === 'all' || intent === 'single'
+    const review = fileReview.current
+    if (!resume && review && (intent === 'displayed' || intent === 'all' || intent === 'single'
       || intent === 'selected' || /^(?:请)?(?:帮我)?(?:永久)?删(?:除|掉)?(?:这个|这些|该)?(?:文件|原件)?[。！!]?$/.test(text))) {
       updateDraft('')
       setConfirmationHint(uiText('永久删除须由本人在文件管理核对清单并确认。'))
-      fileReview.current.focus()
+      review.focus()
       return
     }
     if (intent) {
@@ -1287,7 +1288,7 @@ export function CanvasAssistant({ viewingRun, openControl, prepareCard, selectio
           {!!turn.conflict_preview_versions?.length && previewApproval(turn)}
           {displayedTurns && turn === displayedTurns[displayedTurns.length - 1] && turn !== liveTurn && !turn.stopped && !turn.error_code &&
             !turn.preview && !turn.proposal && !pendingQuestion && !!turn.read_cards?.length &&
-            <AssistantShotSelection fileReview={fileReview} turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
+            <AssistantShotSelection fileReview={target => { fileReview.current = target }} turn={turn} canvas={document} runs={selectionRuns} outputs={outputs}
               openRun={inspectRun}
               apply={approvalDisabled || sending || lifecycle.busy || resetting || !selectShot ? undefined : update => {
                 if (isCurrentConversation()) selectShot(update)
