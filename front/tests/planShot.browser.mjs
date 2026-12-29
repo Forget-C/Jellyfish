@@ -166,6 +166,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(saveFirst && { prefix: 's10b25-', port: saveFirst === 'single' ? 22502 : 22505, apiPort: saveFirst === 'single' ? 22503 : 22506 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   ...(raceCard && { prefix: 's10b27-', port: 22702, apiPort: 22703 }),
+  ...(process.argv.includes('--after-access') && { prefix: 's10b65-', port: 26502, apiPort: 26503 }),
   ...(process.argv.includes('--access-check') && { prefix: 's10b64-', port: 26402, apiPort: 26403 }),
   ...(checkBridge && { prefix: 's10b20-bridge-', port: 22005, apiPort: 22006 }),
   ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
