@@ -103,7 +103,7 @@ export function FileOwnership({ canvasFilesHref, fileId, allowJoin, projectId, o
           </a>
           : uiText('可在全局文件管理核对删除')
         : uiText('暂不可删除文件')}</p>
-    <FileHistoryImpacts detail={detail} />
+    <FileHistoryImpacts detail={detail} onRecheck={retry} />
     <FileAssetLocations detail={detail} />
     <FileCanvasLocations detail={detail} />
     <FilePlanLocations detail={detail} />
