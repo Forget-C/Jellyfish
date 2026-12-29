@@ -148,6 +148,19 @@ async def list_canvas_files(db: AsyncSession, project_id: str, canvas_id: str, *
                                                 max_page=max(1, (len(filtered) + page_size - 1) // page_size)))
 
 
+async def canvas_usage_chapter(db, canvas) -> Chapter | None:
+    """核对固定来源身份。无法核实的画布不能作为文件闲置或允许移除的依据。"""
+    source = canvas.document.get('fixed_source') if isinstance(canvas.document, dict) else None
+    if source is None:
+        return None
+    chapter_id = source.get('chapter_id') if isinstance(source, dict) else None
+    chapter = await db.get(Chapter, chapter_id) if isinstance(chapter_id, str) and chapter_id else None
+    if (not chapter or chapter.id != chapter_id or chapter.project_id != canvas.project_id
+            or not await allows_chapter(db, chapter, 'read')):
+        raise HTTPException(409, '无法核实画布来源')
+    return chapter
+
+
 async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, list[FileCanvasLocation]], set[str]]:
     """只在已获准的范围内重算卡片用途。旧文档无法核实时保留未知状态。"""
     projects = defaultdict(set)
@@ -161,14 +174,9 @@ async def canvas_locations(db, scopes: dict[str, set[str]]) -> tuple[dict[str, l
     locations = {key: [] for key in scopes}
     incomplete = set()
     for canvas in await db.scalars(query):
-        source = canvas.document.get('fixed_source') if isinstance(canvas.document, dict) else None
-        chapter = None
-        if canvas.project_id and isinstance(source, dict) and source.get('chapter_id'):
-            chapter = await db.get(Chapter, source['chapter_id'])
-            if not chapter or chapter.project_id != canvas.project_id or not await allows_chapter(db, chapter, 'read'):
-                continue
         ids = projects[canvas.project_id] if canvas.project_id else scopes.keys()
         try:
+            chapter = await canvas_usage_chapter(db, canvas)
             usage = await current_file_usage(db, canvas, ids)
         except (HTTPException, ValidationError):
             incomplete.update(ids)
