@@ -299,7 +299,7 @@ async function run() {
     assert.deepEqual(await reread(a), initial)
     if (standard) {
       await click('收起方案助手')
-      const save = page.waitForResponse(r => r.url() === a && r.request().method() === 'PUT')
+      const save = page.waitForResponse(r => new URL(r.url()).pathname === new URL(a).pathname && r.request().method() === 'PUT')
       await click('采用摄影方向')
       const saved = await save
       assert.ok(saved.ok(), await saved.text())
