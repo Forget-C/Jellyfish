@@ -64,6 +64,17 @@ const identities = [
   },
   { unit: 4, excerpt: '阿青', name: '阿青', attributes: { kind: 'person' }, reason: '连续经历' },
 ]
+const assistantCasting = process.argv.includes('--assistant-casting')
+assert.ok(!assistantCasting || journey, '助手核对须配合 --casting-journey')
+const received = []
+const provider = assistantCasting &&
+  await (await import('./appearanceAssistant.browser-helpers.mjs')).startAssistant(async messages => {
+    received.push(JSON.stringify(messages))
+    return messages.some(m => m.tool_call_id === 'skill')
+      ? { role: 'assistant', content: '已核对窗右。' }
+      : { role: 'assistant', tool_calls: [{ id: 'skill', index: 0, type: 'function',
+          function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
+  })
 const {
   api,
   studio,
@@ -76,13 +87,14 @@ const {
   port,
   apiPort: windowTrial || produce ? port + 1 : port + 100,
   env: {
+    ...(provider && { CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, CANVAS_DIRECT_CHECK: '1' }),
     ...(movie && { CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: movie }),
     PORTRAIT_BROWSER_FIXTURE: '1',
     CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities }),
     ...((windowTrial || produce) && { RECORD_IMAGE_DIGEST: '1', LOOK_ANGLE_FIXTURE: '1' }),
   },
-})
+}).catch(error => { if (provider) provider.close(); throw error })
 const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
@@ -477,6 +489,8 @@ async function run() {
   const both = await choose('老年林渡', '白衣', /正面.*#2/, '接表', 2)
   assert.equal(both.shared_looks.length, 2)
   await choose('递表者', '青衣', /右侧.*#2/, '手势', 1, shared)
+  const actorUrl = studio + '/entities/actor/' + actor.id
+  const originalActor = provider && await read(actorUrl)
   const initial = await choose('接表者', '青衣', /右侧.*#2/, '接表动作', 1, namesakes ? undefined : shared)
   await open('接表者')
   await dialog.getByRole('radio', { checked: true }).waitFor()
@@ -713,6 +727,28 @@ async function run() {
     const changed = await save('保存到本次出镜')
     console.log('change', changed.revision, JSON.stringify(changed.production_objects))
     assert.deepEqual(changed.shared_looks, original.shared_looks)
+    if (provider) {
+      await button('编辑摄影方向').first().click()
+      await button('打开方案助手').click()
+      await page.getByLabel('@专业与场次').selectOption('camera:mirror')
+      const roles = page.getByLabel('@角色与造型')
+      const option = roles.locator('option').filter({ hasText: /接表者.*right.*pass/ })
+      await roles.selectOption(await option.getAttribute('value'))
+      await page.getByLabel('读取本次造型详情').check()
+      await page.getByLabel('给方案助手发消息').fill('核对接表动作的图和顺序')
+      await button('发送消息').click()
+      await page.getByText('已核对窗右。').waitFor({ timeout: 30000 })
+      assert.equal(received.length, 2)
+      for (const message of received) {
+        assert.ok(message.includes(replacement.id))
+        assert.ok(!message.includes(young.id) && !message.includes(third.id))
+        assert.match(message, /表情/)
+        assert.match(message, /顺序.{1,8}2/)
+      }
+      assert.deepEqual(await read(target), changed)
+      assert.deepEqual(await read(actorUrl), originalActor)
+      await button('收起方案助手').click()
+    }
   }
 
   {
@@ -823,6 +859,7 @@ try {
   try {
     writeFileSync(output + '/controls.json', await (await fetch(api + '/test/runtime-controls')).text())
   } finally {
+    if (provider) provider.close()
     await cleanup()
   }
 }

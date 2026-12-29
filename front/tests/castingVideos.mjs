@@ -159,6 +159,7 @@ export async function castingVideos({ page, read, send, studio, controls, api, c
     } else await openAssistant()
     const history = assistant.getByRole('button', { name: '查看选中卡运行 · ' + receipt.run_id })
     await history.waitFor({ timeout: 5000 })
+    await history.locator('..').filter({ hasText: item.file }).waitFor({ timeout: 10000 })
     const record = await history.locator('..').innerText()
     for (const value of [node.task_id, item.file, prompt]) assert.ok(record.includes(value), record)
     await assistant.getByRole('button', { name: '预检另做一版' }).waitFor()
