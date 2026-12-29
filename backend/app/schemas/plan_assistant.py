@@ -1,0 +1,28 @@
+"""方案内只读讨论，目标与本次使用的修订一起确认。"""
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from app.schemas.canvas_assistant import CanvasAssistantSkillUse
+
+
+class PlanDiscussion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    request_id: UUID
+    revision: int = Field(ge=1)
+    scene_id: str = Field(min_length=1)
+    department: Literal["camera", "art"]
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16000)]
+
+
+class PlanExchange(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    command: PlanDiscussion
+    label: str
+    model_id: str
+    reply: str | None
+    skills: list[CanvasAssistantSkillUse] | None
