@@ -683,9 +683,6 @@ class TaskService:
                 or row.stage not in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN)):
             return False
         if row.cancel_requested_at:
-            # 画布节点已显示取消中，终结前保留本次外发回执不明的事实。
-            if row.target_type == 'canvas_node':
-                row.remote_status = SUBMISSION_UNKNOWN
             await self.finish(task_id, cancelled=True)
         elif row.stage != SUBMISSION_UNKNOWN:
             row.stage = SUBMISSION_UNKNOWN
@@ -1379,6 +1376,10 @@ class TaskService:
             error_code, error = "task_access_denied", "原目标已删除"
         if cancelled or row.cancel_requested_at is not None:
             status = TaskStatus.cancelled
+            # 终态会清除原阶段。先取消后丢回执、先丢回执后停止跟踪都不能解除输入保护。
+            if (row.target_type == 'canvas_node' and not row.provider_task_id
+                    and row.stage in (SUBMISSION_IN_FLIGHT, SUBMISSION_UNKNOWN)):
+                row.remote_status = SUBMISSION_UNKNOWN
             if error_code != TASK_TRACKING_INTERRUPTED:
                 error_code, error = "task_cancelled", row.cancel_reason or "任务已取消"
         elif error_code or error:
