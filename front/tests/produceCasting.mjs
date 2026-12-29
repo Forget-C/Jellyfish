@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { assertControlReachable, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 // 从首交的出镜依据明确选用原件，不改变镜头、制作位置或演员。
 export async function produceCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec, librarySource,
@@ -57,27 +57,30 @@ export async function produceCasting({ page, read, send, studio, controls, api, 
   const ready = await read(canvasUrl)
   assert.equal(callsBefore.analysis_calls.length, 1)
   assert.equal(callsBefore.media_calls.length, librarySource ? 0 : 1)
-  await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
+  const { file, media } = await runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
     members: [young, old], prompt: '青年林渡门左递表image 1老年林渡门右接表image 2',
     media: callsBefore.media_calls, beforeRun: async () => {
       assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasksBefore)
     } })
+  await checkLatePreview(page, model.id, file)
   assert.deepEqual(await read(target), plan)
   const reopened = await read(controls)
+  assert.deepEqual(reopened.media_calls, media)
   for (const key of ['analysis_calls', 'direction_calls', 'calls', 'check_calls', 'video_posts'])
     assert.deepEqual(reopened[key], callsBefore[key])
 }
 
 export async function runCasting({ page, read, studio, list, cv, model, shot, position, ready, endpoint, controls, buffers,
-  members, prompt, media, beforeRun, previous = [], previewOnly = false }) {
+  members, prompt, media, beforeRun, previous = [], previewOnly = false, openWithKeyboard }) {
   await page.goto(list)
   await page.getByRole('link', { name: '打开画布', exact: true }).click()
   await page.waitForURL('**/canvases/' + cv.id)
-  const detail = await openCanvasCard(page, model.id)
+  const open = openWithKeyboard || openCanvasCard
+  const detail = await open(page, model.id)
   const pending = path => page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(path))
-  const preview = pending('/precheck')
-  await detail.getByRole('button', { name: '预检运行' }).click()
-  const check = (await (await preview).json()).data
+  const precheck = detail.getByRole('button', { name: '预检运行' })
+  const [responsePreview] = await Promise.all([pending('/precheck'), openWithKeyboard ? precheck.press('Enter') : precheck.click()])
+  const check = (await responsePreview.json()).data
   console.log('预检', JSON.stringify(check.input))
   assert.ok(check.can_run, JSON.stringify(check.diagnostics))
   const files = members.map(m => m.file_id)
@@ -121,11 +124,11 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   const after = await read(controls)
   assert.equal(after.media_calls.length, media.length + 1)
   const { path, body, digest } = after.media_calls.at(-1)
-  assert.equal(path, '/v1/images/edits')
+  assert.equal(path, members.length ? '/v1/images/edits' : '/v1/images/generations')
   assert.equal(body.model, 'gpt-image-1')
   assert.equal(body.n, 1)
   assert.equal(body.prompt, prompt)
-  assert.deepEqual(body.images, members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
+  assert.deepEqual(body.images ?? [], members.map(m => ({ image_url: 'data:image/png;base64,' + buffers.get(m.id).toString('base64') })))
   assert.equal(node.outputs.length, 1)
   assert.ok(node.result_set_id && node.current_output_updated)
   const file = node.outputs[0].file_id
@@ -133,11 +136,42 @@ export async function runCasting({ page, read, studio, list, cv, model, shot, po
   assert.equal(createHash('sha256').update(await result.body()).digest('hex'), digest)
   console.log('成果', node.result_set_id, file, digest)
   await page.reload()
-  await openCanvasCard(page, model.id)
+  await open(page, model.id)
   await page.getByRole('region', { name: '当前正式输出', exact: true }).waitFor()
   assert.deepEqual(await read(endpoint('/run-receipt'), command), receipt)
   assert.deepEqual((await read(endpoint('/runtime'))).runs, state.runs)
   assert.deepEqual((await read(endpoint(''))).document, ready.document)
   assert.deepEqual((await read(controls)).media_calls, after.media_calls)
   return { runs: state.runs, media: after.media_calls, command, receipt, file, digest }
+}
+
+// 先打开详情，再放行真实原件与尺寸请求，覆盖预览晚于编辑器定位的情况。
+async function checkLatePreview(page, id, file) {
+  const gate = Promise.withResolvers()
+  const pattern = '**/files/' + file + '**'
+  const card = page.locator(`[data-card-id="${id}"]`)
+  const candidates = page.getByLabel('管理候选与采用', { exact: true })
+  await page.route(pattern, async route => {
+    await gate.promise
+    await route.continue()
+  })
+  try {
+    await page.reload()
+    await card.press('Enter')
+    await candidates.waitFor()
+    const height = (await card.boundingBox()).height
+    gate.resolve()
+    await card.locator(`img[data-preview-file-id="${file}"]`).evaluate(image => image.decode())
+    await candidates.click({ trial: true })
+    await assertControlReachable(candidates, '正式输出预览加载后')
+    await candidates.click()
+    await page.getByRole('region', { name: '已保存直接输入' }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await candidates.waitFor({ state: 'hidden' })
+    assert.ok((await card.boundingBox()).height > height, '关闭详情后恢复正式输出的实际比例')
+  } finally {
+    gate.resolve()
+    await page.unroute(pattern)
+  }
 }
