@@ -11,6 +11,7 @@ const batchTickets = {
   '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
   '--cancel-file': cancellationServer, '--confirm-cancel-file': cancellationServer, '--stop-file': cancellationServer,
   '--queue-race': { prefix: 's12b38-', port: 23842, apiPort: 23843 },
+  '--takeover-file': { prefix: 's12b30-', port: 41230, apiPort: 51230 },
   '--archive-file': { prefix: 's12b27-', port: 41227, apiPort: 51227 },
   '--recover-file': { prefix: 's12b26-', port: 41226, apiPort: 51226 },
 }
@@ -21,12 +22,13 @@ export function batchJourney(args) {
   const targetExit = mode === '--target-exit' || mode === '--stop-file'
   const cancelFile = mode === '--cancel-file' ? 'accepted' : mode === '--confirm-cancel-file' ? 'confirmed' : null
   const recoverFile = mode === '--recover-file'
-  const archiveFile = mode === '--archive-file'
+  const takeoverFile = mode === '--takeover-file'
+  const archiveFile = takeoverFile || mode === '--archive-file'
   const queueFile = mode === '--queue-race' || archiveFile || !!cancelFile || recoverFile || targetExit || mode === '--queue-file'
   const ownership = mode === '--ownership'
   const dynamic = mode === '--dynamic'
   return {
-    queueRace: mode === '--queue-race', archiveFile, cancelFile,
+    queueRace: mode === '--queue-race', takeoverFile, archiveFile, cancelFile,
     server: typeof batchTickets[mode] === 'number' ? server(batchTickets[mode]) : batchTickets[mode],
     recoverFile, selection: !!mode && !dynamic, dynamic,
     usage: mode === '--usage', subset: mode === '--subset', lostRuns: mode === '--lost-runs',
