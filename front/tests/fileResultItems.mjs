@@ -158,6 +158,36 @@ export async function verifyResultItems({ page, read, send, endpoint, controls, 
   assert.deepEqual(original.basis, node.basis)
   assert.deepEqual(original.outputs.map(item => item.file_id), [used, saved])
   assert.ok((await page.request.get(file(used) + '/download')).ok())
+  // 同一次运行的两件旧图都有人工备注，第二件仍由内容卡持有。
+  const draft = await read(endpoint(''))
+  const notes = { [used]: '保留晨光和门框', [saved]: '保留侧光' }
+  draft.document.material_notes = notes
+  await send(endpoint(''), { request_id: crypto.randomUUID(), expected_revision: draft.revision, document: draft.document }, 'PUT')
+  await verify(used)
+  await verify(saved, held)
+  assert.deepEqual((await read(file(fresh[0]))).material_notes, {})
+  for (const id of [used, saved]) {
+    const detail = await read(file(id))
+    assert.deepEqual(detail.material_notes, { [document.id]: notes[id] })
+    assert.equal(detail.can_request_deletion, false)
+    assert.equal(detail.deletion_project_id, null)
+    const review = await page.context().browser().newPage({ locale: 'zh-CN' })
+    await review.context().addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+    await review.goto(new URL('/files?file=' + id, page.url()).href)
+    const modal = review.getByRole('dialog')
+    await modal.getByText(notes[id], { exact: true }).waitFor({ timeout: 5000 })
+    await modal.getByText('删除后保留备注文字，无法再复看原件。').waitFor()
+    assert.equal(await modal.getByText('需要额外确认，默认不纳入删除。').count(), id === used ? 1 : 0)
+    assert.equal(await modal.getByRole('button', { name: '删除文件' }).count(), 0)
+    await review.keyboard.press('Escape')
+    await modal.waitFor({ state: 'hidden' })
+    await review.close()
+    for (const suffix of ['', '?project_id=' + document.project_id]) {
+      assert.equal((await page.request.delete(file(id) + suffix)).status(), 409)
+    }
+    assert.ok((await page.request.get(file(id) + '/download')).ok())
+  }
+  assert.deepEqual((await read(endpoint(''))).document.material_notes, notes)
   const observed = await read(controls)
   assert.equal(observed.media_calls.length, after.media_calls.length + 1)
   for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'video_posts']) {
