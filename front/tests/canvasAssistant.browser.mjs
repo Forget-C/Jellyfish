@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 import { createServer as createViteServer } from 'vite'
-import { browserCleanup, browserOutput, captureBackend } from './browser-runtime.mjs'
+import { browserCleanup, browserOutput, browserStartupAttempts, captureBackend } from './browser-runtime.mjs'
 import { createStoryboardCanvas, storyboardCanvasApi, storyboardCanvasPath } from './storyboard-canvas-fixture.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -62,7 +62,14 @@ const admissions = process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY === 'receipts
 const reviewCalls = []
 const repairGenerations = []
 const variants = '请按当前配置生成三版'
-const question = '只给我一句提示词建议'
+const reconnect = process.env.CANVAS_ASSISTANT_REPAIR_ONLY === 'reconnect'
+if (reconnect) {
+  const db = new URL(process.env.CANVAS_ASSISTANT_MYSQL_URL)
+  assert.equal(db.hostname, '127.0.0.1')
+  assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
+}
+const question = reconnect ? '刚才提交的生成进度如何？' : '只给我一句提示词建议'
+let providerCalls = 0
 let holdGeneration
 const submitText = '请按当前配置生成一版'
 const approvalReviews = []
@@ -140,6 +147,7 @@ let noteSceneSource
 const sceneSourceStarted = new Promise(resolve => { noteSceneSource = resolve })
 const sceneSourceReleased = new Promise(resolve => { releaseSceneSource = resolve })
 const provider = createHttpServer(async (request, response) => {
+  if (reconnect) providerCalls++
   if (matrix) matrixRequests++
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
@@ -958,7 +966,7 @@ const backend = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'p
 captureBackend(backend, output)
 let server, browser, worker
 function startWorker() {
-  const mysqlCheck = process.env.CANVAS_ASSISTANT_CHECK_ONLY && process.env.CANVAS_ASSISTANT_MYSQL_URL
+  const mysqlCheck = (reconnect || process.env.CANVAS_ASSISTANT_CHECK_ONLY) && process.env.CANVAS_ASSISTANT_MYSQL_URL
   const entry = mysqlCheck
     ? ['tests.canvas_text_check_worker'] : ['tests.worker_process', '--sqlite-root', output]
   worker = spawn(python || 'uv', [...(python ? [] : ['run', '--no-sync', 'python']), '-m', ...entry], {
@@ -973,7 +981,11 @@ function startWorker() {
 const cleanup = browserCleanup(() => ({ browser, server, backend }))
 try {
   let ready = false
-  for (let attempt = 0; attempt < 80; attempt++) {
+  const attempts = reconnect ? browserStartupAttempts({
+    CANVAS_BROWSER_DATABASE_URL: process.env.CANVAS_ASSISTANT_MYSQL_URL,
+    CANVAS_BROWSER_MYSQL_STARTUP_MS: process.env.CANVAS_BROWSER_MYSQL_STARTUP_MS,
+  }) : 80
+  for (let attempt = 0; attempt < attempts; attempt++) {
     if (backend.exitCode !== null) throw new Error('isolated backend exited')
     try { if ((await fetch(canvasApi)).ok) { ready = true; break } } catch { /* Startup. */ }
     await delay(250)
@@ -991,7 +1003,7 @@ try {
   })
   await server.listen()
   browser = await chromium.launch({ headless: true, channel: process.env.PLAYWRIGHT_CHANNEL })
-  if (proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
+  if (reconnect || proposalOnly || refreshOnly || groupsOnly || process.env.CANVAS_ASSISTANT_AUTHORIZATION_ONLY ||
     process.env.CANVAS_ASSISTANT_PARAMETER_ONLY || process.env.CANVAS_ASSISTANT_LOCATION_ONLY) {
     // 在独立页面预热 Vite，实测页面仍执行原 8 秒限制。
     const warmup = await browser.newPage()
@@ -1582,6 +1594,29 @@ try {
     }
     assert.deepEqual((await request(checks + '/products')).map(row => row.run_id), [direct.run_id])
     assert.equal(reviewCalls.length, 0)
+    if (reconnect) {
+      await open()
+      await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(question)
+      await panel.getByRole('button', { name: '发送消息' }).click()
+      for (let i = 0; i < 100 && !replyGates.has(question); i++) await delay(100)
+      assert.ok(replyGates.has(question))
+      const stopped = page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/stop/snapshot'))
+      await panel.getByRole('button', { name: '停止回复', exact: true }).click()
+      assert.ok((await stopped).ok())
+      replyGates.get(question)()
+      const active = await (await fetch(api + '/api/v1/film/tasks/' + task(admission.run_id) + '/result')).json()
+      assert.equal(active.data.status, 'running')
+      const count = providerCalls
+      await page.goto(base + '/canvases')
+      await page.goto(base + '/canvases/' + free.id)
+      await open()
+      await panel.getByText(question, { exact: true }).waitFor()
+      const latest = (await readCanvasChat(free.id)).turns.at(-1)
+      assert.ok(latest.stopped && !latest.reply && latest.text === question)
+      assert.equal(providerCalls, count)
+      console.log(latest.request_id, active.data.status, count)
+    }
+    const atRelease = providerCalls
     replyGates.get(submitText)()
     await page.reload()
     await open()
@@ -1594,6 +1629,11 @@ try {
     assert.ok(first)
     assert.equal(reviewCalls.length, 0)
     console.log({ direct: direct.run_id, assistant: first.run_id, task: task(first.run_id) })
+    if (reconnect) {
+      assert.equal(providerCalls, atRelease)
+      assert.equal((await request('/runtime')).runs.length, 2)
+      assert.deepEqual(repairGenerations, ['左手持伞', '左手持伞'])
+    }
     const path = checks + '/products/' + first.run_id + '/' + first.node_id + '/0'
     await page.reload()
     const editor = await openCanvasCard(page, 'check')
@@ -1624,6 +1664,14 @@ try {
     const approve = proposal.getByRole('button', { name: '同意', exact: true })
     await approve.waitFor()
     assert.deepEqual((await request('')).document, before.document)
+    if (reconnect) {
+      const count = providerCalls
+      await page.reload()
+      await open()
+      await approve.waitFor()
+      assert.deepEqual((await request('')).document, before.document)
+      assert.equal(providerCalls, count)
+    }
     await approve.click()
     await panel.getByRole('status', { name: '画布执行结果' }).last().waitFor()
     const received = JSON.stringify(proposalRequests)
