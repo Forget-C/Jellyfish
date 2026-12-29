@@ -174,6 +174,7 @@ async function run() {
     if (!single) await click('收起方案助手')
     await scene.selectOption('s1')
     if (single) {
+      await send(controls, { pause_worker: true })
       const action = page.getByRole('region', { name: '助手单场摄影' })
       await action.getByText(/第 2 场.*最多两次文本请求，费用未知.*停在候选核对/).waitFor({ timeout: 3000 })
     }
@@ -187,12 +188,27 @@ async function run() {
       await click('收起方案助手')
       const replay = await send(a + '/direction-tasks', response.request().postDataJSON())
       assert.equal(replay.task_id, task)
+      const queued = await reread(api + '/api/v1/film/tasks/' + task + '/result')
+      assert.equal(queued.status, 'queued')
+      assert.ok(queued.initiator_user_id)
+      await click('查看设计进度')
+      const progress = page.getByRole('region', { name: '设计进度' })
+      const row = progress.locator('p').filter({ hasText: task })
+      await row.getByText('摄影 · 已排队').waitFor({ timeout: 5000 })
+      assert.ok((await row.innerText()).includes('发起人 · ' + queued.initiator_user_id))
+      await send(controls, { pause_worker: false })
     }
     await page.getByText('摄影候选待核对', { exact: true }).waitFor()
     await click('打开方案助手')
     await page.getByText(advice).waitFor()
     const result = await reread(api + '/api/v1/film/tasks/' + task + '/result')
     assert.equal(result.status, 'succeeded')
+    if (single) {
+      await click('刷新设计进度')
+      const row = page.getByRole('region', { name: '设计进度' }).locator('p').filter({ hasText: task })
+      await row.getByText('摄影 · 待核对').waitFor({ timeout: 5000 })
+      assert.ok((await row.innerText()).includes(result.result.text))
+    }
     assert.deepEqual(await tasks(), [task, ...previous])
     const { direction_calls: calls, media_calls: media } = await send(controls)
     assert.equal(calls.length, 2)
