@@ -160,6 +160,15 @@ class FilePlanLocation(BaseModel):
     purpose: str
 
 
+class FileReportImpact(BaseModel):
+    """获准复看的验收报告位置。验收卡已移除时从画布归档找回。"""
+
+    report_id: str
+    canvas_id: str
+    project_id: str | None
+    check_card_id: str | None
+
+
 class FileDetailRead(FileRead):
     """含 file_usages 列表（详情接口）。"""
 
@@ -173,6 +182,7 @@ class FileDetailRead(FileRead):
         None, description="deleted 布尔值表示不可用。pending 为已受理，deleted 为后台已清理原件",
     )
     canvas_locations: list[FileCanvasLocation] | None = None
+    report_impacts: list[FileReportImpact] = Field(default_factory=list)
     material_notes: dict[str, str] = Field(default_factory=dict, description="按可见画布 ID 列出本原件的人工素材备注")
     task_locations: list[FileTaskLocation] = Field(default_factory=list)
     generation_task_id: str | None = Field(None, description="可回看的项目生成任务 ID")

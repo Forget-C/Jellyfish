@@ -1744,7 +1744,7 @@ async def set_control(body: dict = Body(...)):
         from app.models.generation_canvas import CanvasEvent
         async with sessions.begin() as db:
             await db.execute(delete(CanvasEvent))
-    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release'):
+    for key in ('sample_analysis', 'revised_sample', 'probe_unavailable', 'local_review', 'question_kind', 'restart_worker', 'interrupt_received', 'budget_usage', 'inspect_budget', 'division_failure', 'hold_division', 'sample_division', 'fail_props', 'fail_clues', 'report_mode', 'group_missed', 'group_shots', 'group_production', 'hold_production', 'hold_organization', 'fail_organization', 'organization_sources', 'division_change', 'group_members', 'group_description', 'invalid_excerpt_text', 'fail_object_text', 'hold_reference_update', 'release', 'release_for', 'fail_next', 'duplicate_next', 'check_release', 'hold_file_check'):
         if key in body:
             control[key] = body[key]
     if os.getenv('CANVAS_BROWSER_PRIVATE_BUCKET') == '1' and ('delivery_png' in body or 'selection_mp4' in body):
@@ -2005,6 +2005,8 @@ async def lifespan(_app):
                         payload['pixels'] = [Image.open(BytesIO(b64decode(part['image_url']['url'].split(',')[1]))).getpixel((0, 0))
                                              for part in parts[1:]]
                 control['check_calls'].append(payload)
+                while control.get('hold_file_check') and not control['check_release']:
+                    await asyncio.sleep(0.05)
                 outcome = 'nonconforming' if payload.get('pixels') == [(0, 128, 128)] and not os.getenv('CANVAS_HISTORY_CHECK') else 'risk'
                 results = [{'item_id': item['item_id'], 'outcome': outcome, 'message': '核对材料',
                             'suggestion': '保留原件', **evidence} for item in payload['requirements']]

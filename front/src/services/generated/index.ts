@@ -650,6 +650,7 @@ export type { FilePosition } from './models/FilePosition';
 export type { FilePositions } from './models/FilePositions';
 export type { FileProjectResult } from './models/FileProjectResult';
 export type { FileRead } from './models/FileRead';
+export type { FileReportImpact } from './models/FileReportImpact';
 export type { FileTaskLocation } from './models/FileTaskLocation';
 export type { FileType } from './models/FileType';
 export type { FileTypeEnum } from './models/FileTypeEnum';
