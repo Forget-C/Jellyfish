@@ -276,8 +276,9 @@ async def file_usage_detail(db: TenantAsyncSession, view: FileView, usages: list
 
 async def _ordinary_history_output(db, detail, usages):
     """仅处理已与场次画布节点、任务输出序号核对过的原件。单有生成登记不足以放行。"""
+    notes_only = detail.history_eligibility == "extra_confirmation" and detail.material_notes and not detail.report_impacts
     return (
-        detail.history_eligibility == "eligible"
+        (detail.history_eligibility == "eligible" or notes_only)
         and detail.task_locations
         and all(task.state == "history" for task in detail.task_locations)
         and any(task.role == "output" for task in detail.task_locations)
@@ -327,6 +328,8 @@ async def _deletion_revision(db, file_id, usages, project_count, *, history=None
         rows = sorted((row.id, row.project_id, row.usage_kind, row.source_ref) for row in usages)
         tasks = sorted((task.task_id, task.role) for task in history.task_locations)
         scope = [db.access.principal.user.user_id, file_id, rows, tasks, receipt]
+        if history.material_notes:
+            scope.append(sorted(history.material_notes.items()))
         return sha256(json.dumps(scope).encode()).hexdigest()
     # 仅未发生归属变动的单项目直传保留无版本确认。
     if project_count == 1 and receipt is None:
@@ -422,7 +425,7 @@ async def verified_registrations(db, canvases, fixed, usages, assets=()):
 
 async def request_file_deletion(
     db: TenantAsyncSession, file_id: str, project_id: str | None, confirmed_project_ids: list[str] | None = None,
-    confirmed_revision: str | None = None,
+    confirmed_revision: str | None = None, *, include_history: bool = False,
 ) -> None:
     """锁内重新核实本人可处理的项目、用途及历史，解除已确认的归属后仍须通过底层保护。"""
     from app.services.studio.files import build_file_service
@@ -449,6 +452,8 @@ async def request_file_deletion(
     service = build_file_service(db)
     view, usages = await service.get_file(file_id)
     detail = await file_usage_detail(db, view, usages)
+    if include_history != (detail.history_eligibility == "extra_confirmation"):
+        raise FileConflict("请重新核对文件归属和使用")
     if project_id is not None or confirmed_project_ids is not None:
         if confirmed_revision != detail.deletion_revision:
             raise FileConflict("请重新核对文件归属和使用")
@@ -459,6 +464,8 @@ async def request_file_deletion(
             raise FileConflict("请重新核对文件归属和使用")
         # 同一事务内仅解除核实过的归属和历史目录登记，保留任务和运行记录。最终全局保护拒绝时一起回滚。
         await metadata.remove_upload_retention(tuple(row.id for row in usages))
+        if include_history:
+            service = build_file_service(db, confirmed_history=detail)
         await service.request_delete(file_id)
         return
     if detail.projects or not detail.can_request_deletion:

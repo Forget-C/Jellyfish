@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button, Checkbox } from 'antd'
 import { StudioGenerationCanvasesService as Canvases } from '../../../../services/generated'
 import type { CanvasCheckReportRead, FileDetailRead, FileReportImpact } from '../../../../services/generated'
@@ -37,12 +37,14 @@ function ReportReview({ impact }: { impact: FileReportImpact }) {
   </div>
 }
 
-export function FileHistoryImpacts({ detail, onRecheck }: { detail: FileDetailRead; onRecheck: () => void }) {
+export function FileHistoryImpacts({ detail, onRecheck, deletion }: {
+  detail: FileDetailRead; onRecheck: () => void; deletion?: (reset: () => void) => ReactNode
+}) {
   const uiText = useUiText()
   const notes = Object.entries(detail.material_notes ?? {})
   const reports = detail.report_impacts ?? []
   // 本次详情内按原件核对，不授予删除权限。失去可见性或影响变化时旧选择不能复活。
-  const scope = JSON.stringify([detail.id, detail.usage_status, detail.history_eligibility, detail.projects, notes, reports])
+  const scope = JSON.stringify([detail.id, detail.deletion_revision, detail.usage_status, detail.history_eligibility, detail.projects, notes, reports])
   const [review, setReview] = useState({ scope, included: false, changed: false })
   if (review.scope !== scope) {
     setReview({ scope, included: false, changed: review.included })
@@ -74,6 +76,7 @@ export function FileHistoryImpacts({ detail, onRecheck }: { detail: FileDetailRe
         if (event.target.checked) onRecheck()
       }}>{uiText('纳入本次历史影响核对')}</Checkbox>
       {review.included && <p role="status">{uiText('仅核对当前文件，关闭详情后取消选择，不会删除原件。')}</p>}
+      {review.included && deletion?.(() => setReview({ scope, included: false, changed: false }))}
     </>}
     {(eligible || extra) && <Button size="small" onClick={onRecheck}>{uiText('重新核对影响')}</Button>}
   </section>

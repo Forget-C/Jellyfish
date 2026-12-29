@@ -47,10 +47,11 @@ def _file_record(item: FileItem) -> FileRecord:
 class SqlAlchemyFileMetadataRepository:
     """投影文件记录，保留现有业务事务及文件行锁。"""
 
-    def __init__(self, db: AsyncSession):
+    def __init__(self, db: AsyncSession, *, confirmed_history=None):
         if not isinstance(db.sync_session, TenantSession):
             raise ValueError("文件元数据需要租户会话")
         self._db = db
+        self._confirmed_history = confirmed_history
 
     async def generated_output_state(self, task_id: str, ordinal: int) -> tuple[bool, str | None]:
         """未登记时返回实际任务目标，用于选择归档前校验。"""
@@ -243,7 +244,7 @@ class SqlAlchemyFileMetadataRepository:
 
     async def mark_delete_requested(self, file_id: str, at: datetime) -> None:
         """文件锁内保留仍可找回的候选，历史状态只说明执行已结束。"""
-        if await has_history_impact(self._db, file_id):
+        if await has_history_impact(self._db, file_id, self._confirmed_history):
             raise FileConflict("请重新核对文件归属和使用")
         for relation in (TaskInput, TaskOutput):
             candidate = select(relation.task_id).join(Task, Task.id == relation.task_id).where(

@@ -6,8 +6,8 @@ import { apiErrorMessage } from '../../../../services/apiErrorMessage'
 import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 
-export function FileDeletion({ file, projectId, onAccepted }: {
-  file: FileDetailRead; projectId?: string; onAccepted: () => void
+export function FileDeletion({ file, projectId, onAccepted, onCancel }: {
+  file: FileDetailRead; projectId?: string; onAccepted: () => void; onCancel?: () => void
 }) {
   const uiText = useUiText()
   const [status, setStatus] = useState<'idle' | 'confirm' | 'saving' | 'failed' | 'draft'>('idle')
@@ -26,6 +26,7 @@ export function FileDeletion({ file, projectId, onAccepted }: {
       }
       await StudioFilesService.deleteFileApiApiV1StudioFilesFileIdDelete({
         fileId: file.id, projectId, confirmedRevision: file.deletion_revision ?? undefined,
+        confirmedHistory: file.history_eligibility === 'extra_confirmation' ? 'include' : undefined,
         confirmedProjectIds: projectId || !projects.length ? undefined : projects.map(([id]) => id),
       })
       notification.info({
@@ -59,6 +60,7 @@ export function FileDeletion({ file, projectId, onAccepted }: {
       <Space wrap>
         <Button autoFocus disabled={saving} onClick={() => {
           setStatus('idle')
+          onCancel?.()
           requestAnimationFrame(() => trigger.current?.focus())
         }}>{uiText("取消")}</Button>
         <Button danger type="primary" loading={saving} disabled={status === 'failed' || status === 'draft'} onClick={submit}>{uiText("确认删除")}</Button>
