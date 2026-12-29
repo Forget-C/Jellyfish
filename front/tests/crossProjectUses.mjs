@@ -10,7 +10,7 @@ export async function crossProjectUses({ page, origin, studio, send, read, verif
   const file = { name: 'cross.png', mimeType: 'image/png', buffer: await page.screenshot() }
   const upload = await page.request.post(studio + '/files/upload', { multipart: { project_id: a, file } })
   assert.ok(upload.ok(), await upload.text())
-  const file_id = (await upload.json()).data.id
+  const { id: file_id, name } = (await upload.json()).data
   const path = studio + '/files/' + file_id
   const membership = project => path + '/projects/' + project + '?request_id=' + randomUUID()
   await send(membership(b), undefined, 'PUT')
@@ -61,7 +61,7 @@ export async function crossProjectUses({ page, origin, studio, send, read, verif
   const check = async (positions, assets = [], owners = [a, b]) => {
     const detail = await read(path)
     const count = positions.length + assets.length
-    console.log(file_id, copy, detail.usage_count, detail.history_eligibility, owners)
+    console.log(file_id, copy, detail.usage_count, detail.usage_status, owners)
     assert.equal(detail.usage_count, count)
     assert.deepEqual(detail.canvas_locations.map(r => [r.canvas_id, r.card_id, r.alternative_id ?? '']).sort(), positions.sort())
     assert.deepEqual(detail.asset_locations.map(r => r.asset_id).sort(), assets.sort())
@@ -110,10 +110,10 @@ export async function crossProjectUses({ page, origin, studio, send, read, verif
   await remove(free)
   await check([], [], [b])
   await page.goto(origin + '/projects/' + b + '?tab=files')
-  await page.getByRole('button', { name: '预览' + file.name }).click()
+  await page.getByRole('button', { name: '预览' + name }).click()
   const modal = page.getByRole('dialog')
   await modal.getByRole('button', { name: '删除文件', exact: true }).click()
-  const accepted = page.waitForResponse(r => r.url().startsWith(path) && r.request().method() === 'DELETE')
+  const accepted = page.waitForResponse(r => new URL(r.url()).pathname === new URL(path).pathname && r.request().method() === 'DELETE')
   await modal.getByRole('button', { name: '确认删除' }).click()
   const response = await accepted
   assert.equal(response.status(), 200)
