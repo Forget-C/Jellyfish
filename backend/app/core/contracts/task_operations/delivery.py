@@ -1,12 +1,13 @@
 """绑定本轮调用与可选业务交付，不持有任务终态或事务。"""
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Literal
 
 from .definition import ExecutionFailure
 from .feedback import Claim, FeedbackBinding, Waiting
 from .registry import OperationRegistry
+from .remote import RemoteReceipt
 from .submission import TrustedContext, invoke_submission
 
 Action = Literal["deliver", "cleanup"]
@@ -30,16 +31,40 @@ class Delivery:
         return True
 
     def invoke(
-        self, registry: OperationRegistry, context: TrustedContext, request: dict[str, object],
+        self, registry: OperationRegistry, context: TrustedContext, request: Mapping[str, object],
     ) -> object:
         """只传递本次调用的有效结果。"""
         self.binding.require(frozenset())
+        operation = registry.lookup(context.operation_key, context.operation_version)
+        if operation.incremental and (
+            self.deliver is not None or self.cleanup is not None
+        ):
+            raise ValueError("incremental_delivery")
         try:
             result = invoke_submission(registry, context, request, feedback=self.binding)
         except ExecutionFailure:
-            if self.cleanup is not None and self._approved("cleanup"):
-                self.cleanup(context.target)
+            self._fail(context)
             raise
-        if self.deliver is not None and not isinstance(result, Waiting) and self._approved("deliver"):
+        if isinstance(result, Awaitable):
+            return self._complete(context, result)
+        return self._finish(context, result)
+
+    async def _complete(self, context: TrustedContext, pending: Awaitable[object]) -> object:
+        try:
+            result = await pending
+        except ExecutionFailure:
+            self._fail(context)
+            raise
+        return self._finish(context, result)
+
+    def _fail(self, context: TrustedContext) -> None:
+        if self.cleanup is not None and self._approved("cleanup"):
+            self.cleanup(context.target)
+
+    def _finish(self, context: TrustedContext, result: object) -> object:
+        # 回执即便带有下载引用也不是本次可交付的业务输出。
+        if isinstance(result, (Waiting, RemoteReceipt)):
+            return result
+        if self.deliver is not None and self._approved("deliver"):
             self.deliver(context.target, result)
         return result

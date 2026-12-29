@@ -1,10 +1,10 @@
 """对已获准查阅的受理事实判断后续动作，不创建任务或调用执行器。"""
 
-import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .registry import OperationRegistry
-from .snapshot import InputSnapshot
+from .snapshot import InputSnapshot, encode_intent
 from .submission import TrustedContext, validate_submission
 
 
@@ -46,25 +46,27 @@ class AcceptedTask:
             raise ValueError("missing_original_basis")
         return self.snapshot
 
-    def replay(self, context: TrustedContext, request: dict[str, object]) -> Receipt:
+    def replay(self, context: TrustedContext, request: Mapping[str, object]) -> Receipt:
         """同标识还须匹配原授权范围与原意图，无需再次解析执行参数。"""
         data = validate_submission(context, request)
         receipt = self.find(data.request_id)
         original = self._original()
-        if context != original.context or json.dumps(data.payload, sort_keys=True) != original.intent:
+        if context != original.context or encode_intent(data.payload) != original.intent:
             raise ValueError("intent_conflict")
         return receipt
 
-    def _continuation(self, registry: OperationRegistry, approved: bool) -> InputSnapshot:
+    def _continuation(self, registry: OperationRegistry, approved: bool, *, resume: bool) -> InputSnapshot:
         if approved is not True:
             raise ValueError("action_denied")
         original = self._original()
-        registry.lookup(original.context.operation_key, original.context.operation_version)
+        operation = registry.lookup(original.context.operation_key, original.context.operation_version)
+        if resume:
+            operation.require_action("resume")
         return original
 
     def resume(self, registry: OperationRegistry, *, approved: bool) -> TaskPlan:
         """业务已复核本次恢复权限、原依据有效性与可用断点。"""
-        original = self._continuation(registry, approved)
+        original = self._continuation(registry, approved, resume=True)
         return TaskPlan(self.receipt.task_id, original, self.usage_root)
 
     def _require_new_task(self, task_id: str) -> None:
@@ -74,7 +76,7 @@ class AcceptedTask:
     def retry(self, registry: OperationRegistry, task_id: str, *, approved: bool) -> TaskPlan:
         """业务单独核准重试后，关联新任务并沿用原累计。"""
         self._require_new_task(task_id)
-        original = self._continuation(registry, approved)
+        original = self._continuation(registry, approved, resume=False)
         return TaskPlan(task_id, original, self.usage_root, self.receipt.task_id)
 
     def redo(

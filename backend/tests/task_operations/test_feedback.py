@@ -259,7 +259,7 @@ def test_wait_returns_only_approved_original_work_without_delivery(case):
 
     if case == "wait":
         result = submit()
-        assert result == waiting
+        assert isinstance(result, Waiting) and result == waiting
         assert result.continuation("request", "basis-1") == ("part-2",)
         with rejected(ValueError, match="basis_changed"):
             result.continuation("request", "basis-2")
@@ -279,6 +279,7 @@ def test_invalid_continuation_references_cannot_be_approved():
         replace(saved, retained=("unknown",))
     with rejected(ValueError, match="invalid_checkpoint"):
         replace(saved, basis=" ")
-    for pending in ((), ("first",), ("",), ["mutable"]):
+    invalid_ranges: tuple[object, ...] = ((), ("first",), ("",), ["mutable"])
+    for pending in invalid_ranges:
         with rejected(ValueError, match="invalid_wait"):
-            Waiting("request", saved, pending)
+            replace(Waiting("request", saved, ("second",)), pending=pending)

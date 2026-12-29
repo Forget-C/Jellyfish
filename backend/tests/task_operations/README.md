@@ -24,6 +24,6 @@ python -m tests.task_operations.replay all
 | feedback，copy@1 当前轮次 | 改变绑定、资格、动作、输出及等待依据。失权只保留先前接收项。failure_boundary 中 input 零执行，reported、exception、output 已执行且仅保留正文，无错误交付 |
 | remote，sample@1 原请求 original | 改变回执、支持动作或权限。unknown 仅允许核对原请求，无查询能力则零动作，不重提 |
 | targets，render、analyze、simplify @1 | 改变目标和后续编辑，分查候选、采用、完成及原结果。错目标不接收反馈 |
-| delivery，copy@1 草稿 | 改变首次转换、批准或资格。核对候选、后继和清理次数，普通返回不请求转换 |
+| delivery，copy@1 草稿 | 改变首次转换、批准或资格。异步一次返回等待校验，增量不可绑定最终交付，远端回执不交付。核对候选、后继和清理次数，普通返回不请求转换 |
 
 未启动应用、真实 Worker、业务数据库、对象存储、模型或远端服务。给定的受理、授权、任务转换和等待事实不能证明真实锁、事务、恢复、远端去重、业务写回或 HTTP、MCP、助手入口授权。并行业务合入后同版重验。

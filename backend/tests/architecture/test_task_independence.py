@@ -85,7 +85,12 @@ def violations(path, source):
                     continue
                 modules = ["." * node.level + (node.module or "")]
             else:
-                modules = [node.module]
+                if (
+                    path == TASK + "registry.py" and node.module == "inspect"
+                    and [alias.name for alias in node.names] == ["signature"]
+                ):
+                    continue
+                modules = [node.module or ""]
         elif isinstance(node, ast.Import):
             modules = [alias.name for alias in node.names]
         else:
@@ -147,6 +152,18 @@ def business_dispatch(tree):
             for item in ast.walk(expr)
         )
 
+    def exact_lookup(index):
+        if not isinstance(index, ast.Tuple) or len(index.elts) != 2:
+            return False
+        key, version = index.elts
+        if isinstance(key, ast.Name) and isinstance(version, ast.Name):
+            return (key.id, version.id) == ("operation_key", "operation_version")
+        return (
+            isinstance(key, ast.Attribute) and isinstance(version, ast.Attribute)
+            and (key.attr, version.attr) == ("operation_key", "operation_version")
+            and ast.dump(key.value) == ast.dump(version.value)
+        )
+
     nodes = list(ast.walk(tree))
     helpers = {node.name: node.args for node in nodes if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
     # 调用可能出现在定义之后，按传参和本地别名传播到集合稳定。
@@ -155,11 +172,12 @@ def business_dispatch(tree):
         size = len(selectors)
         for node in nodes:
             if (
-                isinstance(node, ast.Assign)
-                and isinstance(node.value, (ast.Name, ast.Attribute, ast.Subscript))
+                isinstance(node, (ast.Assign, ast.AnnAssign))
+                and isinstance(node.value, (ast.Name, ast.Attribute, ast.Subscript, ast.Call))
                 and uses_selector(node.value)
             ):
-                selectors.update(target.id for target in node.targets if isinstance(target, ast.Name))
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                selectors.update(target.id for target in targets if isinstance(target, ast.Name))
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 params = helpers.get(node.func.id)
                 if params is None:
@@ -178,11 +196,11 @@ def business_dispatch(tree):
         if isinstance(node, ast.Match) and uses_selector(node.subject):
             yield node
         if isinstance(node, ast.Subscript) and uses_selector(node.slice):
-            if not isinstance(node.slice, (ast.Tuple, ast.Constant)):
+            if not isinstance(node.slice, ast.Constant) and not exact_lookup(node.slice):
                 yield node
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr == "get" and node.args and uses_selector(node.args[0]):
-                if not isinstance(node.args[0], (ast.Tuple, ast.Constant)):
+                if not isinstance(node.args[0], ast.Constant) and not exact_lookup(node.args[0]):
                     yield node
 
 
@@ -199,3 +217,28 @@ choose(tag=request.operation_key)
 
 def test_reflection_alias_cannot_hide_dynamic_execution():
     assert violations(RULES + "sample.py", "lookup = getattr\nlookup(adapter, name)()")
+
+
+@pytest.mark.parametrize("source", [
+    "handlers[(request.target, request.operation_version)]()",
+    "handlers.get((request.operation_key, request.target))()",
+    "name = request.target.lower()\nif name == 'special': run()",
+    "name: str = normalize(request.target)\nif name == 'special': run()",
+])
+def test_indirect_dispatch_cannot_use_exact_lookup(source):
+    assert violations(TASK + "sample.py", source)
+
+
+def test_exact_operation_lookup_only():
+    assert not violations(TASK + "sample.py", """
+definitions[(request.operation_key, request.operation_version)]
+definitions.get((operation_key, operation_version))
+""")
+
+
+@pytest.mark.parametrize("source", [
+    "import inspect", "from inspect import signature, getmembers",
+    "from inspect import getmembers as signature",
+])
+def test_signature_check_cannot_import_reflection(source):
+    assert violations(TASK + "registry.py", source)

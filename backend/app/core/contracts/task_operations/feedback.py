@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import Literal, final
 
-if TYPE_CHECKING:
-    from .submission import TrustedContext
+from .context import AuthorizedScope
 
 
 class FeedbackError(ValueError):
@@ -18,7 +17,7 @@ class FeedbackError(ValueError):
 class Claim:
     """每次领取使用独立 round_id，同进程重领也不能复用。"""
 
-    context: TrustedContext
+    context: AuthorizedScope
     request_id: str
     worker_id: str
     round_id: str
@@ -92,13 +91,23 @@ class Waiting:
         return self.pending
 
 
+@final
 class Feedback:
     """执行器只持有业务回调。"""
 
-    stage: Callable[[Literal["running", "saving"]], None]
-    progress: Callable[[int], None]
-    checkpoint: Callable[[Checkpoint], None]
-    body: Callable[[str], None]
+    def __init__(
+        self, *, stage: Callable[[Literal["running", "saving"]], None] | None,
+        progress: Callable[[int], None] | None, checkpoint: Callable[[Checkpoint], None] | None,
+        body: Callable[[str], None] | None,
+    ) -> None:
+        if stage is not None:
+            self.stage = stage
+        if progress is not None:
+            self.progress = progress
+        if checkpoint is not None:
+            self.checkpoint = checkpoint
+        if body is not None:
+            self.body = body
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,11 +150,7 @@ class FeedbackBinding:
             self.require(frozenset({"progress"}))
             self.receive(self.claim, Progress(percent))
 
-        callbacks = Feedback()
-        if "stage" in declared:
-            callbacks.stage = stage
-        if "progress" in declared:
-            callbacks.progress = progress
+        body_callback = None
         if "body" in declared:
             receive = self.receive_body
             if receive is None:
@@ -157,17 +162,18 @@ class FeedbackBinding:
                 self.require(frozenset({"body"}))
                 receive(self.claim, text)
 
-            callbacks.body = body
-        if "checkpoint" in declared:
+            body_callback = body
 
-            def checkpoint(value: Checkpoint) -> None:
-                """只转发可信侧批准的对象，避免附带执行器私有数据。"""
-                for approved in self.checkpoints:
-                    if approved == value:
-                        self.require(frozenset({"checkpoint"}))
-                        self.receive(self.claim, approved)
-                        return
-                raise FeedbackError("feedback_denied")
-
-            callbacks.checkpoint = checkpoint
-        return callbacks
+        def checkpoint(value: Checkpoint) -> None:
+            """只转发可信侧批准的对象，避免附带执行器私有数据。"""
+            for approved in self.checkpoints:
+                if approved == value:
+                    self.require(frozenset({"checkpoint"}))
+                    self.receive(self.claim, approved)
+                    return
+            raise FeedbackError("feedback_denied")
+        return Feedback(
+            stage=stage if "stage" in declared else None,
+            progress=progress if "progress" in declared else None,
+            body=body_callback, checkpoint=checkpoint if "checkpoint" in declared else None,
+        )

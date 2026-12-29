@@ -1,9 +1,9 @@
 """由业务提供输入约定与执行入口。"""
 
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Generic, Literal, TypeVar, cast, get_args
+from typing import Any, Generic, Literal, TypeVar, cast, get_args
 
 from pydantic import BaseModel, ValidationError
 
@@ -25,7 +25,11 @@ class ReportedFailure:
 
 @dataclass(frozen=True, slots=True)
 class OperationDefinition(Generic[InputT]):
-    """同一份定义将校验得到的业务输入类型与执行器参数关联。"""
+    """执行器接收校验后的输入。声明任意反馈（含仅 wait）时还须接收第二个位置参数 Feedback。
+
+    一次返回在异步完成后同样核对输出。ReportedFailure 转失败，Waiting 须经授权。
+    增量只供调用方消费，无最终输出，不能绑定最终模型或交付。
+    """
 
     operation_key: str
     operation_version: int
@@ -53,6 +57,8 @@ class OperationDefinition(Generic[InputT]):
             raise ValueError(f"invalid_call_mode: {reference}")
         if self.return_mode not in ("once", "incremental"):
             raise ValueError(f"invalid_return_mode: {reference}")
+        if self.incremental and self.output_model is not None:
+            raise ValueError(f"incremental_output_model: {reference}")
         if self.provider_mode not in ("direct", "remote"):
             raise ValueError(f"invalid_provider_mode: {reference}")
         object.__setattr__(self, "feedback", frozenset(self.feedback))
@@ -65,13 +71,33 @@ class OperationDefinition(Generic[InputT]):
             if not callable(self.actions.get(action)):
                 raise ValueError(f"missing_action: {reference} {action}")
 
+    @property
+    def incremental(self) -> bool:
+        """增量流没有可绑定首次成功转换的最终输出。"""
+        return self.return_mode == "incremental"
+
+    def mismatch(self, actual: "OperationDefinition[Any]") -> str | None:
+        """返回首项不一致声明。两端可独立注入实现，模型须同源。"""
+        checks = {
+            "actions": self.actions.keys() == actual.actions.keys(),
+            "required_actions": self.required_actions == actual.required_actions,
+            "resources": self.resources == actual.resources,
+            "input_model": self.input_model is actual.input_model,
+            "output_model": self.output_model is actual.output_model,
+            "feedback": self.feedback == actual.feedback,
+            "provider_mode": self.provider_mode == actual.provider_mode,
+            "return_mode": self.return_mode == actual.return_mode,
+            "call_mode": self.call_mode == actual.call_mode,
+        }
+        return next((name for name, matches in checks.items() if not matches), None)
+
     def require_action(self, action: Action) -> ActionHandler:
         """按名称取业务动作。调用者须另核实权限，并传入相应请求或结果引用。"""
         if action not in self.actions:
             raise ValueError(f"unsupported_action: {action}")
         return self.actions[action]
 
-    def validate_input(self, payload: dict[str, object], *, target: str | None = None) -> InputT:
+    def validate_input(self, payload: Mapping[str, object], *, target: str | None = None) -> InputT:
         """校验上下文仅传可信目标，由业务模型解释，不混入提交资料。"""
         try:
             data = self.input_model.model_validate(
@@ -84,7 +110,7 @@ class OperationDefinition(Generic[InputT]):
         return data
 
     def run_validated(
-        self, payload: dict[str, object], feedback: FeedbackBinding | None = None,
+        self, payload: Mapping[str, object], feedback: FeedbackBinding | None = None,
         *, target: str | None = None,
     ) -> object:
         """只向执行器传递符合本版约定的输入。"""
@@ -111,12 +137,38 @@ class OperationDefinition(Generic[InputT]):
         except Exception:
             raise ExecutionFailure("execution_exception") from None
 
+        if isinstance(result, Awaitable):
+            if self.call_mode == "async":
+                return self._complete(result, feedback)
+            if isinstance(result, Coroutine):
+                result.close()
+            raise ExecutionFailure("invalid_output")
+        if self.call_mode == "async" and not isinstance(result, AsyncIterator):
+            raise ExecutionFailure("invalid_output")
+        return self._validate_result(result, feedback)
+
+    async def _complete(self, pending: Awaitable[object], feedback: FeedbackBinding | None) -> object:
+        try:
+            result = await pending
+        except FeedbackError:
+            raise
+        except Exception:
+            raise ExecutionFailure("execution_exception") from None
+        return self._validate_result(result, feedback)
+
+    def _validate_result(self, result: object, feedback: FeedbackBinding | None) -> object:
         if isinstance(result, ReportedFailure):
             raise ExecutionFailure("reported_failure")
         if isinstance(result, Waiting):
             if feedback is None or "wait" not in self.feedback:
                 raise FeedbackError("feedback_denied")
             return feedback.accept_wait(result)
+        if isinstance(result, (Iterator, AsyncIterator)) != self.incremental:
+            raise ExecutionFailure("invalid_output")
+        if isinstance(result, Awaitable):
+            if isinstance(result, Coroutine):
+                result.close()
+            raise ExecutionFailure("invalid_output")
         if self.output_model is None:
             return result
         try:

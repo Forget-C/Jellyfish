@@ -1,6 +1,7 @@
 """从应用显式汇集的业务操作定义查找执行入口。"""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
+from inspect import signature
 from types import MappingProxyType
 from typing import Any
 
@@ -20,12 +21,16 @@ class OperationRegistry:
     def __init__(self, definitions: Iterable[OperationDefinition[Any]]) -> None:
         entries: dict[tuple[str, int], OperationDefinition[Any]] = {}
         for item in definitions:
+            if not isinstance(item.operation_key, str) or not item.operation_key.strip():
+                raise ValueError("invalid_key")
             _check_version(item.operation_key, item.operation_version)
             ref = item.operation_key, item.operation_version
             if ref in entries:
                 raise ValueError(f"duplicate_operation: {item.operation_key}@{item.operation_version}")
-            if not callable(item.execute):
-                raise ValueError(f"invalid_executor: {item.operation_key}@{item.operation_version}")
+            try:
+                signature(item.execute).bind(*((None, None) if item.feedback else (None,)))
+            except (TypeError, ValueError):
+                raise ValueError(f"invalid_executor: {item.operation_key}@{item.operation_version}") from None
             entries[ref] = item
         self._definitions = MappingProxyType(entries)
 
@@ -46,7 +51,7 @@ class OperationRegistry:
         return definition
 
     def invoke(
-        self, operation_key: str, operation_version: int | None, payload: dict[str, object],
+        self, operation_key: str, operation_version: int | None, payload: Mapping[str, object],
         *, feedback: FeedbackBinding | None = None,
     ) -> object:
         """执行一次并直接返回本次输出。"""
@@ -73,17 +78,7 @@ class OperationRegistry:
             raise ValueError(", ".join(gaps))
         for ref, expected in entries.items():
             actual = targets[ref]
-            checks = {
-                "actions": expected.actions.keys() == actual.actions.keys(),
-                "required_actions": expected.required_actions == actual.required_actions,
-                "resources": expected.resources == actual.resources,
-                "output_model": expected.output_model is actual.output_model,
-                "feedback": expected.feedback == actual.feedback,
-                "provider_mode": expected.provider_mode == actual.provider_mode,
-                "return_mode": expected.return_mode == actual.return_mode,
-                "call_mode": expected.call_mode == actual.call_mode,
-            }
-            for name, matches in checks.items():
-                if not matches:
-                    raise ValueError(f"capability_mismatch: {ref[0]}@{ref[1]} {name}")
+            mismatch = expected.mismatch(actual)
+            if mismatch:
+                raise ValueError(f"capability_mismatch: {ref[0]}@{ref[1]} {mismatch}")
         return left, right

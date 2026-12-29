@@ -1,39 +1,20 @@
 """单项任务提交边界。可信事实由业务入口核实，不接受载荷自行授权。"""
 
-from typing import Annotated, Literal
+from collections.abc import Mapping
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, field_validator
+from pydantic import JsonValue, ValidationError, field_validator
 
+from .context import AuthorizedScope, Identifier, OperationReference
 from .feedback import FeedbackBinding
 from .registry import OperationRegistry
 
 
-Identifier = Annotated[str, Field(pattern=r"\S")]
-
-
-class OperationReference(BaseModel):
-    """业务入口核准的引用与提交引用使用相同约束。"""
-
-    model_config = ConfigDict(
-        frozen=True, strict=True, extra="forbid",
-        hide_input_in_errors=True, allow_inf_nan=False,
-    )
-    operation_key: Identifier
-    operation_version: int = Field(gt=0)
-
-
-class TrustedContext(OperationReference):
-    """按请求提供的已授权范围，业务另行持有智能操作归属与累计。"""
-
-    tenant_id: Identifier
-    user_id: Identifier
-    source: Identifier
-    target: Identifier
-    project_id: Identifier | None = None
-    expected_revision: Identifier | None = None
+class TrustedContext(AuthorizedScope):
+    """在已授权范围内调用登记的业务操作。"""
 
     def dispatch(
-        self, registry: OperationRegistry, request_id: str, payload: dict[str, object],
+        self, registry: OperationRegistry, request_id: str, payload: Mapping[str, object],
         feedback: FeedbackBinding | None = None,
     ) -> object:
         """只执行本次核准的操作版本，校验后交给登记执行器。"""
@@ -83,7 +64,7 @@ class Submission(OperationReference):
         return value
 
 
-def validate_submission(context: TrustedContext, request: dict[str, object]) -> Submission:
+def validate_submission(context: TrustedContext, request: Mapping[str, object]) -> Submission:
     """校验请求和授权引用，不触发执行。"""
     try:
         data = Submission.model_validate(request)
@@ -100,7 +81,7 @@ def validate_submission(context: TrustedContext, request: dict[str, object]) -> 
 
 
 def invoke_submission(
-    registry: OperationRegistry, context: TrustedContext, request: dict[str, object],
+    registry: OperationRegistry, context: TrustedContext, request: Mapping[str, object],
     *, feedback: FeedbackBinding | None = None,
 ) -> object:
     """使用可信引用调用登记的业务执行器，直接返回当次输出。"""

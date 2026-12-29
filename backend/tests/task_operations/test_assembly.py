@@ -126,3 +126,25 @@ def test_ordinary_extension_preserves_original_pair_and_grants_no_actions() -> N
 
     assert after[1].invoke("count_lines", 1, {"text": "海面\n灯塔"}) == 2
     assert received == ["海面\n灯塔"]
+
+
+def test_pair_requires_same_input_contract():
+    class Other(BaseModel):
+        count: int
+
+    worker = OperationDefinition("sample", 1, Other, lambda _: "worker",
+                                 actions={"query": lambda _: "worker"},
+                                 required_actions=frozenset({"query"}))
+    with rejected(ValueError, match="capability_mismatch: sample@1 input_model"):
+        OperationRegistry.assemble_pair(declarations("api")[:1], [worker])
+
+
+def test_registry_rejects_unusable_references_and_signatures():
+    operation = declarations("api")[0]
+    with rejected(ValueError, match="invalid_key"):
+        OperationRegistry([replace(operation, operation_key=" ")])
+    for action in ("wait", "progress"):
+        with rejected(ValueError, match="invalid_executor"):
+            OperationRegistry([replace(operation, feedback=frozenset({action}))])
+    with rejected(ValueError, match="invalid_executor"):
+        OperationRegistry([replace(operation, execute=lambda data, feedback: data)])

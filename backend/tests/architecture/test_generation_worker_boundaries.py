@@ -104,7 +104,7 @@ def task_writes(path, source):
                 findings.append(f"{path}:{node.lineno} {ast.unparse(node.func)}")
             self.generic_visit(node)
 
-        def visit_FunctionDef(self, node):
+        def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef):
             outer = self.aliases
             self.aliases = outer.copy()
             for arg in node.args.args + node.args.kwonlyargs:
@@ -115,7 +115,7 @@ def task_writes(path, source):
 
         visit_AsyncFunctionDef = visit_FunctionDef
 
-        def visit_Assign(self, node):
+        def visit_Assign(self, node: ast.Assign | ast.AnnAssign):
             kind = self.kind(node.value)
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:

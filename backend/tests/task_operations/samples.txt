@@ -133,3 +133,12 @@
 0 1 versions::test_invalid_registration_version_is_rejected[-1]
 0 1 versions::test_invalid_registration_version_is_rejected[1.0]
 0 1 versions::test_invalid_registration_version_is_rejected[1]
+0 1 assembly::test_pair_requires_same_input_contract
+0 4 assembly::test_registry_rejects_unusable_references_and_signatures
+1 1 recovery::test_resume_requires_original_version_capability
+4 0 delivery::test_async_delivery_waits_for_validated_output[valid]
+3 1 delivery::test_async_delivery_waits_for_validated_output[reported]
+3 1 delivery::test_async_delivery_waits_for_validated_output[exception]
+3 1 delivery::test_async_delivery_waits_for_validated_output[invalid]
+2 3 delivery::test_stream_has_no_final_delivery
+7 0 delivery::test_remote_receipts_never_request_delivery

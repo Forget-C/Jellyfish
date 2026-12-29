@@ -17,6 +17,12 @@ def complete(plan: list[Record], actual: list[Record]) -> bool:
 
 
 class Replay:
+    """按选择重排收集项。同一项重复选择时每轮独立计数。
+
+    call 正常返回才追加实际记录。结束时若有跳过、缺项或有序证据不符，
+    将原本成功的会话改判失败，保留已有的非零退出码。
+    """
+
     def __init__(self, choices: list[str]):
         self.choices = choices
         self.skipped = False

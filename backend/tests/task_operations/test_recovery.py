@@ -20,7 +20,11 @@ def unexpected(_: Input) -> None:
     pytest.fail("unexpected execution")
 
 
-OLD = OperationDefinition("edit", 1, Input, unexpected)
+def unexpected_resume(_: str) -> None:
+    pytest.fail("unexpected resume")
+
+
+OLD = OperationDefinition("edit", 1, Input, unexpected, actions={"resume": unexpected_resume})
 NEW = OperationDefinition("edit", 2, Input, unexpected)
 BOTH = OperationRegistry([NEW, OLD])
 SCOPE = TrustedContext(
@@ -92,3 +96,10 @@ def test_redo_requires_fresh_authorization_and_new_intent() -> None:
     assert plan.snapshot is changed
     assert plan.retry_of_task_id is None
     assert plan.usage_root is None
+
+
+def test_resume_requires_original_version_capability():
+    registry = OperationRegistry([replace(OLD, actions={}), replace(NEW, actions={"resume": unexpected_resume})])
+    with rejected(ValueError, match="unsupported_action: resume"):
+        TASK.resume(registry, approved=True)
+    assert TASK.retry(registry, "other", approved=True).snapshot is SNAPSHOT
