@@ -1688,6 +1688,8 @@ def interrupt_archive(step):
 
 @app.post('/test/runtime-controls')
 async def set_control(body: dict = Body(...)):
+    if storyboard_video_fixture and body.get('pause_publication'):
+        control.update(archive_pending=['publish'], archive_faults=[], pause_on_publish=True)
     if body.get('archive_interruptions'):
         control.update(archive_pending=['poll', 'download', 'save', 'publish'], archive_faults=[])
     if 'delivery_fault' in body:
@@ -2262,6 +2264,8 @@ async def lifespan(_app):
         @event.listens_for(CanvasResultSet, 'after_insert')
         def interrupt_publication(*_):
             if interrupt_archive('publish'):
+                if control.pop('pause_on_publish', False):
+                    control['pause_worker'] = True
                 raise OperationalError(None, None, OSError('publication interrupted'))
 
     if database_url and os.getenv('CANVAS_BROWSER_DELIVERY_FAILURE') == '1':

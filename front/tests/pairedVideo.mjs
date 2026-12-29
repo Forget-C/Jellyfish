@@ -236,6 +236,16 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
     await verifyTrial()
     if (recovery) await recovery.reopen()
     await verifyCalls(after, [...passive, ...media])
+    if (process.argv.includes('--after-access')) {
+      await closeCanvasDetails(page)
+      const { checkAfterAccess } = await import('./pairedAfterAccess.mjs')
+      await checkAfterAccess({ page, b, read, send, controls, tasks, card, runtime, after, studio, made })
+      await verifyCalls(after, passive)
+      await verifyTrial()
+      assert.deepEqual((await read(b())).document, ready.document)
+      assert.deepEqual((await read(detail)).first_delivery, receipt)
+      return
+    }
     if (process.argv.includes('--access-check')) {
       await closeCanvasDetails(page)
       const { checkRunAccess } = await import('./pairedRunAccess.mjs')
@@ -266,7 +276,7 @@ export async function prepareTrial({ page, device, updates, studio, path, query,
       }
       const { manualHandoff } = await import('./manualHandoff.mjs')
       const originalPlan = (process.argv.includes('--optimize-check') || process.argv.includes('--redo-check')) && await read(detail)
-      await manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
+      await manualHandoff({ page, device, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture,
         shotName: ready.document.display_titles['card:' + shot.id] || shot.name, position: positions[1] })
       if (originalPlan) assert.deepEqual(await read(detail), originalPlan)
       await verifyCalls(after, process.argv.includes('--five-versions') ? passive.filter(key => key !== 'check_calls') : passive)
