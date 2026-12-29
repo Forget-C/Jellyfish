@@ -75,11 +75,19 @@ async function run() {
     const url = path + '/shooting-plans/' + crypto.randomUUID()
     const edit_token = crypto.randomUUID()
     let plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: 0 }, 'PUT')
-    if (deliver) for (const item of ['a0', 'a1']) {
+    if (deliver && name === '独立讨论') {
+      plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
+        add_shot: { id: crypto.randomUUID(), item_ids: ['a0', 'a1'], intent: '跨场', technique: '平视', picture: '门外', duration: 4,
+          source_ranges: { a0: { scope: '关灯', handoff: '穿过走廊' }, a1: { scope: '敲门' } } } }, 'PUT')
+    } else if (deliver) for (const item of ['a0', 'a1']) {
       plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
         add_shot: { id: crypto.randomUUID(), item_ids: [item], intent: '门框', technique: '平视', picture: '门外', duration: 4 } }, 'PUT')
     }
     if (deliver && name === '门外长镜') {
+      const shot = plan.shots[1].id
+      plan = await send(url, { name, edit_token, basis_version: chapter.basis_version, revision: plan.revision,
+        plan_still: { shot_id: shot, approach_id: shot, position: { position_id: 'p-door', purpose: 'external', intent: '门框' },
+          source: '外拍组' } }, 'PUT')
       const task = await send(url + '/direction-tasks', { edit_token, revision: plan.revision, camera: true,
         target: 's0', request_id: crypto.randomUUID() })
       const endpoint = api + '/api/v1/film/tasks/' + task.task_id + '/result'
@@ -109,6 +117,20 @@ async function run() {
     await page.goto(origin + '/projects/canvas-project?tab=chapters')
     await page.getByRole('row').filter({ hasText: '雨夜' }).getByRole('button', { name: '画布', exact: true }).click()
     await click(name)
+  }
+  if (deliver) {
+    const restricted = await reread(b)
+    await open('独立讨论')
+    await click('编辑摄影方向')
+    await page.getByLabel('摄影场次').selectOption('s0')
+    await click('打开方案助手')
+    await click('预览交付影响')
+    await page.getByRole('region', { name: '交付影响' }).getByText(/拒绝截断跨场镜头/).waitFor()
+    await click('收起交付影响')
+    assert.deepEqual(await reread(b), restricted)
+    assert.deepEqual(await reread(canvases), original)
+    assert.equal(received.length, 0)
+    await click('返回画布列表')
   }
   await open('门外长镜')
   if (openGoal) {
@@ -241,6 +263,26 @@ async function run() {
     assert.equal(invalid.status(), 409)
   }
   assert.equal(received.length, 2)
+  if (deliver) {
+    const savedPlan = await reread(a)
+    await click('预览交付影响')
+    const preview = page.getByRole('region', { name: '交付影响' })
+    await preview.getByText(/首次交付将新建配对画布/).waitFor()
+    assert.match(await preview.innerText(), /可纳入/)
+    assert.match(await preview.innerText(), /p-door.*随新镜卡加入/)
+    assert.match(await preview.innerText(), new RegExp(before.shots[1].id))
+    assert.equal(await preview.getByRole('article').count(), 1)
+    await preview.getByLabel('预览范围').selectOption('all')
+    assert.equal(await preview.getByRole('article').count(), 2)
+    await preview.getByLabel('预览范围').selectOption(before.shots[0].id)
+    assert.equal(await preview.getByRole('article').count(), 1)
+    assert.match(await preview.innerText(), new RegExp(before.shots[0].id))
+    await click('收起交付影响')
+    assert.deepEqual(await reread(a), savedPlan)
+    assert.deepEqual(await reread(canvases), original)
+    assert.equal(received.length, 2)
+    assert.deepEqual((await reread(controls)).media_calls, [])
+  }
   await click('返回画布列表')
   if (deliver) {
     const tasks = await reread(api + '/api/v1/film/tasks')
@@ -314,6 +356,26 @@ async function run() {
     const plan = await returned
     await plan.getByRole('button', { name: '打开方案助手' }).click()
     await plan.getByText('延续门框构图。').waitFor()
+    const preview = plan.getByRole('region', { name: '交付影响' })
+    const count = received.length
+    const savedPlan = await reread(a)
+    const list = await reread(canvases)
+    await plan.getByRole('button', { name: '预览交付影响' }).click()
+    await preview.getByLabel('预览范围').selectOption('all')
+    const impact = await preview.innerText()
+    assert.ok(impact.includes(canvas_id), impact)
+    for (const item of savedPlan.first_delivery.added) {
+      assert.ok(impact.includes(item.card_id))
+    }
+    assert.match(impact, /保留原镜卡/)
+    assert.match(impact, /p-door.*保留现有位置/)
+    assert.ok(paired.document.cards.some(card => card.production_positions?.some(item => item.position_id === 'p-door')))
+    if (partial) assert.match(impact, /可补交新镜卡/)
+    await plan.getByRole('button', { name: '收起交付影响' }).click()
+    assert.deepEqual(await reread(a), savedPlan)
+    assert.deepEqual(await reread(canvases), list)
+    assert.deepEqual((await reread(canvas)).document, paired.document)
+    assert.equal(received.length, count)
     if (partial) {
       await plan.getByLabel('摄影场次').selectOption('s0')
       await plan.getByLabel('给方案助手发消息').fill('第一场呢')
