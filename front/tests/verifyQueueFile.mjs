@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 
-export async function verifyQueueFile({ targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
+export async function verifyQueueFile({ recovery, targetExit, page, first, b, list, save, read, send, click, calls, controls, a, original, history, studio, reader, api, movie }) {
   console.log('保留雨夜，天亮占槽，开门仅用红图，关门取消勾选。撤去两图后只保护红图，不补发。')
   if (targetExit) console.log('开门停止后才收编号，天亮重做待核实时收编号再取消，关门撤镜并确认取消后移除生成卡。旧结果不发布、不改选片。')
   await calls()
@@ -122,7 +122,11 @@ export async function verifyQueueFile({ targetExit, page, first, b, list, save, 
   for (const file of [red, blue]) assert.ok(!JSON.stringify(target).includes(file.id))
   await inspect('queued')
   assert.deepEqual((await read(controls)).media_calls.map(c => c.body.prompt), ['雨夜', '天亮'])
-  if (targetExit) {
+  if (recovery) {
+    const { verifyRecovery } = await import('./verifyRecovery.mjs')
+    await verifyRecovery({ ...recovery, b, studio, reader, read, send, controls, wait, inspect, page, runs,
+      receipt: queued, command, document })
+  } else if (targetExit) {
     await send(controls, { media_hold: false, media_submit_reply: 'hold' })
     await wait(async () => (await read(controls)).media_calls.length === 3)
     await wait(async () => (await runs()).find(r => r.id === receipts[0].run_id).lifecycle === 'finished')
