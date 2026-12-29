@@ -18,7 +18,7 @@ class OperationDefinition(Generic[InputT]):
     input_model: type[InputT]
     execute: Callable[[InputT], object]
 
-    def invoke(self, payload: dict[str, object]) -> object:
+    def run_validated(self, payload: dict[str, object]) -> object:
         """只向执行器传递符合本版约定的输入。"""
         try:
             data = self.input_model.model_validate(payload, strict=True, extra="forbid")
