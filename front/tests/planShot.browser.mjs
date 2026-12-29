@@ -52,6 +52,8 @@ const replaceCheck = process.argv.includes('--replace-check')
 if (replaceCheck && !historyCheck) throw new Error('--replace-check 需配合 --history-check 使用')
 if (historyCheck && !fiveVersions) throw new Error('--history-check 需配合 --five-versions 使用')
 const optimize = process.argv.includes('--optimize-check') && await (await import('./optimizeCheck.mjs')).fixture()
+const redoCheck = process.argv.includes('--redo-check')
+if (redoCheck && !process.argv.includes('--judgment-check')) throw new Error('--redo-check 需配合 --judgment-check 使用')
 const judgmentCheck = !!optimize || process.argv.includes('--judgment-check')
 if (judgmentCheck && !fiveVersions) throw new Error('--judgment-check 需配合 --five-versions 使用')
 const segmentCheck = process.argv.includes('--segment-check')
@@ -175,7 +177,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(judgmentCheck && { prefix: 's10b58-', port: 25802, apiPort: 25803 }),
   ...(segmentCheck && { prefix: 's10b57-', port: 25702, apiPort: 25703 }),
   ...(optimize && { prefix: 's10b59-', port: 25902, apiPort: 25903 }),
-  env: { ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
+  ...(redoCheck && { prefix: 's10b60-', port: 26002, apiPort: 26003 }),
+  env: { ...(redoCheck && { CANVAS_REDO_CHECK: '1' }), ...(optimize && { CANVAS_BROWSER_ASSISTANT_PROVIDER: optimize.url }), ...(judgmentCheck && { CANVAS_JUDGMENT_CHECK: '1' }), ...(continuity && { CANVAS_ASSISTANT_FRAME: '1', CANVAS_BROWSER_ASSISTANT_PROVIDER: continuity.url }), ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...((impact || fiveVersions) && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
   } : { PORTRAIT_BROWSER_FIXTURE: '1' }), CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },

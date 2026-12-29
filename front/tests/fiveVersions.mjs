@@ -160,6 +160,10 @@ export async function verifyVersions({ page, versions, path, ffmpeg, pixel, gene
   }
   console.log('任务', tasks.map(t => [t.task_id, t.status]))
   assert.equal((await runtime()).runs.length, 6)
+  if (process.argv.includes('--redo-check')) {
+    const { verifyRedo } = await import('./redoCheck.mjs')
+    await verifyRedo({ page, b, read, save, runtime, controls, calls, front: first.card_id, rear, report, reports, path, ffmpeg, download })
+  }
   if (segments) {
     const { verifySegmentCheck } = await import('./segmentCheck.mjs')
     await verifySegmentCheck({ page, b, read, save, runtime, controls, calls, front: first.card_id, rear, report, reports })
