@@ -12,7 +12,7 @@ const assertColor = (rgb, channel) => {
 const duration = input => Number(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=duration',
   '-of', 'csv=p=0', 'pipe:0'], { input }))
 
-export async function manualHandoff({ page, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
+export async function manualHandoff({ page, frameVersions, send, api, studio, b, read, save, controls, after, rear, node, made, fixture, shotName, position }) {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const button = name => page.getByRole('button', { name, exact: true })
   const download = async file => (await page.request.get(studio + '/files/' + file + '/download')).body()
@@ -23,6 +23,32 @@ export async function manualHandoff({ page, studio, b, read, save, controls, aft
       await page.waitForTimeout(200)
     }
     assert.fail('未收到选帧或生成结果')
+  }
+  const path = fixture + '/sample.mp4'
+  const runtime = () => read(b('/runtime'))
+  const generate = async (id, fail = false) => {
+    const { preview_token, diagnostics } = await read(b('/precheck'), { card_id: id })
+    assert.ok(preview_token, JSON.stringify(diagnostics))
+    const receipt = await read(b('/runs'), { request_id: crypto.randomUUID(), preview_token })
+    const run = await wait(async () => (await runtime()).runs.find(r => r.id === receipt.run_id && r.lifecycle === 'finished'))
+    const [part] = run.nodes
+    console.log('制作', id, run.id, part.task_id, part.status, part.outputs.map(o => o.file_id))
+    assert.deepEqual(receipt.task_ids, [part.task_id])
+    assert.equal(part.status, fail ? 'failed' : 'succeeded', part.error_message)
+    if (!fail) assert.deepEqual(await download(part.outputs[0].file_id), await readFile(path))
+    return run
+  }
+  if (frameVersions) {
+    const version = async color => {
+      ffmpeg('-y', '-f', 'lavfi', '-i', 'color=' + color + ':s=128x128:r=10:d=8',
+        '-vf', 'drawbox=c=blue:t=fill:enable=gte(t\\,7.5)', '-c:v', 'libx264', path)
+      return generate(made.card_id)
+    }
+    await version('black')
+    const third = await version('lime')
+    node = third.nodes[0]
+    made = { ...made, run_id: third.id, file_id: node.outputs[0].file_id }
+    await page.reload()
   }
   const original = await download(made.file_id)
   assert.equal(duration(original), 8)
@@ -37,7 +63,9 @@ export async function manualHandoff({ page, studio, b, read, save, controls, aft
     const slider = page.getByRole('slider', { name: '视频时间位置' })
     await wait(async () => await slider.getAttribute('max') === '7999')
     assert.equal(await slider.inputValue(), '7000')
-    assert.equal(await page.getByRole('combobox', { name: '前段视频' }).inputValue(), made.file_id)
+    const versions = page.getByRole('combobox', { name: '前段视频' })
+    if (frameVersions) await versions.selectOption(made.file_id)
+    assert.equal(await versions.inputValue(), made.file_id)
     if (ms !== 7000) await slider.fill(String(ms))
     assert.equal(await slider.inputValue(), String(ms))
     await button('固定为后段首帧').click()
@@ -62,9 +90,67 @@ export async function manualHandoff({ page, studio, b, read, save, controls, aft
     return { image, check }
   }
   const { image, check } = await pick(7000, 1)
+  if (frameVersions) {
+    const draft = await read(b())
+    const { cards, edges, input_order } = draft.document
+    const follow = structuredClone(cards.find(c => c.id === rear))
+    follow.id = 'follow'
+    follow.input_bindings[0].source.card_id = 'tail'
+    cards.push({ id: 'tail', type: 'processor.last_frame' }, follow)
+    edges.push(
+      { id: 'clip', source_card: made.card_id, source_port: 'video', target_card: 'tail', target_port: 'video' },
+      { id: 'dynamic', source_card: 'tail', source_port: 'image', target_card: follow.id, target_port: 'first_frame' })
+    input_order.tail = { video: ['clip'] }
+    input_order.follow = { first_frame: ['dynamic'] }
+    await save(b, draft)
+    const published = await read(b())
+    const dynamic = async previous => wait(async () => {
+      const [out] = (await runtime()).current_outputs.tail
+      return out.available && out.file_id !== previous && out
+    })
+    const before = await dynamic()
+    const verify = async (out, channel, source) => {
+      assert.deepEqual((await read(b())).document, published.document)
+      const state = await runtime()
+      assert.equal(state.current_outputs[made.card_id][0].file_id, source)
+      assert.deepEqual(state.current_outputs.tail[0], out)
+      assertColor(pixel(await download(out.file_id)), channel)
+      assert.deepEqual((await precheck()).input, { ...check.input, revision: published.revision })
+      assert.deepEqual(await download(check.input.video_media.frames.first.file_id), image)
+      const preview = await read(b('/precheck'), { card_id: follow.id })
+      assert.ok(preview.can_run, JSON.stringify(preview.diagnostics))
+      assert.equal(preview.input.video_media.frames.first.file_id, out.file_id)
+      console.log('动态', source, out.file_id, out.processing_task_id)
+    }
+    await verify(before, 2, made.file_id)
+    ffmpeg('-y', '-f', 'lavfi', '-i', 'color=white:s=128x128:r=10:d=5', '-c:v', 'libx264', path)
+    const accepted = await generate(follow.id)
+    await send(controls, { media_fail_next: true })
+    await generate(made.card_id, true)
+    await verify(before, 2, made.file_id)
+    ffmpeg('-y', '-f', 'lavfi', '-i', 'color=red:s=128x128:r=10:d=8', '-c:v', 'libx264', path)
+    const next = await generate(made.card_id)
+    const latest = await dynamic(before.file_id)
+    await page.reload()
+    await verify(latest, 0, next.nodes[0].outputs[0].file_id)
+    const state = await runtime()
+    assert.equal(state.runs.length, 6)
+    assert.deepEqual(state.runs.find(r => r.id === accepted.id).nodes[0].basis, accepted.nodes[0].basis)
+    const calls = await read(controls)
+    assert.equal(calls.media_calls.length, 7)
+    assert.deepEqual(Buffer.from(calls.media_calls[4].body.images[0].split(',')[1], 'base64'), await download(before.file_id))
+    for (const i of [2, 3, 5, 6]) assert.deepEqual(calls.media_calls[i], after.media_calls.at(-1))
+    assert.equal(calls.video_posts.length, 7)
+    assert.equal(calls.video_queries.length, 6)
+    assert.equal(calls.video_downloads.length, 6)
+    const tasks = (await read(api + '/api/v1/film/tasks')).items
+    console.log('任务', tasks.map(t => [t.task_id, t.status]))
+    assert.equal(tasks.length, 10)
+    for (const out of [before, latest]) assert.ok(tasks.some(t => t.task_id === out.processing_task_id))
+    return
+  }
   assert.deepEqual((await read(controls)).media_calls, after.media_calls)
   assert.deepEqual((await read(b('/runtime'))).runs.map(r => r.id), [made.run_id])
-  const path = fixture + '/sample.mp4'
   ffmpeg('-y', '-f', 'lavfi', '-i', 'color=white:s=128x128:r=10:d=5', '-c:v', 'libx264', path)
   const command = { request_id: crypto.randomUUID(), preview_token: check.preview_token }
   const receipt = await read(b('/runs'), command)
