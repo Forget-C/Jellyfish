@@ -166,6 +166,9 @@ try {
     } }))
     copies.push({ id: 'copy' + i, type: 'content.image', file_id: copy.id })
   }
+  const marked = copies[0].file_id
+  await data(await client.patch(files + '/' + marked, { data: { tags: ['范围', 'Alpha'] } }))
+  await data(await client.patch(files + '/' + copies[1].file_id, { data: { tags: ['范围外', 'Alpha'] } }))
   const update = async (endpoint, change) => {
     const current = await get(endpoint + query)
     await data(await client.put(endpoint + query, { data: {
@@ -176,6 +179,18 @@ try {
   await update(studio + '/generation-canvases/' + twin.id, cards =>
     [...cards, { id: 'reuse', type: 'content.image', file_id: file }, ...copies])
   await update(path, cards => cards.filter(card => card.id !== 'm'))
+  const scope = new URLSearchParams({
+    project_id: id, chapter_id: chapter, canvas_id: twin.id, file_type: 'image',
+    usage_status: 'in_use', tag: '范围', search: 'ALPH', page_size: '1',
+  })
+  const hit = await get(files + '?' + scope)
+  assert.equal(hit.pagination.total, 1)
+  assert.deepEqual(hit.items.map(row => row.id), [marked])
+  for (const suffix of ['&search=missing', '&tag=围', '&file_type=audio', '&usage_status=unused', '&canvas_id=' + canvas.id]) {
+    assert.equal((await get(files + '?' + scope + suffix)).pagination.total, 0, suffix)
+  }
+  const histories = await get(files + query + '&canvas_id=' + canvas.id + '&usage_status=unused')
+  assert.deepEqual(histories.items.map(row => [row.id, row.usage_status]), [[original.m[1].file_id, 'history']])
   const protectedFile = await get(files + '/' + file)
   assert.equal(protectedFile.usage_count, 1)
   assert.equal(protectedFile.can_request_deletion, false)
@@ -222,6 +237,20 @@ try {
   await action('预览' + id).last().click()
   const selected = await dialog.getByText(/^#[\w-]+$/).innerText()
   assert.ok(copies.some(card => '#' + card.file_id === selected))
+  await manager.keyboard.press('Escape')
+  await manager.locator('[data-file-id="' + selected.slice(1) + '"] button:focus').waitFor({ timeout: 4000 })
+  assert.equal(await search.inputValue(), id)
+  const filteredRequest = manager.waitForResponse(response => {
+    const endpoint = new URL(response.url())
+    return endpoint.pathname === files && endpoint.searchParams.get('tag') === '范围'
+      && endpoint.searchParams.get('search') === id && endpoint.searchParams.get('canvas_id') === twin.id
+  }, { timeout: 7000 })
+  await manager.getByRole('combobox', { name: '按标签筛选' }).click()
+  await manager.locator('.ant-select-item-option-content:visible').filter({ hasText: /^范围$/ }).click()
+  assert.deepEqual((await data(await filteredRequest)).items.map(row => row.id), [marked])
+  await manager.getByText('已显示全部 1 个文件').waitFor()
+  await action('预览' + id).click()
+  await dialog.getByText('#' + marked).waitFor()
   await manager.close()
   await source.bringToFront()
   await version.getByText('#' + file).waitFor()

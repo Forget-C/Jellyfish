@@ -33,6 +33,8 @@ class FileRanges:
     maximum: int | None
     shortcut: str | None = None
     shared_only: bool = False
+    search: str | None = None
+    tag: str | None = None
 
 
 async def _candidates(db, query, ranges):
@@ -59,7 +61,17 @@ async def _candidates(db, query, ranges):
         stmt = stmt.where(FileItem.created_at >= ranges.start.astimezone(UTC).replace(tzinfo=None))
     if ranges.end:
         stmt = stmt.where(FileItem.created_at <= ranges.end.astimezone(UTC).replace(tzinfo=None))
-    return set(await db.scalars(apply_keyword_filter(stmt, q=query.q, fields=[FileItem.display_name])))
+    stmt = apply_keyword_filter(stmt, q=query.q, fields=[FileItem.display_name])
+    if not ranges.search and not ranges.tag:
+        return set(await db.scalars(stmt))
+    # 只比较获准的显示名与单个标签，避免 JSON 序列化、通配符及数据库排序规则改变匹配范围。
+    needle = (ranges.search or "").lower()
+    rows = await db.execute(stmt.add_columns(FileItem.display_name, FileItem.tags))
+    return {
+        key for key, name, tags in rows
+        if (not ranges.tag or ranges.tag in tags)
+        and (needle in name.lower() or any(needle in tag.lower() for tag in tags))
+    }
 
 
 async def _assets(db, ids, projects):
@@ -142,7 +154,7 @@ async def list_file_usage(db, status, query, ranges):
     if status in {"unused", "history"} and not db.access.principal.membership.is_tenant_admin:
         return [], 0
     timed = ranges.start or ranges.end or ranges.shortcut == "unselected"
-    if ranges.shared_only or status or timed or ranges.minimum is not None or ranges.maximum is not None:
+    if ranges.search or ranges.tag or ranges.shared_only or status or timed or ranges.minimum is not None or ranges.maximum is not None:
         matches = await _candidates(db, query, ranges)
         if status or timed:
             states, measurements = await _directory_metadata(db, matches)

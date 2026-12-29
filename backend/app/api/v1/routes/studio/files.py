@@ -48,6 +48,8 @@ async def list_files_api(
     shortcut: Literal["unselected", "deleted_card"] | None = Query(None, description="未选用历史成果或来源卡已删除"),
     usage_status: Literal["unused", "history", "in_use"] | None = Query(None, description="未使用包含已核清的仅历史项"),
     q: str | None = Query(None, description="关键字，过滤 name"),
+    search: str | None = Query(None, description="显示名称或单个标签包含文本，忽略大小写"),
+    tag: str | None = Query(None, description="精确匹配单个标签"),
     order: str | None = Query(None),
     is_desc: bool = Query(False),
     page: int = Query(1, ge=1),
@@ -75,7 +77,7 @@ async def list_files_api(
         q=q, order=order, is_desc=is_desc, page=page, page_size=page_size,
         project_id=project_id, file_type=file_type,
         position_ids=await position_file_ids(db, project_id, chapter_id, chapter_title, canvas_id, shortcut),
-    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes, shortcut, shared_only))
+    ), FileRanges(generated_from, generated_until, min_size_bytes, max_size_bytes, shortcut, shared_only, search, tag))
     return paginated_response(
         items, page=page, page_size=page_size, total=total,
     )
