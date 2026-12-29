@@ -253,7 +253,9 @@ class StudioFileService:
                     await self._storage.delete_file(key=key)
                 # HEAD 404 也可能表示整个桶不可用，必须在原租户范围内复核。
                 items, cursor = await self._storage.list_files_page(prefix=key, limit=1)
-                if cursor or any(obj.key == key for obj in items):
+                while cursor and not any(obj.key == key for obj in items):
+                    items, cursor = await self._storage.list_files_page(prefix=key, cursor=cursor, limit=1000)
+                if any(obj.key == key for obj in items):
                     complete = False
             except StorageFailure:
                 complete = False

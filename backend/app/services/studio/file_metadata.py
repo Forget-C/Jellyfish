@@ -267,28 +267,13 @@ class SqlAlchemyFileMetadataRepository:
         await remove_upload_retention(self._db, usage_ids)
 
     async def list_pending_deletions(self, *, after_id: str, limit: int) -> list[PendingFileDeletion]:
-        """每页只扫描一次共享关系，领取后按主键复核。"""
+        """扫描只确定待领取的键，持锁后再核实所有有效持有人。"""
         rows = (await self._db.execute(select(FileItem.id, FileItem.storage_key, FileItem.thumbnail_key).where(
             FileItem.delete_requested_at.is_not(None), FileItem.deleted_at.is_(None), FileItem.id > after_id,
         ).order_by(FileItem.id).limit(limit))).all()
-        if not rows:
-            return []
-        candidates = {key for _, original, thumb in rows for key in (original, thumb) if key}
-        references = await self._db.execute(select(
-            FileItem.id, FileItem.storage_key, FileItem.thumbnail_key,
-        ).where(
-            FileItem.deleted_at.is_(None),
-            or_(FileItem.storage_key.in_(candidates), FileItem.thumbnail_key.in_(candidates)),
-        ))
-        # MySQL 缩略图列可能忽略大小写，按存储键原文归集。
-        by_key: dict[str, set[str]] = {}
-        for file_id, original, thumb in references:
-            for key in (original, thumb):
-                if key:
-                    by_key.setdefault(key, set()).add(file_id)
         return [
             PendingFileDeletion(
-                file_id, tuple(sorted(by_key[original] | by_key.get(thumb, set()))),
+                file_id,
                 tuple(key for key in dict.fromkeys((original, thumb)) if key),
             )
             for file_id, original, thumb in rows
@@ -298,15 +283,14 @@ class SqlAlchemyFileMetadataRepository:
         """已受理文件的对象键固定，最后完成的一件负责释放共享对象。"""
         rows = (await self._db.execute(select(
             FileItem.id, FileItem.storage_key, FileItem.thumbnail_key,
-            FileItem.delete_requested_at, FileItem.deleted_at,
-        ).where(FileItem.id.in_(item.reference_ids)))).all()
-        if len(rows) != len(item.reference_ids):
-            return None
+            FileItem.delete_requested_at,
+        ).where(
+            FileItem.deleted_at.is_(None),
+            or_(FileItem.storage_key.in_(item.keys), FileItem.thumbnail_key.in_(item.keys)),
+        ))).all()
         protected = set()
         keys = None
-        for file_id, original, thumb, requested, deleted in rows:
-            if deleted:
-                continue
+        for file_id, original, thumb, requested in rows:
             if file_id != item.id:
                 protected.update((original, thumb))
             elif requested:

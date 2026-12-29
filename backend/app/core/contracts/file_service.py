@@ -178,10 +178,9 @@ class FileDownload:
 
 @dataclass(frozen=True)
 class PendingFileDeletion:
-    """已受理文件及引用其任一对象的文件 ID（包含自身）。"""
+    """已受理文件及领取时必须锁定的对象键。"""
 
     id: str
-    reference_ids: tuple[str, ...]
     keys: tuple[str, ...]
 
 
