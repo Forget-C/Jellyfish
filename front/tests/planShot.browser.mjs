@@ -27,7 +27,8 @@ const detachSegments = process.argv.includes('--detach-segments')
 const resegment = detachSegments || process.argv.includes('--resegment')
 const undoDelivery = process.argv.includes('--undo-delivery')
 const jointConfig = process.argv.includes('--joint-config')
-const resolveConfig = undoDelivery || jointConfig || resegment || process.argv.includes('--resolve-config')
+const redeliverTrial = process.argv.includes('--redeliver-trial')
+const resolveConfig = redeliverTrial || undoDelivery || jointConfig || resegment || process.argv.includes('--resolve-config')
 const updateConfig = resolveConfig || process.argv.includes('--update-config')
 const jointReview = process.argv.includes('--joint-review')
 const stalePreview = process.argv.includes('--stale-preview')
@@ -97,7 +98,7 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = pendingFrame || produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = redeliverTrial || pendingFrame || produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   if (pendingFrame) await (await import('./pendingFrame.mjs')).preparePendingFrame(fixture)
@@ -142,6 +143,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(archiveRecovery && { prefix: 's10b31-', port: pairedVideo ? 23102 : 23105, apiPort: pairedVideo ? 23103 : 23106 }),
   ...(frameVersions && { prefix: 's10b35-', port: 23502, apiPort: 23503 }),
   ...(comparePosition && { prefix: 's10b44-', port: 24402, apiPort: 24403 }),
+  ...(redeliverTrial && { prefix: 's10b39-', port: 23902, apiPort: 23903 }),
   ...(pendingFrame && { prefix: 's10b34-', port: 23402, apiPort: 23403 }),
   env: { ...(pendingFrame && { PATH: fixture + ':' + process.env.PATH }), ...((comparePosition || effectiveSettings || archiveRecovery) && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
@@ -211,7 +213,7 @@ async function run(layout, index) {
           max_references: 2, duration_by_resolution: { '720p': [8] } } }),
         ...(transition || effectiveSettings ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
           max_references: 1, duration_by_resolution: { '720p': [5] } } } : {}),
-        ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+        ...(stunt ? { reference_images: { supported: true, ratios: redeliverTrial ? ['16:9', '9:16'] : ['16:9'], reference_kinds: ['image'],
           max_references: 2, duration_by_resolution: { '720p': updateConfig ? [5, 6, 8] : [5] } } } : {}),
       } },
     })
@@ -2257,11 +2259,12 @@ async function run(layout, index) {
           card.prompt.segments[0].text = '手持追拍，不改正文'
           if (undoDelivery) document.cards.find(c => c.id === videoOwners[0].model_card_id).prompt.segments[0].text = '停留在门外'
           card.config.seed = 37
+          if (redeliverTrial) document.cards.find(c => c.id === receipt.card_id).design_exceptions = { prompt: '不加旁白' }
           document.cards.push({ type: 'model.video', id: trial, model_id: 'story-video-model',
             ...(jointConfig && { prompt: { segments: [{ kind: 'text', id: 'action', text: '必须停步。'.repeat(5) }] } }),
             config: { seconds: 5, resolution: '720p', ratio: resolveConfig ? '9:16' : '16:9' } })
         }
-        if (resolveConfig && snapshot !== canvas) {
+        if (resolveConfig && !redeliverTrial && snapshot !== canvas) {
           const links = document.cards.find(c => c.id === receipt.card_id).productions
           if (!links.some(link => link.model_card_id === trial)) links.push({ ...videoOwners[1], model_card_id: trial })
         }
@@ -2423,6 +2426,7 @@ async function run(layout, index) {
       }
       const propose = async seconds => {
         await click('直配视频')
+        if (redeliverTrial && seconds === 5) await page.getByLabel('画幅', { exact: true }).last().selectOption('9:16')
         await page.getByLabel('生成秒数').last().fill(String(seconds))
         const put = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
         await click('保存视频安排')
@@ -2454,9 +2458,11 @@ async function run(layout, index) {
         console.log(saved, trial, stuntFile.id)
         assert.equal(saved.canvas_revision, snapshot.revision + 1)
         assert.equal(saved.applied.card_id, id)
-        assert.deepEqual(saved.applied.previous, { seconds: String(old) })
-        assert.deepEqual(saved.applied.proposed, { seconds: String(seconds) })
+        const pairedRatio = redeliverTrial && seconds === 5
+        assert.deepEqual(saved.applied.previous, { seconds: String(old), ...(pairedRatio && { ratio: '16:9' }) })
+        assert.deepEqual(saved.applied.proposed, { seconds: String(seconds), ...(pairedRatio && { ratio: '9:16' }) })
         const expected = structuredClone(snapshot.document)
+        if (pairedRatio) model(expected).config.ratio = '9:16'
         model(expected).config.seconds = seconds
         const after = await read(canvasUrl)
         assert.deepEqual(after.document, expected)
@@ -2494,9 +2500,11 @@ async function run(layout, index) {
       await click('查看设计差异')
       if (resolveConfig) {
         const target = page.getByLabel('本次制作目标')
-        await target.waitFor({ timeout: 4000 })
-        assert.equal(await target.inputValue(), '')
-        await target.selectOption(id)
+        if (!redeliverTrial) {
+          await target.waitFor({ timeout: 4000 })
+          assert.equal(await target.inputValue(), '')
+          await target.selectOption(id)
+        }
         const decide = async (action, withPrompts = false) => {
           await page.getByLabel('整卡取舍').selectOption(action)
           const post = page.waitForResponse(r => r.url().includes('/video-config?') && r.request().method() === 'POST')
@@ -2519,6 +2527,15 @@ async function run(layout, index) {
         await page.getByText('已保留当前配置', { exact: false }).first().waitFor()
         assert.equal(await page.getByLabel('整卡取舍').count(), 0)
         await click('收起设计差异')
+        if (redeliverTrial) {
+          const { trialAfterKeep } = await import('./trialAfterKeep.mjs')
+          const { current, verify } = await trialAfterKeep({ page, click, id, kept, latest, manual, canvasUrl, detail,
+            read, send, list, result, receipt, api, baseline, controls, prepared, endpoint, fixture, fileUrl, studio })
+          const restored = await adjust(current, 8)
+          await apply(restored, 8, 5)
+          await verify()
+          return
+        }
         const changed = await adjust(manual, 7)
         await click('查看设计差异')
         await target.selectOption(id)
