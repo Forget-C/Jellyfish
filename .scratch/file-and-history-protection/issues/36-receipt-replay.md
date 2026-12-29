@@ -24,3 +24,5 @@
 - 复建沿用 31 的 tests.support.file_media_access:browser_app，后端执行迁移及 init_storage.py，独占尾号 36，33236 空库 synth、39236 私有空桶 synth-files、51236 API、41236 Vite。导出同一套 S12A_API、S12A_FRONT、S12A_PYTHON、SYNTH_GRANTS 及 DATABASE_URL，停 Worker，根目录运行 `node front/tests/fileReceipt.mysql.mjs`，出现 start Worker 后在 backend 同环境执行 `python -m app.task_worker`。本轮临时入口为 `bash /private/tmp/jf36-run 36`。
 - 同步 eec3e4b95 后 t36.Rn8A4e 退出 0。3d9ee261 双击单次提交、断回执可见待核实及正在删除。同名同字节 eb54f98b 上传后重放，受理时间始终为 2026-12-29 08:20:07，Worker 前两对象保留，清理后再交付第二窗口暂扣的 200，两窗口核实已删除。再次重放后终态详情不变，桶只减少一个原件，新件完整下载字节一致。受控提供方实收 0。计量仅按本件标记与对象差异，不推算桶物理容量或批量汇总。H-03 新使用并发留给相关竞争票，不将本次重放计作竞争。
 - pnpm --dir front run typecheck 通过，定向 ESLint 0 错误、2 条测试日志警告。S01b、S02g.2 交接仅前端增加丢回执时的原件详情读取，未改引用、后端查询、迁移、公共模型、OpenAPI 或任务字段，业务不读 Trace。任务表切换后同版复验以上脚本与 31 的重开。
+
+- 审查复验。86b0a3528、ea2b6626a 复用本人清单，t93.cp6aCc 三窗口两管理员区分丢响应、未送达、他单拒绝和迟到重放。旧版带版本重放更新为 409。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

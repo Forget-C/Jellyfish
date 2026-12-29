@@ -1,9 +1,9 @@
 import { localChoice } from '../../../../components/localChoice'
-import { useEffect, useState } from 'react'
-import { Button, Checkbox, Modal, Spin } from 'antd'
+import { useEffect, useRef, useState } from 'react'
+import { Button, Checkbox, Grid, Modal, Space, Spin } from 'antd'
 import { hasFileDraft } from '../fileDraft'
 import { FileBatchHistory, FileReviewLink } from './FileBatchHistory'
-import { FileDeletionProgress } from './FileDeletionProgress'
+import { FileDeletionProgress, FileRequestProgress } from './FileDeletionProgress'
 import { ApiError, StudioFilesService, type FileDetailRead } from '../../../../services/generated'
 import { useUiText } from '../../../../uiText'
 import { FileHistoryImpacts } from './FileHistoryImpacts'
@@ -24,6 +24,7 @@ function originalSize(detail?: FileDetailRead) {
 
 function ReviewSummary({ items, included }: { items: Item[]; included: Set<string> }) {
   const uiText = useUiText()
+  const { md } = Grid.useBreakpoint()
   let bytes = 0n
   let unknown = 0
   for (const item of items) {
@@ -32,12 +33,15 @@ function ReviewSummary({ items, included }: { items: Item[]; included: Set<strin
     if (size === undefined) unknown++
     else bytes += BigInt(size)
   }
+  if (!md) return <div role="status">
+    <div>{uiText('实际纳入')} {included.size} / {items.length}</div>
+    <div>{uiText('预计释放')} {bytes.toString()} B · {uiText('大小未知')} {unknown}</div>
+  </div>
   return <div role="status" style={{ overflowWrap: 'anywhere' }}>
     {uiText('所选原件')} {items.length}
     {groups.map(group => <span key={group}> · {uiText(group)} {items.filter(item => item.group === group).length}</span>)}
     {' · '}{uiText('实际纳入')} {included.size}
     <div>{uiText('预计释放')} {bytes.toString()} B · {uiText('文件大小未知')} {unknown}</div>
-    {uiText('仅统计纳入且大小已知的原件，实际可用空间变化以存储结果为准。')}
   </div>
 }
 
@@ -56,7 +60,14 @@ async function acceptItem(detail: FileDetailRead, batchId: string, projectId?: s
   const id = detail.id
   if (!detail.batch_revision) return { id, result: '未受理' }
   try {
-    if (await hasFileDraft(id)) return { id, result: '未受理', draft: true }
+    if (await hasFileDraft(id)) {
+      try {
+        await StudioFilesService.skipFileBatchItem({ batchId, fileId: id })
+        return { id, result: '未受理', draft: true }
+      } catch {
+        return { id, result: '待核实', draft: true }
+      }
+    }
     const projects = Object.keys(detail.projects ?? {})
     await StudioFilesService.deleteFileApiApiV1StudioFilesFileIdDelete({
       fileId: id, batchId, batchRevision: detail.batch_revision,
@@ -82,6 +93,15 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
   const [items, setItems] = useState<Item[]>()
   const [submittedId, setSubmittedId] = useState<string>()
   const [receipts, setReceipts] = useState<Receipt[]>()
+  const [mode, setMode] = useState<'overview' | 'list' | number>('overview')
+  const [registration, setRegistration] = useState<string>()
+  const [previous, setPrevious] = useState<Item[]>()
+  const entry = useRef<HTMLButtonElement>(null)
+  const card = useRef<HTMLElement>(null)
+  const single = typeof mode === 'number'
+  useEffect(() => {
+    if (typeof mode === 'number') card.current?.focus()
+  }, [mode])
   const [saving, setSaving] = useState(false)
   const [choices, setChoices] = useState(new Map<string, boolean>())
   const included = new Set(items?.filter(({ id, group }) => localChoice({
@@ -103,11 +123,22 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
         })))
       }
       if (!active) return
+      if (previous) {
+        const before = new Map(previous.map(row => [row.id, row.detail?.batch_revision]))
+        // 仅保留核对版本未变的选择。新获准或影响已变的文件须重新勾选。
+        setChoices(prior => {
+          const next = new Map(prior)
+          for (const row of rows) {
+            if (!row.detail?.batch_revision || before.get(row.id) !== row.detail.batch_revision) next.set(row.id, false)
+          }
+          return next
+        })
+      }
       setItems(rows)
     }
     void load()
     return () => { active = false }
-  }, [open, ids, projectId])
+  }, [open, ids, projectId, previous])
   async function submit() {
     if (!items || saving || receipts || disabled || !included.size) return
     setSaving(true)
@@ -119,7 +150,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
     try {
       await StudioFilesService.registerFileBatch({ batchId, requestBody: { project_id: projectId, revisions } })
     } catch {
-      setReceipts(Array.from(included, id => ({ id, result: '未受理' })))
+      setRegistration('登记未确认，尚未发送删除请求。')
       setSaving(false)
       return
     }
@@ -129,9 +160,24 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
     setReceipts(results)
     setSaving(false)
   }
+  async function checkRegistration() {
+    if (!submittedId || saving) return
+    setSaving(true)
+    try {
+      const { data } = await StudioFilesService.readFileBatch({ batchId: submittedId, projectId })
+      setRegistration(data ? '已登记，尚未发送删除请求。' : '暂无删除申请')
+    } catch {
+      setRegistration('无法读取删除申请')
+    } finally {
+      setSaving(false)
+    }
+  }
   const cancel = () => {
     if (saving) return
     if (receipts) refresh()
+    setMode('overview')
+    setRegistration(undefined)
+    setPrevious(undefined)
     setSubmittedId(undefined)
     setReceipts(undefined)
     setOpen(false)
@@ -146,7 +192,7 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
       closable={!saving}
       footer={<>
         <Button disabled={saving} onClick={cancel}>{receipts ? uiText('关闭') : uiText('取消整单')}</Button>
-        {!receipts && <Button danger type="primary" loading={saving} disabled={disabled || !included.size}
+        {!receipts && !registration && !single && <Button danger type="primary" loading={saving} disabled={disabled || !included.size}
           onClick={submit}>{uiText('确认永久删除')}</Button>}
       </>}>
       {receipts ? <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
@@ -156,16 +202,47 @@ export function FileBatchReview({ ids, projectId, disabled, onCancel, refresh, f
           <div>{uiText(result)} · #{id}</div>
           {draft && <p>{uiText('请先保存或放弃其他标签页中未保存的选图，再重新核对删除。')}</p>}
           {result === '未受理' && !draft && <FileReviewLink id={id} />}
-          {result !== '未受理' && <FileDeletionProgress fileId={id} />}
+          {result === '已受理' && <FileDeletionProgress fileId={id} />}
+          {result === '待核实' && submittedId &&
+            <FileRequestProgress fileId={id} batchId={submittedId} projectId={projectId} />}
         </article>)}
       </div> : <>
       <p>{uiText('将解除所列归属并永久删除纳入的原件。记录保留，原件不可恢复，无法再复看。')}</p>
       {items && <ReviewSummary items={items} included={included} />}
-      {!items ? <Spin /> : <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
-        {groups.map(group => <section key={group}>
-          <h3>{uiText(group)}</h3>
-          {items.filter(item => item.group === group).map(({ id, detail }) =>
-            <article key={id} data-review-id={id} data-group={group}>
+      {registration && <div role="alert" style={{ overflowWrap: 'anywhere' }}>
+        <p>{uiText(registration)}</p>
+        <div>#{submittedId}</div>
+        <Space wrap>
+          <Button loading={saving} onClick={checkRegistration}>{uiText('核对原申请')}</Button>
+          <Button disabled={saving} onClick={() => {
+            setPrevious(items)
+            setItems(undefined)
+            setRegistration(undefined)
+            setSubmittedId(undefined)
+            setMode('list')
+          }}>{uiText('重新核对清单')}</Button>
+        </Space>
+      </div>}
+      {items && items.length > 1 && (single ? <Space wrap>
+        <Button disabled={mode === 0} onClick={() => setMode(mode - 1)}>{uiText('上一项')}</Button>
+        <Button disabled={mode === items.length - 1} onClick={() => setMode(mode + 1)}>{uiText('下一项')}</Button>
+        <Button onClick={() => {
+          setMode('overview')
+          requestAnimationFrame(() => entry.current?.focus())
+        }}>{uiText('返回总览')}</Button>
+      </Space> : <Space wrap>
+        <Button aria-expanded={mode === 'list'} onClick={() => setMode(mode === 'list' ? 'overview' : 'list')}>
+          {uiText(mode === 'list' ? '收起明细' : '查看明细')}
+        </Button>
+        <Button ref={entry} disabled={saving} onClick={() => setMode(0)}>{uiText('逐项核对')}</Button>
+      </Space>)}
+      {!items ? <Spin /> : (mode !== 'overview' || items.length === 1) && <div style={{ maxHeight: '55vh', overflowY: 'auto', overflowWrap: 'anywhere' }}>
+        <p>{uiText('仅统计纳入且大小已知的原件，实际可用空间变化以存储结果为准。')}</p>
+        {groups.filter(group => !single || items[mode]?.group === group).map(group => <section key={group}>
+          <h3>{uiText(group)} · {items.filter(row => row.group === group).length}</h3>
+          {items.filter((item, index) => item.group === group && (!single || mode === index)).map(({ id, detail }) =>
+            <article key={id} data-review-id={id} data-group={group} tabIndex={-1} ref={single ? card : undefined}>
+              {single && <h4>{mode + 1} / {items.length} · {detail?.name ?? id}</h4>}
               <Checkbox checked={included.has(id)} disabled={saving || group === '受保护'} onChange={event => {
                 if (group === '受保护') return
                 setChoices(new Map(choices).set(id, event.target.checked))

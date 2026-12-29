@@ -181,7 +181,7 @@ export async function verifyOutputDeletion({ page, b, read, runtime, download, c
   await files.close()
 }
 
-export async function verifyFileCleanup({ page, read, url, id, response, replayStatus = 200 }) {
+export async function verifyFileCleanup({ page, read, url, id, response, replayStatus = 409 }) {
   const env = process.env
   const inventory = () => JSON.parse(execFileSync(env.CANVAS_TEST_PYTHON, ['-c', `
 import boto3, json, os, pymysql, sys

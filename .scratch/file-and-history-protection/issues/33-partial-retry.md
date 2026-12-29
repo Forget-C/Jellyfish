@@ -25,3 +25,5 @@
 - 合并 21、22 后 f0faa753a 复验 t33.ZDEuhu。3 份浏览器申请对应 3 原件和 2 独立预览，API 共收到 3 次文件 DELETE。首轮 2009ec53 仅删预览，13dde410 仅删原件，ff1cb9fd 元数据读取失败仍保留原件。桶内剩余 3 键逐一匹配，重开三件均显示正在删除，原申请 pending，下载与预览各 3 次 410，画布采用 3 次 422 INVALID_MEDIA_FILE。解除故障后同一 Worker 下一轮完成，原三件 deleted 且重开显示文件已删除。存储从 5 到 3 到 0，5 个不同键各 1 次成功 DELETE 204，受控提供方实收 0。
 - S01b、S02g.2 交接只涉及已受理文件的存储核对，每轮每个候选对象多一次 HEAD，沿用存储契约的 StoredFileMissing。无新增业务引用、SQL、迁移、公共模型、OpenAPI 或任务读写，判定不读取 Trace。任务切换后按上面步骤复验。未验证整个桶不可用却返回对象不存在、持续故障可见原因、多 Worker 竞争及物理空间，分别需另核存储错误语义、34、35、59。
 - 后端定向回归 tests/test_file_access_api.py、tests/test_file_deletion_api.py、tests/test_studio_files_service.py 在临时桶 21 通过，另 2 项需要 MySQL 行锁，pytest 未单设行锁库故跳过。上面浏览器和 Worker 使用独立 MySQL。前端 typecheck 通过，定向 ESLint 仅三处测试日志警告。PATH 无 uv，使用同一虚拟环境 python -m pylint app 10.00/10，沙箱拒写 Pylint 缓存。
+
+- 审查复验。f7430fcc7 持锁后按键重查共享持有人并核完同前缀分页。t96.Gtovle 私有桶保留两个邻件和共享对象，故障及迟到共享登记另见清理测试。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。

@@ -96,7 +96,7 @@ async def test_retention_and_requested_deletion_survive_worker_failures(tmp_path
             assert (await client.get(f"{path}/thumbnail")).content == b"thumbnail"
             missing = await client.delete("/api/v1/studio/files/missing")
             assert missing.status_code == 200
-            assert missing.json() == {"code": 200, "message": "success", "data": None, "meta": None}
+            assert missing.json() == {"code": 200, "message": "success", "data": None, "meta": {"accepted": False}}
             assert (await client.delete(path)).status_code == 409
             release = await client.delete(f"{path}/upload-retention", params={"project_id": "retained-project"})
             assert release.status_code == 200

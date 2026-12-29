@@ -167,3 +167,56 @@ async def test_thumbnail_reads_registered_preview_only_while_project_is_visible(
     assert (await catalog.get("files/clip/thumbnail")).status_code == 404
     member.read.clear()
     assert (await catalog.get(path)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_hidden_report_blocks_catalog_and_cross_page_selection(catalog):
+    from app.models.generation_canvas import CanvasCheckReport, GenerationCanvas
+
+    async def matches():
+        params = {"usage_status": "unused", "q": "Clip"}
+        for project in ({}, {"project_id": "project"}):
+            page = (await catalog.get("files", params=params | project)).json()["data"]
+            selection = (await catalog.get("files/selection", params=params | project)).json()["data"]
+            assert [item["id"] for item in page["items"]] == selection
+        return selection
+
+    assert await matches() == ["clip"]
+    async for db in app.dependency_overrides[get_db]():
+        db.add(Project(tenant_id="default", id="other-project", name="其他项目", style="真人都市"))
+        await db.flush()
+        db.add(GenerationCanvas(tenant_id="default", id="elsewhere", kind="scene", project_id="other-project", document={}))
+        await db.flush()
+        db.add(CanvasCheckReport(id="outside", canvas_id="elsewhere", check_card_id="review",
+                                 created_at=datetime(2026, 1, 1), report={"product": {"file_id": "clip"}}))
+    detail = (await catalog.get("files/clip")).json()["data"]
+    assert detail["usage_status"] == "unknown"
+    assert await matches() == []
+    async for db in app.dependency_overrides[get_db]():
+        await db.delete(await db.get(CanvasCheckReport, "outside"))
+    assert await matches() == ["clip"]
+
+
+@pytest.mark.asyncio
+async def test_skipped_draft_is_rejected_on_original_receipt(catalog):
+    batch_id = "19d70f08-886d-4a1e-9848-08a14b8f5a35"
+    batches = "files/deletion/batches"
+    manifest = batches + "/" + batch_id
+    version = (await catalog.get("files/clip")).json()["data"]["batch_revision"]
+    assert (await catalog.post(manifest, json={"revisions": {"clip": version, "other": version}})).status_code == 200
+    assert (await catalog.post(manifest + "/skip/hero")).status_code == 409
+    assert (await catalog.post(manifest + "/skip/clip")).status_code == 200
+    assert (await catalog.delete("files/clip", params={"batch_id": batch_id, "batch_revision": version,
+                                                        "project_id": "project"})).status_code == 409
+    receipt = (await catalog.get(batches, params={"batch_id": batch_id})).json()["data"]
+    assert receipt["results"] == {"clip": "rejected", "other": "unknown"}
+    assert not (await catalog.get("files/clip")).json()["data"]["deleted"]
+
+
+@pytest.mark.asyncio
+async def test_unidentified_delete_is_no_proof_of_acceptance(catalog):
+    for file_id in ("deleted", "missing"):
+        response = await catalog.delete("files/" + file_id)
+        assert response.status_code == 200 and response.json()["meta"] == {"accepted": False}
+        stale = await catalog.delete("files/" + file_id, params={"project_id": "project", "confirmed_revision": "old"})
+        assert stale.status_code in {404, 409}

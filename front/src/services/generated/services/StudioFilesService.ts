@@ -48,6 +48,31 @@ export class StudioFilesService {
         });
     }
     /**
+     * Skip File Batch Item
+     * 本地未保存的选择阻断提交时，在本人原单记录未受理。
+     * @returns ApiResponse_NoneType_ Successful Response
+     * @throws ApiError
+     */
+    public static skipFileBatchItem({
+        batchId,
+        fileId,
+    }: {
+        batchId: string,
+        fileId: string,
+    }): CancelablePromise<ApiResponse_NoneType_> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/api/v1/studio/files/deletion/batches/{batch_id}/skip/{file_id}',
+            path: {
+                'batch_id': batchId,
+                'file_id': fileId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
      * Read File Batch
      * 按批号查回本人在此入口发起的申请，省略时返回最新一单。
      * @returns ApiResponse_FileBatchReceipt_ Successful Response
@@ -499,6 +524,7 @@ export class StudioFilesService {
     }
     /**
      * 申请删除文件
+     * 须登记本人清单并提交批号才能查回受理结果。旧版无版本的幂等空操作返回 meta.accepted=false。
      * @returns ApiResponse_NoneType_ Successful Response
      * @throws ApiError
      */

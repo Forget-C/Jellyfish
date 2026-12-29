@@ -17,6 +17,7 @@ export async function reviewAssistantFiles({ page, list, ids, send, studio, cont
     const link = list.getByRole('link', { name: '前往文件管理核对清单' })
     const [tab] = await Promise.all([page.waitForEvent('popup'), link.click({ timeout: 5000 })])
     const dialog = tab.getByRole('dialog')
+    await dialog.getByRole('button', { name: '查看明细' }).click()
     const rows = dialog.locator('[data-review-id]')
     await rows.first().waitFor({ timeout: 10000 })
     assert.deepEqual(await rows.evaluateAll(items => items.map(item => item.dataset.reviewId)), ids)
@@ -36,6 +37,7 @@ export async function reviewAssistantFiles({ page, list, ids, send, studio, cont
     await card.getByRole('checkbox').check({ timeout: 6000 })
   }
   await manual.getByRole('button', { name: '删除文件', exact: true }).click()
+  await manual.getByRole('button', { name: '查看明细' }).click()
   const rows = manual.locator('[data-review-id]')
   await rows.first().waitFor()
   assert.deepEqual((await rows.evaluateAll(items => items.map(item => item.dataset.reviewId))).sort(), [...ids].sort())

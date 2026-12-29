@@ -65,7 +65,9 @@ async def test_cleanup_retries_preserves_rows_and_skips_active_objects(tmp_path,
     async def list_page(*, prefix, cursor, limit):
         """返回受控分页，不连接真实对象存储。"""
         assert transactions == 0
-        if limit == 1 and prefix in deleted:
+        if (limit == 1 or cursor == "neighbor") and prefix in deleted:
+            if prefix == "files/a":
+                return ([obj("files/a.b")], None) if cursor else ([obj("files/a.a")], "neighbor")
             return [], None
         seen.append((prefix, cursor))
         return pages[(prefix, cursor)]
@@ -335,5 +337,42 @@ async def test_legacy_scope_pauses_for_incomplete_coverage(tmp_path, monkeypatch
         await FileCleaner(sessions).run_once()
         assert not seen
         assert "incomplete_coverage" in caplog.text
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_new_holder_between_scan_and_claim_keeps_preview(tmp_path, monkeypatch):
+    """第一页处理前件时，旧版导入为仍保留的文件补入共享预览。"""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'late.sqlite'}")
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions.begin() as db:
+        for key in ('a', 'b'):
+            db.add(FileItem(tenant_id='default', id=key, name=key, type='image',
+                            storage_key='files/' + key, delete_requested_at=utcnow()))
+    deleted = []
+
+    async def delete(*, key):
+        deleted.append(key)
+        if key == 'files/a':
+            async with sessions.begin() as db:
+                db.add(FileItem(tenant_id='default', id='c', name='c', type='image',
+                                storage_key='files/c', thumbnail_key='files/b'))
+
+    async def info(*, key):
+        return storage.StoredFileInfo(key=key, url='unused')
+
+    async def page(**_kwargs):
+        return [], None
+
+    monkeypatch.setattr(settings, 's3_orphan_cleanup_scope', None)
+    monkeypatch.setattr(storage, 'get_file_info', info)
+    monkeypatch.setattr(storage, 'delete_file', delete)
+    monkeypatch.setattr(storage, 'list_files_page', page)
+    try:
+        await FileCleaner(sessions).run_once()
+        assert deleted == ['files/a']
     finally:
         await engine.dispose()

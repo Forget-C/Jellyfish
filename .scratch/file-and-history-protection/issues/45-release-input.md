@@ -25,3 +25,5 @@
 - kh3gcJfd 以 33295、39395、jellyfish_check_s12b45py_时间戳、jf45py-时间戳重建 44 的八文件后端定向回归（bash /private/tmp/jf12-45-py），88 通过，2 条弃用警告。uv run --frozen --no-sync pylint app 10/10，pnpm --dir front run typecheck、旅程配置 3/3、Chrome workbenchUi.browser.mjs 单项桌面和窄屏通过。定向 ESLint 无错误、20 条测试日志警告。保留 Vite CSS 和动态导入、Node 弃用提示。未运行跨领域 workbench 和全仓回归。
 - S01b 18 无智能任务采用、阻止或恢复变化，业务不读 Trace。S02g.2 无新增引用类别、任务字段、公共模型结构或迁移。复用 TaskQueries 与既有输入核实，新增按已核实运行节点 ID 集合查询 CanvasRunNode.task_id，历史展开按媒体项读取原件详情。应用内 app.openapi() 导出后执行 pnpm --dir front run openapi:gen，逐值对照只有 FileDetailRead.can_request_deletion 说明变化。切表后重跑本旅程、25～30、38、44，核对任务输入与节点映射、活动和未核清保护、旧预检失效、清理重放及旧记录保留。
 - 27 归档复验 CSFanbYd 首次沿用后端测试端口 33295，被浏览器夹具拒绝。换回 33245、39345 并新建隔离数据，运行 node front/tests/batchProduction.browser.mjs --archive-file（41227、51227）。kKM7rZwi 退出 0，任务 6a10a710 在下载与保存、发布待恢复时输入输出均保留，完成后仅历史输入与输出可核对，当前成果 99ce446d 保留。
+
+- 审查复验。86b0a3528 未核清历史来源保留，已核实旧输出与普通参考组合按版本确认。配对画布 RepsclQg、lm2OPICB、Ca4sSlB4 复验旧输出、上传输入、报告与备注，重放更新为 409。混合普通参考用例为后端夹具。首败、复建、边界及 S01b、S02g.2 交接见[审查修复记录](../evidence/review-fixes.md)。
