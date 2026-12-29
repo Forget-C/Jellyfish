@@ -217,6 +217,8 @@ class ControlledModel:
                 return AIMessage(content=json.dumps(dict(findings=[], resolved=True)))
             finding = dict(target='dawn', position=1, severity='risk', basis='清晨空厂', reason='未明确无人',
                            impact='可能出现人物', next_step='注明空镜')
+            if control.get('report_mode') == 'missing-empty-shot':
+                finding.update(severity='error', basis='工厂空无一人', impact='漏掉必须明确的空镜要求')
             return AIMessage(content=json.dumps(dict(findings=[finding])))
         detailing = messages[-1].type == 'human' and messages[-1].content.startswith('{"basis":') and '"positions":' in messages[-1].content
         if detailing or 'read_direction_scope' in control.get('classification_tools', []):
@@ -267,6 +269,12 @@ class ControlledModel:
                         reply.update(control['writing_faults'].pop(0))
                     return AIMessage(content=json.dumps(reply))
                 if scope['storyboard'].get('structure'):
+                    if scope['storyboard']['structure']['action'] == 'merge':
+                        first, second = scope['storyboard']['shots']
+                        return AIMessage(content=json.dumps(dict(shot_id=first['id'], second=second['id'], reason='还原节奏')))
+                    if scope['storyboard']['structure']['action'] == 'split':
+                        key = scope['storyboard']['shots'][0]['id']
+                        return AIMessage(content=json.dumps(dict(shot_id=key, seconds=1, reason='衔接留白')))
                     if scope['storyboard']['structure']['action'] == 'add':
                         key = scope['storyboard']['shots'][0]['id']
                         return AIMessage(content=json.dumps(dict(shot_id=key, picture='补空厂远景', seconds=1, reason='衔接留白')))

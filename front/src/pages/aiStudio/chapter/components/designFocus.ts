@@ -4,7 +4,7 @@ export type DesignFocus = { part: string; target: string; promptId?: string }
 export const DesignLocation = createContext<{
   location?: DesignFocus
   prepareDelivery?: (sceneId: string) => void
-  prepareStoryboard?: (part: 'draft' | 'add-shot', target: string) => void
+  prepareStoryboard?: (part: 'draft' | 'add-shot' | 'split-shot' | 'merge-shots', target: string) => void
   last: MutableRefObject<DesignFocus | undefined>
 } | undefined>(undefined)
 

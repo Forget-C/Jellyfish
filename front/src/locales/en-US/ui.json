@@ -1,4 +1,6 @@
 {
+  "请选择镜头": "Select a shot",
+  "拆镜或合并相邻镜头": "Split a shot or merge adjacent shots",
   "核对本场分镜生成范围": "Review storyboard scope for this scene",
   "在此镜后补镜": "Add a shot after",
   "选择单条目镜头，核对后授权": "Select a single-item shot, then review and authorize",

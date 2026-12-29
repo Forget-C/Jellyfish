@@ -135,6 +135,18 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
   }
   const canPrepare = available && !busy && !text.trim() && !position && !source && borrow === undefined
   const sceneShots = plan.shots?.filter(shot => scene?.items.some(item => shot.item_ids.includes(item.id)))
+  const structureOptions = canPrepare && prepareStoryboard ? (plan.shots ?? []).flatMap((shot, i, shots) => {
+    const inScene = (row: typeof shot) => row.item_ids.every(id => scene?.items.some(item => item.id === id))
+    if (!inScene(shot)) return []
+    const next = shots[i + 1]
+    const label = t('第 {{count}} 镜', { count: i + 1 })
+    return [
+      ...(!shot.beats?.length && !shot.staging && shot.duration > 0
+        ? [{ part: 'split-shot' as const, id: shot.id, label: t('拆镜') + ' · ' + label }] : []),
+      ...(next && inScene(next) && shot.technique === next.technique
+        ? [{ part: 'merge-shots' as const, id: shot.id, label: t('合并相邻镜头') + ' · ' + label + ' + ' + t('第 {{count}} 镜', { count: i + 2 }) }] : []),
+    ]
+  }) : []
   const role = selectedDepartment === 'camera' ? t('摄影') : t('美术')
   return <>
     <Button disabled={busy} onClick={() => history ? setHistory(undefined) : void open()}>
@@ -165,6 +177,15 @@ export function PlanAssistant({ projectId, plan, department, target, choose, ord
             {t('第 {{count}} 镜', { count: (plan.shots ?? []).indexOf(shot) + 1 })} · {shot.picture || shot.sound}
           </option>)}
         </select></label>)}
+      {prepareStoryboard && !!structureOptions.length && <label>{t('拆镜或合并相邻镜头')}
+        <select value="" onChange={event => {
+          const option = structureOptions[event.target.selectedIndex - 1]
+          if (option) prepareStoryboard(option.part, option.id)
+        }}>
+          <option value="">{t('请选择镜头')}</option>
+          {structureOptions.map(({ part, id, label }) => <option key={part + id} value={part + id}>{label}</option>)}
+        </select>
+      </label>}
       {available && <AssistantDeliveryImpact key={JSON.stringify([topic, plan.revision])} projectId={projectId} plan={plan} sceneId={sceneId} />}
       {(positions.length > 0 || position) && <>
         <label>@{t('角色与造型')} <select aria-label={"@" + t('角色与造型')} style={{ maxWidth: '100%' }}

@@ -133,7 +133,7 @@ function PreparationEditor({ discard, directionTask, chapter, close, edit, initi
   const [focus, setFocus] = useState<DesignFocus | undefined>(valid ? returning : undefined)
   // 助手预选只供本次定位。采用后按新修订重建结构区时不能再次选回旧锚点。
   useEffect(() => {
-    if (focus?.part === 'add-shot' || focus?.part === 'draft') setFocus(undefined)
+    if (focus && ['draft', 'add-shot', 'split-shot', 'merge-shots'].includes(focus.part)) setFocus(undefined)
   }, [focus])
   const last = useRef<DesignFocus>()
   const [draftTask, setDraftTask] = useState<string>()

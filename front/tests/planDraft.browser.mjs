@@ -6,8 +6,10 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 
 
+const omission = process.argv.includes('--assistant-omission')
+const restructure = process.argv.includes('--assistant-structure')
 const add = process.argv.includes('--assistant-add')
-const assistant = add || process.argv.includes('--assistant')
+const assistant = omission || restructure || add || process.argv.includes('--assistant')
 const editFirst = process.argv.includes('--takeover-edit')
 const takeover = editFirst || process.argv.includes('--takeover')
 const choices = process.argv.includes('--choices')
@@ -34,6 +36,8 @@ const provider = assistant && await startAssistant(async messages => {
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 's09a-draft-', port: takeover ? 37170 : choices ? 37128 : retry ? 37127 : correct ? 37126 : inspect ? 37121 : multi ? 37119 : wait ? 37118 : adopt ? 37113 : carry ? 37117 : review ? 37112 : mixed ? 37114 : direct ? 37215 : space ? 37115 : 37111, apiPort: takeover ? 38170 : choices ? 38128 : retry ? 38127 : correct ? 38126 : inspect ? 38121 : multi ? 38119 : wait ? 38118 : adopt ? 38113 : carry ? 38117 : review ? 38112 : mixed ? 38114 : direct ? 38215 : space ? 38115 : 38111,
   ...(assistant ? { port: 39129, apiPort: 38129 } : {}),
+  ...(omission ? { port: 39230, apiPort: 38230 } : {}),
+  ...(restructure ? { port: 39130, apiPort: 38130 } : {}),
   ...(replay ? { port: 37272, apiPort: 38272 } : {}),
   env: { ...(provider ? { CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url } : {}), PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
     CANVAS_BROWSER_ANALYSIS: JSON.stringify({ identities: [], empty: [{ unit: 1, excerpt: raw, reason: '没有具体人物' }] }) },
@@ -99,7 +103,7 @@ journey: try {
     await click('保存待核对布局')
     await page.getByRole('button', { name: '核对共享空间' }).waitFor()
   }
-  if (add) {
+  if (add || restructure) {
     for (const [picture, seconds] of [['厂门人工全景', '4.5'], ['人工收尾', '3']]) {
       await click('手写一镜')
       await page.getByLabel('镜头剧本位置').selectOption('dawn')
@@ -124,11 +128,54 @@ journey: try {
   if (assistant) {
     await click('打开方案助手')
     await page.getByLabel('@专业与场次').selectOption('camera:mill')
-    await page.getByLabel('给方案助手发消息').fill(add ? '只在第一镜后补一镜。' : '按本场摄影只生成分镜。')
+    await page.getByLabel('给方案助手发消息').fill(restructure ? '先拆第一镜，再合回这两镜。' : add ? '只在第一镜后补一镜。' : '按本场摄影只生成分镜。')
     await click('发送消息')
     await page.getByText('请先核对本场范围。').first().waitFor({ timeout: 10000 })
     assert.equal(discussion.length, 2)
     assert.ok(discussion[1].includes('shot-staging') && discussion[0].includes(raw))
+    if (restructure) {
+      const [first, last] = initial.shots
+      const propose = async (label, action, prior, ids) => {
+        await page.getByLabel('拆镜或合并相邻镜头').selectOption({ label }, { timeout: 4000 })
+        if (action === 'split') assert.deepEqual(await send(api + '/api/v1/film/tasks'), tasks)
+        assert.equal(await page.getByLabel('建议类型').inputValue(), action)
+        assert.equal(await page.getByLabel('建议起镜').inputValue(), ids[0])
+        assert.equal(await page.getByLabel('建议止镜').inputValue(), ids.at(-1))
+        const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'))
+        await click('授权一次结构建议')
+        const response = await receipt
+        assert.ok(response.ok(), await response.text())
+        assert.deepEqual(response.request().postDataJSON().structure, { action, ids })
+        await page.getByRole('button', { name: '采用这条结构建议' }).waitFor({ timeout: 15000 })
+        assert.deepEqual(await send(detail), prior)
+        const saving = page.waitForResponse(r => r.url().endsWith(plan.id) && r.request().method() === 'PUT')
+        await click('采用这条结构建议')
+        const result = (await (await saving).json()).data
+        assert.deepEqual(await send(detail), result)
+        console.log(action, plan.id, (await response.json()).data.task_id)
+        return result
+      }
+      const split = await propose('拆镜 · 第 1 镜', 'split', initial, [first.id])
+      assert.deepEqual(split.shots.map(row => row.duration), [1, 3.5, 3])
+      assert.deepEqual(split.shots[2], last)
+      for (const row of split.shots.slice(0, 2)) assert.deepEqual(row.item_ids, first.item_ids)
+      await page.reload()
+      await click(plan.name)
+      await click('打开方案助手')
+      await page.getByLabel('@专业与场次').selectOption('camera:mill')
+      const merged = await propose('合并相邻镜头 · 第 1 镜 + 第 2 镜', 'merge', split, split.shots.slice(0, 2).map(row => row.id))
+      assert.deepEqual(merged.shots.map(row => row.duration), [4.5, 3])
+      assert.deepEqual(merged.shots[0].item_ids, first.item_ids)
+      assert.deepEqual(merged.shots[1], last)
+      const after = await send(controls)
+      assert.equal(after.direction_calls.length, 4)
+      assert.doesNotMatch(JSON.stringify(after.direction_calls), /人工收尾|车门打开/)
+      assert.deepEqual(after.video_posts, before.video_posts)
+      assert.deepEqual(after.media_calls, before.media_calls)
+      assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+      assert.deepEqual(merged.first_delivery, initial.first_delivery)
+      break journey
+    }
     if (add) {
       assert.equal(await page.getByRole('button', { name: '核对本场分镜生成范围' }).count(), 0)
       const [first, last] = initial.shots
@@ -252,6 +299,7 @@ journey: try {
   await verifyReplay(page, '**/direction-tasks', 'POST', body => ({ ...body, target: 'later' }))
   if (replay) await verifyReplay(page, '**/' + plan.id, 'PUT', body =>
     body.adopt_draft && { ...body, adopt_draft: crypto.randomUUID() })
+  if (omission) await send(controls, { report_mode: 'missing-empty-shot' })
   if (mixed) await send(controls, { report_mode: 'hold-draft' })
   if (direct) await page.getByRole('textbox', { name: '本次分镜生成建议' }).fill('保留停顿，先不切反应镜头')
   const receipt = page.waitForResponse(r => r.url().endsWith('/direction-tasks'), { timeout: 6000 })
@@ -328,10 +376,38 @@ journey: try {
     assert.deepEqual(await send(detail), initial)
   }
   await verify()
+  if (omission) {
+    assert.match(await progress.innerText(), /必须纠正/)
+    assert.equal(await progress.getByRole('button', { name: '采用合格分镜' }).count(), 0)
+    const { revision, name, basis_version } = initial
+    await assert.rejects(send(detail, { edit_token: response.request().postDataJSON().edit_token,
+      revision, name, basis_version, adopt_draft: task }, 'PUT'), /没有通过核对的分镜/)
+    assert.deepEqual(await send(detail), initial)
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    const after = await send(controls)
+    assert.deepEqual(after.video_posts, before.video_posts)
+    assert.deepEqual(after.media_calls, before.media_calls)
+    console.log('omission blocked', plan.id, task)
+    break journey
+  }
   await click('返回画布列表')
   await click(plan.name)
   await click('查看设计进度')
   await verify()
+  if (omission) {
+    assert.match(await progress.innerText(), /必须纠正/)
+    assert.equal(await progress.getByRole('button', { name: '采用合格分镜' }).count(), 0)
+    const { revision, name, basis_version } = initial
+    await assert.rejects(send(detail, { edit_token: response.request().postDataJSON().edit_token,
+      revision, name, basis_version, adopt_draft: task }, 'PUT'), /没有通过核对的分镜/)
+    assert.deepEqual(await send(detail), initial)
+    assert.deepEqual(await send(studio + '/generation-canvases'), canvases)
+    const after = await send(controls)
+    assert.deepEqual(after.video_posts, before.video_posts)
+    assert.deepEqual(after.media_calls, before.media_calls)
+    console.log('omission blocked', plan.id, task)
+    break journey
+  }
   await click('返回画布列表')
   await click('返回')
   await click('任务中心')

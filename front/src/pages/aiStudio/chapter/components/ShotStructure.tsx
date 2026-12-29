@@ -29,11 +29,14 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
   const [error, setError] = useState('')
   const shots = plan.shots ?? []
   const details = useRef<HTMLDetailsElement>(null)
-  useDesignFocus('add-shot', id => {
-    if (!shots.some(shot => shot.id === id && shot.item_ids.length === 1)) return
-    setAction('add')
+  const prepare = (kind: 'add' | 'split' | 'merge', id: string) => {
+    const shot = shots.find(row => row.id === id)
+    if (!shot || (kind === 'add' && shot.item_ids.length !== 1)) return
+    const end = kind === 'merge' ? shots[shots.indexOf(shot) + 1] : shot
+    if (!end || end.technique !== shot.technique) return
+    setAction(kind)
     setFirst(id)
-    setLast(id)
+    setLast(end.id)
     setCuts([])
     setError('')
     setRequest(crypto.randomUUID())
@@ -42,7 +45,10 @@ export function ShotStructure({ plan, disabled, start, submitted }: {
       details.current.focus()
       details.current.scrollIntoView({ block: 'center' })
     }
-  }, disabled || busy, '')
+  }
+  useDesignFocus('add-shot', id => prepare('add', id), disabled || busy, '')
+  useDesignFocus('split-shot', id => prepare('split', id), disabled || busy, '')
+  useDesignFocus('merge-shots', id => prepare('merge', id), disabled || busy, '')
   const left = shots.findIndex(row => row.id === first)
   const right = handoff ? left : shots.findIndex(row => row.id === last)
   const selected = left >= 0 && right >= left ? shots.slice(left, right + 1) : []
