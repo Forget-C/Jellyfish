@@ -19,13 +19,17 @@ const assistant = await startAssistant(async (_, turn) => {
   return { role: 'assistant', tool_calls: [{ id: 'read', type: 'function', index: 0,
     function: { name: 'read_canvas', arguments: '{}' } }] }
 })
-const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
+const { api, studio, origin, browser, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a44-receipts-', port: 19344, apiPort: 18344, env: {
     ...(prepareCheck && { CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_ASSISTANT_REVIEW: '1' }), CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture, CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url,
   },
 }).catch(error => { assistant.close(); throw error })
-try {
-  const page = await device({ viewport: { width: 1440, height: 900 } })
+journey: try {
+  const viewport = { width: 1440, height: 900 }
+  const context = await browser.newContext({ viewport })
+  await context.addInitScript(() => { window.__ENV = { BACKEND_URL: window.location.origin } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(15000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const project = 'canvas-project'
@@ -121,6 +125,7 @@ try {
     assert.equal(run.nodes[0].outputs[0].source.position, 0)
     const download = await page.request.get(studio + '/files/' + run.nodes[0].outputs[0].file_id + '/download')
     assert.deepEqual(await download.body(), await readFile(fixture))
+    if (takeover) return run
     await page.reload()
     await card.waitFor()
     const reopened = await send(endpoint(''))
@@ -143,10 +148,80 @@ try {
   }
   await comparePreview(singlePreview)
   const request = page.waitForRequest(req => req.method() === 'POST' && req.url().includes('/runs?'))
+  const takeover = process.argv.find(arg => arg.startsWith('--takeover='))?.split('=')[1]
+  if (takeover) await send(controls, { hold_first_poll: true })
   const single = responseFor('runs')
   await page.getByRole('dialog', { name: '运行预检' }).getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()
   const original = await single
   const command = (await request).postDataJSON()
+  if (takeover) {
+    const wait = async predicate => {
+      for (let i = 0; i < 150; i++) {
+        if (predicate(await send(controls))) return
+        await delay(100)
+      }
+      assert.fail('等待 Worker 接管超时')
+    }
+    await wait(state => state.held_video)
+    const other = await page.context().newPage()
+    const { send: edit } = storyboardRequests(other, controls)
+    await other.goto(page.url())
+    await other.getByRole('button', { name: '取得编辑权' }).click()
+    await button('取得编辑权').waitFor()
+    assert.ok(await button('保存画布').isDisabled())
+    await send(controls, { restart_worker: 'takeover', pause_worker: true })
+    await wait(state => state.restarts === 1)
+    const { revision, document: updated } = await edit(endpoint(''))
+    if (takeover === 'layout') {
+      const video = other.locator('article[data-card-id="video"]')
+      const left = () => video.evaluate(el => el.style.left)
+      const before = await left()
+      await video.press('ArrowRight')
+      await delay(150)
+      assert.notEqual(await left(), before)
+    } else if (takeover === 'image') {
+      const replacement = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=green:s=300x150',
+        '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', '-'])
+      const upload = await other.request.post(studio + '/files/upload', { multipart: {
+        project_id: project, usage_kind: 'generation_upload',
+        file: { name: 'green.png', mimeType: 'image/png', buffer: replacement },
+      } })
+      assert.ok(upload.ok())
+      const { data } = await upload.json()
+      updated.cards.find(c => c.id === 'red-image').file_id = data.id
+      updated.cards.find(c => c.id === 'red').image_binding.file_id = data.id
+      updated.cards.find(c => c.id === 'shot').participants[0].references[0].file_id = data.id
+    } else {
+      assert.equal(takeover, 'text')
+      updated.cards.find(c => c.id === 'video').prompt.segments[0].text = '新的正文'
+    }
+    if (takeover !== 'layout') {
+      await edit(endpoint(''), { expected_revision: revision, request_id: crypto.randomUUID(), document: updated }, 'PUT')
+    }
+    await send(controls, { pause_worker: false })
+    const finished = await verify(original)
+    await send(controls, { hold_first_poll: false })
+    await wait(state => state.late_worker_done)
+    await other.reload()
+    await other.locator('article[data-card-id="video"]').waitFor()
+    assert.deepEqual((await edit(endpoint(''))).document, updated)
+    const runtime = await edit(endpoint('/runtime'))
+    assert.deepEqual(runtime.runs, [finished])
+    const state = await send(controls)
+    assert.equal(state.media_calls.length, 1)
+    assert.deepEqual(state.video_queries, Array(2).fill('/ent/v2/tasks/storyboard-video/creations'))
+    assert.deepEqual(state.video_downloads, ['/storyboard.mp4'])
+    assert.deepEqual(state.check_calls, [])
+    assert.equal(messages.length, 0)
+    const node = runtime.runs[0].nodes[0]
+    assert.equal(node.task_id, original.task_ids[0])
+    assert.equal(node.basis.input.text, preview.input.text)
+    assert.deepEqual(await edit(endpoint('/run-receipt'), command), original)
+    assert.equal(node.outputs.length, 1)
+    assert.equal(runtime.current_outputs.video?.[0]?.result_set_id, takeover === 'layout' ? node.result_set_id : undefined)
+    console.log(id, original.run_id, node.task_id, node.result_set_id)
+    break journey
+  }
   await verify(original)
   assert.deepEqual(await send(endpoint('/runs'), command), original)
   const [repeated] = await send(endpoint('/run-selection'), [{ card_id: 'video', ...command }])
