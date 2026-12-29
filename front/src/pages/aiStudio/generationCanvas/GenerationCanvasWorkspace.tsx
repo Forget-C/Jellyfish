@@ -145,6 +145,7 @@ function OwnedCanvasWorkspace({
   targetCard, targetRun, targetNode, targetCheck: checkCardId, targetReport: checkReportId, onCloseRunHistory, layoutPolicy,
 }: GenerationCanvasWorkspaceProps) {
   const uiText = useUiText()
+  const controlRef = useRef<() => void>(null)
   const [historyPage, setHistoryPage] = useState<{ canvasId: string; cardId?: string }>()
   const [assistantHistoryTarget, setAssistantHistoryTarget] = useState<{ canvasId: string, runId: string }>()
   const assistantRun = assistantHistoryTarget?.canvasId === canvasId ? assistantHistoryTarget?.runId : undefined
@@ -339,7 +340,7 @@ function OwnedCanvasWorkspace({
         {renderSceneActions?.({ ...management, document, prepareReview: editor.prepareReview,
           applyReview: editor.applyReviewedCandidate, reloadReview: editor.reload,
           editable: management.editable && !editor.recovery && !editor.conflict && !editor.initialApplying })}
-        {document && !uncreated && <CanvasFiles selectedCards={selectedCards} onChange={frameDisabled ? undefined : change} key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
+        {document && !uncreated && <CanvasFiles controlRef={controlRef} selectedCards={selectedCards} onChange={frameDisabled ? undefined : change} key={'files:' + document.id} canvas={document} catalog={catalog.current} nodes={runtime.latestNodes} runs={runtime.snapshot.runs}
           checkCards={ownership.editable && !editor.recovery && !editor.conflict && !runtime.storageBlocked && !runtime.pending && !runtime.submitting && !promptEditors.size ? runtime.checkCards : undefined}
           cancelNode={ownership.editable && !editor.recovery && !editor.conflict ? runtime.cancel : undefined} cancelling={runtime.cancelling}
           selection={runtime.selection} submitSelection={runtime.submitSelection}
@@ -464,7 +465,7 @@ function OwnedCanvasWorkspace({
       </CheckRepairContext.Provider>
       </OpenShotDesign.Provider>
       {canvasId && current.id === canvasId &&
-        <CanvasAssistant selectionRuns={runtime.outputsVerified ? runtime.snapshot.runs : undefined}
+        <CanvasAssistant openControl={uncreated ? undefined : () => controlRef.current?.()} selectionRuns={runtime.outputsVerified ? runtime.snapshot.runs : undefined}
           prepareCard={frameDisabled || dirty || saving || failedEdit || editor.unconfirmed || promptEditors.size ||
             runtime.pending || runtime.checking || runtime.storageBlocked || runtime.submitting || selectedCards.some(id => runtime.busyCards.has(id))
             ? undefined : runtime.precheck}

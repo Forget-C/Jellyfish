@@ -95,6 +95,8 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
     # 同名项可以读来区分，但只有用户明确选定后才允许变更。保留其他独立目标。
     targets = [key for key in targets if key not in ambiguous or key == chosen]
     production = production_scope(draft, targets, intent)
+    if scope == 'selection' and any(word in intent for word in ('拍法', '摄影', '机位', '原方案')):
+        _include_delivered_camera(canvas, cards, targets, production)
     adopted = dict.fromkeys(sorted(targets, key=lambda card_id: card_id not in priority))
     adopted.update(dict.fromkeys(key for key in cards if key in ambiguous))
     adopted.update(dict.fromkeys(production))
@@ -130,6 +132,20 @@ def resolve_assistant_context(canvas: GenerationCanvas, request: CanvasAssistant
         layout_positions={card_id: request.layout_positions[card_id] for card_id in targets
                           if card_id in request.layout_positions} if request.layout_positions is not None else None,
     )
+
+
+def _include_delivered_camera(canvas, cards, targets, production):
+    """只对照选定镜卡的交付拍法。原依据取自持久记录，不接受草稿替换或展开整份方案。"""
+    fixed = (canvas.document or {}).get('fixed_source') or {}
+    for key in targets:
+        info = production.get(key)
+        basis = fixed.get('shot_basis', {}).get(key)
+        if not basis or not info or info['kind'] != 'shot_intent' or basis['shot']['id'] != cards[key].shot_id:
+            continue
+        camera = next((row for row in basis['designs'] if row['part'] == 'camera'
+                       and row['target'] == basis['scene']['id'] and row.get('status') in (None, 'here')), None)
+        direction = camera and camera['content'].get('text')
+        info['delivered_cinematography'] = '\n'.join(filter(None, (direction, basis['shot']['technique'])))
 
 
 def _scope_shot_positions(shot, targets):

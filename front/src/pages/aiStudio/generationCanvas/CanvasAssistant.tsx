@@ -87,7 +87,7 @@ function assistantSendError(detail: unknown): AssistantSendError {
   }
 }
 
-export function CanvasAssistant({ prepareCard, selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
+export function CanvasAssistant({ openControl, prepareCard, selectionRuns, selectShot, draftComparison, outputs, applyManual, writePrompt, askRepair, basisAnalysis, canvasId, projectId, storyboard, cards, cardTitles, localDraft, saveForAssistant, draftPromoting, selectedCards, readDraft, approve, recoverApproval: savedRecovery, onConversationReset, approvalDisabled, hasLayoutReceipt, applyLayout, openRun, highlight, onHighlight, onLocate, document, assistantUndone }: {
   outputs?: CanvasSnapshot['current_outputs']
   canvasId: string
   applyManual: (cardId: string, text: string) => Promise<boolean>
@@ -96,6 +96,7 @@ export function CanvasAssistant({ prepareCard, selectionRuns, selectShot, draftC
   basisAnalysis?: Ref<(cardId: string, sourceId: string) => void>
   assistantUndone: string[]
   document: CanvasDocument
+  openControl?: () => void
   prepareCard?: (cardId: string) => void
   selectionRuns?: CanvasSnapshot['runs']
   selectShot?: (update: (current: CanvasDocument) => CanvasDocument) => void
@@ -1093,6 +1094,10 @@ export function CanvasAssistant({ prepareCard, selectionRuns, selectShot, draftC
           <WorkbenchIconButton label={uiText("关闭画布助手")} icon={<CloseOutlined />} variant="quiet" onClick={close} />
         </div>
       </header>
+      {openControl && cards.some(card => card.type === 'model.image' || card.type === 'model.video') &&
+        <WorkbenchButton size="small" variant="quiet" onClick={() => { close(); openControl() }}>
+          {uiText('集中制作核对')}
+        </WorkbenchButton>}
       {model && records && <section className="canvas-assistant-runs">
         <strong>{document.display_titles?.['card:' + model.id] || uiText(cardTitles[model.type ?? ''] ?? '生成卡')} · {model.id.slice(0, 8)}</strong>
         {prepareCard && <WorkbenchButton size="small" variant="quiet"

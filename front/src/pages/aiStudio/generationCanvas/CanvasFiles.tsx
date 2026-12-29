@@ -4,7 +4,7 @@ import { ShotOriginals } from './ShotOriginals'
 import { useDrawerLocation } from './useDrawerLocation'
 import { ShotHandoff } from './ShotHandoff'
 import { ShotPreview } from './ShotPreview'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useImperativeHandle, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Alert, Empty, Select, Spin } from 'antd'
 import { ControlOutlined, ArrowLeftOutlined, FileImageOutlined, FolderOpenOutlined, PlayCircleOutlined, SoundOutlined } from '@ant-design/icons'
 import { currentLanguage } from '../../../i18n'
@@ -74,7 +74,8 @@ function ShotUpdates({ projectId, canvas, revision, runs, refresh, blocked, warn
   </div> : null
 }
 
-export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapterId, savedRevision, publication, refreshSelections, selectionBlocked, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+export function CanvasFiles({ controlRef, selectedCards, canvas, onChange, projectId, chapterId, savedRevision, publication, refreshSelections, selectionBlocked, onLocate, onInspect, onRun, ...context }: ProductionContext & {
+  controlRef: React.Ref<() => void>
   selectedCards: string[]
   onChange?: (doc: ProductionContext['canvas'] | ((current: ProductionContext['canvas']) => ProductionContext['canvas'])) => void
   projectId: string
@@ -236,6 +237,7 @@ export function CanvasFiles({ selectedCards, canvas, onChange, projectId, chapte
     if (owner && !expanded.includes(owner.id)) setExpanded([...expanded, owner.id])
     setView('control')
   }
+  useImperativeHandle(controlRef, () => () => { discard(); showControl() })
   return <>
     {suspended && <Button size="small" onClick={resume}>{uiText('返回画布成果')}</Button>}
     <WorkbenchIconButton variant="quiet" label={uiText('生成控制')} icon={<ControlOutlined />} aria-expanded={control}

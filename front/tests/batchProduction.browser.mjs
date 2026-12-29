@@ -7,7 +7,7 @@ import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mj
 import { enterUnderstanding, analyzeChapter } from './chapter-entry.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-const { server, usage, subset, targetExit, queueFile, queue, lostRuns, restart, external, cancellation,
+const { server, usage, subset, readyBeforeConfirm, targetExit, queueFile, queue, lostRuns, restart, external, cancellation,
   ownership, publication, selection, dynamic } = batchJourney(process.argv.slice(2))
 const fixture = await mkdtemp(tmpdir() + '/s10b06-video-')
 const movie = fixture + '/sample.mp4'
@@ -243,7 +243,7 @@ async function run() {
   }
   if (subset) {
     const { verifySubset } = await import('./verifySubset.mjs')
-    return verifySubset({ page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history })
+    return verifySubset({ readyBeforeConfirm, page, first, b: endpoint(first.canvas_id), list, save, read, send, click, calls, controls, a, original, history })
   }
   if (selection) {
     const { verifySelection } = await import('./verifySelection.mjs')

@@ -48,6 +48,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
 }) {
   const t = useUiText()
   const [review, setReview] = useState<CanvasPrecheck[]>()
+  const [held, setHeld] = useState<string[]>([])
   const [excluded, setExcluded] = useState<string[]>([])
   const [step, setStep] = useState<number>()
   const stepTitle = useRef<HTMLSpanElement>(null)
@@ -63,6 +64,14 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       return remaining.length === previous.length ? previous : remaining
     })
   }, [nodes])
+  // 核对期间曾占用或未核实的卡不能在刷新后自动变为收费重做，须重新核对。
+  useLayoutEffect(() => {
+    if (!review) return
+    const pending = review.filter(({ card_id }) => !outputs || activeNode(nodes[card_id]))
+    if (pending.some(({ card_id }) => !held.includes(card_id))) {
+      setHeld([...new Set([...held, ...pending.map(item => item.card_id)])])
+    }
+  }, [review, outputs, nodes, held])
   const canCheck = !!checkCards
   useEffect(() => setReview(undefined), [canvas, checked, canCheck])
   const list = useRef<HTMLDivElement>(null)
@@ -255,7 +264,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       const link = shot?.productions?.find(item => item.model_card_id === card.id)
       const position = shot && arrangedPositions(shot).find(item => item.position_id === link?.position_id)
       const state = states.get(card.id)
-      const allowed = preview.can_run && !!preview.preview_token && !state?.pending && !preview.duplicate_charge_task_id
+      const allowed = preview.can_run && !!preview.preview_token && !state?.pending && !held.includes(card.id) && !preview.duplicate_charge_task_id
       const risk = state?.produced || state?.reason || !allowed || preview.diagnostics?.length || preview.input.prompt_basis_status?.some(item => item.changed)
       return { preview, card, shot, position, state, allowed, risk }
     })
@@ -274,11 +283,15 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
       })
     }
     const included = entries.filter(item => item.allowed && !excluded.includes(item.card.id))
+    const successful = runs.flatMap(run => run.nodes).filter(node =>
+      node.status === 'succeeded' && checked.includes(node.card_id))
     const current = step === undefined ? entries : entries.slice(step, step + 1)
     return <Flex key="review" vertical gap="small" className="generation-control">
       <strong>{t('全部安排')} · {summary(entries)}</strong>
       <strong>{t('可提交')} · {summary(included)}</strong>
-      <span>{t('费用未知')}</span>
+      <span>{t('本次制作 {{count}} 次 · 估算', { count: included.length })}<span>{t('费用未知')}</span></span>
+      <small>{t('本次不含其他操作 · 助手推理 0 次 · 验收 0 次')}</small>
+      <small>{t('所选卡历史记录 · 已成功制作 {{count}} 次 · 已用费用未知', { count: successful.length })}</small>
       <Flex wrap align="center" gap="small">
         {step === undefined ? <Button onClick={() => setStep(0)}>{t('逐项核对')}</Button> : <>
           <Button onClick={() => setStep(undefined)}>{t('返回总览')}</Button>
@@ -342,6 +355,10 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     </Flex>}
     {selection?.map(item => <div key={item.card_id}>
       {canvas.display_titles?.['card:' + item.card_id] || item.card_id} · <strong>{t(statusLabels[item.status])}</strong>
+      {item.status === 'accepted' && item.receipt && <Flex vertical gap={2} style={{ overflowWrap: 'anywhere' }}>
+        <small>{t('运行 {{id}} · 实际费用未知', { id: item.receipt.run_id })}</small>
+        {item.receipt.task_ids.map(id => <small key={id}>{t('任务 {{id}}', { id })}</small>)}
+      </Flex>}
       {item.message && <p>{item.message}</p>}
     </div>)}
     {unresolved && <Button disabled={checking} onClick={() => void submitSelection()}>{t('核实运行请求')}</Button>}
@@ -350,6 +367,7 @@ export function GenerationControl({ cancelNode, cancelling, selection, submitSel
     <Flex gap="small" wrap align="center">
       <Button disabled={!checkCards || !checked.length || checking || unresolved} onClick={async () => {
         setStep(undefined)
+        setHeld(checked.filter(id => states.get(id)?.pending))
         setExcluded([])
         setReview(await checkCards?.(checked))
       }}>{t('核对本次生成')}</Button>
