@@ -864,9 +864,15 @@ async function run() {
           await button('返回画布列表').click()
           await plan.getByRole('link', { name: before.name, exact: true }).and(plan.locator('a[href$="/canvases/' + canvas_id + '"]')).waitFor()
           await page.close()
-          console.log('matrix', before.id, canvas_id, candidate.id)
-          await assistantLayouts({ device, here, canvasId: canvas_id, candidate, plan: before, proposed })
-          assert.deepEqual(await reread(candidate.endpoint), candidate.result)
+          // 第二场采用后，第一场候选仍有效，但其可核对版本已跟随方案更新。
+          const baseline = await reread(a)
+          const taskBefore = await reread(candidate.endpoint)
+          assert.equal(taskBefore.metadata.review_revision, baseline.revision)
+          assert.deepEqual(taskBefore.result, candidate.result.result)
+          console.log('matrix', baseline.id, canvas_id, candidate.id, baseline.revision)
+          await assistantLayouts({ device, here, canvasId: canvas_id, candidate, plan: baseline, proposed })
+          assert.deepEqual(await reread(candidate.endpoint), taskBefore)
+          assert.deepEqual(await reread(a), baseline)
           assert.equal(received.length, 5)
           assert.deepEqual((await reread(canvas)).document, latest)
           return
