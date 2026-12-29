@@ -8,7 +8,8 @@ assert.equal(db.protocol, 'mysql+aiomysql:')
 assert.equal(db.hostname, '127.0.0.1')
 assert.match(db.pathname, /^\/jellyfish_check_\w+$/)
 const art = process.argv.includes('--single-art')
-const single = process.argv.includes('--single-camera')
+const background = process.argv.includes('--background-camera')
+const single = background || process.argv.includes('--single-camera')
 const eligibility = single || process.argv.includes('--eligibility')
 const requests = []
 const openGoal = art || eligibility || process.argv.includes('--open-goal')
@@ -27,6 +28,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
   }
   requests.push(metadata)
   received.push(JSON.stringify(messages))
+  if (background && received.length > 2) return { role: 'assistant', content: '只讨论门框构图。' }
   if (eligibility && !metadata.tools?.length) return { role: 'assistant', content: '机位可以靠近门框。' }
   if (partial && String(currentTurn[0]?.content).startsWith('只核对当前选区')) {
     return currentTurn.some(m => m.tool_call_id === 'selection')
@@ -46,7 +48,7 @@ const provider = await startAssistant(async (messages, currentTurn, metadata) =>
         function: { name: 'load_canvas_skill', arguments: JSON.stringify({ skill_id: 'shot-staging' }) } }] }
 })
 const references = process.argv.includes('--references')
-const port = art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
+const port = background ? 39157 : art ? 39127 : single ? 39118 : workspaceReturn ? 39158 : references ? 48107 : eligibility ? 39165 : openGoal ? 39114 : partial ? 39105 : deliver ? 39115 : 39101
 const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRuntime({
   prefix: 'plan-assistant-', port, apiPort: port - 1000, env: {
     CANVAS_BROWSER_ASSISTANT_PROVIDER: provider.url, PORTRAIT_BROWSER_FIXTURE: '1', CHAPTER_IDENTITY_TEST: '1',
@@ -236,8 +238,22 @@ async function run() {
     const response = await receipt
     assert.ok(response.ok(), await response.text())
     const task = (await response.json()).data.task_id
+    let followup
     if (single) {
       await page.getByText('已受理本场摄影 · ' + task).waitFor()
+      if (background) {
+        const text = '只讨论本场门框构图'
+        await page.getByLabel('给方案助手发消息').fill(text)
+        await click('发送消息')
+        await page.getByText('只讨论门框构图。').waitFor()
+        const turns = await reread(a + '/assistant')
+        assert.equal(turns.length, 2)
+        followup = turns[1]
+        assert.notEqual(followup.command.request_id, turn.command.request_id)
+        assert.equal(followup.command.text, text)
+        assert.equal(followup.command.scene_id, 's1')
+        assert.equal(followup.reply, '只讨论门框构图。')
+      }
       await click('收起方案助手')
       const replay = await send(a + '/direction-tasks', response.request().postDataJSON())
       assert.equal(replay.task_id, task)
@@ -269,6 +285,12 @@ async function run() {
     assert.doesNotMatch(JSON.stringify(calls), /第一场关灯|第三场开门|第四场天亮/)
     assert.deepEqual(media, [])
     assert.deepEqual(await reread(a), initial)
+    if (background) {
+      assert.deepEqual(await reread(a + '/assistant'), [turn, followup])
+      assert.equal(received.length, 3)
+      console.log(turn.command.request_id, task, followup.command.request_id, result.status)
+      return
+    }
     assert.deepEqual(await reread(a + '/assistant'), [turn])
     assert.equal(received.length, 2)
     if (!eligibility) {
