@@ -2,11 +2,11 @@ import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument, effectiveSettings, send, fixture }) {
+export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument, effectiveSettings, send, fixture, omissions }) {
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
-  const revisions = effectiveSettings && await (await import('./effectiveSettings.mjs')).reviseVideos({
+  const revisions = omissions ?? (effectiveSettings && await (await import('./effectiveSettings.mjs')).reviseVideos({
     page, endpoint, read, send, videoOwners, controls, stuntFile,
-  })
+  }))
   const ready = await read(endpoint(''))
   const original = await page.request.get(studio + '/files/' + stuntFile.id + '/download')
   assert.ok(original.ok())
@@ -37,11 +37,18 @@ export async function produceStuntSegments({ page, studio, query, read, controls
       const { subjects = [], reference_images = [] } = check.input.video_media
       assert.deepEqual(subjects.map(g => [g.name, g.media.map(m => m.file_id)]),
         i ? [] : [['player0', [image]], ['player1', [image]]])
-      assert.deepEqual(reference_images.map(m => m.file_id), i ? (renameReferences ? [image, stuntFile.id] : [stuntFile.id, image]) : [])
+      const references = renameReferences ? [image, stuntFile.id] : [stuntFile.id, image]
+      assert.deepEqual(reference_images.map(m => m.file_id), i ? (omissions ? [image] : references) : [])
     } else assert.deepEqual(check.input.media.map(m => m.file_id), i ? [stuntFile.id] : [])
     assert.equal((await read(controls)).media_calls.length, i + initial)
     const dialog = page.getByRole('dialog', { name: '运行预检' })
     assert.ok((await dialog.innerText()).includes(prompt))
+    if (omissions) {
+      assert.deepEqual(check.diagnostics, omissions[i].diagnostics)
+      assert.ok((await dialog.innerText()).includes('本次跳过'))
+      const confirm = dialog.getByRole('button', { name: '仍然生成视频' })
+      if (await confirm.isDisabled()) await dialog.getByLabel('提交影响').press('End')
+    }
     const submitted = response('/runs')
     await dialog.getByRole('button', { name: /^(?:仍然)?生成视频$/ }).click()
     const accepted = await submitted
@@ -67,7 +74,7 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     if (texts) assert.deepEqual(node.basis.input.video_media, check.input.video_media)
     assert.equal(node.outputs.length, 1)
     assert.ok(node.current_output_updated && node.result_set_id)
-    if (effectiveSettings) {
+    if (effectiveSettings || omissions) {
       const output = await page.request.get(studio + '/files/' + node.outputs[0].file_id + '/download')
       assert.ok(output.ok())
       assert.deepEqual(await output.body(), await readFile(fixture + '/sample.mp4'))
@@ -77,13 +84,15 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     const { images, subjects, ...params } = body
     console.log('视频实收', data, path, params, images?.length, node.result_set_id, node.outputs[0].file_id)
     assert.equal(path, i || texts ? '/ent/v2/reference2video' : '/ent/v2/text2video')
+    const model = omissions ? ['viduq3-turbo', 'viduq3-mix'][i] : i ? 'viduq3-turbo' : texts ? 'viduq3' : 'viduq2'
     assert.deepEqual(params, effectiveSettings && !i
       ? { model: 'viduq3-turbo', prompt, aspect_ratio: '9:16', duration: 6, resolution: '1080p', seed: 376 }
-      : { model: i ? 'viduq3-turbo' : texts ? 'viduq3' : 'viduq2', prompt, aspect_ratio: '16:9', duration: i ? 5 : 8, resolution: '720p' })
+      : { model, prompt, aspect_ratio: omissions && !i ? '9:16' : '16:9', duration: i ? 5 : 8, resolution: '720p' })
     assert.deepEqual(subjects?.map(g => [g.name, g.images.length]), texts && !i ? [['player0', 1], ['player1', 1]] : undefined)
     if (subjects) assert.ok(subjects.every(g => g.images[0] === png(sameContent) && !g.videos))
-    assert.equal(images?.length, i ? (texts ? 2 : 1) : undefined)
-    if (i && renameReferences) assert.ok(images[0] === png(sameContent) && images[1] === png(bytes))
+    assert.equal(images?.length, i ? (texts && !omissions ? 2 : 1) : undefined)
+    if (i && omissions) assert.ok(images[0] === png(sameContent))
+    else if (i && renameReferences) assert.ok(images[0] === png(sameContent) && images[1] === png(bytes))
     else if (i) assert.ok(images[0] === png(bytes) && (!texts || images[1] === png(sameContent)))
     for (const key of ['video_posts', 'video_queries', 'video_downloads']) assert.equal(calls[key].length, i + 1)
     assert.deepEqual(await read(endpoint('/run-receipt'), command), data)

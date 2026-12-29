@@ -13,6 +13,10 @@ export async function produceSubjectsTrial(context) {
   await page.setViewportSize({ width: 1440, height: 1280 })
   await page.goto(list)
   const save = revision => send(url + query, { request_id: crypto.randomUUID(), expected_revision: revision, document }, 'PUT')
+  if (context.videoOmissions) {
+    const { videoOmissions } = await import('./videoOmissions.mjs')
+    return videoOmissions(context, front, rear, save, texts)
+  }
   if (context.renameReferences) {
     const { renameReferences } = await import('./renameReferences.mjs')
     return renameReferences(context, document, front, rear, save)

@@ -258,9 +258,16 @@ def build_basis(document: CanvasDocument, card_id: str, outputs: dict[str, list[
                              'audio': '当前模式本次不发送音轨设置，已保留卡片偏好'}[name],
                     target={'card_id': card.id, 'path': path},
                 ))
-        # 镜头制作承接只核对实际外发的参考与参数，保留普通独立卡的试发行为。
-        if compiled.media and any(link.model_card_id == card_id for shot in document.cards
-                                  if shot.type == 'direction.shot' for link in shot.productions):
+        # 固定交付位置按适配器实际路由取舍，独立镜头仍要求先解决跨模型承接冲突。
+        owner = next(((shot, link) for shot in document.cards if shot.type == 'direction.shot'
+                      for link in shot.productions if link.model_card_id == card_id), None)
+        basis = document.fixed_source.shot_basis.get(owner[0].id) if owner and document.fixed_source else None
+        if basis and any(row.position.position_id == owner[1].position_id for row in basis.video_positions):
+            if owner[1].position_id in basis.incoming_bridges and not (
+                    compiled.video_media and compiled.video_media.frames.first):
+                issues.append(CanvasDiagnostic(code='BRIDGE_FRAME_REQUIRED', message='本段需要承接首帧，请采用可发送的首帧',
+                    target={'card_id': card_id, 'path': ['input_bindings']}, blocks=['run']))
+        elif compiled.media and owner:
             conflicts = {
                 'VIDEO_REFERENCE_COMBINATION_OMITTED': '参考用途不能混用，请取消冲突用途或更换模型后再提交',
                 'VIDEO_MODE_DECLARATION_MISMATCH': '模型未声明支持当前模式，请更换模型或调整参考用途',

@@ -17,8 +17,9 @@ const navigation = !!matrixCases || process.argv.includes('--navigation')
 const placement = navigation || process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
 const renameReferences = process.argv.includes('--rename-references')
-const produceSubjects = renameReferences || process.argv.includes('--produce-subjects')
-const distinct = renameReferences || produceSubjects && process.argv.includes('--distinct')
+const videoOmissions = process.argv.includes('--video-omissions')
+const produceSubjects = videoOmissions || renameReferences || process.argv.includes('--produce-subjects')
+const distinct = videoOmissions || renameReferences || produceSubjects && process.argv.includes('--distinct')
 const subjects = produceSubjects || process.argv.includes('--deliver-subjects')
 const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
@@ -39,7 +40,8 @@ const produceStunt = effectiveSettings || process.argv.includes('--produce-stunt
 const produceStill = produceStunt || process.argv.includes('--produce-still')
 const deliverText = produceStill || impact || fillPrompt || updateConfig || process.argv.includes('--deliver-text')
 const stunt = deliverText || supplement || multi || process.argv.includes('--deliver-stunt')
-const transition = ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
+const checkBridge = process.argv.includes('--check-bridge')
+const transition = checkBridge ? 'alternative' : ['last_frame', 'manual', 'alternative'].find(mode => process.argv.includes('--deliver-' + mode))
 const lostDelivery = process.argv.includes('--lost-delivery')
 const pairedVideo = lostDelivery || process.argv.includes('--paired-video')
 const deliverVideo = pairedVideo || transition || stunt || process.argv.includes('--deliver-video')
@@ -123,6 +125,8 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(produceSubjects && !renameReferences && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
+  ...(checkBridge && { prefix: 's10b20-bridge-', port: 22005, apiPort: 22006 }),
+  ...(videoOmissions && { prefix: 's10b20-', port: 22002, apiPort: 22003 }),
   ...(effectiveSettings && { prefix: 's10b19-', port: 21902, apiPort: 21903 }),
   env: { ...(effectiveSettings && { CANVAS_IMAGE_PAIR: '1' }), ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
     CANVAS_BROWSER_SCENE_STORYBOARD: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture + '/sample.mp4',
@@ -188,6 +192,8 @@ async function run(layout, index) {
       id: 'other-video', name: stunt || transition ? 'viduq3-turbo' : '第二模型', category: 'video', provider_id: 'story-video-provider',
       capability_profile: { ...((jointReview || jointConfig) && { max_prompt_chars: 20 }), video_modes: {
         text_to_video: { supported: true, ratios: ['16:9'], duration_by_resolution: { '720p': [5] } },
+        ...(videoOmissions && { subject_reference: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
+          max_references: 2, duration_by_resolution: { '720p': [8] } } }),
         ...(transition || effectiveSettings ? { first_frame: { supported: true, ratios: ['auto'], reference_kinds: ['image'],
           max_references: 1, duration_by_resolution: { '720p': [5] } } } : {}),
         ...(stunt ? { reference_images: { supported: true, ratios: ['16:9'], reference_kinds: ['image'],
@@ -2871,6 +2877,10 @@ async function run(layout, index) {
       assert.deepEqual(model.prompt, canvas.document.cards.find(c => c.id === target).prompt)
       assert.deepEqual(next.document.cards.filter(c => c.id !== target), canvas.document.cards.filter(c => c.id !== target))
       assert.deepEqual((await read(studio + '/generation-canvases/' + canvas.id + '/runtime' + query)).runs, [])
+      if (checkBridge) {
+        const { checkRequiredFrame } = await import('./videoOmissions.mjs')
+        await checkRequiredFrame({ next, model, canvasUrl, send, read, studio, query })
+      }
       console.log('主动采用首帧', next.revision, model.input_bindings)
     }
     assert.deepEqual(await read(api + '/api/v1/film/tasks'), baseline)
@@ -2880,7 +2890,7 @@ async function run(layout, index) {
     if (produceSubjects) {
       const { produceSubjectsTrial } = await import('./produceSubjects.mjs')
       return produceSubjectsTrial({ page, list, send, studio, query, read, controls, canvas, shot, videoOwners,
-        stuntFile, image, sameContent, distinct, renameReferences, detail, receipt })
+        stuntFile, image, sameContent, distinct, renameReferences, detail, receipt, videoOmissions, api, fixture })
     }
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')
