@@ -30,7 +30,7 @@ def check_models(db):
         ("is_project_cover", "'0'", "false"),
         ("source_text", "(_utf8mb4'')", "('')"),
     }
-    file_defaults = {("delete_storage_failed", "x270x27", "false")}
+    file_defaults = {("delete_storage_failed", "'0'", "false")}
     ctx = MigrationContext.configure(db, opts={"compare_server_default": True})
     changes = compare_metadata(ctx, Base.metadata)
     print("MySQL schema differences:", len(changes))
