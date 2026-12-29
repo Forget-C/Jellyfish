@@ -16,7 +16,9 @@ const lane = (process.argv.includes('--second-lane') ? 100 : 0) + Number(touch)
 const navigation = !!matrixCases || process.argv.includes('--navigation')
 const placement = navigation || process.argv.includes('--placement')
 const supplement = placement || process.argv.includes('--supplement')
-const subjects = process.argv.includes('--deliver-subjects')
+const produceSubjects = process.argv.includes('--produce-subjects')
+const distinct = produceSubjects && process.argv.includes('--distinct')
+const subjects = produceSubjects || process.argv.includes('--deliver-subjects')
 const swap = process.argv.includes('--swap-stunt')
 const multi = swap || subjects || process.argv.includes('--deliver-multi')
 const detachSegments = process.argv.includes('--detach-segments')
@@ -84,7 +86,7 @@ const images = uses || spans || process.argv.includes('--images')
 const staging = stunt || twins || images || process.argv.includes('--staging')
 const design = process.argv.includes('--design')
 const raw = '清晨，工厂空无一人，远处一声汽笛。'
-const fixture = produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
+const fixture = produceSubjects || produceStunt || pairedVideo || impact || resegment || undoDelivery ? await mkdtemp(tmpdir() + (undoDelivery ? '/s09b50-video-' : impact ? '/s09b40-video-' : '/s09b46-video-')) : undefined
 if (fixture) {
   console.log(fixture)
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=8', '-c:v', 'libx264', fixture + '/sample.mp4'])
@@ -115,6 +117,7 @@ const { api, studio, origin, device, cleanup, output } = await chapterDeliveryRu
   ...(lostDelivery ? { prefix: 's10b08-', port: 20802, apiPort: 20803 } : {}),
   ...(replay ? { port: 37372, apiPort: 38372 } : {}),
   ...(produceStill && { prefix: 's10b02-', port: 20202, apiPort: 20203 }),
+  ...(produceSubjects && { prefix: 's10b10-', port: distinct ? 21012 : 21002, apiPort: distinct ? 21013 : 21003 }),
   ...(produceStunt && { prefix: 's10b09-', port: 20902, apiPort: 20903 }),
   ...(compareEntries && { prefix: 's10b21-', port: pairedVideo ? 22102 : 22105, apiPort: pairedVideo ? 22103 : 22106 }),
   env: { ...(produceStill && { PORTRAIT_BROWSER_FIXTURE: '1', LOOK_LIMITS: '1', RECORD_IMAGE_DIGEST: '1' }), ...(impact && { CANVAS_DIRECT_CHECK: '1' }), ...(video ? { CANVAS_TEST_CONTEXT: '0' } : {}), ...(fixture ? {
@@ -137,7 +140,7 @@ async function run(layout, index) {
   const matrix = deliveryLayout(page, layout, output, touch)
   const { t } = matrix
   const operations = new Map()
-  if (resegment || undoDelivery || jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
+  if (produceSubjects || resegment || undoDelivery || jointReview || jointConfig || bridge || videoPrompt || handoff || spans || mixed || still) page.setDefaultNavigationTimeout(60000)
   const controls = api + '/test/runtime-controls'
   const { send } = storyboardRequests(page, controls)
   const url = origin + '/projects/canvas-project?tab=chapters'
@@ -316,7 +319,7 @@ async function run(layout, index) {
       if (stunt) {
         await page.getByText('尚未选图', { exact: true }).waitFor({ timeout: 3000 })
         stuntFile = (await (await page.request.post(studio + '/files/upload', { multipart: {
-          file: { name: layout ? index + '-window.png' : 'window.png', mimeType: 'image/png', buffer: multi ? sameContent : await page.screenshot() }, project_id: 'canvas-project',
+          file: { name: layout ? index + '-window.png' : 'window.png', mimeType: 'image/png', buffer: multi && !distinct ? sameContent : await page.screenshot() }, project_id: 'canvas-project',
         } })).json()).data
       }
       await click('指定片段图片')
@@ -2870,6 +2873,11 @@ async function run(layout, index) {
     const after = await send(controls)
     for (const key of ['calls', 'check_calls', 'analysis_calls', 'direction_calls', 'media_calls', 'video_posts']) assert.deepEqual(after[key], prepared[key])
     console.log('准备', baseline.items?.length ?? baseline.length, prepared.analysis_calls.length, prepared.media_calls.length)
+    if (produceSubjects) {
+      const { produceSubjectsTrial } = await import('./produceSubjects.mjs')
+      return produceSubjectsTrial({ page, list, send, studio, query, read, controls, canvas, shot, videoOwners,
+        stuntFile, image, sameContent, distinct, detail, receipt })
+    }
     if (produceStill) {
       const { produceStartImage } = await import('./produceStartImage.mjs')
       await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries })
