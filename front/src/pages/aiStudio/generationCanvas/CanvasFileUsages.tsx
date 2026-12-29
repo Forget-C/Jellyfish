@@ -19,7 +19,7 @@ export function CanvasFileUsages({ usage, onLocate }: {
   onLocate: (cardId: string) => void
 }) {
   const uiText = useUiText()
-  if (!usage.length) return <small className="generation-file-usage">{uiText('未在用')}</small>
+  if (!usage.length) return <small className="generation-file-usage">{uiText('本画布未在用')}</small>
   return <details className="generation-file-usage">
     <summary>{uiText('{{count}} 张卡片在用', { count: usage.length })}</summary>
     <div>
