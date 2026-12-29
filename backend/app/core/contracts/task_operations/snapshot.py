@@ -1,0 +1,77 @@
+"""受理时分开固定原始意图与实际执行输入。"""
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .registry import OperationRegistry
+from .submission import Identifier, TrustedContext, validate_submission
+
+
+class FileInput(BaseModel):
+    """文件引用由业务解析为稳定标识，按使用位置与序号定位。"""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    file_id: Identifier
+    position: Identifier
+    index: int = Field(ge=0)
+
+
+class WaitingDecision(BaseModel):
+    """由业务给定原等待项与获准的选项标识。"""
+
+    model_config = ConfigDict(strict=True, frozen=True, extra="forbid")
+    wait_id: Identifier
+    choices: tuple[Identifier, ...] = Field(min_length=1)
+
+
+@dataclass(frozen=True, slots=True)
+class InputSnapshot:
+    """在可信范围内比较原始意图。规范 JSON 避免共享可变业务资料。"""
+
+    context: TrustedContext
+    request_id: str
+    intent: str
+    parameters: str
+    files: tuple[FileInput, ...]
+    waiting: WaitingDecision | None
+    decision: tuple[str, str, str] | None = None
+
+    def supplement(self, wait_id: str, choice: str, *, source: str) -> "InputSnapshot":
+        """业务已核准答复来源。决定单独留存，不能覆盖执行参数或重新授权。"""
+        if not isinstance(source, str) or not source.strip():
+            raise ValueError("invalid_source")
+        if (
+            self.waiting is None or self.decision is not None
+            or self.waiting.wait_id != wait_id or choice not in self.waiting.choices
+        ):
+            raise ValueError("outside_wait")
+        return replace(self, decision=(wait_id, choice, source))
+
+    def invoke(self, registry: OperationRegistry) -> object:
+        """仅交给原操作版本，每次从冻结参数独立解码。"""
+        return self.context.dispatch(registry, json.loads(self.parameters))
+
+
+def capture_input(
+    registry: OperationRegistry, context: TrustedContext, request: dict[str, object],
+    resolved: dict[str, object], *, files: Sequence[FileInput] = (),
+    waiting: WaitingDecision | None = None,
+) -> InputSnapshot:
+    """业务入口提供服务端解析结果。原请求与解析结果分别受提交和业务约束。"""
+    original = validate_submission(context, request)
+    actual = validate_submission(context, request | {"payload": resolved})
+    operation = registry.lookup(context.operation_key, context.operation_version)
+    intent = json.dumps(original.payload, sort_keys=True)
+    operation.validate_input(dict(original.payload))
+    model = operation.validate_input(dict(actual.payload))
+    fixed = validate_submission(context, request | {"payload": model.model_dump(mode="json")})
+    references = tuple(FileInput.model_validate(item) for item in files)
+    if len({(ref.position, ref.index) for ref in references}) != len(references):
+        raise ValueError("duplicate_file_position")
+    return InputSnapshot(
+        context, original.request_id, intent, json.dumps(fixed.payload, sort_keys=True),
+        references, waiting,
+    )
