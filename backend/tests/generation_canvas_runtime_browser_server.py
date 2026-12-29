@@ -2343,7 +2343,8 @@ async def lifespan(_app):
                 if not control.get("pause_worker"):
                     await worker.tick()
             await asyncio.sleep(.05)
-    runner = asyncio.create_task(tick())
+    # 生成后准备验收依赖完整 Worker 循环，单独 tick 不调度审看。
+    runner = asyncio.create_task(worker.run() if os.getenv('CANVAS_BROWSER_ASSISTANT_REVIEW') else tick())
     def report_worker_failure(future):
         if not future.cancelled() and future.exception():
             import traceback

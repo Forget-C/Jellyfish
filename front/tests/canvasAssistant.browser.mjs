@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
+import { closeCanvasDetails, openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { readFile, rm, writeFile } from 'node:fs/promises'
@@ -174,7 +174,7 @@ const provider = createHttpServer(async (request, response) => {
   }
   const { model, messages, tools, stream } = JSON.parse(Buffer.concat(chunks).toString())
   if (process.env.CANVAS_ASSISTANT_PREPARE_ONLY) assert.doesNotMatch(JSON.stringify(messages), /无关背景配色/)
-  if (proposalOnly || groupsOnly || raceConflicts || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
+  if (proposalOnly || groupsOnly || raceConflicts || process.env.CANVAS_ASSISTANT_PREPARE_ONLY || (process.env.CANVAS_ASSISTANT_REPAIR_ONLY && tools)) proposalRequests.push(messages)
   const feedbackText = messages.findLast(message => message.role === 'user')?.content
   if (videoCompletion && !tools && feedbackText?.includes('逐卡核对')) {
     if (stopCompletion) await new Promise(resolve => replyGates.set('writer', resolve))
@@ -1401,6 +1401,18 @@ try {
     const explicit = page.getByRole('textbox', { name: '要求内容 2' })
     assert.match(await explicit.textContent(), /右手始终握伞/)
     assert.equal(await explicit.isEditable(), true)
+    await explicit.fill('仅核对右手握伞')
+    await page.getByRole('button', { name: '移除要求 1', exact: true }).click()
+    await closeCanvasDetails(page)
+    await page.getByRole('button', { name: '保存画布', exact: true }).click()
+    await page.getByLabel('画布保存状态').getByText('已保存', { exact: true }).waitFor()
+    const edited = (await read()).document.cards.find(card => card.id === 'check').acceptance_requirements
+    assert.deepEqual(edited.map(item => item.id), ['hand', 'general'])
+    assert.equal(edited[0].content, '仅核对右手握伞')
+    assert.deepEqual((await (await fetch(url + '/checks/check/reports')).json()).data, [])
+    assert.equal(videoRequests.length, 0)
+    assert.equal(reviewCalls.length, 0)
+    console.log('Assistant requirements edited', free.id, proposalRequests.length)
   } else if (process.env.CANVAS_ASSISTANT_CHECK_ONLY) {
     const url = canvasApi + '/' + free.id
     const headers = { 'Content-Type': 'application/json' }
@@ -2303,7 +2315,8 @@ try {
       assert.ok(saved.ok, await saved.clone().text())
       const { revision } = (await saved.json()).data
       await page.goto(base + (canvas.project_id ? storyboardCanvasPath(canvas) : '/canvases/' + canvas.id))
-      await open()
+      // reopen 由另一会话发起审批，待整批回执到达后再打开，避免提前固定首个冲突的处理范围。
+      if (process.env.CANVAS_ASSISTANT_CONFLICT_ONLY !== 'reopen') await open()
       const projectQuery = canvas.project_id ? '?project_id=' + canvas.project_id : ''
       const session = canvasChatApi + '/' + canvas.id
       const response = await writeJson(session + '/turns' + projectQuery, 'POST', {
@@ -2338,12 +2351,13 @@ try {
         assert.ok(signed, 'Expected a signed decision before the final write')
         const edit = await writeJson(canvasUrl(''), 'PUT', {
           request_id: 'manual-after-approval', expected_revision: revision,
-          document: { ...draft, cards: draft.cards.map(item => {
-            if (item.id === 'conflict-4') return { ...item, text: '批准后手改' }
-            if (item.id === 'linked-reference') return { ...item, text: '无关改动' }
-            if (['conflict-1', 'conflict-2'].includes(item.id)) return { ...item, text: '建议构图 ' + item.id.at(-1) }
-            return item
-          }) },
+          document: { ...draft, display_titles: { ...draft.display_titles, 'card:conflict-3': '批准后改名' },
+            cards: draft.cards.map(item => {
+              if (item.id === 'conflict-4') return { ...item, text: '批准后手改' }
+              if (item.id === 'linked-reference') return { ...item, text: '无关改动' }
+              if (['conflict-1', 'conflict-2'].includes(item.id)) return { ...item, text: '建议构图 ' + item.id.at(-1) }
+              return item
+            }) },
         })
         await rm(approvalGate)
         assert.ok(edit.ok, await edit.clone().text())
@@ -2365,6 +2379,7 @@ try {
         const before = await reread()
         assert.equal(before.revision, manual + 1)
         assert.equal(before.document.cards.find(item => item.id === 'conflict-3').text, '建议构图 3')
+        assert.equal(before.document.display_titles['card:conflict-3'], '批准后改名')
         assert.equal(text(before), '批准后手改')
         const versions = await audit()
         const updated = versions.find(turn => turn.conflict_retry)

@@ -11,6 +11,7 @@ import { addParticipantSources } from './participantSources.browser-helpers.mjs'
 const fixture = join(await browserOutput('s10a44-clip-'), 'clip.mp4')
 execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=1280x720:d=5',
   '-c:v', 'libx264', '-y', fixture])
+const prepareCheck = process.argv.includes('--prepare-check')
 const messages = []
 const assistant = await startAssistant(async (_, turn) => {
   messages.push(turn)
@@ -20,7 +21,7 @@ const assistant = await startAssistant(async (_, turn) => {
 })
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a44-receipts-', port: 19344, apiPort: 18344, env: {
-    CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture, CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url,
+    ...(prepareCheck && { CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_ASSISTANT_REVIEW: '1' }), CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture, CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url,
   },
 }).catch(error => { assistant.close(); throw error })
 try {
@@ -55,6 +56,12 @@ try {
   document.input_order.video = { subject_image: ['blue', 'red'].map(c => 'for-' + c) }
   for (const source_card of ['blue', 'red']) document.edges.push({ id: 'for-' + source_card, source_card, source_port: 'image',
     target_card: 'video', target_port: 'subject_image' })
+  if (prepareCheck) {
+    document.cards.push({ id: 'check', type: 'review.check', check_model_id: 'view', enabled_categories: ['requirements'],
+      acceptance_requirements: [{ id: 'turn', content: '确认背影转身', stage: 'post' }] })
+    document.edges.push({ id: 'basis', source_card: 'video', source_port: 'check_basis', target_card: 'check', target_port: 'check_basis' })
+    document.input_order.check = { check_basis: ['basis'] }
+  }
   const ambiguous = structuredClone(document)
   ambiguous.cards.find(c => c.id === 'shot').participants[1].look = '青年'
   await send(endpoint(''), { expected_revision: 0, request_id: crypto.randomUUID(), document: ambiguous }, 'PUT')
@@ -163,13 +170,14 @@ try {
   await page.locator('article[data-card-id="video"][data-selected="true"]').waitFor()
   await button('打开画布助手').click()
   const panel = page.getByRole('complementary', { name: '画布助手' })
-  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill('生成一版')
+  await panel.getByRole('textbox', { name: '给画布助手发消息' }).fill(prepareCheck ? '生成一版并验收' : '生成一版')
   const accepted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().includes('/' + id + '/turns'))
   await button('发送消息').click()
   await panel.getByText('已核对当前视频卡', { exact: false }).first().waitFor()
   assert.equal(messages.length, 2)
   const read = messages[1].find(m => m.tool_call_id === 'read')
   assert.deepEqual(JSON.parse(read.content).target_card_ids, ['video'])
+  if (prepareCheck) await panel.getByText(/预计调用 3 次/).waitFor({ timeout: 30000 })
   await panel.getByText('已授权生成版本数 1 · 已生成', { exact: true }).waitFor()
   const { history } = await send(studio + '/chat/sessions/canvas/' + id + '/snapshot')
   const { generation } = history.turns.at(-1)
@@ -183,6 +191,14 @@ try {
   await openModelInspection(page)
   await page.getByRole('region', { name: '本次运行' }).and(page.locator('[data-run-id="' + ids[2] + '"]')).waitFor()
   const runtime = await send(endpoint('/runtime'))
+  if (prepareCheck) {
+    const [result] = generation.review.results
+    assert.equal(result.run_id, ids[2])
+    const product = runtime.runs.find(run => run.id === ids[2]).nodes[0].outputs[0]
+    assert.ok(result.reply.includes(product.file_id), result.reply)
+    assert.match(result.reply, /验收卡 check.*确认背影转身.*blue.*red.*qwen3-vl-plus.*预计调用 3 次.*确认后才会提交/)
+    assert.deepEqual(await send(endpoint('/checks/check/reports')), [])
+  }
   assert.equal(new Set(runtime.runs.map(run => run.nodes[0].task_id)).size, 3)
   assert.ok(!(await send(endpoint(''))).document.cards.find(c => c.id === 'shot').production_positions[0].selection)
   const controlsAfter = await send(controls)
