@@ -211,7 +211,7 @@ export async function verifyQueueFile({ queueRace, archiveFile, cancelFile, reco
     await inspect('unknown')
     assert.equal((await node()).stage, 'tracking_stopped')
     const { verifyTargetExit } = await import('./verifyTargetExit.mjs')
-    await verifyTargetExit({ b, read, send, controls, save, ids, first, wait, api, reader, commands, receipts })
+    await verifyTargetExit({ files, project_id, b, read, send, controls, save, ids, first, wait, api, reader, commands, receipts })
   } else {
     await send(controls, { media_hold: false })
     await wait(async () => (await read(controls)).video_queries.some(q => q.includes('held-video-3')))
