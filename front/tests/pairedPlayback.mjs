@@ -4,8 +4,8 @@ import { execFileSync } from 'node:child_process'
 export async function pairedPlayback({ page, studio, b, read, save, shot, made, updates, ...extra }) {
   const canvas = await read(b())
   const { cards } = canvas.document
-  const source = async card_id => {
-    const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + card_id + ':s=128x128:r=10:d=3',
+  const source = async (card_id, seconds = 3) => {
+    const buffer = execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=' + card_id + ':s=128x128:r=10:d=' + seconds,
       '-c:v', 'libx264', '-bf', '0', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4', 'pipe:1'])
     const response = await page.request.post(studio + '/files/upload', { multipart: {
       project_id: 'canvas-project', usage_kind: 'generation_upload', file: { name: card_id + '.mp4', mimeType: 'video/mp4', buffer },
@@ -15,7 +15,8 @@ export async function pairedPlayback({ page, studio, b, read, save, shot, made, 
     cards.push({ id: card_id, type: 'content.video', file_id })
     return { card_id, file_id }
   }
-  const trial = await source('magenta')
+  // 新成果与正式选片分别异步到达，试看需覆盖两次通知，避免自然切段。
+  const trial = await source('magenta', updates ? 30 : 3)
   const rear = await source('lime')
   const next = await source('yellow')
   const selected = source => ({ external_sources: [source], selection: { ...source, modality: 'video' } })
@@ -42,8 +43,8 @@ export async function pairedPlayback({ page, studio, b, read, save, shot, made, 
     const url = new URL(request.url())
     if (url.searchParams.has('preview')) previews.push(url.pathname)
   })
-  const expectVideo = async ({ file_id }, paused) => {
-    await page.waitForFunction(({ file_id, paused }) => {
+  const expectVideo = async ({ file_id }, paused, tab = page) => {
+    await tab.waitForFunction(({ file_id, paused }) => {
       const el = document.querySelector('[aria-label="实际成果"] video')
       return el?.readyState >= 2 && el.currentSrc.includes(file_id) && el.paused === paused
     }, { file_id, paused }, { timeout: 6000 })

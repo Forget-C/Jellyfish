@@ -133,3 +133,13 @@ test('repository manifest accounts for every browser file and target regressions
     }
   }
 })
+
+test('chapter production runs the batch scenario once with its default ports', () => {
+  const runner = fileURLToPath(new URL('./run-browser.mjs', import.meta.url))
+  for (const selection of ['all', 'chapter-source-foundation']) {
+    const listed = spawnSync(process.execPath, [runner, selection, '--list'], { encoding: 'utf8' })
+    assert.equal(listed.status, 0, listed.stderr)
+    const batch = JSON.parse(listed.stdout).filter(item => item.file === 'batchProduction.browser.mjs')
+    assert.deepEqual(batch.map(item => item.ports), [[20602, 20603]], selection)
+  }
+})
