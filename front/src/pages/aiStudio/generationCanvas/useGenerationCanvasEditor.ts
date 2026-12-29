@@ -373,7 +373,10 @@ export function useGenerationCanvasEditor(projectId: string, canvasId: string | 
         if (failedDocument && issue && typeof issue.target?.card_id === 'string' && typeof issue.code === 'string' && typeof issue.message === 'string' && Array.isArray(issue.blocks)) {
           setFailedDiagnostic({ scope: key, document: failedDocument, issue })
         }
-        setError(describe(reason)); persist(); return false
+        const invalidCover = settings && issue?.code === 'INVALID_MEDIA_FILE' && issue.target?.path?.[0] === 'cover_file_id'
+        setError(invalidCover ? uiText("画布封面不可用，请重新选择封面或恢复默认") : describe(reason))
+        persist()
+        return false
       } finally { if (s === state.current) { setSaving(false); inFlight.current = undefined } }
     }
     inFlight.current = Promise.resolve().then(run); return inFlight.current
