@@ -1,7 +1,8 @@
+import { readFile } from 'node:fs/promises'
 import assert from 'node:assert/strict'
 import { openCanvasCard, closeCanvasDetails } from './generationCanvasWorkbench.browser-helpers.mjs'
 
-export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument, effectiveSettings, send }) {
+export async function produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, texts, image, distinct, renameReferences, expectedDocument, effectiveSettings, send, fixture }) {
   const endpoint = suffix => studio + '/generation-canvases/' + canvas.id + suffix + query
   const revisions = effectiveSettings && await (await import('./effectiveSettings.mjs')).reviseVideos({
     page, endpoint, read, send, videoOwners, controls, stuntFile,
@@ -66,6 +67,11 @@ export async function produceStuntSegments({ page, studio, query, read, controls
     if (texts) assert.deepEqual(node.basis.input.video_media, check.input.video_media)
     assert.equal(node.outputs.length, 1)
     assert.ok(node.current_output_updated && node.result_set_id)
+    if (effectiveSettings) {
+      const output = await page.request.get(studio + '/files/' + node.outputs[0].file_id + '/download')
+      assert.ok(output.ok())
+      assert.deepEqual(await output.body(), await readFile(fixture + '/sample.mp4'))
+    }
     const calls = await read(controls)
     const { path, body } = calls.media_calls.at(-1)
     const { images, subjects, ...params } = body

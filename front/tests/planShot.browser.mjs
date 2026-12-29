@@ -2887,7 +2887,7 @@ async function run(layout, index) {
       await produceStartImage({ page, list, canvas, shot, studio, query, read, send, controls, image, sameContent, api, baseline, compareEntries, effectiveSettings })
       if (produceStunt) {
         const { produceStuntSegments } = await import('./produceStuntSegments.mjs')
-        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send })
+        await produceStuntSegments({ page, studio, query, read, controls, canvas, shot, videoOwners, stuntFile, sameContent, detail, receipt, effectiveSettings, send, fixture })
       }
     }
     return
