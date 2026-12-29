@@ -38,6 +38,11 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
   const ids = [await submit(alternate), await submit(alternate)].sort()
   assert.equal(new Set([...ids, ...selectedIds]).size, 4)
   const deletion = process.argv.includes('--delete-report') && await import('./reportDeletion.mjs')
+  if (process.argv.includes('--recheck')) {
+    // 生成结果的默认展示名没有扩展名，先给原件一个可直接补传的名称。
+    const renamed = await page.request.patch(file(versions[2].file_id), { data: { name: 'third.mp4' } })
+    assert.ok(renamed.ok(), await renamed.text())
+  }
   const joint = deletion && await deletion.prepareJointReport({ b, read, save, copy, submit, versions, reports, page })
   const draft = await read(b())
   const doc = draft.document
@@ -79,8 +84,13 @@ export async function verifyFileImpacts({ page, b, read, save, controls, api, co
     assert.equal(await include.isChecked(), true)
   }
   if (joint) {
-    await deletion.verifyReportDeletion({ page, files, history, joint, read, reports, file, download, tasks })
-    return verifyNoCalls(await read(controls))
+    const upload = await deletion.verifyReportDeletion({ page, files, history, joint, read, reports, file, download, tasks })
+    verifyNoCalls(await read(controls))
+    if (upload) {
+      const { recheckReport } = await import('./recheckReport.mjs')
+      await recheckReport({ page, b, read, save, controls, copy, reports, download, file, joint, upload, verifyNoCalls })
+    }
+    return
   }
   await choose()
   const changed = await read(b())
