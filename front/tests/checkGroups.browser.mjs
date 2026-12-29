@@ -2,12 +2,24 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { browserOutput, chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
+import { startAssistant } from './appearanceAssistant.browser-helpers.mjs'
 import { openCanvasCard } from './generationCanvasWorkbench.browser-helpers.mjs'
 
 const fixture = join(await browserOutput('s10a-review-groups-'), 'clip.mp4')
+const joint = process.argv.includes('--joint-history')
+let historyRead
+let turns = 0
+const assistant = joint && await startAssistant(async (_, turn) => {
+  turns++
+  const read = turn.find(row => row.role === 'tool')
+  if (!read) return { role: 'assistant', tool_calls: [{ id: 'history', type: 'function', index: 0,
+    function: { name: 'read_canvas', arguments: JSON.stringify({ view: 'detail', card_type: 'review.check', include_history: true }) } }] }
+  historyRead = JSON.parse(read.content)
+  return { role: 'assistant', content: '已读取检查记录' }
+})
 const { api, studio, origin, device, cleanup } = await chapterDeliveryRuntime({
   prefix: 's10a-check-groups-', port: 19379, apiPort: 18379,
-  env: { CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
+  env: { ...(joint && { CANVAS_BROWSER_ASSISTANT_PROVIDER: assistant.url, CANVAS_JOINT_HISTORY: '1' }), CANVAS_DIRECT_CHECK: '1', CANVAS_BROWSER_SCENE_STORYBOARD: '1', CHAPTER_IDENTITY_TEST: '1', CANVAS_BROWSER_STORYBOARD_VIDEO_FIXTURE: fixture },
 })
 const page = await device()
 const controls = api + '/test/runtime-controls'
@@ -177,6 +189,19 @@ try {
   assert.match(await observation.innerText(), /0–1000 毫秒/)
   const reopened = await reports()
   for (const row of all) assert.deepEqual(reopened.find(report => report.id === row.id).results, row.results)
+  if (joint) {
+    await page.reload()
+    await page.getByRole('button', { name: '打开画布助手', exact: true }).click()
+    await page.getByRole('textbox', { name: '给画布助手发消息' }).fill('查回当前画布验收卡的衔接检查要求、版本和证据')
+    await page.getByRole('button', { name: '发送消息' }).click()
+    await page.getByText('已读取检查记录', { exact: true }).waitFor()
+    assert.equal(turns, 2)
+    const review = historyRead.cards.find(row => row.id === 'check')
+    const entry = review.recent_reports.find(row => row.report_id === seam.id)
+    assert.deepEqual(entry.joint_products.map(row => row.run_id), [versions.knock, versions.turn])
+    assert.equal(entry.requirements[0], seam.items[0].requirement)
+    assert.deepEqual(entry.results[0].observed_media, seam.results[0].observed_media)
+  }
   await page.goto('about:blank')
   const switchPlan = async (replaces, expected) => {
     const draft = await send(endpoint(''))
@@ -230,11 +255,44 @@ try {
   assert.deepEqual(sent[5].materials.map(row => row.modality), ['text', 'image'])
   assert.equal(sent[5].materials[0].text, '金色格纹')
   assert.deepEqual(sent[5].pixels, [[255, 215, 0]])
+  if (joint) {
+    const ranges = [{ start_ms: 2000, end_ms: 3000 }, { start_ms: 0, end_ms: 1000 }]
+    assert.deepEqual(seam.results[0].observed_media.map(row => row.evidence_range), ranges)
+    const reversed = [...seam.joint_products].reverse()
+    const products = reversed.map(({ run_id, node_id, position }) => ({ run_id, node_id, position }))
+    const path = suffix => endpoint('/checks/check/joint/' + suffix)
+    for (const [index, missing] of [null, '前段末尾', '后段开头'].entries()) {
+      const preview = await send(path('preview'), { products })
+      assert.equal(preview.estimated_calls, 1)
+      const receipt = await send(path('runs'), { products, request_id: crypto.randomUUID(),
+        basis_hash: preview.basis_hash, expected_calls: 1 })
+      const rows = await complete(7 + index)
+      assert.deepEqual(rows.find(row => row.id === seam.id), seam)
+      const report = rows.find(row => row.id === receipt.id)
+      assert.deepEqual(report.joint_products, reversed)
+      const [result] = report.results
+      const received = (await send(controls)).check_calls
+      assert.equal(received.length, 7 + index)
+      const { pixels } = received.at(-1)
+      assert.equal(pixels.length, 2)
+      assert.ok(pixels[0][2] > 240 && pixels[1][0] > 240)
+      if (missing) {
+        assert.equal(result.outcome, 'indeterminate')
+        assert.ok(result.message.includes(missing))
+        assert.deepEqual(result.observed_media.map(row => row.file_id), [reversed[index === 1 ? 1 : 0].file_id])
+      } else {
+        assert.deepEqual(result.observed_media.map(row => row.description), ['蓝色片尾', '红色片头'])
+        assert.deepEqual(result.observed_media.map(row => row.evidence_range), ranges)
+      }
+      console.log('joint', report.id, pixels, result.message)
+    }
+  }
   console.log('PASS', id)
 } catch (error) {
   console.log(JSON.stringify((await send(controls)).check_calls).slice(-2000))
   console.log((await page.locator('body').innerText()).slice(-1200))
   throw error
 } finally {
+  if (assistant) assistant.close()
   await cleanup()
 }

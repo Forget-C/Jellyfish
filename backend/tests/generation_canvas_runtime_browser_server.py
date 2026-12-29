@@ -109,6 +109,15 @@ def group_check_reply(payload, blocks):
         reply = {'outcome': 'risk', 'message': '接缝待核对', 'suggestion': '人工复核音轨',
                  'left': {'description': '红色片尾', 'start_ms': 2000, 'end_ms': 3000},
                  'right': {'description': '蓝色片头', 'start_ms': 0, 'end_ms': 1000}}
+        if os.getenv('CANVAS_JOINT_HISTORY'):
+            # 用实际收件决定描述，再逐侧缺失时点，核对业务是否拒绝完整结论。
+            for (side, suffix), pixel in zip((('left', '片尾'), ('right', '片头')), pixels, strict=True):
+                reply[side]['description'] = ('红色' if pixel[0] > 240 else '蓝色') + suffix
+            attempt = sum('left' in call for call in control['check_calls'])
+            if attempt == 3:
+                del reply['left']['end_ms']
+            elif attempt == 4:
+                del reply['right']['start_ms']
     else:
         evidence = [{'token': row['token'], 'description': row.get('text') or '画面可见',
                      **({'start_ms': 0, 'end_ms': 1000} if row['modality'] == 'video' else {})}
