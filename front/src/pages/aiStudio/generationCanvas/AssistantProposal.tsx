@@ -60,7 +60,7 @@ function referencedDraft(edit: CanvasAssistantChange, document: CanvasDocument) 
       after += part.id === target.segment_id ? edit.after : part.text ?? ''
     } else if (part.kind === 'reference') {
       const binding = card.input_bindings?.find(item => item.id === part.binding_id)
-      const label = promptReferenceLabel(document, binding)
+      const label = promptReferenceLabel(document, card.id, binding)
       if (!label) return
       before += label
       after += label

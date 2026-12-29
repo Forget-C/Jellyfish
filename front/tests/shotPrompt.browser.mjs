@@ -433,7 +433,7 @@ async function exercise() {
     }
   }
   await comparison.first().waitFor({ timeout: 5000 })
-  if (writingReference) assert.match(await comparison.first().textContent(), /foley.*noise.*敲门声/)
+  if (writingReference) assert.match(await comparison.first().textContent(), /@文本1.*foley.*noise.*敲门声/)
   assert.match(await comparison.first().textContent(), /手写雨夜/)
   assert.match(await comparison.first().textContent(), /雨夜的街道/)
   await comparison.first().getByRole('button', { name: '下一处' }).click()
