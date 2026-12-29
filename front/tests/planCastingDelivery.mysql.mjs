@@ -1,3 +1,4 @@
+import { fileCastingUses } from './fileCastingUses.mjs'
 import { appearanceSelection } from './appearance-selection.mjs'
 import { recordLookTrace } from './recordLookTrace.mjs'
 import { selectImage } from './lookConfirmations.mjs'
@@ -7,7 +8,8 @@ import assert from 'node:assert/strict'
 import { chapterDeliveryRuntime, storyboardRequests } from './browser-runtime.mjs'
 
 const librarySource = process.argv.includes('--library')
-const fileUses = process.argv.includes('--file-uses')
+const fileUndo = process.argv.includes('--file-undo')
+const fileUses = fileUndo || process.argv.includes('--file-uses')
 const journey = process.argv.includes('--casting-journey')
 const windowTrial = journey || process.argv.includes('--window')
 const exitSource = process.argv.includes('--exit-source')
@@ -21,7 +23,9 @@ assert.ok(!fileUses || !(produce || windowTrial), '文件用途样本独立执�
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  journey || fileUses
+  fileUndo
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:33218\/jellyfish_check_s12b18_\d+$/
+    : journey || fileUses
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:274[01]1\/jellyfish_check_s10b74_\w+$/
     : undoLinked
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24301\/jellyfish_check_s10b43_\w+$/
@@ -43,7 +47,7 @@ assert.match(
 const trace = process.argv.includes('--trace')
 const movie = journey && process.env.TMPDIR + '/sample.mp4'
 if (movie) execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=128x128:r=10:d=5', '-c:v', 'libx264', movie])
-const port = journey || fileUses ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = fileUndo ? 37418 : journey || fileUses ? (librarySource ? 27412 : 27402) : undoLinked ? 24302 : linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -704,6 +708,10 @@ async function run() {
     const url = studio + '/entities/character/' + young.character_id + '/looks'
     const look = (await read(url))[0]
     const [replacement, third] = look.images.filter((i) => !i.is_primary && i.id !== young.id)
+    if (fileUndo) {
+      const after = await read(canvasUrl)
+      await fileCastingUses({ read, device, studio, origin, current: original, after, young, old, stunt, right: replacement, buffers, phase: '首交' })
+    }
     const radio = (image) =>
       dialog
         .locator('figure')
@@ -721,6 +729,10 @@ async function run() {
     assert.deepEqual(await read(target), original)
     await radio(replacement).check()
     const changed = await save('保存到本次出镜')
+    if (fileUndo) {
+      const after = await read(canvasUrl)
+      await fileCastingUses({ read, device, studio, origin, current: await read(target), after, young, old, stunt, right: replacement, buffers, phase: '仅方案换图' })
+    }
     console.log('change', changed.revision, JSON.stringify(changed.production_objects))
     assert.deepEqual(changed.shared_looks, original.shared_looks)
   }
@@ -786,7 +798,6 @@ async function run() {
     assert.deepEqual(before.document.cards, after.document.cards)
     await check(after)
     if (fileUses) {
-      const { fileCastingUses } = await import('./fileCastingUses.mjs')
       await fileCastingUses({ read, device, studio, origin, current, after, young, old, stunt, right: affected.casting.photo, buffers })
     }
     await page.goto(origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id)
@@ -819,6 +830,17 @@ async function run() {
       verify = await castingVideos({ page, read, send, studio, controls, api, canvasUrl, young, buffers, stunt, movie, imageRun,
         right: affected.casting.photo, list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
     }
+    let late
+    if (fileUndo) {
+      late = { id: crypto.randomUUID(), type: 'content.image', type_version: 1, uploading: false, file_id: affected.casting.photo.file_id }
+      const document = structuredClone(after.document)
+      document.cards.push(late)
+      await send(canvasUrl, { request_id: crypto.randomUUID(), expected_revision: after.revision, document }, 'PUT')
+      const saved = await read(canvasUrl)
+      assert.deepEqual(saved.document.cards, document.cards)
+      assert.deepEqual(await read(target), current)
+      await fileCastingUses({ read, device, studio, origin, current, after: saved, young, old, stunt, right: affected.casting.photo, buffers, phase: '新增引用', late })
+    }
     const undo = new URL(response.url().replace('/apply-design?', '/undo-delivery?'))
     undo.searchParams.set('canvas_id', after.id)
     undo.searchParams.set('canvas_revision', (await read(canvasUrl)).revision)
@@ -829,8 +851,15 @@ async function run() {
     const restored = await read(canvasUrl)
     assert.deepEqual(rows(restored), rows(before))
     if (verify) await trial.preview(await verify(restored, before))
-    else assert.deepEqual(restored.document.cards, before.document.cards)
-    assert.deepEqual((await read(studio + '/files/' + affected.casting.photo.file_id)).canvas_locations, [])
+    else assert.deepEqual(restored.document.cards, late ? [...before.document.cards, late] : before.document.cards)
+    if (late) {
+      assert.deepEqual(await read(target), current)
+      await fileCastingUses({ read, device, studio, origin, current, after: restored, young, old, stunt, right: affected.casting.photo, buffers, phase: '撤销', late })
+      const final = await send(controls)
+      for (const key of ['analysis_calls', 'direction_calls', 'media_calls', 'calls'])
+        assert.deepEqual(final[key], callsBefore[key])
+      assert.deepEqual(await read(api + '/api/v1/film/tasks'), tasksBefore)
+    } else assert.deepEqual((await read(studio + '/files/' + affected.casting.photo.file_id)).canvas_locations, [])
     if (trial && !journey) await trial.retake()
     console.log('pass', current.id, current.revision, after.id, after.revision)
   }
