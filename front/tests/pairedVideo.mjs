@@ -111,6 +111,15 @@ export async function prepareTrial({ page, studio, path, query, plan, result, re
         '-vf', 'drawbox=c=lime:t=fill:enable=between(t\\,7\\,7.4),drawbox=c=blue:t=fill:enable=gte(t\\,7.5)',
         '-c:v', 'libx264', fixture + '/sample.mp4'])
     }
+    if (continuity) {
+      // 首交之外的手工补镜与前段同角色、相邻，但没有承接或素材引用。
+      const delivered = draft.document.cards.find(c => c.id === shot.id)
+      const person = { participant_id: 'corridor', identity: '林渡', costume: '蓝衣' }
+      delivered.participants = [...(delivered.participants ?? []), person]
+      draft.document.cards.push({ id: 'adjacent', type: 'direction.shot', name: '走廊补镜',
+        participants: [person], design_requirements: { continuity: '补镜独立备注' } })
+      draft.document.design_requirements = { ...draft.document.design_requirements, continuity: '共同要求蓝衣' }
+    }
     await save(b, draft)
     if (manualSeven) {
       const check = await read(b('/precheck'), { card_id: rear })

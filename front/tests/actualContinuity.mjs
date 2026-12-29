@@ -42,6 +42,7 @@ async function verify({ page, made, shot, b, read, save, controls, after, rear, 
   await button('镜头选片').click()
   await button('试看' + suffix).click()
   await results.getByText('实际连续性', { exact: true }).click()
+  await results.getByText('连续性 · 画布共同要求 · 共同要求蓝衣', { exact: true }).waitFor()
   const observation = results.getByLabel('实际观察' + suffix)
   await observation.fill(manual)
   assert.equal(calls.length, 0)
@@ -70,7 +71,10 @@ async function verify({ page, made, shot, b, read, save, controls, after, rear, 
   assert.ok(pixel[0] > 230 && pixel[1] < 20 && pixel[2] < 20)
   await results.getByText('直接使用卡片 · 未发现', { exact: true }).waitFor()
   assert.ok(JSON.stringify(user.content).includes(file))
-  assert.ok(!JSON.stringify(user.content).includes(manual))
+  for (const body of calls) {
+    assert.ok(!JSON.stringify(body.messages).includes(manual))
+    assert.ok(!JSON.stringify(body.messages).includes('补镜独立备注'))
+  }
   await button('加入手记草稿').click()
   const expected = manual + '\n助手建议 · ' + suggestion
   assert.equal(await observation.inputValue(), expected)
@@ -93,11 +97,24 @@ async function verify({ page, made, shot, b, read, save, controls, after, rear, 
     continuity_notes: { [shot.id]: { [file]: { observation: expected, decision: '接受差异' } } } })
   const target = draft.document.cards.find(c => c.id === shot.id)
   target.design_exceptions = { continuity: '本镜保留灰衣' }
-  draft.document.design_requirements = { ...draft.document.design_requirements, continuity: '共同要求蓝衣' }
+  await save(b, draft)
+  const local = await read(b())
+  assert.deepEqual(local.document, draft.document)
+  draft.revision = local.revision
+  draft.document.design_requirements = { ...draft.document.design_requirements, continuity: '共同要求黑衣' }
   await save(b, draft)
   const changed = await read(b())
   assert.deepEqual(changed.document, draft.document)
   await page.reload()
+  await button('画布成果').click()
+  if (await results.getByRole('button', { name: '按分镜' }).count()) await button('按分镜').click()
+  await results.getByRole('button', { name: '镜头选片' }).click()
+  await button('试看' + suffix).click()
+  await results.getByText('实际连续性', { exact: true }).click()
+  await results.getByText('连续性 · 局部例外 · 本镜保留灰衣', { exact: true }).waitFor()
+  assert.equal(await results.getByText(/共同要求黑衣/).count(), 0)
+  assert.equal(await results.getByLabel('素材备注' + suffix).inputValue(), remark)
+  await button('画布成果').click()
   const control = page.getByRole('complementary', { name: '生成控制' })
   await button('生成控制').click()
   const expand = control.getByRole('button', { name: draft.document.display_titles['card:' + shot.id] || shot.name, exact: true })
