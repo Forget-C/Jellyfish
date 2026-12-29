@@ -13,6 +13,12 @@ const provider = await startAssistant((messages, turn) => {
     { id: name, type: 'function', index: 0, function: { name, arguments: JSON.stringify(args) } },
   ] })
   if (!turn.some(item => item.tool_call_id === 'read_canvas')) return call('read_canvas', { view: 'detail' })
+  const detail = turn.find(item => item.tool_call_id === 'read_canvas')
+  if (detail.content.includes('明亮') && !turn.some(item => item.tool_call_id === 'preview_canvas_changes')) {
+    return call('preview_canvas_changes', { groups: [{ title: '调整光照', changes: [{ kind: 'edit_field',
+      change: { card_id: 'light', target: { kind: 'card_text' }, text: '柔和' },
+    }] }] })
+  }
   if (!turn.some(item => item.tool_call_id === 'ask_canvas_question')) return call('ask_canvas_question', {
     question: '修改哪张天气卡？', candidates: [{ card_id: 'rain' }, { card_id: 'fog' }],
   })
@@ -75,6 +81,9 @@ try {
   assert.ok(!stale.proposal)
   assert.deepEqual((await send(url)).document, replaced.document)
   await page.getByText(/所选卡片已移除/).first().waitFor()
+  await page.getByRole('button', { name: '关闭画布助手' }).click()
+  await page.locator('[data-card-id="new-rain"]').first().waitFor()
+  assert.equal(await page.locator('[data-card-id="rain"]').count(), 0)
   await page.goto(origin)
   const light = { id: 'light', type: 'content.text', text: '明亮' }
   const next = await send(studio + '/generation-canvases', { name: '气象' })
@@ -96,6 +105,9 @@ try {
   await ask()
   const mixed = received.at(-1).findLast(item => item.tool_call_id === 'read_canvas')
   assert.deepEqual(JSON.parse(mixed.content).target_card_ids, ['light'])
+  const preview = received.at(-1).findLast(item => item.tool_call_id === 'preview_canvas_changes')
+  assert.match(preview.content, /柔和/)
+  assert.deepEqual((await send(nextUrl)).document.cards.map(card => card.text), ['夜雨', '晨雾', '明亮'])
   await page.goto(origin)
   await reopen()
   await chooser.getByRole('button', { name: /fog/ }).click()
@@ -110,7 +122,11 @@ try {
   const changed = await completed(next.id, 1)
   assert.match(changed.reply, /内容已变化/)
   assert.equal(received.length, before)
-  assert.ok(!changed.proposal)
+  // 过期的天气答复不取消已经独立通过核对的光照预演，也不能扩大它。
+  assert.deepEqual(changed.proposal.groups.map(group => group.review_cards), [['light']])
+  assert.equal(changed.proposal.state, 'pending')
+  assert.equal(changed.proposal.after, '柔和')
+  assert.deepEqual((await send(nextUrl)).document.cards.map(card => card.text), ['改写的夜雨', '晨雾', '明亮'])
   console.log(canvas.id, stale.request_id, next.id, answered.request_id, changed.request_id)
 } finally {
   provider.close()
