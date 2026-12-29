@@ -93,3 +93,10 @@ def test_lifecycle_actions_cannot_be_declared():
 def test_claim_requires_a_distinct_round_identifier():
     with pytest.raises(ValueError, match="invalid_claim"):
         replace(CLAIM, round_id=" ")
+
+
+def test_api_and_worker_agree_on_feedback():
+    api = OperationDefinition("copy", 1, Input, lambda data: data)
+    worker = OperationDefinition("copy", 1, Input, lambda data, _: data, feedback=frozenset({"stage"}))
+    with pytest.raises(ValueError, match="capability_mismatch: copy@1 feedback"):
+        OperationRegistry.assemble_pair([api], [worker])
