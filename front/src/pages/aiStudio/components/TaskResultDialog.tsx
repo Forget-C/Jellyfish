@@ -129,7 +129,8 @@ function UsageReceipt({ usage }: { usage: TaskUsage }) {
 }
 
 /** 查看任务的历史结果，按受理时冻结的声明读取用户可见字段。 */
-export function TaskResultDialog({ taskId, open = true, onClose, simplification, task }: {
+export function TaskResultDialog({ taskId, open = true, onClose, simplification, task, historyFileId }: {
+  historyFileId?: string
   task?: TaskListItemRead
   taskId: string
   open?: boolean
@@ -164,6 +165,14 @@ export function TaskResultDialog({ taskId, open = true, onClose, simplification,
       <p style={{ overflowWrap: 'anywhere' }}>#{result.task_id} · <strong>{uiText({
         queued: '排队中', running: '运行中', succeeded: '已完成', failed: '失败', cancelled: '已取消',
       }[result.status])}</strong>{typeof result.progress === 'number' && ` · ${result.progress}%`}</p>
+      {historyFileId && <div>
+        {result.outputs?.filter(output => output.file_id === historyFileId).map(output =>
+          <p key={output.ordinal}>{uiText('结果序号 {{value}}', { value: output.ordinal + 1 })}</p>)}
+        <p>{typeof result.finished_at_ts === 'number'
+          ? uiText('结束时间（UTC）') + ' ' + new Date(result.finished_at_ts * 1000).toISOString().slice(0, 19).replace('T', ' ')
+          : uiText('结束时间未知')}</p>
+        <p>{result.usage ? uiText('费用未知') : uiText('用量未知 · 费用未知')}</p>
+      </div>}
       {result.initiator_user_id || result.operation_source || result.decision_user_id ? <Descriptions size="small" column={1}>
         {result.initiator_user_id ? <Descriptions.Item label={uiText('发起人')}>{result.initiator_user_id}</Descriptions.Item> : null}
         {result.decision_user_id ? <Descriptions.Item label={uiText('决定人')}>{result.decision_user_id}</Descriptions.Item> : null}

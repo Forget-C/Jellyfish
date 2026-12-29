@@ -211,6 +211,23 @@ export async function verifyQueueFile({ archiveFile, cancelFile, recovery, targe
   }
   await page.reload()
   await inspect(targetExit ? 'unknown' : 'history')
+  if (cancelFile === 'confirmed' || targetExit) {
+    const preview = page.getByRole('dialog')
+    await page.goto(new URL('/files?file=' + blue.id, page.url()).href)
+    await preview.getByText('未使用 · 0 处', { exact: true }).waitFor()
+    await page.goto(new URL('/files?file=' + red.id, page.url()).href)
+    await preview.getByText(targetExit ? '使用中 · 可见位置 1 处，完整使用情况未核清' : '仅历史使用', { exact: true }).waitFor()
+    if (targetExit) {
+      await preview.getByText(/结果未核清，保留依赖/).waitFor()
+    } else {
+      await preview.getByRole('button', { name: '查看输入任务' }).click()
+      const dialog = page.getByRole('dialog', { name: '任务结果' })
+      await dialog.getByText('已取消', { exact: true }).waitFor()
+      await dialog.getByText('用量未知 · 费用未知', { exact: true }).waitFor()
+      assert.equal(await dialog.getByText(/结果序号/).count(), 0)
+    }
+    await inspect(targetExit ? 'unknown' : 'history')
+  }
   const finished = await runs()
   assert.equal(finished.length, targetExit ? 4 : 2)
   for (const [i, receipt] of receipts.entries()) {
