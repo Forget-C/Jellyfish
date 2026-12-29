@@ -156,12 +156,12 @@ export function ShootingArt({ camera = false, acting = false, draftKey, projectI
       {!target && <Button disabled={busy || !first} onClick={() => first && choose(first.id)}>{acting ? t('编辑人物表演') : camera ? t('编辑摄影方向') : t('编辑美术与环境')}</Button>}
     </Space>
     {!acting && plan && <PlanAssistant projectId={projectId} key={plan.id} plan={plan}
-      designAction={active && <section aria-label={camera ? t('助手单场摄影') : t('助手单场美术')}>
-        {assistantTask && <p role="status">{camera ? t('已受理本场摄影') : t('已受理本场美术')} · {assistantTask}</p>}
-        {assistantTask && <p>{active.label} · {!current && <>{t('缺项')} · </>}
+      designAction={canPrepare => active && (canPrepare || assistantTask) && <section aria-label={camera ? t('助手单场摄影') : t('助手单场美术')}>
+        {assistantTask && <p>{camera ? t('已受理本场摄影') : t('已受理本场美术')} · {assistantTask}</p>}
+        {assistantTask && <p role="status" data-design-receipt={assistantTask}>{active.label} · {!current && <>{t('缺项')} · </>}
           {running ? progress && t(progress === 'queued' ? '已排队' : '正在执行') : stale ? t('依据已变化，仅可比较') : notice}
         </p>}
-        {!current && !dirty && !candidate && !review && !reveal && <>
+        {canPrepare && !current && !dirty && !candidate && !review && !reveal && <>
           <p>{active.label} · {camera
             ? t('复用本场已采用剧本、导演决定、画幅与摄影要求、风格、对象、美术、走位与共享空间文字。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')
             : t('复用本场已采用剧本、导演决定、方案风格与制作对象文字，不引用项目场所。最多两次文本请求，费用未知。停在候选核对，不生成媒体、不继续其他场次。')}</p>
