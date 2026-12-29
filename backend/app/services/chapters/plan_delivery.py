@@ -932,9 +932,12 @@ def _apply_field(context, key, choice):
 
 
 def _check_continuity(plan, fixed, history, shots, selected):
-    """共享同一剧本条目或转交物的变更不能拆选。重算关联，不能信任客户端筛选结果。"""
+    """共享同一选角、剧本条目或转交物的变更不能拆选。重算关联，不能信任客户端筛选结果。"""
     if not selected:
         return
+    # 只关联同一层的人选变更。换图、同名或已被局部选角覆盖都不扩大范围。
+    uses = {(obj.id, use.item_id, use.participant_id): use
+            for obj in plan.production_objects for use in obj.uses}
     links = {}
     for key, item in history.items():
         basis = fixed.shot_basis.get(key)
@@ -943,6 +946,18 @@ def _check_continuity(plan, fixed, history, shots, selected):
             continue
         old = basis.shot
         links[key] = set(old.item_ids + shot.item_ids)
+        for row in basis.appearances:
+            cast = row.casting
+            use = uses.get((row.object_id, row.item_id, row.participant_id))
+            if not cast or not use or use.action_cast or use.character_id != cast.character_id:
+                continue
+            if use.scene_cast:
+                if cast.scope == "scene" and cast.actor_id != use.scene_cast.actor_id:
+                    links[key].add(("scene", use.scene_id, use.participant_id, cast.character_id))
+            else:
+                actor = plan.plan_cast.get(cast.character_id)
+                if cast.scope == "plan" and cast.actor_id != (actor.id if actor else None):
+                    links[key].add(("plan", cast.character_id))
         for stage in (old.staging, shot.staging):
             if stage and stage.transfer:
                 links[key].add(("prop", stage.transfer.prop))

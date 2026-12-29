@@ -11,12 +11,15 @@ const windowTrial = process.argv.includes('--window')
 const exitSource = process.argv.includes('--exit-source')
 const withdraw = exitSource || process.argv.includes('--withdraw')
 const namesakes = process.argv.includes('--namesakes')
-const produce = withdraw || namesakes || process.argv.includes('--produce')
+const linked = process.argv.includes('--linked')
+const produce = linked || withdraw || namesakes || process.argv.includes('--produce')
 assert.ok(exitSource ? librarySource && !namesakes : !withdraw || !(namesakes || librarySource), '逐级撤回使用候选建档')
 assert.ok(!(produce && windowTrial), '请选择一种拍摄场景')
 assert.match(
   process.env.CANVAS_BROWSER_DATABASE_URL ?? '',
-  exitSource
+  linked
+    ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:24001\/jellyfish_check_s10b40_\w+$/
+    : exitSource
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21301\/jellyfish_check_s10b13_\w+$/
     : withdraw
     ? /^mysql\+aiomysql:\/\/[^/]+@127\.0\.0\.1:21201\/jellyfish_check_s10b12_\w+$/
@@ -30,7 +33,7 @@ assert.match(
 )
 
 const trace = process.argv.includes('--trace')
-const port = exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
+const port = linked ? 24002 : exitSource ? 21302 : withdraw ? 21202 : namesakes ? 21102 : windowTrial ? (librarySource ? 21412 : 21402) : produce ? (librarySource ? 20412 : 20402) : librarySource ? 32445 : 32444
 const lines = [
   '青年林渡向门右递出怀表。',
   '老年林渡拄着手杖接住怀表。',
@@ -75,7 +78,8 @@ const { device, tasks, log } = recordLookTrace(newDevice, output, trace)
 let browserPage
 async function run() {
   if (windowTrial) console.log('分析一次、候选一次出图或副本零次。初检共享两用不发。只换窗右，交付共享三处、新图一处。两次明确授权各一编辑，依序手势、表情。撤销只恢复交付，保留已拍运行，复拍两用共享。')
-  if (exitSource) console.log('分析一次，导入和交付不发图。撤原项目权限后发项目副本，采用片段定妆照，换主图仍发原定妆照。撤当前项目权限、原件缺失及暂不可读都不新增任务，恢复原图、重选本镜各发一次，停止后只发文字。')
+  if (linked) console.log('准备分析与候选各一次，门左窗右共换人和图，漏选拒绝、失效项保留、独立拍法可改。交付不发图，分别授权两镜各一次编辑。')
+  else if (exitSource) console.log('分析一次，导入和交付不发图。撤原项目权限后发项目副本，采用片段定妆照，换主图仍发原定妆照。撤当前项目权限、原件缺失及暂不可读都不新增任务，恢复原图、重选本镜各发一次，停止后只发文字。')
   else if (withdraw) console.log('分析一次、建档一次。保留青年林渡演员和原件，只发本次、片段、镜头、本场各一图，明确不用仅发文字，解除后先主图，再选同名套别的右侧默认，预检和重读不增加任务。')
   else if (namesakes) console.log('分析与建档各一次，保留两身份共用青衣，交付与候选不制作。多解选门右白衣、唯一选门左青衣，各确认一次单图编辑，禁止混发、模型判名与重开重发。')
   else if (produce) console.log('准备分析一次，候选建档出图一次或副本零次。保留 gate 同镜门左青年递表、门右老年接表，按此顺序只发两张非主图，预检前后无调用，确认后一次编辑，重读不重发。')
@@ -282,6 +286,8 @@ async function run() {
       }
     }
   }
+  const replacement = crypto.randomUUID()
+  if (linked) await send(studio + '/entities/actor', { id: replacement, project_id, name: '夏河' })
   for (const name of ['林雨', '阿武']) await send(studio + '/entities/actor', { id: crypto.randomUUID(), project_id, name })
   await page.goto(origin + '/projects/canvas-project?tab=chapters')
   await button(/新建章节/).click()
@@ -317,7 +323,8 @@ async function run() {
       },
       {
         id: 'mirror',
-        participants: [person('left', '递表者', '窗左'), namesakes ? { id: 'right', name: '接表者', position: '窗右', identity_id: qing.id } : person('right', '接表者', '窗右')],
+        participants: [person('left', '递表者', '窗左'), namesakes ? { id: 'right', name: '接表者', position: '窗右', identity_id: qing.id } : person('right', '接表者', '窗右'),
+          ...(linked ? [{ id: 'other', name: '青年林渡', position: '楼下', identity_id: qing.id }] : [])],
         items: [
           { id: 'pass', kind: 'action', text: '左边林渡递出怀表，右边林渡接住。', participant_ids: ['left', 'right'] },
           {
@@ -332,9 +339,9 @@ async function run() {
           {
             id: 'again',
             kind: 'dialogue',
-            participation: { left: { roles: ['speaker'] } },
+            participation: { [linked ? 'other' : 'left']: { roles: ['speaker'] } },
             text: '别弄丢了。',
-            participant_ids: ['left'],
+            participant_ids: [linked ? 'other' : 'left'],
           },
         ],
       },
@@ -348,7 +355,7 @@ async function run() {
       'PATCH',
     )
   }
-  let choices
+  let choices, namesakePhoto
   const buffers = new Map()
   const prepare = async (name, colors, view_angle, id = crypto.randomUUID()) => {
     const roles = studio + '/entities/character'
@@ -379,12 +386,14 @@ async function run() {
       images.push({
         upload_id: (await response.json()).data,
         view_angle,
-        actual_actor_id: name === '青衣' ? actor?.id : undefined,
+        actual_actor_id: linked && color === 'purple' ? replacement : name === '青衣' ? actor?.id : undefined,
       })
     }
     const look = await send(url + '/confirm-uploads', { name, images, request_id: crypto.randomUUID() })
-    if (withdraw && name === '青衣' && !choices) choices = look.images
-    return { ...look.images[1], character_id: id }
+    if ((linked || withdraw) && name === '青衣' && !choices) choices = look.images
+    const member = linked && name === '青衣' ? look.images.find(i => !i.is_primary && i.actual_actor?.id === actor.id) : look.images[1]
+    if (linked && name === '白衣') namesakePhoto = look.images.find(i => i.id !== member.id)
+    return { ...member, character_id: id }
   }
   const youngRole = crypto.randomUUID()
   await send(studio + '/entities/character', { id: youngRole, name: '青衣', project_id })
@@ -407,7 +416,7 @@ async function run() {
     return reread
   }
   await save('保存方案')
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(linked ? 18000 : 7000)
   const place = (label) => '.*· ' + (!produce && label === '老年林渡' ? 2 : 1) + ' · #. ' + label
   const open = (label) => button(new RegExp('选用定妆照' + place(label))).click()
   const dialog = page.getByRole('dialog', { name: /选用定妆照/ })
@@ -425,7 +434,10 @@ async function run() {
       young = await prepare('青衣', ['red', 'green', 'orange', 'purple'], 'RIGHT', youngRole)
     }
     await open(label)
-    await dialog.getByRole('radio', { name: angle }).check()
+    if (linked) {
+      const image = role === '青衣' ? young : old
+      await dialog.locator('figure').filter({ has: page.locator('img[src*="' + image.file_id + '"]') }).getByRole('radio').check()
+    } else await dialog.getByRole('radio', { name: angle }).check()
     await dialog.getByLabel('参考用途').fill(purpose)
     await dialog.getByLabel('参考顺序').fill(String(order))
     await dialog.getByLabel('带入方案形象').check()
@@ -448,6 +460,17 @@ async function run() {
   const selected = right.production_objects.flatMap(o => o.uses).find(u => u.participant_id === 'right')
   assert.equal(selected.look_photo.purpose, '表情')
   assert.deepEqual(right.shared_looks, initial.shared_looks)
+
+  if (linked) {
+    await button(/选用制作角色.*· 5 · #3 青年林渡/).click()
+    await page.getByRole('radio', { name: '白衣' }).check()
+    await save('本场选用')
+    await button(/选用定妆照.*· 5 · #3 青年林渡/).click()
+    await dialog.locator('figure').filter({ has: page.locator('img[src*="' + namesakePhoto.file_id + '"]') }).getByRole('radio').check()
+    await dialog.getByLabel('参考用途').fill('楼下对白')
+    await dialog.getByLabel('参考顺序').fill('1')
+    await save('保存到本次出镜')
+  }
 
   {
     // 第六个位置是窗左翻窗。核对其余位置未继承动作替身。
@@ -490,7 +513,7 @@ async function run() {
       ['say', ['递表者 · 窗左']],
       ['jump', ['递表者 · 窗左']],
       ['land', ['递表者 · 窗左']],
-      ['again', ['递表者 · 窗左']],
+      ['again', [linked ? '青年林渡 · 楼下' : '递表者 · 窗左']],
     ]) {
       await button('手写一镜').click()
       await page.getByLabel('镜头剧本位置').selectOption(id)
@@ -544,10 +567,10 @@ async function run() {
         await page.getByLabel('片段替身').fill('阿武')
       }
       const result = await save('保存镜头')
-      if ((produce && id === 'give') || (windowTrial && id === 'pass')) {
+      if ((produce && id === 'give') || ((windowTrial || linked) && id === 'pass')) {
         await button('图片与外部制作').last().click()
         await page.getByLabel('制作用途').selectOption('image')
-        await page.getByLabel('制作要求').fill(windowTrial ? '窗左手势，窗右表情' : '青年递表，老年接表')
+        await page.getByLabel('制作要求').fill(id === 'pass' ? '窗左手势，窗右表情' : '青年递表，老年接表')
         await save('保存制作位置')
       }
       console.log('shot', result.revision, JSON.stringify(result.shots.at(-1).staging))
@@ -593,6 +616,12 @@ async function run() {
       { young: ['递表', 1, 'RIGHT'], left: ['手势', 1, 'RIGHT'], right: ['表情', 2, 'RIGHT'] },
     )
     await button('适应全部').waitFor()
+    if (linked) {
+      const { linkedCasting } = await import('./linkedCasting.mjs')
+      return linkedCasting({ page, read, send, studio, controls, api, canvasUrl, target, cv, rec, button,
+        callsBefore, tasksBefore, young, old, namesakePhoto, replacement, actor, buffers, photo: choices.find(i => i.actual_actor?.id === replacement),
+        list: origin + '/projects/canvas-project?tab=chapters&canvases=' + chapter.id })
+    }
     if (produce) {
       const { produceCasting } = namesakes ? await import('./produceNamesakes.mjs') : await import('./produceCasting.mjs')
       return produceCasting({
