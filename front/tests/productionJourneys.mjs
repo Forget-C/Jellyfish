@@ -11,6 +11,7 @@ const batchTickets = {
   '--lost-runs': 28, '--worker-restart': 29, '--external-unknown': 30, '--cancellation': 32,
   '--publication': 37, '--ownership': 42, '--queue-file': 67, '--target-exit': 68,
   '--cancel-file': cancellationServer, '--confirm-cancel-file': cancellationServer, '--stop-file': cancellationServer,
+  '--batch-input': { prefix: 's12b56-', port: 41256, apiPort: 51256 },
   '--queue-race': { prefix: 's12b38-', port: 23842, apiPort: 23843 },
   '--takeover-file': { prefix: 's12b30-', port: 41230, apiPort: 51230 },
   '--archive-file': { prefix: 's12b27-', port: 41227, apiPort: 51227 },
@@ -25,11 +26,11 @@ export function batchJourney(args) {
   const recoverFile = mode === '--recover-file'
   const takeoverFile = mode === '--takeover-file'
   const archiveFile = takeoverFile || mode === '--archive-file'
-  const queueFile = mode === '--delete-input' || mode === '--queue-race' || archiveFile || !!cancelFile || recoverFile || targetExit || mode === '--queue-file'
+  const queueFile = mode === '--delete-input' || ['--queue-race', '--batch-input'].includes(mode) || archiveFile || !!cancelFile || recoverFile || targetExit || mode === '--queue-file'
   const ownership = mode === '--ownership'
   const dynamic = mode === '--dynamic'
   return {
-    queueRace: mode === '--queue-race', takeoverFile, archiveFile, cancelFile,
+    queueRace: ['--queue-race', '--batch-input'].includes(mode), takeoverFile, archiveFile, cancelFile,
     server: typeof batchTickets[mode] === 'number' ? server(batchTickets[mode]) : batchTickets[mode],
     recoverFile, selection: !!mode && !dynamic, dynamic,
     usage: mode === '--usage', subset: mode === '--subset', lostRuns: mode === '--lost-runs',
@@ -85,6 +86,7 @@ const shotTickets = {
   'five-versions history-check file-impacts delete-report': { prefix: 's12b47-', port: 41247, apiPort: 51247 },
   'five-versions history-check file-impacts delete-report recheck': { prefix: 's12b48-', port: 41248, apiPort: 51248 },
   'five-versions history-check file-impacts batch-review': { prefix: 's12b53-', port: 41253, apiPort: 51253 },
+  'five-versions history-check file-impacts batch-review batch-changes': { prefix: 's12b56-', port: 41256, apiPort: 51256 },
   'five-versions history-check file-impacts batch-review accept-batch': { prefix: 's12b55-', port: 41255, apiPort: 51255 },
   'five-versions history-check file-impacts batch-review estimates': { prefix: 's12b54-', port: 41254, apiPort: 51254 },
   'five-versions history-check delete-output': { prefix: 's12b44-', port: 41244, apiPort: 51244 },
