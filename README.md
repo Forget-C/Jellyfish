@@ -30,12 +30,12 @@
 
 A production workspace for AI short dramas. Divide a chapter into scenes, prepare visual references and generate candidate frames on a storyboard canvas. The interface supports Chinese (default) and English.
 
-[Quick start](#quick-start) · [Local development](docs/development/guides/local-development.md) · [❤️ Sponsor](#sponsorship)
+[Website](https://stats.jellyfishai.cc/r/en-home) · [Quick start](#quick-start) · [Local development](docs/development/guides/local-development.md) · [❤️ Sponsor](#sponsorship)
 
 ## What is Jellyfish?
 
 <p align="center">
-  <a href="site/static/images/sea-letter/canvas-walkthrough.mp4"><img src="docs/img/canvas-walkthrough.gif" width="960" alt="Storyboard canvas demo showing the shot description and a candidate frame of Lin Xia reading a letter on the platform" /></a>
+  <a href="https://stats.jellyfishai.cc/r/en-demo"><img src="docs/img/canvas-walkthrough.gif" width="960" alt="Storyboard canvas demo showing the shot description and a candidate frame of Lin Xia reading a letter on the platform" /></a>
 </p>
 
 Jellyfish helps short-drama creators turn a script into shots. Split a chapter into scenes, choose visual references for each scene, then generate and compare frames on the storyboard. Here, the shot description and references guide the image of Lin Xia reading a letter on the platform.
@@ -54,12 +54,12 @@ Jellyfish helps short-drama creators turn a script into shots. Split a chapter i
 <table>
   <tr>
     <td width="32%" align="center" valign="middle">
-      <a href="https://go.apimart.ai/gh-jellyfish">
+      <a href="https://stats.jellyfishai.cc/r/en-apimart">
         <img src="docs/img/apimart.png" alt="APIMart" width="300" />
       </a>
     </td>
     <td valign="middle">
-      <strong>Thanks to APIMart for sponsoring this project!</strong> APIMart is a low-cost API platform for AI image and video generation. GPT-Image-2 starts at $0.0085 per image, or 115+ images per dollar. Nano Banana 2 starts at $0.012 per image, or 80+ images per dollar, with fast generation and long-term stability. One async API covers both image and video: submit a task, get an ID, and fetch results via callback. Batch tens of thousands of images without timeouts, and switch models without changing code. Pay as you go, with no monthly fee — <a href="https://go.apimart.ai/gh-jellyfish">sign up through this registration link</a> to get started.
+      <strong>Thanks to APIMart for sponsoring this project!</strong> APIMart is a low-cost API platform for AI image and video generation. GPT-Image-2 starts at $0.0085 per image, or 115+ images per dollar. Nano Banana 2 starts at $0.012 per image, or 80+ images per dollar, with fast generation and long-term stability. One async API covers both image and video: submit a task, get an ID, and fetch results via callback. Batch tens of thousands of images without timeouts, and switch models without changing code. Pay as you go, with no monthly fee — <a href="https://stats.jellyfishai.cc/r/en-apimart">sign up through this registration link</a> to get started.
     </td>
   </tr>
 </table>
@@ -111,7 +111,7 @@ cp deploy/compose/.env.example deploy/compose/.env
 docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.yml up --build -d
 ```
 
-Open [Jellyfish](http://localhost:7788), go to **Projects** and [create your first project](site/content/docs/guide/first-project.md). [Configure a model](site/content/docs/getting-started/model-setup.md) before generating media.
+Open [Jellyfish](http://localhost:7788), go to **Projects** and [create your first project](https://stats.jellyfishai.cc/r/en-project). [Configure a model](https://stats.jellyfishai.cc/r/en-model) before generating media.
 
 [Deployment guide](site/content/docs/getting-started/docker.md) · [Canvas MCP](site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布) · [OpenAPI client](docs/development/guides/openapi.md)
 

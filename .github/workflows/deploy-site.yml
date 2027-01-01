@@ -53,6 +53,9 @@ jobs:
           hugo mod verify
 
       - name: Build
+        env:
+          HUGO_UMAMI_ID: ${{ vars.UMAMI_ID }}
+          HUGO_ANALYTICS_URL: ${{ vars.ANALYTICS_URL }}
         run: hugo --minify --baseURL "${{ steps.pages.outputs.base_url }}/"
 
       - name: Upload Pages Artifact

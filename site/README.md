@@ -71,3 +71,7 @@ SITE_BASE_URL=http://127.0.0.1:1317/Jellyfish/ node site/tests/docs-navigation.b
 - 默认分享图：`static/images/og-default.svg`
 - 站点级元信息：`hugo.yaml`
 - 自定义 head 补充：`layouts/_partials/custom/head-end.html`
+
+## 官网、README 和广告统计
+
+默认关闭。只在 GitHub Pages 生产构建中配置统计，开发预览和 Jellyfish 应用不加载统计脚本。部署、报表和回退见[统计维护指南](analytics/README.md)。

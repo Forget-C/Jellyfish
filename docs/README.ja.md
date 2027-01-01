@@ -30,12 +30,12 @@
 
 AI ショートドラマの制作ワークスペースです。章の本文をシーンに分け、参考素材をそろえ、絵コンテのキャンバスで候補画像を生成します。画面の表示言語は中国語（初期設定）と英語です。
 
-[クイックスタート](#クイックスタート) · [ローカル開発](development/guides/local-development.md) · [❤️ 支援する](#プロジェクトへの支援)
+[公式サイト](https://stats.jellyfishai.cc/r/ja-home) · [クイックスタート](#クイックスタート) · [ローカル開発](development/guides/local-development.md) · [❤️ 支援する](#プロジェクトへの支援)
 
 ## Jellyfish とは？
 
 <p align="center">
-  <a href="../site/static/images/sea-letter/canvas-walkthrough.mp4"><img src="img/canvas-walkthrough.gif" width="960" alt="絵コンテ上でカットの説明を確認し、ホームで手紙を読む林夏のフレームをプレビューする様子" /></a>
+  <a href="https://stats.jellyfishai.cc/r/ja-demo"><img src="img/canvas-walkthrough.gif" width="960" alt="絵コンテ上でカットの説明を確認し、ホームで手紙を読む林夏のフレームをプレビューする様子" /></a>
 </p>
 
 Jellyfish はショートドラマの脚本を絵コンテにする制作ツールです。章をシーンに分け、それぞれに人物や場所、小道具の参考画像を選び、絵コンテ上でフレームを生成して見比べられます。デモでは、カットの説明と参考画像をもとに、ホームで手紙を読む林夏の姿を描いています。
@@ -54,12 +54,12 @@ Jellyfish はショートドラマの脚本を絵コンテにする制作ツー�
 <table>
   <tr>
     <td width="32%" align="center" valign="middle">
-      <a href="https://go.apimart.ai/gh-jellyfish">
+      <a href="https://stats.jellyfishai.cc/r/ja-apimart">
         <img src="img/apimart.png" alt="APIMart" width="300" />
       </a>
     </td>
     <td valign="middle">
-      <strong>本プロジェクトにご協賛いただいた APIMart に感謝します！</strong>APIMart は、AI による画像・動画生成に特化した低価格の API プラットフォームです。GPT-Image-2 は 1 枚あたり 0.0085 米ドルからで、1 ドルで 115 枚以上生成できます。Nano Banana 2 は 1 枚あたり 0.012 米ドルからで、1 ドルで 80 枚以上生成でき、高速かつ長期にわたって安定した画像生成が可能です。画像と動画の両方に対応する共通の非同期 API で、タスクを送信して ID を取得し、コールバックで結果を受け取れます。数万枚の画像をタイムアウトなしで一括処理でき、コードを変更せずにモデルを切り替えられます。月額料金のない従量課金制で、<a href="https://go.apimart.ai/gh-jellyfish">こちらのリンクから登録</a>すればすぐに利用できます。
+      <strong>本プロジェクトにご協賛いただいた APIMart に感謝します！</strong>APIMart は、AI による画像・動画生成に特化した低価格の API プラットフォームです。GPT-Image-2 は 1 枚あたり 0.0085 米ドルからで、1 ドルで 115 枚以上生成できます。Nano Banana 2 は 1 枚あたり 0.012 米ドルからで、1 ドルで 80 枚以上生成でき、高速かつ長期にわたって安定した画像生成が可能です。画像と動画の両方に対応する共通の非同期 API で、タスクを送信して ID を取得し、コールバックで結果を受け取れます。数万枚の画像をタイムアウトなしで一括処理でき、コードを変更せずにモデルを切り替えられます。月額料金のない従量課金制で、<a href="https://stats.jellyfishai.cc/r/ja-apimart">こちらのリンクから登録</a>すればすぐに利用できます。
     </td>
   </tr>
 </table>
@@ -111,7 +111,7 @@ cp deploy/compose/.env.example deploy/compose/.env
 docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.yml up --build -d
 ```
 
-[Jellyfish](http://localhost:7788) を開き、プロジェクト一覧から[最初のプロジェクトを作成](../site/content/docs/guide/first-project.md)します。画像や動画を生成する前に[モデルを設定](../site/content/docs/getting-started/model-setup.md)してください。
+[Jellyfish](http://localhost:7788) を開き、プロジェクト一覧から[最初のプロジェクトを作成](https://stats.jellyfishai.cc/r/ja-project)します。画像や動画を生成する前に[モデルを設定](https://stats.jellyfishai.cc/r/ja-model)してください。
 
 [デプロイガイド](../site/content/docs/getting-started/docker.md) · [キャンバス MCP](../site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布) · [OpenAPI クライアント](development/guides/openapi.md)
 

@@ -1,0 +1,1705 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Jellyfish · 数据中心</title>
+    <style nonce="NONCE_VALUE">
+      :root {
+        --ink: #19243b;
+        --muted: #657189;
+        --line: #e2e7f1;
+        --bg: #f5f7fc;
+        --blue: #4558dd;
+        --mint: #088774;
+        --violet: #8451c4;
+        --orange: #b45a1b;
+        --wash: #edf0ff;
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'Segoe UI',
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+        color: var(--ink);
+        background: var(--bg);
+        font-variant-numeric: tabular-nums;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body,
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      a {
+        color: var(--blue);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      svg {
+        display: block;
+      }
+      .icon {
+        width: 19px;
+        height: 19px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.75;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+        flex: none;
+      }
+      button,
+      input,
+      select {
+        color: inherit;
+        font: inherit;
+        background: #fff;
+        border: 1px solid #d9dfec;
+        border-radius: 9px;
+        padding: 8px 13px;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        white-space: nowrap;
+        font-weight: 500;
+      }
+      button:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+      button:where(:hover:not(:disabled)) {
+        background: var(--wash);
+      }
+      :focus-visible {
+        outline: 3px solid #8297fa;
+        outline-offset: 2px;
+      }
+      .primary {
+        color: white;
+        background: var(--blue);
+        border-color: var(--blue);
+      }
+      .primary:hover:not(:disabled) {
+        background: #3144bf;
+      }
+      small,
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      h1 {
+        font-size: 26px;
+        letter-spacing: -0.7px;
+        line-height: 1.35;
+      }
+      h2 {
+        font-size: 17px;
+        letter-spacing: -0.3px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        font-size: 21px;
+        font-weight: 740;
+        letter-spacing: -0.65px;
+      }
+      .mark {
+        width: 38px;
+        height: 38px;
+        flex: none;
+      }
+      #login {
+        min-height: 100vh;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        padding: 22px;
+        background:
+          radial-gradient(ellipse at 25% 10%, #dde7ff, transparent 48%),
+          radial-gradient(ellipse at 88% 92%, #dcf4ee, transparent 45%), #f4f6fc;
+      }
+      form {
+        max-width: 418px;
+        width: 100%;
+        background: #fff;
+        padding: 38px;
+        border: 1px solid var(--line);
+        border-radius: 22px;
+        box-shadow: 0 20px 70px #233e7712;
+      }
+      form .brand {
+        margin-bottom: 36px;
+      }
+      form p {
+        margin: 8px 0 26px;
+      }
+      form input,
+      form button {
+        width: 100%;
+        height: 46px;
+        margin-top: 9px;
+      }
+      form label {
+        font-weight: 600;
+      }
+      form button {
+        margin-top: 20px;
+      }
+      [role='alert'] {
+        color: #ac3434;
+        margin-top: 12px;
+      }
+      [role='alert']:empty {
+        display: none;
+      }
+      aside {
+        width: 215px;
+        position: fixed;
+        inset: 0 auto 0 0;
+        background: #fff;
+        display: flex;
+        flex-direction: column;
+        padding: 26px 16px 18px;
+        border-right: 1px solid var(--line);
+        z-index: 2;
+      }
+      aside .brand {
+        padding-left: 10px;
+      }
+      aside .brand::after {
+        content: '';
+        flex: 1;
+      }
+      nav {
+        margin-top: 42px;
+        display: grid;
+        gap: 6px;
+      }
+      nav button,
+      .asideFoot > * {
+        border: 0;
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 13px;
+        color: #505e77;
+        padding: 12px 15px;
+        border-radius: 10px;
+      }
+      nav button[aria-current] {
+        color: var(--blue);
+        background: var(--wash);
+        font-weight: 650;
+      }
+      .asideFoot {
+        margin-top: auto;
+        padding-top: 12px;
+        border-top: 1px solid var(--line);
+      }
+      .asideFoot > * {
+        width: 100%;
+      }
+      .asideFoot a:hover {
+        background: var(--bg);
+        text-decoration: none;
+      }
+      .asideFoot a .icon:last-child {
+        margin-left: auto;
+        width: 15px;
+      }
+      main {
+        margin-left: 215px;
+        min-width: 0;
+      }
+      .workspace {
+        max-width: 1540px;
+        margin: auto;
+        padding: 34px clamp(22px, 3vw, 50px) 40px;
+      }
+      header,
+      .row,
+      .tools,
+      .legend,
+      .filters,
+      .statTop {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      header,
+      .row,
+      .statTop {
+        justify-content: space-between;
+      }
+      header {
+        margin-bottom: 24px;
+      }
+      header p {
+        margin-top: 6px;
+      }
+      .tools {
+        gap: 9px;
+      }
+      .times {
+        display: flex;
+        gap: 3px;
+        background: #e8ecf5;
+        padding: 4px;
+        border-radius: 10px;
+      }
+      .times button {
+        padding: 5px 12px;
+        background: transparent;
+        border: 0;
+        font-size: 13px;
+        color: #52617a;
+        border-radius: 7px;
+      }
+      .times button[aria-pressed='true'] {
+        background: white;
+        box-shadow: 0 1px 4px #18244b17;
+        color: var(--ink);
+        font-weight: 650;
+      }
+      #reload {
+        padding: 10px;
+      }
+      .filters {
+        margin-bottom: 18px;
+        gap: 9px;
+      }
+      .filters label {
+        color: var(--muted);
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .filters select {
+        max-width: 190px;
+        color: var(--ink);
+      }
+      .filters:empty {
+        display: none;
+      }
+      .grid {
+        display: grid;
+        gap: 18px;
+      }
+      .cards {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      .panel {
+        background: white;
+        border: 1px solid var(--line);
+        border-radius: 15px;
+        min-width: 0;
+        padding: 20px 22px;
+        box-shadow: 0 2px 4px #26387003;
+      }
+      .stat {
+        padding: 18px 20px;
+        min-width: 0;
+      }
+      .statTop {
+        color: #4e5c74;
+        font-weight: 550;
+        gap: 6px;
+      }
+      .statTop span {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .stamp {
+        display: grid;
+        place-items: center;
+        border-radius: 9px;
+        width: 32px;
+        height: 32px;
+        background: color-mix(in srgb, currentColor 10%, white);
+      }
+      .blue {
+        color: var(--blue);
+      }
+      .teal {
+        color: var(--mint);
+      }
+      .purple {
+        color: var(--violet);
+      }
+      .amber {
+        color: var(--orange);
+      }
+      .stat strong {
+        font-size: clamp(25px, 2.2vw, 34px);
+        letter-spacing: -1px;
+        line-height: 1.45;
+      }
+      .stat .row {
+        margin: 13px 0 3px;
+        gap: 4px;
+      }
+      .spark {
+        width: 34%;
+        max-width: 95px;
+        height: 32px;
+      }
+      .split {
+        grid-template-columns: minmax(0, 1.94fr) minmax(280px, 1fr);
+      }
+      .halves {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .chartTitle {
+        min-height: 32px;
+      }
+      .legend {
+        gap: 16px;
+        font-size: 13px;
+        color: #45536b;
+      }
+      .legend span {
+        display: inline-flex;
+        gap: 7px;
+        align-items: center;
+      }
+      .legend i {
+        display: inline-block;
+        width: 14px;
+        border-top: 3px solid;
+        border-radius: 2px;
+      }
+      .legend span + span i {
+        border-top-style: dashed;
+      }
+      .graph {
+        position: relative;
+        margin-top: 12px;
+      }
+      .graph svg {
+        width: 100%;
+        height: 253px;
+        touch-action: pan-y;
+      }
+      .graph text {
+        font-size: 11px;
+        fill: var(--muted);
+      }
+      .tip {
+        position: absolute;
+        pointer-events: none;
+        top: 5px;
+        border-radius: 9px;
+        background: #17243bf5;
+        color: white;
+        padding: 10px 14px;
+        box-shadow: 0 4px 14px #23335a26;
+        font-size: 13px;
+      }
+      .tip p {
+        display: flex;
+        justify-content: space-between;
+        gap: 22px;
+        margin-top: 4px;
+      }
+      .chartNote {
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 6px;
+      }
+      .rank {
+        padding: 10px 0 4px;
+      }
+      .rank .row {
+        gap: 8px;
+        margin-bottom: 6px;
+        flex-wrap: nowrap;
+      }
+      .rank .row span {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .rank b {
+        font-size: 13px;
+      }
+      progress {
+        display: block;
+        width: 100%;
+        height: 6px;
+        appearance: none;
+        border: none;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #edf1f8;
+      }
+      progress::-webkit-progress-bar {
+        background: #edf1f8;
+      }
+      progress::-webkit-progress-value {
+        background: #697af1;
+        border-radius: 8px;
+      }
+      progress::-moz-progress-bar {
+        background: #697af1;
+      }
+      .panel > .muted {
+        margin-top: 5px;
+      }
+      .panel h2 + small {
+        font-size: 12px;
+      }
+      .scroller {
+        max-height: 510px;
+        overflow: auto;
+        margin: 14px -22px -10px;
+        padding-bottom: 2px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        text-align: right;
+        white-space: nowrap;
+        font-size: 13px;
+      }
+      th,
+      td {
+        border-bottom: 1px solid #edf0f6;
+        padding: 12px 15px;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        font-weight: 500;
+        color: #5a6780;
+        background: #f8f9fc;
+      }
+      td:first-child,
+      th:first-child {
+        text-align: left;
+        padding-left: 22px;
+      }
+      td:last-child,
+      th:last-child {
+        padding-right: 22px;
+      }
+      td:first-child {
+        white-space: normal;
+        overflow-wrap: anywhere;
+        min-width: 100px;
+      }
+      tbody tr:last-child td {
+        border-bottom: 0;
+      }
+      tbody tr:hover {
+        background: #f7f9ff;
+      }
+      .empty {
+        min-height: 142px;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 8px;
+        text-align: center;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .empty .icon {
+        width: 29px;
+        height: 29px;
+        color: #8897b2;
+      }
+      .link {
+        border: 0;
+        color: var(--blue);
+        font-size: 13px;
+        padding: 4px 0;
+        gap: 4px;
+      }
+      .link .icon {
+        width: 15px;
+      }
+      dialog.panel {
+        margin: auto;
+        max-width: min(460px, 90vw);
+        color: var(--ink);
+      }
+      dialog h2 {
+        margin-bottom: 18px;
+      }
+      dialog::backdrop {
+        background: #19243b55;
+      }
+      footer {
+        color: var(--muted);
+        font-size: 12px;
+        padding: 20px 0;
+      }
+      #status {
+        padding: 25px 0;
+      }
+      @media (max-width: 1180px) {
+        .panel.stat {
+          padding: 15px;
+        }
+        .spark {
+          width: 27%;
+        }
+        .grid {
+          gap: 14px;
+        }
+        .tools {
+          gap: 6px;
+        }
+      }
+      @media (max-width: 1060px) {
+        aside {
+          position: static;
+          width: 100%;
+          flex-direction: row;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 10px;
+          padding: 14px 22px 8px;
+          border-right: 0;
+          border-bottom: 1px solid var(--line);
+        }
+        aside .brand {
+          padding: 0;
+          font-size: 19px;
+        }
+        .mark {
+          width: 33px;
+          height: 33px;
+        }
+        nav {
+          order: 3;
+          display: flex;
+          overflow: auto;
+          width: 100%;
+          margin: 0;
+          padding: 3px;
+          gap: 4px;
+        }
+        nav button {
+          padding: 9px 13px;
+          gap: 8px;
+        }
+        .asideFoot {
+          margin: 0 0 0 auto;
+          display: flex;
+          padding: 0;
+          border: 0;
+        }
+        .asideFoot > * {
+          padding: 8px;
+          width: auto;
+          gap: 6px;
+        }
+        main {
+          margin: 0;
+        }
+        .workspace {
+          padding-top: 24px;
+        }
+      }
+      @media (max-width: 800px) {
+        .cards {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .split,
+        .halves {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .spark {
+          width: 31%;
+        }
+        .tools {
+          flex-wrap: nowrap;
+        }
+        .tools .times {
+          flex: 1;
+        }
+        .times button {
+          flex: 1;
+        }
+      }
+      @media (max-width: 560px) {
+        .workspace {
+          padding: 20px 13px;
+        }
+        .panel {
+          padding: 15px;
+        }
+        .panel.stat {
+          padding: 13px;
+        }
+        .grid {
+          gap: 10px;
+        }
+        .scroller {
+          margin: 12px -15px -8px;
+        }
+        aside {
+          padding: 12px 12px 5px;
+        }
+        nav {
+          justify-content: space-between;
+          gap: 1px;
+        }
+        nav button {
+          font-size: 0;
+          padding: 9px 5px;
+          gap: 0;
+        }
+        nav button::after {
+          content: attr(data-short);
+          font-size: 12px;
+        }
+        .asideFoot a .icon:first-child,
+        nav .icon,
+        .tools .primary .icon {
+          display: none;
+        }
+        .asideFoot > * {
+          font-size: 12px;
+          padding: 8px 5px;
+        }
+        .tools {
+          width: 100%;
+          gap: 5px;
+        }
+        .tools button {
+          font-size: 12px;
+        }
+        .times button {
+          padding: 6px 2px;
+        }
+        .tools .primary {
+          padding: 9px;
+        }
+        .tools #reload {
+          padding: 9px 7px;
+        }
+        h1 {
+          font-size: 23px;
+        }
+        h2 {
+          font-size: 16px;
+        }
+        .statTop {
+          font-size: 13px;
+        }
+        .statTop span {
+          gap: 6px;
+        }
+        .stamp {
+          width: 26px;
+          height: 26px;
+        }
+        .stamp .icon {
+          width: 16px;
+        }
+        .stat .row {
+          margin-top: 9px;
+        }
+        .stat strong {
+          font-size: 24px;
+        }
+        .stat small {
+          font-size: 11px;
+        }
+        .stat .spark {
+          width: 29%;
+        }
+        .filters {
+          flex-wrap: wrap;
+        }
+        .filters label {
+          font-size: 12px;
+        }
+        .filters select {
+          font-size: 13px;
+          max-width: 140px;
+          padding: 7px;
+        }
+        form {
+          padding: 26px;
+        }
+        .legend {
+          gap: 9px;
+          font-size: 12px;
+        }
+        .graph svg {
+          height: 215px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <section id="login" hidden>
+      <form>
+        <div class="brand"></div>
+        <h1>登录数据中心</h1>
+        <p class="muted">查看 Jellyfish 的项目流量与广告表现</p>
+        <label for="key">管理员访问密钥</label>
+        <input
+          type="password"
+          name="password"
+          id="key"
+          autocomplete="current-password"
+          placeholder="输入访问密钥"
+          required
+          maxlength="512"
+        />
+        <button class="primary" type="submit">登录</button>
+        <div id="error" role="alert"></div>
+      </form>
+    </section>
+    <div id="app" hidden>
+      <aside>
+        <div class="brand"></div>
+        <nav aria-label="数据报表"></nav>
+        <div class="asideFoot">
+          <a
+            id="umami"
+            href="https://cloud.umami.is/analytics/us/websites/f2be498d-fe71-4339-be41-ec8b6a1caae8"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Umami <span>明细</span></a
+          >
+          <button id="logout">退出登录</button>
+        </div>
+      </aside>
+      <main>
+        <div class="workspace">
+          <header>
+            <div>
+              <h1 id="title">数据总览</h1>
+              <p class="muted" id="range"></p>
+            </div>
+            <div class="tools">
+              <div class="times" role="group" aria-label="统计时段"></div>
+              <button id="reload" aria-label="刷新报表" title="刷新报表"></button>
+              <button class="primary" id="download">导出 CSV</button>
+            </div>
+          </header>
+          <div id="filters" class="filters"></div>
+          <div id="status" role="status" hidden></div>
+          <div id="content" class="grid"></div>
+          <footer>Jellyfish Analytics · 按 UTC 自然日统计，缺失值以 — 表示。</footer>
+        </div>
+      </main>
+    </div>
+    <noscript>请启用 JavaScript 查看统计后台。</noscript>
+    <script nonce="NONCE_VALUE">
+      'use strict'
+      const $ = (id) => document.getElementById(id)
+      const paths = {
+        overview: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+        github:
+          'M9 22v-4c0-1 .2-1.6.6-2-4.7-.6-6.6-2.4-6.6-6a5 5 0 0 1 1.5-3.6c-.3-.9-.4-2.5.2-3.7 1.6 0 3.4 1 4.1 1.5a14 14 0 0 1 6.4 0c.7-.5 2.5-1.5 4.1-1.5.6 1.2.5 2.8.2 3.7A5 5 0 0 1 21 10c0 3.6-1.9 5.4-6.6 6 .4.4.6 1 .6 2v4M9 20c-5 1-4-3-7-3',
+        site: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',
+        readme: 'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+        ads: 'M4 9h5l11-5v16L9 15H4q-2 0-2-3t2-3zM9 9v6M5 15l2 6h4l-2-6',
+        download: 'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',
+        refresh: 'M20 11a8 8 0 1 0-2 7M20 4v7h-7',
+        logout: 'M10 4H4v16h6M9 12h12m-5-5 5 5-5 5',
+        view: 'M2 12q10-16 20 0-10 16-20 0M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+        click: 'M5 4l15 6-7 3-3 7zM14 14l6 6',
+        graph: 'M3 4v16h18M6 14l5-5 4 3 6-7',
+        person: 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0',
+        external: 'M6 18 18 6M7 6h11v11',
+        next: 'M9 5l7 7-7 7',
+      }
+      const titles = {
+        overview: '数据总览',
+        github: 'GitHub 仓库',
+        site: '官网访问',
+        readme: 'README 点击',
+        ads: '广告与赞助',
+      }
+      const palette = ['blue', 'teal', 'purple', 'amber']
+      const sectionNames = {
+        home: '首页',
+        docs: '文档',
+        product: '产品',
+        'release-notes': '发布日志',
+        other: '其他',
+      }
+      const names = {
+        zh: '中文',
+        en: '英文',
+        ja: '日文',
+        site: '官网',
+        readme: 'README',
+        'README-HOME': '官网入口',
+        'README-DEMO': '演示视频',
+        'README-PROJECT': '创建项目',
+        'README-MODEL': '模型配置',
+        'README-SPONSOR': 'README 赞助位',
+        'HOME-SPONSOR': '首页赞助位',
+        'HOME-BOTTOM': '首页底部广告',
+        'HOME-CONTACT': '成为赞助商',
+      }
+      const fmt = (n) => (n == null ? '—' : typeof n === 'number' ? n.toLocaleString('zh-CN') : n)
+      const label = (key) => (Object.hasOwn(names, key) ? names[key] : key)
+      const percent = (clicks, views) => (views ? ((100 * clicks) / views).toFixed(2) + '%' : null)
+      const sum = (list, key) => list.reduce((n, r) => (r[key] == null ? n : (n ?? 0) + r[key]), null)
+      const total = (list, key) => sum(list, key) ?? 0
+      const svgNS = 'http://www.w3.org/2000/svg'
+      function el(tag, cls, text) {
+        const node = document.createElement(tag)
+        if (cls) node.className = cls
+        if (text != null) node.textContent = text
+        return node
+      }
+      function svg(tag, attrs) {
+        const node = document.createElementNS(svgNS, tag)
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v)
+        return node
+      }
+      function icon(name) {
+        const root = svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': true })
+        root.append(svg('path', { d: paths[name] }))
+        return root
+      }
+      function button(text, cls, fn) {
+        const b = el('button', cls, text)
+        b.onclick = fn
+        return b
+      }
+      function empty(text) {
+        const box = el('div', 'empty')
+        box.append(icon('graph'), el('span', '', text))
+        return box
+      }
+      let report,
+        days = 14,
+        view = 'overview',
+        selection = {},
+        exportsList = [],
+        fetching = false
+      for (const brand of document.querySelectorAll('.brand')) {
+        brand.innerHTML =
+          '<svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#4558dd"/><path fill="#fff" d="M8 21a12 13 0 0 1 24 0q-3 3-6 1t-6 0q-3 2-6 0t-6-1"/><path d="M14 26q1 3-1 5m7-5v7m6-7q-1 3 1 5" stroke="#baf8ed" stroke-width="2.5" fill="none" stroke-linecap="round"/><path d="M14 16q1-3 5-4" stroke="#8598ff" stroke-width="2" fill="none" stroke-linecap="round"/></svg>Jellyfish'
+      }
+      function navigate(key) {
+        view = key
+        selection = {}
+        render()
+        window.scrollTo(0, 0)
+      }
+      for (const [key, title] of Object.entries(titles)) {
+        const b = button(title, '', () => navigate(key))
+        b.dataset.view = key
+        b.dataset.short = {
+          overview: '总览',
+          github: 'GitHub',
+          site: '官网',
+          readme: 'README',
+          ads: '广告赞助',
+        }[key]
+        b.setAttribute('aria-label', title)
+        b.prepend(icon(key))
+        document.querySelector('nav').append(b)
+      }
+      for (const n of [7, 14, 30, 90]) {
+        const b = button(n + ' 天', '', () => loadReport(n))
+        b.dataset.days = n
+        document.querySelector('.times').append(b)
+      }
+      $('download').prepend(icon('download'))
+      $('reload').append(icon('refresh'))
+      $('logout').prepend(icon('logout'))
+      $('umami').prepend(icon('graph'))
+      $('umami').append(icon('external'))
+
+      // The visible dates include days where GitHub has not returned a value yet.
+      function dates() {
+        return Array.from({ length: days }, (_, i) =>
+          new Date(Date.parse(report.start) + i * 86400000).toISOString().slice(0, 10),
+        )
+      }
+      function series(rows, key, github = false) {
+        const values = new Map()
+        for (const r of rows) if (r[key] != null) values.set(r.day, (values.get(r.day) || 0) + r[key])
+        return dates().map((day) => values.get(day) ?? (github || !values.size ? null : 0))
+      }
+      function line(values, x, y, base) {
+        let d = '',
+          area = '',
+          start = null
+        values.forEach((v, i) => {
+          if (v == null) return
+          const pt = x(i) + ' ' + y(v)
+          const first = i === 0 || values[i - 1] == null
+          if (first) start = x(i)
+          d += (first ? 'M' : 'L') + pt
+          area += (first ? 'M' : 'L') + pt
+          if (values[i + 1] == null) area += 'L' + x(i) + ' ' + base + 'L' + start + ' ' + base + 'Z'
+        })
+        return { d, area }
+      }
+      function cards(items) {
+        const row = el('div', 'grid cards')
+        for (const [i, [name, value, note, symbol, values]] of items.entries()) {
+          const box = el('section', 'panel stat'),
+            top = el('div', 'statTop'),
+            tag = el('span'),
+            stamp = el('i', 'stamp ' + palette[i])
+          stamp.append(icon(symbol))
+          tag.append(stamp, name)
+          top.append(tag)
+          const body = el('div', 'row')
+          body.append(el('strong', '', fmt(value)))
+          if (values && values.some(Boolean)) {
+            const spark = svg('svg', {
+              class: 'spark ' + palette[i],
+              viewBox: '0 0 90 32',
+              preserveAspectRatio: 'none',
+              'aria-hidden': true,
+            })
+            const max = Math.max(...values)
+            const path = line(
+              values,
+              (i) => 2 + (i * 86) / (days - 1),
+              (v) => 29 - (v * 26) / max,
+              32,
+            )
+            spark.append(
+              svg('path', { d: path.area, fill: 'currentColor', opacity: 0.09 }),
+              svg('path', {
+                d: path.d,
+                fill: 'none',
+                stroke: 'currentColor',
+                'stroke-width': 2,
+                'stroke-linejoin': 'round',
+              }),
+            )
+            body.append(spark)
+          }
+          box.append(top, body, el('small', '', note))
+          row.append(box)
+        }
+        return row
+      }
+      function panel(title, more) {
+        const box = el('section', 'panel'),
+          heading = el('div', 'row chartTitle')
+        heading.append(el('h2', '', title))
+        if (more) {
+          const b = button('查看全部', 'link', () => navigate(more))
+          b.setAttribute('aria-label', '查看全部' + title)
+          b.append(icon('next'))
+          heading.append(b)
+        }
+        box.append(heading)
+        return box
+      }
+      function grid(nodes, cls = 'split') {
+        const wrapper = el('div', 'grid ' + cls)
+        wrapper.append(...nodes)
+        return wrapper
+      }
+      const charts = []
+      function trend(title, metrics, note) {
+        const box = panel(title),
+          legend = el('div', 'legend')
+        metrics.forEach(([name], i) => {
+          const tag = el('span')
+          tag.append(el('i', palette[i]), name)
+          legend.append(tag)
+        })
+        box.firstChild.append(legend)
+        const data = metrics.flatMap((m) => m[1]).filter((v) => v != null)
+        if (!data.length) {
+          box.append(empty('所选时段暂无趋势数据'))
+          return box
+        }
+        const graph = el('div', 'graph'),
+          tip = el('div', 'tip'),
+          root = svg('svg', { tabindex: 0, role: 'img', 'aria-label': title + '，左右方向键查看每天的数值' })
+        tip.hidden = true
+        graph.append(root, tip)
+        box.append(graph, el('div', 'chartNote', note))
+        const labels = dates()
+        const resizeChart = new ResizeObserver(() => {
+          const width = graph.clientWidth,
+            height = root.clientHeight
+          if (width < 120) return
+          tip.hidden = true
+          root.replaceChildren()
+          const bottom = height - 27,
+            left = 45,
+            right = width - 18
+          const max = Math.max(4, ...data),
+            unit = 10 ** Math.floor(Math.log10(max / 4)),
+            ceil = Math.ceil(max / 4 / unit) * unit * 4
+          const x = (i) => left + ((right - left) * i) / (days - 1),
+            y = (v) => bottom - (v / ceil) * (bottom - 12)
+          function text(x, y, label, anchor = 'middle') {
+            const t = svg('text', { x, y, 'text-anchor': anchor })
+            t.textContent = label
+            root.append(t)
+          }
+          for (let j = 0; j <= 4; j++) {
+            const value = (ceil * j) / 4
+            root.append(
+              svg('line', {
+                x1: left,
+                x2: right,
+                y1: y(value),
+                y2: y(value),
+                stroke: '#e5e9f2',
+                'stroke-dasharray': j ? '3 4' : 'none',
+              }),
+            )
+            text(left - 8, y(value) + 4, value > 99999 ? value / 1000 + 'k' : fmt(value), 'end')
+          }
+          const ticks = Math.max(2, Math.min(days - 1, Math.floor((right - left) / 69)))
+          for (let j = 0; j <= ticks; j++) {
+            const i = Math.round((j * (days - 1)) / ticks)
+            text(x(i), height - 5, labels[i].slice(5).replace('-', '/'))
+          }
+          metrics.forEach(([, values], i) => {
+            const { d, area } = line(values, x, y, bottom)
+            const grad = svg('linearGradient', {
+              id: 'fade' + i,
+              x1: 0,
+              y1: 0,
+              x2: 0,
+              y2: 1,
+              class: palette[i],
+            })
+            grad.append(
+              svg('stop', { offset: 0, 'stop-color': 'currentColor', 'stop-opacity': 0.15 }),
+              svg('stop', { offset: 1, 'stop-color': 'currentColor', 'stop-opacity': 0 }),
+            )
+            root.append(
+              grad,
+              svg('path', { d: area, fill: 'url(#fade' + i + ')' }),
+              svg('path', {
+                d,
+                class: palette[i],
+                stroke: 'currentColor',
+                'stroke-linejoin': 'round',
+                fill: 'none',
+                'stroke-width': 2.6,
+                'stroke-dasharray': i ? '7 4' : 'none',
+              }),
+            )
+            values.forEach((v, j) => {
+              if (v != null && (days <= 30 || (values[j - 1] == null && values[j + 1] == null)))
+                root.append(
+                  svg('circle', {
+                    cx: x(j),
+                    cy: y(v),
+                    r: days <= 14 ? 3.5 : 2.5,
+                    fill: 'white',
+                    stroke: 'currentColor',
+                    class: palette[i],
+                    'stroke-width': 2,
+                  }),
+                )
+            })
+          })
+          const guide = svg('line', {
+            y1: 8,
+            y2: bottom,
+            stroke: '#7a89a4',
+            visibility: 'hidden',
+            'stroke-dasharray': '3 3',
+          })
+          root.append(guide)
+          let index = days - 1
+          function show(i) {
+            index = Math.max(0, Math.min(days - 1, i))
+            guide.setAttribute('x1', x(index))
+            guide.setAttribute('x2', x(index))
+            guide.setAttribute('visibility', 'visible')
+            tip.replaceChildren(el('b', '', labels[index]))
+            for (const [name, values] of metrics) {
+              const p = el('p')
+              p.append(name, el('b', '', fmt(values[index])))
+              tip.append(p)
+            }
+            tip.hidden = false
+            tip.style.left =
+              Math.max(
+                0,
+                Math.min(width - tip.offsetWidth, x(index) + (index < days / 2 ? 12 : -tip.offsetWidth - 12)),
+              ) + 'px'
+          }
+          root.onpointermove = root.onpointerdown = (e) =>
+            show(
+              Math.round(
+                ((e.clientX - root.getBoundingClientRect().left - left) / (right - left)) * (days - 1),
+              ),
+            )
+          root.onpointerleave = root.onblur = () => {
+            tip.hidden = true
+            guide.setAttribute('visibility', 'hidden')
+          }
+          root.onfocus = () => show(index)
+          root.onkeydown = (e) => {
+            if (['ArrowRight', 'ArrowLeft'].includes(e.key)) {
+              e.preventDefault()
+              show(index + (e.key === 'ArrowRight' ? 1 : -1))
+            }
+            if (e.key === 'Escape') root.onblur()
+          }
+        })
+        resizeChart.observe(graph)
+        charts.push(resizeChart)
+        return box
+      }
+      function table(title, headers, rows, more, none = '所选时段暂无记录') {
+        const box = panel(title, more)
+        if (!rows.length) {
+          box.append(empty(none))
+          return box
+        }
+        const wrap = el('div', 'scroller'),
+          t = el('table')
+        t.setAttribute('aria-label', title)
+        const head = t.createTHead().insertRow()
+        for (const h of headers) head.append(el('th', '', h))
+        const body = t.createTBody()
+        for (const row of rows) {
+          const tr = body.insertRow()
+          for (const val of row) tr.insertCell().textContent = fmt(val)
+        }
+        wrap.append(t)
+        box.append(wrap)
+        return box
+      }
+      function rank(title, items, note) {
+        const box = panel(title)
+        if (note) box.append(el('p', 'muted', note))
+        if (!items.length) box.append(empty('暂无记录'))
+        for (const [name, value] of items) {
+          const entry = el('div', 'rank'),
+            top = el('div', 'row'),
+            bar = el('progress')
+          const key = el('span', '', name)
+          key.title = name
+          top.append(key, el('b', '', fmt(value)))
+          bar.max = Math.max(1, items[0][1])
+          bar.value = value
+          bar.setAttribute('aria-label', name)
+          entry.append(top, bar)
+          box.append(entry)
+        }
+        return box
+      }
+      function group(rows, keys) {
+        const groups = new Map()
+        for (const r of rows) {
+          const k = JSON.stringify(keys.map((key) => r[key]))
+          if (!groups.has(k)) groups.set(k, [])
+          groups.get(k).push(r)
+        }
+        return [...groups.values()]
+          .map((list) => ({
+            ...list[0],
+            clicks: total(list, 'clicks'),
+            impressions: sum(list, 'impressions'),
+            views: sum(list, 'views'),
+          }))
+          .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
+      }
+      function filter(rows, fields) {
+        for (const [key, name] of fields) {
+          const options = [...new Set(rows.map((r) => r[key]).filter(Boolean))].sort()
+          const field = el('label', '', name),
+            select = el('select')
+          select.setAttribute('aria-label', name)
+          select.append(new Option('全部', ''))
+          for (const value of options) select.append(new Option(label(value), value))
+          select.value = selection[key] || ''
+          select.onchange = () => {
+            selection[key] = select.value
+            render()
+            $('filters').querySelectorAll('select')[fields.findIndex((f) => f[0] === key)].focus()
+          }
+          field.append(select)
+          $('filters').append(field)
+        }
+        return rows.filter((r) => fields.every(([key]) => !selection[key] || r[key] === selection[key]))
+      }
+      function offer(title, head, rows) {
+        if (rows.length) exportsList.push({ title, head, rows })
+      }
+      const githubHeaders = ['日期', '仓库浏览', '当日访客', '克隆次数', '当日克隆人数']
+      const adHead = ['渠道', '语言', '广告位', '广告商', '活动', '素材', '曝光', '点击', '官网 CTR']
+      const adFields = ['channel', 'language', 'placement', 'advertiser', 'campaign', 'creative']
+      const adRow = (r) => [
+        label(r.channel),
+        label(r.language),
+        label(r.placement),
+        r.advertiser,
+        r.campaign,
+        r.creative,
+        r.impressions,
+        r.clicks,
+        percent(r.clicks, r.impressions),
+      ]
+      function render() {
+        charts.splice(0).forEach((c) => c.disconnect())
+        exportsList = []
+        $('filters').replaceChildren()
+        $('title').textContent = titles[view]
+        document.title = titles[view] + ' · Jellyfish'
+        document.querySelectorAll('nav button').forEach((b) => {
+          if (b.dataset.view === view) b.setAttribute('aria-current', 'page')
+          else b.removeAttribute('aria-current')
+        })
+        document
+          .querySelectorAll('[data-days]')
+          .forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.days === days)))
+        if (!report) return
+        const { traffic, events, pages, popular, start, end } = report
+        $('range').textContent = start + '  —  ' + end + '   ·   UTC'
+        const content = $('content')
+        content.replaceChildren()
+        const ads = events.filter((r) => r.advertiser || r.placement === 'HOME-CONTACT')
+        const readme = events.filter((r) => r.channel === 'readme')
+        const ghSeries = (key) => series(traffic, key, true)
+        const ghNote = (key) =>
+          '有数据 ' + traffic.filter((r) => r[key] != null).length + ' / ' + days + ' 天'
+        const views = ['仓库浏览', sum(traffic, 'views'), ghNote('views'), 'view', ghSeries('views')]
+        const clones = ['克隆次数', sum(traffic, 'clones'), ghNote('clones'), 'download', ghSeries('clones')]
+        const ghTable = traffic
+          .slice()
+          .reverse()
+          .map((r) => [r.day, r.views, r.visitors, r.clones, r.cloners])
+        const noClicks = '尚未收到点击'
+        if (view === 'overview' || view === 'github') {
+          const repo = view === 'github'
+          const latest = traffic.at(-1)
+          const dailyValue = (key, name) => [
+            name,
+            latest?.[key],
+            latest?.day || '暂无记录',
+            'person',
+            ghSeries(key),
+          ]
+          content.append(
+            cards([
+              views,
+              clones,
+              repo
+                ? dailyValue('visitors', '最近单日访客')
+                : [
+                    '官网浏览',
+                    total(pages, 'views'),
+                    pages.length ? '官网各栏目合计' : '暂无上报',
+                    'site',
+                    series(pages, 'views'),
+                  ],
+              repo
+                ? dailyValue('cloners', '最近单日克隆人数')
+                : ['README 点击', total(readme, 'clicks'), '三种语言合计', 'click', series(readme, 'clicks')],
+            ]),
+          )
+          const refs = popular.filter((r) => r.kind === 'popular/referrers')
+          const paths = popular.filter((r) => r.kind === 'popular/paths')
+          const snapshot = popular.length ? '近 14 天快照 · ' + popular[0].snapshot : '近 14 天快照'
+          const ghChart = trend(
+            'GitHub 流量趋势',
+            [
+              ['仓库浏览', views[4]],
+              ['克隆次数', clones[4]],
+            ],
+            'GitHub 数据截至 ' + (latest?.day || '—') + '，未返回的日期留空。',
+          )
+          content.append(
+            grid([
+              ghChart,
+              rank(
+                'GitHub 访问来源',
+                refs.slice(0, 5).map((r) => [r.item, r.views]),
+                snapshot,
+              ),
+            ]),
+          )
+          const topRows = (list) => list.map((r) => [r.item, r.views, r.visitors])
+          offer('GitHub 每日流量', githubHeaders, ghTable)
+          if (repo) {
+            content.append(
+              grid(
+                [
+                  trend(
+                    '每日访客与克隆人数',
+                    [
+                      ['当日访客', ghSeries('visitors')],
+                      ['当日克隆人数', ghSeries('cloners')],
+                    ],
+                    '独立人数按日去重，不跨日累加。',
+                  ),
+                  table('每日明细', githubHeaders, ghTable),
+                ],
+                'halves',
+              ),
+            )
+            content.append(
+              grid(
+                [
+                  table('热门路径 · 近 14 天', ['页面', '浏览', '访客'], topRows(paths)),
+                  table('来源明细 · 近 14 天', ['来源', '浏览', '访客'], topRows(refs)),
+                ],
+                'halves',
+              ),
+            )
+            offer(
+              'GitHub 热门快照',
+              ['快照日期', '类型', '页面或来源', '浏览', '访客'],
+              popular.map((r) => [r.snapshot, r.kind, r.item, r.views, r.visitors]),
+            )
+          } else {
+            const top = paths
+              .slice(0, 5)
+              .map((r) => [
+                r.item.replace(/^\/Forget-C\/Jellyfish\/?/, '') || '仓库首页',
+                r.views,
+                r.visitors,
+              ])
+            const summary = group(ads, ['channel', 'advertiser', 'placement']).slice(0, 5)
+            content.append(
+              grid(
+                [
+                  table('热门页面 · 近 14 天', ['页面', '浏览', '访客'], top, 'github'),
+                  table(
+                    '广告与赞助',
+                    ['位置', '曝光', '点击', 'CTR'],
+                    summary.map((r) => [
+                      r.advertiser ? r.advertiser + ' · ' + label(r.channel) : label(r.placement),
+                      r.impressions,
+                      r.clicks,
+                      percent(r.clicks, r.impressions),
+                    ]),
+                    'ads',
+                    '所选时段暂无广告或赞助事件',
+                  ),
+                ],
+                'halves',
+              ),
+            )
+            const daily = dates()
+              .reverse()
+              .map((day) => {
+                const gh = traffic.find((r) => r.day === day)
+                const web = pages.filter((r) => r.day === day)
+                const slots = ads.filter((r) => r.day === day && r.channel === 'site')
+                return [
+                  day,
+                  gh?.views,
+                  gh?.clones,
+                  sum(web, 'views'),
+                  sum(web, 'clicks'),
+                  sum(
+                    readme.filter((r) => r.day === day),
+                    'clicks',
+                  ),
+                  sum(slots, 'impressions'),
+                  sum(slots, 'clicks'),
+                ]
+              })
+            exportsList = []
+            offer(
+              '数据总览',
+              [
+                '日期',
+                '仓库浏览',
+                '克隆次数',
+                '官网浏览',
+                '官网普通点击',
+                'README 点击',
+                '官网广告与赞助曝光',
+                '官网广告与赞助点击',
+              ],
+              daily,
+            )
+          }
+        } else if (view === 'site') {
+          const sections = group(pages, ['section']).sort((a, b) => b.views - a.views)
+          const daily = pages
+            .slice()
+            .reverse()
+            .map((r) => [r.day, sectionNames[r.section], r.views, r.clicks])
+          const headers = ['日期', '栏目', '浏览', '普通链接点击']
+          content.append(
+            cards([
+              ['官网浏览', total(pages, 'views'), '页面加载次数', 'site', series(pages, 'views')],
+              ['普通链接点击', total(pages, 'clicks'), '不含广告与赞助', 'click', series(pages, 'clicks')],
+              [
+                '文档浏览',
+                total(
+                  pages.filter((r) => r.section === 'docs'),
+                  'views',
+                ),
+                '文档栏目',
+                'readme',
+              ],
+              [
+                '首页浏览',
+                total(
+                  pages.filter((r) => r.section === 'home'),
+                  'views',
+                ),
+                '官网首页',
+                'view',
+              ],
+            ]),
+            grid([
+              trend(
+                '官网访问趋势',
+                [
+                  ['官网浏览', series(pages, 'views')],
+                  ['普通链接点击', series(pages, 'clicks')],
+                ],
+                '访客、来源、国家和设备明细可在 Umami 查看。',
+              ),
+              rank(
+                '栏目浏览量',
+                sections.map((r) => [sectionNames[r.section], r.views]),
+              ),
+            ]),
+            table('栏目每日明细', headers, daily, null, '尚未收到官网上报。仅统计官网接入后的访问。'),
+          )
+          offer('官网每日明细', headers, daily)
+        } else if (view === 'readme') {
+          const rows = filter(readme, [
+            ['language', '语言'],
+            ['placement', '入口'],
+          ])
+          const buckets = group(rows, ['placement'])
+          const headers = ['日期', '语言', '入口', '点击']
+          const daily = rows
+            .slice()
+            .reverse()
+            .map((r) => [r.day, label(r.language), label(r.placement), r.clicks])
+          content.append(
+            cards([
+              ['总点击', total(rows, 'clicks'), '已选入口合计', 'click', series(rows, 'clicks')],
+              ...['zh', 'en', 'ja'].map((lang) => {
+                const subset = rows.filter((r) => r.language === lang)
+                return [
+                  label(lang) + '点击',
+                  selection.language && selection.language !== lang ? null : total(subset, 'clicks'),
+                  lang.toUpperCase() + ' · README',
+                  'readme',
+                  series(subset, 'clicks'),
+                ]
+              }),
+            ]),
+            grid([
+              trend(
+                'README 点击趋势',
+                [['点击', series(rows, 'clicks')]],
+                '只统计经过短链接的点击，无法测量 README 广告曝光。',
+              ),
+              rank(
+                '入口排名',
+                buckets.map((r) => [label(r.placement), r.clicks]),
+              ),
+            ]),
+            table('点击明细', headers, daily, null, noClicks),
+          )
+          offer('README 点击', headers, daily)
+        } else {
+          const rows = filter(ads, [
+            ['advertiser', '广告商'],
+            ['channel', '渠道'],
+            ['language', '语言'],
+            ['placement', '位置'],
+            ['campaign', '活动'],
+            ['creative', '素材'],
+          ])
+          const web = rows.filter((r) => r.channel === 'site')
+          const views = sum(web, 'impressions'),
+            clicks = sum(web, 'clicks')
+          const summary = group(rows, adFields).map(adRow)
+          const detail = rows
+            .slice()
+            .reverse()
+            .map((r) => [r.day, ...adRow(r)])
+          content.append(
+            cards([
+              ['官网曝光', views, '可见 50% 满 1 秒', 'view', series(web, 'impressions')],
+              ['官网点击', clicks, '已选广告和赞助', 'click', series(web, 'clicks')],
+              ['官网 CTR', percent(clicks, views), '总点击 ÷ 总曝光', 'graph'],
+              [
+                'README 点击',
+                sum(
+                  rows.filter((r) => r.channel === 'readme'),
+                  'clicks',
+                ),
+                '无可见曝光统计',
+                'readme',
+              ],
+            ]),
+            trend(
+              '投放趋势',
+              [
+                ['官网曝光', series(web, 'impressions')],
+                ['全部点击', series(rows, 'clicks')],
+              ],
+              '全部点击包含所选渠道。CTR 仅计算官网点击和曝光。',
+            ),
+            table('投放汇总', adHead, summary),
+            table('投放每日明细', ['日期', ...adHead], detail),
+          )
+          offer('投放汇总', adHead, summary)
+          offer('投放每日明细', ['日期', ...adHead], detail)
+        }
+        $('download').disabled = !exportsList.length
+      }
+      function csv({ title, head, rows }) {
+        const cell = (value) =>
+          '"' +
+          String(value ?? '')
+            .replace(/^\s*[=+@-]/, "'$&")
+            .replaceAll('"', '""') +
+          '"'
+        const text = [head, ...rows].map((row) => row.map(cell).join(',')).join('\r\n')
+        const url = URL.createObjectURL(new Blob(['\uFEFF', text], { type: 'text/csv;charset=utf-8' }))
+        const a = el('a')
+        a.href = url
+        a.download = 'Jellyfish-' + title + '-' + report.start + '-' + report.end + '.csv'
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      }
+      $('download').onclick = () => {
+        if (!exportsList.length) return
+        if (exportsList.length === 1) return csv(exportsList[0])
+        const dialog = el('dialog', 'panel')
+        dialog.append(el('h2', '', '选择报表'))
+        const choices = el('div', 'tools')
+        for (const item of exportsList)
+          choices.append(
+            button(item.title, 'primary', () => {
+              csv(item)
+              dialog.close()
+            }),
+          )
+        choices.append(button('取消', '', () => dialog.close()))
+        dialog.append(choices)
+        dialog.onclose = () => dialog.remove()
+        document.body.append(dialog)
+        dialog.showModal()
+      }
+
+      function signedOut(message = '') {
+        report = null
+        exportsList = []
+        selection = {}
+        charts.splice(0).forEach((c) => c.disconnect())
+        $('app').hidden = true
+        $('login').hidden = false
+        $('content').replaceChildren()
+        $('filters').replaceChildren()
+        $('range').textContent = ''
+        $('error').textContent = message
+        $('key').value = ''
+        document.title = '登录 · Jellyfish'
+      }
+      function problem(code) {
+        if (code === 503) return '管理员尚未配置可用的访问密钥。'
+        if (code === 401) return '访问密钥不正确，请重新输入。'
+        return '暂时无法连接统计服务，请稍后重试。'
+      }
+      async function loadReport(n) {
+        if (fetching) return
+        fetching = true
+        $('status').hidden = false
+        $('status').textContent = '正在读取报表…'
+        $('content').hidden = true
+        for (const b of document.querySelectorAll('#app button')) b.disabled = true
+        try {
+          const res = await fetch('/api/report?days=' + n, { cache: 'no-store' })
+          if (res.status === 401 || res.status === 503)
+            return signedOut(res.status === 503 ? problem(503) : report ? '登录已过期，请重新登录。' : '')
+          if (!res.ok) throw Error()
+          report = await res.json()
+          days = n
+          $('app').hidden = false
+          $('login').hidden = true
+          $('status').hidden = true
+          $('content').hidden = false
+          render()
+        } catch {
+          if ($('app').hidden) signedOut(problem())
+          else {
+            $('status').textContent = '报表加载失败，请点击刷新重试。'
+            $('content').replaceChildren()
+            $('filters').replaceChildren()
+            exportsList = []
+            report = null
+          }
+        } finally {
+          fetching = false
+          for (const b of document.querySelectorAll('#app button')) b.disabled = false
+          $('download').disabled = !exportsList.length
+        }
+      }
+      $('reload').onclick = () => loadReport(days)
+      $('logout').onclick = async () => {
+        if (fetching) return
+        try {
+          fetching = true
+          const res = await fetch('/api/logout', { method: 'POST' })
+          if (!res.ok) throw Error()
+          signedOut()
+          view = 'overview'
+        } catch {
+          $('status').hidden = false
+          $('status').textContent = '退出失败，请检查网络后重试。'
+        } finally {
+          fetching = false
+        }
+      }
+      document.querySelector('form').onsubmit = async (e) => {
+        e.preventDefault()
+        const b = e.target.querySelector('button')
+        b.disabled = true
+        $('error').textContent = ''
+        try {
+          const res = await fetch('/api/login', { method: 'POST', body: $('key').value })
+          $('key').value = ''
+          if (res.ok) await loadReport(days)
+          else signedOut(problem(res.status))
+        } catch {
+          signedOut(problem())
+        } finally {
+          b.disabled = false
+        }
+      }
+      window.addEventListener('pageshow', (e) => {
+        if (e.persisted) location.reload()
+      })
+      loadReport(days)
+    </script>
+  </body>
+</html>

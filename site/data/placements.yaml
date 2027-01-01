@@ -1,6 +1,7 @@
 # 按赞助时间先后排列，新增赞助商追加到末尾。
 sponsors:
   - name: APIMart
+    tracking: apimart
     logo: images/apimart.png
     url: https://go.apimart.ai/gh-jellyfish
     title: 感谢 APIMart 赞助了本项目！

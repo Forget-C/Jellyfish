@@ -17,7 +17,7 @@ try {
     cpSync(join(site, path), join(temp, path), { recursive: true })
   }
   const scenarios = [
-    { sponsors: [{ name: '演示赞助方', url: 'product/', logo: 'images/logo.svg' }, { name: '独立创作者' }], contact: 'docs/', ad: { title: '演示广告', url: 'product/' } },
+    { sponsors: [{ name: '演示赞助方', tracking: 'logo1', url: 'product/', logo: 'images/logo.svg' }, { name: '独立创作者' }], contact: 'docs/', ad: { title: '演示广告', tracking: 'banner1', url: 'product/' } },
     { contact: 'docs/' }, { ad: { title: '演示广告', url: 'product/' } }, {}
   ]
   for (const placements of scenarios) {
@@ -33,6 +33,8 @@ try {
       assert.equal(await sponsor.count(), Number(Boolean(placements.sponsors || placements.contact)))
       assert.equal(await home.getByRole('region', { name: '广告', exact: true }).count(), Number(Boolean(placements.ad)))
       if (placements.sponsors) {
+        assert.equal(await sponsor.locator('[data-slot=logo1] a').count(), 1)
+        assert.equal(await home.locator('a[data-slot=banner1]').count(), 1)
         await sponsor.scrollIntoViewIfNeeded()
         await sponsor.locator('img').evaluate(el => el.decode())
         assert.ok(await sponsor.getByRole('listitem').nth(1).getByText('独立创作者').isVisible())

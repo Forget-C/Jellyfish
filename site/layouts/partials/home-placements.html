@@ -3,11 +3,11 @@
 <section class="sea-section sea-sponsors" aria-labelledby="sponsor-title">
   <div class="sea-heading">
     <h2 id="sponsor-title">商业赞助</h2>
-    {{ with $slots.contact }}<a href="{{ . | relURL }}">成为赞助商 <span aria-hidden="true">↗</span></a>{{ end }}
+    {{ with $slots.contact }}<a data-slot="contact" href="{{ . | relURL }}">成为赞助商 <span aria-hidden="true">↗</span></a>{{ end }}
   </div>
   {{ with $slots.sponsors }}
     <ul>{{ range . }}
-      <li>
+      <li{{ with .tracking }} data-slot="{{ . }}"{{ end }}>
         <div class="sponsor-brand">
           {{ with .url }}<a href="{{ . | relURL }}">{{ end }}
           {{ if .logo }}<img src="{{ .logo | relURL }}" alt="{{ .name }}" loading="lazy">{{ else }}{{ .name }}{{ end }}

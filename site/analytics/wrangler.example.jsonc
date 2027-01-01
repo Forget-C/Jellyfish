@@ -1,0 +1,13 @@
+{
+  "name": "jellyfish-analytics",
+  "main": "entry.mjs",
+  "compatibility_date": "2027-01-01",
+  "observability": { "enabled": true, "logs": { "enabled": true } },
+  "workers_dev": true,
+  "preview_urls": false,
+  "routes": [{ "pattern": "stats.jellyfishai.cc", "custom_domain": true }],
+  "triggers": { "crons": ["17 3 * * *"] },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "jellyfish-analytics", "database_id": "REPLACE_WITH_D1_ID" }
+  ]
+}

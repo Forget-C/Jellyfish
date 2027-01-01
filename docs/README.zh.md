@@ -30,12 +30,12 @@
 
 面向 AI 短剧创作的制作工作台。从章节原文划分场次，准备视觉参考，再到分镜画布生成候选画面。界面支持中文和英文，默认中文。
 
-[快速启动](#快速启动) · [本地开发](development/guides/local-development.md) · [❤️ 赞助](#赞助-jellyfish)
+[官网](https://stats.jellyfishai.cc/r/zh-home) · [快速启动](#快速启动) · [本地开发](development/guides/local-development.md) · [❤️ 赞助](#赞助-jellyfish)
 
 ## Jellyfish 是什么？
 
 <p align="center">
-  <a href="../site/static/images/sea-letter/canvas-walkthrough.mp4"><img src="img/canvas-walkthrough.gif" width="960" alt="分镜画布演示：查看镜头描述，预览林夏在站台读信的候选首帧" /></a>
+  <a href="https://stats.jellyfishai.cc/r/zh-demo"><img src="img/canvas-walkthrough.gif" width="960" alt="分镜画布演示：查看镜头描述，预览林夏在站台读信的候选首帧" /></a>
 </p>
 
 Jellyfish 帮短剧创作者把剧本变成分镜。先把章节划成场次，为每场戏选好人物、场景和道具参考图，再到分镜画布上生成、比较候选画面。演示里，林夏在站台读信的首帧就来自这组镜头描述和参考图。
@@ -54,12 +54,12 @@ Jellyfish 帮短剧创作者把剧本变成分镜。先把章节划成场次，�
 <table>
   <tr>
     <td width="32%" align="center" valign="middle">
-      <a href="https://go.apimart.ai/gh-jellyfish">
+      <a href="https://stats.jellyfishai.cc/r/zh-apimart">
         <img src="img/apimart.png" alt="APIMart" width="300" />
       </a>
     </td>
     <td valign="middle">
-      <strong>感谢 APIMart 赞助了本项目！</strong>APIMart 是专注 AI 图片/视频生成的低价 API 平台，GPT-Image-2 低至 $0.0085/张，1 美元可出图 115+ 张。Nano Banana 2 低至 $0.012/张，1 美元可出图 80+ 张，出图快且长期稳定。图片、视频一套异步 API 通吃，提交任务拿 ID、回调取结果，跑批万张不超时、换模型不改代码。按量付费、无月费，通过此<a href="https://go.apimart.ai/gh-jellyfish">注册链接</a>注册即可开用。
+      <strong>感谢 APIMart 赞助了本项目！</strong>APIMart 是专注 AI 图片/视频生成的低价 API 平台，GPT-Image-2 低至 $0.0085/张，1 美元可出图 115+ 张。Nano Banana 2 低至 $0.012/张，1 美元可出图 80+ 张，出图快且长期稳定。图片、视频一套异步 API 通吃，提交任务拿 ID、回调取结果，跑批万张不超时、换模型不改代码。按量付费、无月费，通过此<a href="https://stats.jellyfishai.cc/r/zh-apimart">注册链接</a>注册即可开用。
     </td>
   </tr>
 </table>
@@ -111,7 +111,7 @@ cp deploy/compose/.env.example deploy/compose/.env
 docker compose --env-file deploy/compose/.env -f deploy/compose/docker-compose.yml up --build -d
 ```
 
-打开 [Jellyfish 工作台](http://localhost:7788)，进入「项目」，[创建第一个项目](../site/content/docs/guide/first-project.md)。首次生成图片或视频前，先[配置模型](../site/content/docs/getting-started/model-setup.md)。
+打开 [Jellyfish 工作台](http://localhost:7788)，进入「项目」，[创建第一个项目](https://stats.jellyfishai.cc/r/zh-project)。首次生成图片或视频前，先[配置模型](https://stats.jellyfishai.cc/r/zh-model)。
 
 [部署指南](../site/content/docs/getting-started/docker.md) · [画布 MCP](../site/content/docs/tools/generation-canvas.md#从-mcp-客户端连接画布) · [OpenAPI 客户端](development/guides/openapi.md)
 

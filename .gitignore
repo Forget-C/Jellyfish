@@ -1,8 +1,8 @@
 node_modules/
 dist/
 .env
-.env.local
-.env.swp
+.env.*
+!.env.example
 .DS_Store
 *.log
 .pnpm-store/
@@ -23,7 +23,6 @@ htmlcov/
 backend/.dev-runtime/
 .jellyfish.db
 jellyfish.db
-.env
 
 # Local browser regression artifacts
 front/test-results/
